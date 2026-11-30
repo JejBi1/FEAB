@@ -1,0 +1,178 @@
+"""CalculiX S6 shells: deck of a shell DiscreteModel (6 DOFs per node), run, readers of the expanded C3D15 elements.
+
+CalculiX conventions (CalculiX 2.23 User's Manual, shell elements; checked by trials, see docs/methods/en/analyses.md
+#shell_static):
+- an S6 element is expanded into a C3D15 wedge of thickness t about the mid-surface x - OFFSET t n (*SHELL SECTION,
+  OFFSET; a nodal force acts on the mid-surface). The .frd holds the expanded nodes only; the element block (3C) lists them in the order [0:3] corners at -t/2, [3:6] corners at +t/2,
+  [6:9] mid-sides at -t/2, [9:12] corners at the mid-surface, [12:15] mid-sides at +t/2. "+" = the element normal
+  (x1 - x0) x (x2 - x0);
+- *BOUNDARY DOF 1-3 = translations, DOF 4-6 = rotations of the shell node; the rotation about the shell normal (drilling)
+  is not held alone (only with all three rotations), so FEAB leaves it out of a partial rotation constraint;
+- *NODE PRINT of the shell nodes gives U (mid-surface) and RF = the sum of the forces of its expanded nodes with 7
+  significant digits; the moments of the expanded-node forces come from the .frd (6 significant digits);
+- loads are consistent nodal forces and moments (*CLOAD DOF 1-6), never *DLOAD, so FEAB and CalculiX see the same load
+  vector;
+- *TRANSFORM, TYPE=R gives a node local axes: every *BOUNDARY and *CLOAD of the node is then read in them (the deck turns
+  the global loads into the local axes); *NODE PRINT with GLOBAL=YES prints U and RF in global axes.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+
+from feab.backends.calculix import frd
+from feab.backends.calculix.frd import mode_table, read_dat, read_dat_all  # noqa: F401  (the readers are shared with twod)
+from feab.backends.calculix.deck import (DeckError, _f, _lines, boundary_card, cload_card, elastic_constants, material_card,
+                                          node_card, text)
+
+JOB = "feab_shell"
+BOT, TOP, MID = (0, 1, 2, 6, 7, 8), (3, 4, 5, 12, 13, 14), (9, 10, 11)     # slots of the tri6 nodes in the C3D15 order
+
+
+def groups(dm) -> list[tuple[int, float, float, np.ndarray]]:
+    """(material index, thickness, density, offset, element indices) per distinct group, in the order of the first element."""
+    off = dm.arrays.get("shell_offset", np.zeros(len(dm.arrays["shell_t"])))
+    key = np.stack([dm.arrays["shell_mat"], dm.arrays["shell_t"], dm.arrays["shell_rho"], off], axis=1).astype(float)
+    uniq, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    inv = inv.ravel()
+    return [(int(uniq[g, 0]), float(uniq[g, 1]), float(uniq[g, 2]), float(uniq[g, 3]), np.nonzero(inv == g)[0])
+            for g in np.argsort(first)]
+
+
+def write_deck(dm, path: str | Path, procedure: str, modes: int = 10, title: str = "") -> dict:
+    """Deck of `procedure` 'static' (one *STATIC step per load case) or 'modal' (*FREQUENCY, `modes` modes)."""
+    if dm.ncomp != 6 or "shell_tris" not in dm.arrays:
+        raise DeckError("the shell deck needs a shell discrete model (6 DOFs per node)")
+    tris = dm.arrays["shell_tris"]
+    names = dm.info.get("materials", [])
+    out = ["*HEADING\n", (text(title) or "FEAB shell model") + "\n",
+           "** written by FEAB (GPL-3.0-or-later); CalculiX runs as a separate program\n", node_card(dm.nodes)]
+    grp = groups(dm)
+    if procedure == "modal" and any(g[2] <= 0 for g in grp):
+        raise DeckError("every material needs a density for natural frequencies")
+    for gi, (mi, t, rho, off, els) in enumerate(grp):
+        E, nu = elastic_constants(dm.Ctab[mi])
+        out.append(f"*ELEMENT, TYPE=S6, ELSET=EG{gi + 1}\n" + _lines("%d" + ", %d" * 6, np.column_stack([els + 1, tris[els] + 1])))
+        out.append(material_card(f"M{gi + 1}", names[mi] if mi < len(names) else mi, E, nu, rho)
+                   + f"*SHELL SECTION, ELSET=EG{gi + 1}, MATERIAL=M{gi + 1}{f', OFFSET={_f(off)}' if off else ''}\n{_f(t)}\n")
+    T = dm.arrays.get("shell_frames")
+    local = np.zeros(len(dm.nodes), bool) if T is None else ~np.isclose(T, np.eye(3), atol=1e-12).all(axis=(1, 2))
+    if local.any():
+        uniq, inv = np.unique(np.round(T[local].reshape(-1, 9), 12), axis=0, return_inverse=True)
+        for k, row in enumerate(uniq):
+            r = row.reshape(3, 3)
+            out.append(f"*NSET, NSET=NT{k + 1}\n" + _lines("%d", (np.nonzero(local)[0][inv.ravel() == k] + 1)[:, None])
+                       + f"*TRANSFORM, NSET=NT{k + 1}, TYPE=R\n" + ", ".join(_f(c) for c in (*r[:, 0], *r[:, 1])) + "\n")
+    fixed = np.nonzero(dm.fixed)[0]
+    out.append(boundary_card(fixed, dm.g[fixed], ncomp=6))
+    if procedure == "static":
+        for k, case in enumerate(dm.case_names):
+            f = dm.F[:, k].copy()
+            if local.any():                                    # loads of a node with local axes: in those axes
+                f6 = f.reshape(-1, 2, 3)
+                f6[local] = np.einsum("nji,ngj->ngi", T[local], f6[local])
+            out.append(f"** load case {k + 1}: {text(case)}\n*STEP\n*STATIC, SOLVER=SPOOLES\n" + cload_card(f, ", OP=NEW", 6)
+                       + "*NODE PRINT, NSET=NALL, GLOBAL=YES\nU, RF\n*NODE FILE\nU, RF\n*EL FILE\nS\n*END STEP\n")
+    elif procedure == "modal":
+        if modes < 1:
+            raise DeckError("modes must be at least 1")
+        out.append(f"*STEP\n*FREQUENCY, SOLVER=SPOOLES\n{int(modes)}\n*NODE PRINT, NSET=NALL, GLOBAL=YES\nU\n*NODE FILE\nU\n*END STEP\n")
+    else:
+        raise DeckError(f"unknown shell procedure {procedure!r} (static, modal)")
+    Path(path).write_text("".join(out), encoding="ascii", newline="\n")
+    return {"procedure": procedure, "nodes": len(dm.nodes), "elements": int(len(tris)), "element": "S6",
+            "boundary_dofs": int(len(fixed)), "transformed_nodes": int(local.sum()),
+            "sections": [{"material": names[mi] if mi < len(names) else mi, "thickness": t, "offset": off,
+                          "elements": int(len(els))} for mi, t, _, off, els in grp]}
+
+
+def _frd_nodes(body: str) -> tuple[np.ndarray, np.ndarray]:
+    """Ids and coordinates of the lines of a node block (' -1', the id of the width of the rest, three E12.5)."""
+    raw = frd.uniform_lines(body)
+    if raw is not None and raw.shape[1] - 1 - 3 - 3 * frd.W >= 1:
+        w = raw.shape[1] - 1 - 3 - 3 * frd.W
+        return frd._integers(raw[:, 3:3 + w]), frd._columns(raw, 3 + w, 3)
+    ids, xyz = [], []
+    for ln in body.splitlines():
+        w = len(ln) - 3 - 36
+        ids.append(int(ln[3:3 + w]))
+        xyz.append([float(ln[3 + w + 12 * j:3 + w + 12 * (j + 1)]) for j in range(3)])
+    return np.array(ids, np.int64), np.array(xyz, float).reshape(-1, 3)
+
+
+def _frd_elements(body: str, m: int, label: str) -> np.ndarray:
+    """Connectivity (m, 15) of the elements 1..m of an element block (a ' -1' line and the ' -2' lines of each element)."""
+    try:
+        a = np.array(body.split(), dtype=np.int64)
+    except ValueError:
+        a = np.zeros(0, np.int64)
+    if a.size and a.size % 22 == 0:                                   # 5 numbers of the ' -1' line, 10 + 5 on two ' -2' lines
+        a = a.reshape(-1, 22)
+        if (a[:, 0] == -1).all() and (a[:, 5] == -2).all() and (a[:, 16] == -2).all() and len(a) >= m \
+                and np.array_equal(a[:m, 1], np.arange(1, m + 1)):
+            return np.concatenate([a[:m, 6:16], a[:m, 17:22]], axis=1)
+    els, cur = {}, None
+    lines = body.splitlines()
+    for ln in lines:
+        if ln.startswith(" -1"):
+            cur = els.setdefault(int(ln.split()[1]), [])
+        elif ln.startswith(" -2") and cur is not None:
+            cur.extend(int(v) for v in ln[3:].split())
+    try:
+        conn = np.array([els[e + 1] for e in range(m)], np.int64)
+    except (KeyError, ValueError):
+        raise DeckError(f"{label}: the expanded C3D15 elements are missing or incomplete") from None
+    if conn.shape != (m, 15):
+        raise DeckError(f"{label}: an expanded element has not 15 nodes")
+    return conn
+
+
+def expansion_of_text(txt: str, m: int, label: str = "") -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(expanded node ids (m, 15) in the C3D15 order, ids of the .frd node block, their coordinates) of the first m elements,
+    from the text of the .frd."""
+    ids, xyz, conn = [], [], None
+    for kind, _, body in frd.iter_blocks(txt):
+        if kind == "2C":
+            i, x = _frd_nodes(body)
+            ids.append(i)
+            xyz.append(x)
+        elif kind == "3C":
+            conn = _frd_elements(body, m, label)
+            break
+    if conn is None:
+        raise DeckError(f"{label}: the expanded C3D15 elements are missing or incomplete")
+    return (conn, np.concatenate(ids) if ids else np.zeros(0, np.int64),
+            np.concatenate(xyz) if xyz else np.zeros((0, 3)))
+
+
+def expansion(path: str | Path, m: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(expanded node ids (m, 15) in the C3D15 order, ids of the .frd node block, their coordinates) of the first m elements."""
+    return expansion_of_text(frd.read_text(path), m, str(path))
+
+
+def read_expanded(path: str | Path, m: int, names) -> tuple[np.ndarray, dict[str, list]]:
+    """The expansion (m, 15) of the first m shell elements and the result blocks named in `names` ({name: [Block]}), the
+    .frd read once."""
+    txt = frd.read_text(path)
+    got = {k: [] for k in names}
+    for b in frd.parse_frd(txt, tuple(names), str(path)):
+        got[b.name].append(b)
+    return expansion_of_text(txt, m, str(path))[0], got
+
+
+def gather(block, ids: np.ndarray, ncomp: int) -> np.ndarray:
+    """Values of a .frd block at the expanded node ids (any shape) -> ids.shape + (ncomp,)."""
+    lut = np.full(int(max(block.node_ids.max(), ids.max())) + 1, -1, np.int64)
+    lut[block.node_ids] = np.arange(len(block.node_ids))
+    pos = lut[ids]
+    if (pos < 0).any():
+        raise DeckError("the .frd output has no value for some expanded nodes")
+    return block.values[pos, :ncomp]
+
+
+def node_mean(tris: np.ndarray, per_elem: np.ndarray, n: int) -> np.ndarray:
+    """Mean over the elements of the values (m, 6, k) at the tri6 nodes -> (n, k)."""
+    cnt = np.maximum(np.bincount(tris.ravel(), minlength=n), 1).astype(float)
+    return np.stack([np.bincount(tris.ravel(), per_elem[..., c].ravel(), minlength=n) / cnt
+                     for c in range(per_elem.shape[-1])], axis=1)

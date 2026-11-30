@@ -1,0 +1,18 @@
+# Reference books of the owner: never in git, never in a package (copyright)
+*.pdf
+# Third-party binaries (MYSTRAN)
+tools/
+# Temporary files of agents (excluded from the Synology backup)
+.scratch/
+# Python / tool caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.ruff_cache/
+# Local agent / MCP configuration of this machine
+.codex/
+.claude/settings.local.json

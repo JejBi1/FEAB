@@ -1,0 +1,67 @@
+"""Analysis types. Each module declares PHYSICS, SETTINGS (name -> default, None = required), Results and
+`solve(dm, budget_gb=, precision=, threads=)` that runs inside the compute worker process. EXCITATIONS (optional,
+default none) = the base excitation features (sine_base, random_base, shock_base, base_acceleration_history) that the
+type uses; the session refuses an excitation feature in an analysis type that does not declare it.
+
+Time integration exists in both forms: implicit (one factorization, any step: `transient_heat` theta >= 0.5,
+`transient`) and explicit (no factorization, step below the stability limit: `transient_heat` theta = 0,
+`explicit_dynamics`).
+
+Frame types (`frame_static`, `frame_modal`, `frame_buckling`) need no mesh: they declare SOLVES_PROJECT = True and
+`solve_project(project, analysis, settings, inputs, budget_gb=)`, run in the main process on the frame model."""
+from feab import discrete
+from feab.analyses import (explicit_dynamics, frame_buckling, frame_modal, frame_static, harmonic, heat, modal, random_vibration,
+                           response_spectrum, static, transient, transient_heat)
+from feab.analyses import buckling
+from feab.analyses import model_check
+from feab.analyses import fatigue
+from feab.analyses import nonlinear_static
+from feab.analyses import shell_modal, shell_static
+from feab.analyses import twod_modal, twod_static
+
+TYPES = {"static": static, "heat": heat, "transient_heat": transient_heat, "transient": transient,
+         "explicit_dynamics": explicit_dynamics, "modal": modal, "harmonic": harmonic, "random_vibration": random_vibration,
+         "response_spectrum": response_spectrum, "frame_static": frame_static, "frame_modal": frame_modal,
+         "frame_buckling": frame_buckling, "buckling": buckling,
+         "model_check": model_check, "fatigue": fatigue,
+         "nonlinear_static": nonlinear_static, "shell_static": shell_static, "shell_modal": shell_modal,
+         "twod_static": twod_static, "twod_modal": twod_modal}
+
+
+def capabilities_of(kind: str) -> frozenset[str]:
+    """What an analysis type takes from the discretization (`feab.discrete.build`): "constraints" (constraint equations between
+    nodes: bolts) and "probes"."""
+    mod = TYPES.get(kind)
+    return frozenset(name for name, flag in (("constraints", "CONSTRAINTS"), ("probes", "PROBES")) if getattr(mod, flag, False))
+
+
+discrete.CAPABILITIES.update({kind: capabilities_of(kind) for kind in TYPES})      # `feab.discrete` knows no analysis type
+
+# groups of the "add analysis" picker (the window translates the titles)
+GROUPS = {"statics_heat": ("Statics and heat", ("static", "heat", "transient_heat", "buckling", "nonlinear_static")),
+          "dynamics": ("Dynamics and vibration", ("modal", "harmonic", "random_vibration", "response_spectrum", "transient",
+                                                  "explicit_dynamics")),
+          "frames": ("Frames and bars", ("frame_static", "frame_modal", "frame_buckling")),
+          "shells": ("Shells (CalculiX)", ("shell_static", "shell_modal")),
+          "twod": ("2D sections (CalculiX)", ("twod_static", "twod_modal")),
+          "checks": ("Model checks", ("model_check",)),
+          "fatigue": ("Fatigue", ("fatigue",))}
+
+
+def excitations_of(kind: str) -> frozenset[str]:
+    """Base excitation features that an analysis type uses (empty for most types)."""
+    return frozenset(getattr(TYPES.get(kind), "EXCITATIONS", ()))
+
+
+def excitation_kinds() -> frozenset[str]:
+    """Every base excitation feature that some analysis type uses."""
+    return frozenset().union(*(excitations_of(k) for k in TYPES))
+
+
+def users_of(excitation: str) -> list[str]:
+    """Analysis types that use an excitation feature."""
+    return [k for k in TYPES if excitation in excitations_of(k)]
+
+
+def group_of(kind: str) -> str:
+    return next((g for g, (_, kinds) in GROUPS.items() if kind in kinds), "other")

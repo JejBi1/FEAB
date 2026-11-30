@@ -1,0 +1,79 @@
+"""Supports and loads of the frame analyses (physics "frame"): they write into the supports / loads of a discretized frame
+(`feab.analytic.frame.Supports`, `Loads`). Global axes unless stated; units mm, N, N mm, K."""
+from __future__ import annotations
+
+from feab.model.frame import COMPONENTS
+from feab.model.schema import Feature, SchemaError, Vec3, feature, field
+
+
+@feature("frame_support", "support", "Frame support", physics="frame")
+class FrameSupport(Feature):
+    """Held components of a frame node and springs (also rotational) instead of a constraint."""
+
+    node: str = field(help="Frame node")
+    fixed: list[str] = field(default_factory=lambda: list(COMPONENTS), help=f"held components: {' '.join(COMPONENTS)}")
+    springs: dict[str, float] = field(default_factory=dict, unit="N/mm, N mm/rad", help="component -> stiffness (> 0)")
+
+    def validate(self) -> None:
+        bad = sorted((set(self.fixed) | set(self.springs)) - set(COMPONENTS))
+        if bad:
+            raise SchemaError(f"frame_support at {self.node!r}: unknown component(s) {', '.join(bad)} (known: {' '.join(COMPONENTS)})")
+        both = sorted(set(self.fixed) & set(self.springs))
+        if both:
+            raise SchemaError(f"frame_support at {self.node!r}: {', '.join(both)} both held and on a spring")
+        if any(not k > 0 for k in self.springs.values()):
+            raise SchemaError(f"frame_support at {self.node!r}: a spring stiffness must be positive")
+
+    def apply_frame(self, sup) -> None:
+        sup.fix(self.node, self.fixed)
+        for c, k in self.springs.items():
+            sup.spring(self.node, c, k)
+
+
+@feature("node_load", "load", "Frame node load", physics="frame")
+class NodeLoad(Feature):
+    """Concentrated force and moment at a frame node."""
+
+    node: str = field(help="Frame node")
+    force: Vec3 = field((0.0, 0.0, 0.0), unit="N")
+    moment: Vec3 = field((0.0, 0.0, 0.0), unit="N mm")
+
+    def apply_frame(self, loads) -> None:
+        loads.node(self.node, self.force, self.moment)
+
+
+@feature("member_load", "load", "Member distributed load", physics="frame")
+class MemberLoad(Feature):
+    """Distributed load along a member, linear from q (start) to q_end (end; None = uniform); on an arc along its length."""
+
+    member: str = field(help="Frame member")
+    q: Vec3 = field(unit="N/mm")
+    q_end: Vec3 | None = field(None, unit="N/mm")
+    axes: str = field("global", choices=("global", "local"), help="local = member axes x, y, z")
+
+    def apply_frame(self, loads) -> None:
+        loads.member(self.member, self.q, self.q_end, self.axes)
+
+
+@feature("member_temperature", "load", "Member temperature", physics="frame")
+class MemberTemperature(Feature):
+    """Uniform temperature change dT (axial alpha dT) and the differences across the section (linear over the depth):
+    grad_z = T(+z edge) - T(-z edge) bends about y, grad_y likewise along y. alpha from the section material."""
+
+    members: list[str] = field(default_factory=list, help="members (empty = all)")
+    dT: float = field(0.0, unit="K")
+    grad_z: float = field(0.0, unit="K")
+    grad_y: float = field(0.0, unit="K")
+
+    def apply_frame(self, loads) -> None:
+        loads.temperature(self.members, self.dT, self.grad_z, self.grad_y)
+
+
+@feature("frame_acceleration", "load", "Frame acceleration (gravity)", physics="frame")
+class FrameAcceleration(Feature):
+    """Inertia load rho A a of all members; gravity = (0, 0, -9810) mm/s^2."""
+
+    a: Vec3 = field((0.0, 0.0, -9810.0), unit="mm/s^2", help="acceleration field (the load acts in its direction)")
+
+    def apply_frame(self, loads) -> None:
+        loads.acceleration(self.a)

@@ -1,0 +1,358 @@
+"""Nonlinear statics in CalculiX: elastic-plastic materials (isotropic, linear kinematic or linear combined hardening),
+optional geometric nonlinearity (NLGEOM), load-controlled steps, all in ONE ccx job (no restart).
+
+Deck (in addition to the linear deck of `deck.py`, the same nodes, elements and material groups):
+- `*PLASTIC, HARDENING=ISOTROPIC` after `*ELASTIC` for every material with a hardening table (true stress, equivalent
+  plastic strain; the first plastic strain is 0, the stress stays constant beyond the last point - CalculiX 2.23 User's
+  Manual, *PLASTIC); `HARDENING=KINEMATIC` (the table of the linear kinematic hardening) or `HARDENING=COMBINED` + `*CYCLIC
+  HARDENING` (kinematic part in *PLASTIC, size of the yield surface in *CYCLIC HARDENING) for the material field
+  `plastic_hardening`; these two need NLGEOM (CalculiX 2.23 gives wrong stresses without it - measured);
+- one `*STEP, INC=n[, NLGEOM]` + `*STATIC` (initial increment, step time 1, minimum, maximum increment) per entry of the
+  step sequence; a step applies `factor x` the loads of its load case (`*CLOAD, OP=NEW`), `factor x` the prescribed
+  displacements (`*BOUNDARY, OP=NEW`) and `factor x` the temperature change of the case. The state carries over from
+  step to step (plastic strain, stresses), the loads of a step replace the loads of the step before, linear in the
+  step time (load control);
+- `*CONTROLS, PARAMETERS=FIELD`: the residual criterion R_n (default of ccx 0.005, here the setting `residual_tol`) and the
+  correction criterion C_n = 100 R_n;
+- contact pairs (dm.info["contacts"], faces `ct{i}_s` / `ct{i}_m` = element + C3D10 face number): `*SURFACE, TYPE=ELEMENT`,
+  `*SURFACE INTERACTION` + `*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR` (K) [+ `*FRICTION` mu, lambda], `*CONTACT PAIR,
+  TYPE=SURFACE TO SURFACE`; per step `*CONTACT FILE` CDIS, CSTR and `*CONTACT PRINT` CF;
+- outputs only at the end of a step (`FREQUENCY=99999`; ccx always writes the last increment of a step): `*NODE PRINT`
+  U, RF (.dat, 7 significant digits) and `*EL FILE` S, PEEQ (.frd, nodal values extrapolated and averaged by ccx).
+
+User text (case and material names) only in comment lines through `deck.text`.
+"""
+from __future__ import annotations
+
+import re
+import shutil
+from pathlib import Path
+
+import numpy as np
+
+from feab.backends.calculix import deck, frd
+from feab.backends.calculix.check import CCX_TO_FEAB_S, prepare
+from feab.backends.calculix.deck import DeckError, _f, _lines
+from feab.backends.calculix.run import run_ccx
+from feab.discrete import DiscreteModel
+
+JOB = "feab_nl"
+EPS_PL_END = 1.0                            # last plastic strain of a bilinear table (the line goes on to 100 %)
+
+
+def plastic_table(mat: dict, E: float) -> list[tuple[float, float]] | None:
+    """Hardening table (stress, plastic strain) of a material dict, or None (elastic).
+
+    `plastic_curve` (if given) is used as it is; otherwise Re > 0 gives the bilinear curve: yield at Re, plastic
+    hardening modulus H = E Et / (E - Et) (Et = tangent modulus of the total strain, 0 = perfectly plastic)."""
+    curve = [tuple(map(float, p)) for p in (mat.get("plastic_curve") or [])]
+    name = mat.get("name", "?")
+    if curve:
+        if curve[0][1] != 0.0:
+            raise DeckError(f"material {name!r}: the first plastic strain of plastic_curve must be 0")
+        if any(b[1] <= a[1] for a, b in zip(curve, curve[1:])):
+            raise DeckError(f"material {name!r}: the plastic strains of plastic_curve must increase")
+        if any(s <= 0 for s, _ in curve) or any(b[0] < a[0] for a, b in zip(curve, curve[1:])):
+            raise DeckError(f"material {name!r}: the stresses of plastic_curve must be positive and not decrease")
+        return curve
+    Re = float(mat.get("Re", 0.0) or 0.0)
+    if Re <= 0:
+        return None
+    Et = float(mat.get("plastic_Et", 0.0) or 0.0)
+    if Et <= 0:
+        return [(Re, 0.0)]
+    if Et >= E:
+        raise DeckError(f"material {name!r}: plastic_Et {Et:g} MPa must be below E {E:g} MPa")
+    H = E * Et / (E - Et)
+    return [(Re, 0.0), (Re + H * EPS_PL_END, EPS_PL_END)]
+
+
+HARDENING_RULES = ("isotropic", "kinematic", "combined")
+
+
+def hardening_cards(mat: dict, table: list[tuple[float, float]] | None) -> dict | None:
+    """The hardening rule of a material dict and the tables of its CalculiX cards, or None (elastic).
+
+    {'rule', 'plastic' (the *PLASTIC table), 'cyclic' (the *CYCLIC HARDENING table or None)}:
+    - isotropic: *PLASTIC = `table`;
+    - kinematic: *PLASTIC, HARDENING=KINEMATIC = `table` (linear hardening only: at most two points);
+    - combined: linear hardening H = (s1 - s0) / e1 split by `plastic_kinematic_share` b: *PLASTIC, HARDENING=COMBINED =
+      (s0, 0), (s0 + b H e1, e1) (the kinematic part), *CYCLIC HARDENING = (s0, 0), (s0 + (1 - b) H e1, e1) (the size of
+      the yield surface). The CalculiX meaning of the two tables was measured: see docs/methods, nonlinear_static."""
+    if not table:
+        return None
+    name = mat.get("name", "?")
+    rule = str(mat.get("plastic_hardening") or "isotropic")
+    if rule not in HARDENING_RULES:
+        raise DeckError(f"material {name!r}: plastic_hardening {rule!r} is not one of {', '.join(HARDENING_RULES)}")
+    if rule == "isotropic":
+        return {"rule": rule, "plastic": list(table), "cyclic": None}
+    if len(table) > 2:
+        raise DeckError(f"material {name!r}: {rule} hardening needs linear hardening (Re and plastic_Et, or a plastic_curve "
+                        "of at most two points)")
+    if rule == "kinematic":
+        return {"rule": rule, "plastic": list(table), "cyclic": None}
+    b = float(mat.get("plastic_kinematic_share", 0.5))
+    if not 0.0 <= b <= 1.0:
+        raise DeckError(f"material {name!r}: plastic_kinematic_share must be between 0 and 1")
+    s0 = table[0][0]
+    if len(table) == 1:
+        return {"rule": rule, "plastic": [(s0, 0.0)], "cyclic": [(s0, 0.0)]}
+    s1, e1 = table[1]
+    dH = (s1 - s0)
+    return {"rule": rule, "plastic": [(s0, 0.0), (s0 + b * dH, e1)], "cyclic": [(s0, 0.0), (s0 + (1.0 - b) * dH, e1)],
+            "kinematic_share": b}
+
+
+def needs_nlgeom(rules) -> bool:
+    """CalculiX 2.23 gives wrong stresses for kinematic and combined hardening without NLGEOM (measured: a monotonic
+    uniaxial path gave 181 MPa in place of 309 MPa), so these rules run with NLGEOM."""
+    return any(r and r["rule"] != "isotropic" for r in rules)
+
+
+def parse_sequence(text: str, case_names: list[str]) -> list[tuple[int, float]]:
+    """'Case*factor, Case*factor, ...' -> [(case index, factor)]; an entry without '*' has the factor 1; an empty text =
+    every load case once with the factor 1. Case names are matched exactly (spaces at the ends ignored)."""
+    if not text.strip():
+        return [(k, 1.0) for k in range(len(case_names))]
+    out = []
+    for entry in text.split(","):
+        e = entry.strip()
+        if not e:
+            continue
+        name, _, fac = e.rpartition("*") if "*" in e else (e, "", "1")
+        name = name.strip()
+        if name not in case_names:
+            raise DeckError(f"step sequence: no load case {name!r} (cases: {', '.join(case_names)})")
+        try:
+            f = float(fac)
+        except ValueError:
+            raise DeckError(f"step sequence: {fac!r} is not a factor") from None
+        out.append((case_names.index(name), f))
+    if not out:
+        raise DeckError("step sequence: no step")
+    return out
+
+
+def step_names(seq, case_names) -> list[str]:
+    return [f"Step {j + 1}: {case_names[k]} x{f:g}" for j, (k, f) in enumerate(seq)]
+
+
+def write_nonlinear_deck(dm: DiscreteModel, path: str | Path, seq: list[tuple[int, float]], tables: list, *,
+                         nlgeom: bool = False, dt0: float = 0.1, dt_min: float = 1e-5, dt_max: float = 1.0,
+                         max_inc: int = 100, residual_tol: float = 1e-5, title: str = "", rules: list | None = None) -> dict:
+    """Write the deck; `tables[m]` = hardening table of material m (None = elastic), `rules[m]` = `hardening_cards` of
+    material m (None or missing = isotropic with `tables[m]`). Returns what was written."""
+    deck.check_model(dm)
+    rules = list(rules or [])
+    if needs_nlgeom(rules) and not nlgeom:
+        raise DeckError("kinematic and combined hardening need NLGEOM in CalculiX 2.23")
+    if not 0 < dt_min <= dt0 <= dt_max <= 1:
+        raise DeckError("increments: 0 < min_increment <= initial_increment <= max_increment <= 1 is required")
+    if max_inc < 1:
+        raise DeckError("max_increments must be at least 1")
+    if not 0 < residual_tol < 0.1:
+        raise DeckError("residual_tol must be between 0 and 0.1")
+    dT = dm.arrays.get("dT")
+
+    def plastic(mi, rho, a):
+        tab = tables[mi] if mi < len(tables) else None
+        rule = (rules[mi] if mi < len(rules) else None) if tab else None
+        rule = rule or ({"rule": "isotropic", "plastic": tab, "cyclic": None} if tab else None)
+        cards = ""
+        if rule:
+            cards = f"*PLASTIC, HARDENING={rule['rule'].upper()}\n" + _lines("%s, %s", ((_f(s), _f(e)) for s, e in rule["plastic"]))
+            if rule["cyclic"]:
+                cards += "*CYCLIC HARDENING\n" + _lines("%s, %s", ((_f(s), _f(e)) for s, e in rule["cyclic"]))
+        return cards, {"plastic": tab, "hardening": rule["rule"] if rule else None}
+
+    out, mats, _ = deck.model_cards(dm, title, "FEAB nonlinear model", dT, plastic)
+    pairs = contact_pairs(dm)
+    for i, c in enumerate(pairs, 1):
+        out.append(f"** contact {i}: {deck.text(c['name'])}\n")
+        for side, tag in (("s", "CS"), ("m", "CM")):
+            ef = dm.arrays[f"ct{i - 1}_{side}"]
+            out.append(f"*SURFACE, NAME={tag}{i}, TYPE=ELEMENT\n" + _lines("%d, S%d", ((e + 1, f) for e, f in ef)))
+        out.append(f"*SURFACE INTERACTION, NAME=SI{i}\n*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR\n{_f(c['K'])}\n")
+        if c["mu"] > 0:
+            out.append(f"*FRICTION\n{_f(c['mu'])}, {_f(c['lambda'])}\n")
+        out.append(f"*CONTACT PAIR, INTERACTION=SI{i}, TYPE=SURFACE TO SURFACE\nCS{i}, CM{i}\n")
+    fixed = np.nonzero(dm.fixed)[0]
+    nl = ", NLGEOM" if nlgeom else ""
+    el_vars = "S, PEEQ" if any(tables) else "S"          # PEEQ without a plastic material is a ccx warning
+    for j, (k, fac) in enumerate(seq):
+        op = "" if j == 0 else ", OP=NEW"
+        out.append(f"** step {j + 1}: load case {deck.text(dm.case_names[k])} x {fac:g}\n"
+                   f"*STEP, INC={int(max_inc)}{nl}\n*STATIC\n{_f(dt0)}, {_f(1.0)}, {_f(dt_min)}, {_f(dt_max)}\n"
+                   f"*CONTROLS, PARAMETERS=FIELD\n{_f(residual_tol)}, {_f(100 * residual_tol)}\n"
+                   + deck.load_cards(dm, k, op, dT, fac))
+        out.append(f"*NODE PRINT, NSET=NALL, FREQUENCY=99999\nU, RF\n*EL FILE, FREQUENCY=99999\n{el_vars}\n")
+        if pairs:
+            out.append("*CONTACT FILE, FREQUENCY=99999\nCDIS, CSTR\n")
+            out.extend(f"*CONTACT PRINT, SLAVE=CS{i}, MASTER=CM{i}, FREQUENCY=99999\nCF\n" for i in range(1, len(pairs) + 1))
+        out.append("*END STEP\n")
+    Path(path).write_text("".join(out), encoding="ascii", newline="\n")
+    return {"procedure": "nonlinear_static", "nodes": len(dm.nodes), "elements": int(len(dm.tets)), "materials": mats,
+            "boundary_dofs": int(len(fixed)), "steps": len(seq), "nlgeom": bool(nlgeom), "thermal": dT is not None,
+            "contacts": pairs}
+
+
+K_FACTOR = 10.0                             # penalty stiffness K = 10 x the smallest E per mm (FEA Studio default)
+LAMBDA_FACTOR = 0.01                        # stick slope of the friction lambda = K / 100
+
+
+def contact_pairs(dm: DiscreteModel) -> list[dict]:
+    """The contact pairs of the discrete model with their penalty K [MPa/mm] and stick slope lambda [MPa/mm]."""
+    if not dm.info.get("contacts"):
+        return []
+    Emin = min(deck.elastic_constants(C)[0] for C in dm.Ctab)
+    out = []
+    for c in dm.info["contacts"]:
+        K = float(c.get("stiffness") or 0.0) or K_FACTOR * Emin
+        out.append({"name": c["name"], "slave": c["slave"], "master": c["master"], "mu": float(c.get("mu", 0.0)),
+                    "K": K, "lambda": LAMBDA_FACTOR * K})
+    return out
+
+
+_STAT = re.compile(r"statistics for slave set (\S+),\s*master set (\S+) and time\s+(\S+)", re.I)
+_NUM = re.compile(r"[-+]?\d*\.?\d+(?:[EeDd][-+]?\d+)?")
+
+
+def read_contact_forces(dat: str | Path) -> list[dict]:
+    """*CONTACT PRINT CF blocks of the .dat: [{'slave', 'master', 'time', 'force' (3,) on the slave face, 'moment',
+    'center', 'normal' (mean normal of the slave face)}] (12 numbers after the heading, the layout of CalculiX 2.23)."""
+    txt = Path(dat).read_text(encoding="latin-1")
+    out = []
+    for m in _STAT.finditer(txt):
+        nums = [float(x.replace("D", "E").replace("d", "E")) for x in _NUM.findall(txt[m.end(): m.end() + 1500])[:12]]
+        if len(nums) == 12:
+            out.append({"slave": m.group(1).upper(), "master": m.group(2).upper(), "time": float(m.group(3).replace("D", "E")),
+                        "force": np.array(nums[0:3]), "moment": np.array(nums[3:6]), "center": np.array(nums[6:9]),
+                        "normal": np.array(nums[9:12])})
+    return out
+
+
+STATUS_OPEN, STATUS_SLIP, STATUS_STICK = 0, 1, 2
+SLIP_REL = 1e-3                             # |shear| >= (1 - SLIP_REL) mu p counts as slipping
+
+
+def contact_results(wd: Path, blocks, pairs: list[dict], n: int, ns: int, slave_nodes: list | None = None) -> dict:
+    """Nodal contact fields of the slave nodes per step (frd block CONTACT: COPEN, CSLIP1, CSLIP2, CPRESS, CSHEAR1,
+    CSHEAR2; 0 at the other nodes) and the force of every pair from *CONTACT PRINT CF (on the slave face).
+    `slave_nodes[i]` = node indices of the slave face of pair i: stick / slip of a node uses the mu of its own pair."""
+    cblk = _by_step([b for b in blocks if b.name == "CONTACT"], ns, lambda b: b.time)
+    fields = {k: np.zeros((n, ns)) for k in ("contact_pressure", "contact_opening", "contact_slip", "contact_shear",
+                                             "contact_status")}
+    for j, b in enumerate(cblk):
+        if b is None:
+            continue
+        v = frd.nodal(b, n, 6)
+        fields["contact_opening"][:, j] = v[:, 0]
+        fields["contact_slip"][:, j] = np.hypot(v[:, 1], v[:, 2])
+        fields["contact_pressure"][:, j] = v[:, 3]
+        fields["contact_shear"][:, j] = np.hypot(v[:, 4], v[:, 5])
+    # status per node with the mu of its own pair (a node on the slave faces of two pairs: the larger mu); nodes outside
+    # every listed slave face (no slave_nodes given) take the largest mu of the pairs
+    mu = np.full(n, max((c["mu"] for c in pairs), default=0.0))
+    if slave_nodes is not None:
+        own = np.full(n, -1.0)
+        for c, nodes in zip(pairs, slave_nodes):
+            idx = np.asarray(nodes, np.int64)
+            own[idx] = np.maximum(own[idx], c["mu"])
+        mu = np.where(own >= 0, own, mu)
+    mu = mu[:, None]
+    p, t = fields["contact_pressure"], fields["contact_shear"]
+    st = np.where(p > 0, STATUS_STICK, STATUS_OPEN).astype(float)
+    st[(p > 0) & ((mu == 0) | (t >= (1 - SLIP_REL) * mu * p))] = STATUS_SLIP
+    fields["contact_status"] = st
+    cf = read_contact_forces(wd / f"{JOB}.dat")
+    forces = {}
+    for i, c in enumerate(pairs, 1):
+        rows = _by_step([x for x in cf if x["slave"] == f"CS{i}" and x["master"] == f"CM{i}"], ns, lambda x: x["time"])
+        per = []
+        for r in rows:
+            if r is None:
+                per.append(None)
+                continue
+            nrm = r["normal"] / max(float(np.linalg.norm(r["normal"])), 1e-300)
+            fn = float(r["force"] @ nrm)
+            per.append({"force_N": [float(x) for x in r["force"]], "normal_N": abs(fn),
+                        "tangential_N": float(np.linalg.norm(r["force"] - fn * nrm)), "normal": [float(x) for x in nrm]})
+        forces[c["name"]] = per
+    return {"contact_fields": fields, "contact_forces": forces, "contact_blocks_read": all(b is not None for b in cblk)}
+
+
+def _slave_nodes(dm: DiscreteModel) -> list[np.ndarray]:
+    """Nodes of the slave face of every contact pair (`ct{i}_n`; an older model without it: the corner nodes of
+    `ct{i}_s` = element, face number 1..4)."""
+    from feab.mesh.worker import TET_FACES
+    out = []
+    for i in range(len(dm.info["contacts"])):
+        if f"ct{i}_n" in dm.arrays:
+            out.append(np.asarray(dm.arrays[f"ct{i}_n"], np.int64))
+            continue
+        ef = np.asarray(dm.arrays[f"ct{i}_s"], np.int64).reshape(-1, 2)
+        faces = np.asarray(TET_FACES)[ef[:, 1] - 1]                      # (m, 3) local corner indices
+        out.append(np.unique(np.take_along_axis(dm.tets[ef[:, 0], :4], faces, axis=1)))
+    return out
+
+
+def _by_step(items, nsteps: int, time_of):
+    """The last item of every step (total time of step j ends at j + 1)."""
+    out = [None] * nsteps
+    for it in items:
+        j = int(round(time_of(it))) - 1
+        if 0 <= j < nsteps and abs(time_of(it) - (j + 1)) < 1e-6:
+            out[j] = it
+    return out
+
+
+def log_stats(log_text: str, sta_text: str = "") -> dict:
+    """Converged increments, Newton iterations and cutbacks per step from the .sta file (rows STEP INC ATT ITRS ...;
+    ATT > 1 = the increment was cut back ATT - 1 times) and the distinct *WARNING lines of the ccx output."""
+    steps: dict[int, dict] = {}
+    for ln in sta_text.splitlines():
+        p = ln.split()
+        if len(p) >= 4 and all(x.isdigit() for x in p[:4]):
+            st = steps.setdefault(int(p[0]), {"increments": 0, "iterations": 0, "cutbacks": 0})
+            st["increments"] += 1
+            st["iterations"] += int(p[3])
+            st["cutbacks"] += int(p[2]) - 1
+    warns = list(dict.fromkeys(ln.strip() for ln in log_text.splitlines() if "*WARNING" in ln))
+    return {"steps": [steps[k] for k in sorted(steps)], "warnings": warns}
+
+
+def solve_nonlinear(dm: DiscreteModel, workdir: str | Path, seq, tables, *, title: str = "", keep_files: bool = False,
+                    deck_options: dict | None = None, **run) -> dict:
+    """Write, run and read. Returns {'U' (n,3,s), 'RF' (n,3,s), 'S' (n,6,s), 'PEEQ' (n,s), 'deck', 'run', 'log'}."""
+    wd = prepare(workdir)
+    try:
+        winfo = write_nonlinear_deck(dm, wd / f"{JOB}.inp", seq, tables, title=title, **(deck_options or {}))
+        rinfo = run_ccx(wd, JOB, **run)
+        sta = wd / f"{JOB}.sta"
+        log = log_stats(Path(rinfo["log"]).read_text(encoding="latin-1", errors="replace"),
+                        sta.read_text(encoding="latin-1", errors="replace") if sta.is_file() else "")
+        n, ns = len(dm.nodes), len(seq)
+        disp = _by_step(frd.read_dat_nodes(wd / f"{JOB}.dat", "displacements"), ns, lambda b: b[0])
+        forc = _by_step(frd.read_dat_nodes(wd / f"{JOB}.dat", "forces"), ns, lambda b: b[0])
+        blocks = frd.read_frd(wd / f"{JOB}.frd")
+        stress = _by_step([b for b in blocks if b.name == "STRESS"], ns, lambda b: b.time)
+        pe = _by_step([b for b in blocks if b.name == "PE"], ns, lambda b: b.time)
+        missing = [j + 1 for j in range(ns) if disp[j] is None or forc[j] is None or stress[j] is None]
+        if missing:
+            raise DeckError(f"CalculiX output in {wd}: no results at the end of step(s) {missing}")
+        U, RF, S, PE = np.zeros((n, 3, ns)), np.zeros((n, 3, ns)), np.zeros((n, 6, ns)), np.zeros((n, ns))
+        for j in range(ns):
+            U[:, :, j], RF[:, :, j] = frd.nodal(disp[j], n), frd.nodal(forc[j], n)
+            S[:, :, j] = frd.nodal(stress[j], n, 6)[:, CCX_TO_FEAB_S]
+            if pe[j] is not None:
+                PE[:, j] = frd.nodal(pe[j], n, 1)[:, 0]
+        out = {"U": U, "RF": RF, "S": S, "PEEQ": PE, "deck": winfo, "run": rinfo, "log": log,
+               "peeq_read": all(p is not None for p in pe)}
+        if winfo["contacts"]:
+            out.update(contact_results(wd, blocks, winfo["contacts"], n, ns,
+                                       slave_nodes=_slave_nodes(dm)))
+        return out
+    finally:
+        if not keep_files:
+            shutil.rmtree(wd, ignore_errors=True)

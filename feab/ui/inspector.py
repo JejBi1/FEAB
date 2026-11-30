@@ -1,0 +1,465 @@
+"""The inspector: the right panel that shows the schema form of the item selected in the model tree and applies it through
+the session commands (`update_feature`, `add_material`, `add_selection`, `set_mesh`, `set_settings`, `add_*`).
+
+    inspector = Inspector(session)
+    tree.editRequested.connect(inspector.show_item)        # edit an existing item: (kind, key) of the tree
+    tree.addRequested.connect(inspector.show_new)          # a new item: kind material | selection | mesh | analysis | support |
+                                                           #   load | connection | probe, key = the analysis of a feature
+    inspector.modified.connect(refresh_everything)         # (action, kind, key) after a command succeeded
+
+The forms come from the schemas of the session (`feature_kinds`, `analysis_types`, `feab.model.schema.describe`), so a new
+feature kind needs no code here. The Apply button is enabled while the form is valid; the message of a refused command is
+shown under the form.
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Callable
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget
+
+from feab.app.session import CommandError, Session
+from feab.model import (DEFAULT_MESH, Geometry, MeshSettings, SchemaError, Selection, describe, dump, load, load_feature)
+from feab.ui.forms import FormContext, SchemaForm, settings_schema
+from feab.ui.materials import MaterialEditor
+
+FEATURE_KINDS = ("support", "load", "connection", "probe")
+GROUP_HINT = {"materials": "material", "selections": "selection", "meshes": "mesh", "analyses": "analysis", "supports": "support",
+              "loads": "load", "connections": "connection", "probes": "probe"}
+ERRORS = (CommandError, SchemaError, ValueError, KeyError, IndexError)
+
+
+class Inspector(QWidget):
+    modified = Signal(str, str, object)       # action (add | update), kind, key
+    status = Signal(str)
+    error = Signal(str)
+
+    def __init__(self, session: Session, parent: QWidget | None = None, *, edit_new: bool = True) -> None:
+        super().__init__(parent)
+        self.session = session
+        self.edit_new = edit_new                         # after an add, show the new item for editing
+        self._fschemas: dict = session.run("feature_kinds")
+        self._atypes: dict = session.run("analysis_types")
+        self._apply: Callable[[], tuple[str, str, Any]] | None = None
+        self.form: SchemaForm | None = None
+        self.editor: MaterialEditor | None = None
+        self.current: tuple[str, Any] | None = None
+        self.adding = False
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(4, 4, 4, 4)
+        self.lbl_title = QLabel(self)
+        f = self.lbl_title.font()
+        f.setBold(True)
+        self.lbl_title.setFont(f)
+        self.lbl_title.setWordWrap(True)
+        lay.addWidget(self.lbl_title)
+        self.lbl_info = QLabel(self)
+        self.lbl_info.setWordWrap(True)
+        self.lbl_info.setStyleSheet("color: gray;")
+        lay.addWidget(self.lbl_info)
+        self.row_kind = QWidget(self)                    # the kind of a new support / load / connection
+        kl = QHBoxLayout(self.row_kind)
+        kl.setContentsMargins(0, 0, 0, 0)
+        kl.addWidget(QLabel("Kind:"))
+        self.cmb_kind = QComboBox(self.row_kind)
+        kl.addWidget(self.cmb_kind, 1)
+        self.row_kind.hide()
+        self._new_context: tuple[str, str, dict | None] = ("", "", None)
+        self.cmb_kind.currentIndexChanged.connect(lambda _i: self._kind_changed())
+        lay.addWidget(self.row_kind)
+        self.scroll = QScrollArea(self)
+        self.scroll.setWidgetResizable(True)
+        lay.addWidget(self.scroll, 1)
+        self.lbl_message = QLabel(self)
+        self.lbl_message.setWordWrap(True)
+        lay.addWidget(self.lbl_message)
+        row = QHBoxLayout()
+        self.btn_apply = QPushButton("Apply", self)
+        self.btn_revert = QPushButton("Revert", self)
+        row.addStretch(1)
+        row.addWidget(self.btn_revert)
+        row.addWidget(self.btn_apply)
+        lay.addLayout(row)
+        self.btn_apply.clicked.connect(lambda _=False: self.apply())
+        self.btn_revert.clicked.connect(lambda _=False: self.revert())
+        self.clear()
+
+    # ---------------------------------------------------------------- the pages
+    def clear(self, text: str = "Nothing selected.") -> None:
+        self._set_page(None, "", text, None)
+
+    def _set_page(self, widget: QWidget | None, title: str, info: str, apply: Callable | None) -> None:
+        old = self.scroll.takeWidget()
+        if old is not None:
+            old.deleteLater()
+        self.form, self.editor = None, None
+        if isinstance(widget, SchemaForm):
+            self.form = widget
+        elif isinstance(widget, MaterialEditor):
+            self.editor = widget
+            self.form = widget.form
+        if widget is not None:
+            self.scroll.setWidget(widget)
+        self.row_kind.hide()
+        self.lbl_title.setText(title)
+        self.lbl_info.setText(info)
+        self.lbl_info.setVisible(bool(info))
+        self.lbl_message.setText("")
+        self._apply = apply
+        self.btn_apply.setEnabled(False)
+        self.btn_apply.setVisible(apply is not None)
+        self.btn_revert.setVisible(apply is not None)
+        if self.form is not None:
+            self.form.validityChanged.connect(self._validity)
+            self.form.changed.connect(lambda: self.lbl_message.setText(""))
+            self._validity(self.form.is_valid())
+        elif apply is not None:
+            self.btn_apply.setEnabled(True)
+
+    def _validity(self, ok: bool) -> None:
+        self.btn_apply.setEnabled(ok and self._apply is not None)
+
+    def context(self, analysis: str = "") -> FormContext:
+        """The names a form of this project offers; `analysis` adds its load cases and the cases of the analyses it takes."""
+        p = self.session.project_data()
+        parts: list[str] = next((m.part_names for m in (self.session.cached_mesh(n) for n in p.mesh_names()) if m is not None), [])
+        cases: list[str] = []
+        if analysis:
+            a = p.analysis(analysis)
+            for src in [a.name, *a.links.values()]:
+                cases += [c.name for c in p.analysis(src).cases if c.name not in cases]
+        fr = p.frame
+        return FormContext(selections=[s.name for s in p.selections], materials=[m.name for m in p.materials], cases=cases,
+                           analyses=[a.name for a in p.analyses if a.name != analysis], parts=list(parts),
+                           nodes=[n.name for n in fr.nodes] if fr else [], members=[m.name for m in fr.members] if fr else [])
+
+    def show_item(self, kind: str, key: Any) -> None:
+        """Show an item of the project for editing (kind, key as the model tree gives them)."""
+        self.current, self.adding = (kind, key), False
+        try:
+            getattr(self, f"_edit_{kind}", self._edit_none)(kind, key)
+        except ERRORS as e:                              # the item is gone (deleted meanwhile)
+            self.clear(f"{kind}: {e}")
+
+    def show_new(self, kind: str, key: Any = "", initial: dict | None = None) -> None:
+        """Show the form of a new item. kind: material | selection | mesh | analysis | support | load | connection | probe (key = the
+        analysis of a feature; the active analysis when empty). `initial` = values to start with (for example the picked faces)."""
+        kind = GROUP_HINT.get(kind, kind)
+        self.current, self.adding = (kind, key), True
+        try:
+            if kind in FEATURE_KINDS:
+                names = [a.name for a in self.session.project_data().analyses]
+                self._new_feature(kind, key or (names[0] if names else ""), initial)
+            elif hasattr(self, f"_new_{kind}"):
+                getattr(self, f"_new_{kind}")(kind, key, initial)
+            else:
+                self._edit_none(kind, key)
+        except ERRORS as e:
+            self.clear(f"{kind}: {e}")
+
+    def set_picked_faces(self, faces: list[int]) -> bool:
+        """Put face numbers picked in the viewer into the `faces` field of the open selection form; False when none is open."""
+        if self.form is not None and "faces" in self.form.rows:
+            self.form.set_values({"faces": sorted(faces)})
+            return True
+        return False
+
+    # -- information pages
+    def _edit_none(self, kind: str, key: Any) -> None:
+        hint = GROUP_HINT.get(kind)
+        self._set_page(None, kind.capitalize(), f"Right-click for the menu: add a {hint}." if hint else "", None)
+
+    def _edit_geometry(self, kind: str, key: Any) -> None:
+        def build():
+            form = SchemaForm(describe(Geometry), initial=dump(self.session.project_data().geometry),
+                              validator=lambda v: load(Geometry, v, "geometry"))
+            return form
+
+        def apply():
+            v = self.form.values()
+            self.session.run("set_geometry", **v)
+            return "update", "geometry", ""
+        self._set_page(build(), "Geometry", "A STEP file must exist (a relative path is read from the folder of the project).", apply)
+
+    def _edit_part(self, kind: str, key: Any) -> None:
+        def build():
+            p = self.session.project_data()                 # a snapshot read when the page is built (again after an apply)
+            schema = {"properties": {"material": {"type": "string", "default": p.assignment.get(key, ""), "nullable": True},
+                                     "shell_thickness": {"type": "number", "unit": "mm", "minimum": 0.0, "default": p.shell_thickness.get(key, 0.0),
+                                                         "description": "Surface parts of the shell analyses; 0 = not a shell"},
+                                     "shell_offset": {"type": "number", "default": p.shell_offset.get(key, 0.0),
+                                                      "description": "Mesh surface in the wall, in units of the thickness: 0 mid, 0.5 top, -0.5 bottom"}}}
+            return SchemaForm(schema, initial={"material": p.assignment.get(key, "")}, context=self.context())
+
+        def apply():
+            v = self.form.values(omit_none=False)
+            if v["material"]:
+                self.session.run("assign_material", part=key, material=v["material"])
+            if v["shell_thickness"] > 0 or key in self.session.project_data().shell_thickness:
+                self.session.run("set_shell_thickness", part=key, thickness=v["shell_thickness"], offset=v["shell_offset"])
+            return "update", "part", key
+        self._set_page(build(), f"Part {key}", "Material and, for a surface part, the shell thickness.", apply)
+
+    def _edit_result(self, kind: str, key: Any) -> None:
+        name = key[0] if isinstance(key, tuple) else key
+        try:
+            text = json.dumps(self.session.run("summary", analysis=name), indent=1, default=str)
+        except ERRORS as e:
+            text = str(e)
+        box = QPlainTextEdit(text[:20000])
+        box.setReadOnly(True)
+        self._set_page(box, f"Results of {name}", "Summary of the solved analysis.", None)
+
+    def _edit_case(self, kind: str, key: Any) -> None:
+        a = self.session.project_data().analysis(key[0])
+        lc = next(c for c in a.cases if c.name == key[1])
+        self._set_page(None, f"Load case {key[1]}", f"Analysis {key[0]}: {len(lc.loads)} load(s): " + ", ".join(f.KIND for f in lc.loads)
+                       + ". Rename it from the context menu of the tree.", None)
+
+    def _edit_link(self, kind: str, key: Any) -> None:
+        a = self.session.project_data().analysis(key[0])
+        self._set_page(None, f"Link {key[1]}", f"Analysis {key[0]} takes the results of {a.links[key[1]]} as {key[1]}.", None)
+
+    # -- forms of the model
+    def _edit_material(self, kind: str, key: Any) -> None:
+        def build():
+            p = self.session.project_data()
+            return MaterialEditor(dump(p.material(key)), existing=[m.name for m in p.materials], editing=True)
+
+        def apply():
+            v = self.editor.values()
+            name = v.pop("name")
+            self.session.run("add_material", name=name, **v)
+            return "update", "material", name
+        self._set_page(build(), f"Material {key}", "Rename it from the context menu of the tree.", apply)
+
+    def _new_material(self, kind: str, key: Any, initial: dict | None) -> None:
+        def build():
+            return MaterialEditor(initial, existing=[m.name for m in self.session.project_data().materials])
+
+        def apply():
+            v = self.editor.values()
+            name = v.pop("name")
+            self.session.run("add_material", name=name, **v)
+            return "add", "material", name
+        self._set_page(build(), "New material", "", apply)
+
+    def _selection_page(self, name: str | None, initial: dict | None) -> None:
+        adding = name is None
+
+        def build():
+            init = {"name": ""} if adding else dump(self.session.project_data().selection(name))
+            init.update(initial or {})
+            return SchemaForm(describe(Selection), initial=init, context=self.context(), disabled=() if adding else ("name",),
+                              validator=lambda v: load(Selection, v, "selection"))
+
+        def apply():
+            v = self.form.values()
+            nm = v.pop("name")
+            if not nm:
+                raise ValueError("name: a name is required")
+            if adding and any(s.name == nm for s in self.session.project_data().selections):
+                raise ValueError(f"name: the selection {nm!r} exists (it would be replaced)")
+            self.session.run("add_selection", name=nm, **v)
+            return ("add" if adding else "update"), "selection", nm
+        self._set_page(build(), "New selection" if adding else f"Selection {name}",
+                       "Faces, parts, a plane or a box; every given rule must hold." if adding else "Rename it from the context menu of the tree.",
+                       apply)
+
+    def _edit_selection(self, kind: str, key: Any) -> None:
+        self._selection_page(key, None)
+
+    def _new_selection(self, kind: str, key: Any, initial: dict | None) -> None:
+        self._selection_page(None, initial)
+
+    def _mesh_page(self, name: str | None, initial: dict | None) -> None:
+        adding = name is None
+
+        def build():
+            p = self.session.project_data()
+            schema = describe(MeshSettings)
+            init = dump(p.mesh_settings(name)) if not adding else {}
+            init.update(initial or {})
+            if adding:
+                schema = {**schema, "properties": {"name": {"type": "string", "default": f"mesh {len(p.mesh_names()) + 1}"},
+                                                   "copy_from": {"type": "string", "enum": p.mesh_names(), "default": DEFAULT_MESH},
+                                                   **schema["properties"]}, "required": []}
+            return SchemaForm(schema, initial=init, context=self.context(), validator=lambda v: load(
+                MeshSettings, {k: x for k, x in v.items() if k not in ("name", "copy_from")}, "mesh"))
+
+        def apply():
+            v = self.form.values()
+            if adding:
+                self.session.run("add_mesh", **v)
+                return "add", "mesh", v["name"]
+            self.session.run("set_mesh", mesh=name, **v)
+            return "update", "mesh", name
+        self._set_page(build(), "New mesh" if adding else f"Mesh {name}",
+                       "Only the analyses on this mesh become out of date." if not adding else "", apply)
+
+    def _edit_mesh(self, kind: str, key: Any) -> None:
+        self._mesh_page(key, None)
+
+    def _new_mesh(self, kind: str, key: Any, initial: dict | None) -> None:
+        self._mesh_page(None, initial)
+
+    def _edit_analysis(self, kind: str, key: Any) -> None:
+        a = self.session.project_data().analysis(key)
+        meta = self._atypes["types"][a.type]
+
+        def build():
+            p = self.session.project_data()
+            a = p.analysis(key)
+            schema = settings_schema(meta, mesh_names=p.mesh_names(), mesh=a.mesh)
+            return SchemaForm(schema, initial={"mesh": a.mesh, **a.settings}, context=self.context(key))
+
+        def apply():
+            v = self.form.values()
+            mesh = v.pop("mesh")
+            if mesh != self.session.project_data().analysis(key).mesh:
+                self.session.run("set_analysis_mesh", analysis=key, mesh=mesh)
+            if v:
+                self.session.run("set_settings", analysis=key, **v)
+            return "update", "analysis", key
+        links = ", ".join(f"{r} <- {s}" for r, s in a.links.items())
+        self._set_page(build(), f"Analysis {key} ({a.type})", (meta.get("help", "") + (f"\nLinks: {links}" if links else "")).strip(),
+                       apply)
+
+    def _new_analysis(self, kind: str, key: Any, initial: dict | None) -> None:
+        def build():
+            p = self.session.project_data()
+            schema = {"properties": {"name": {"type": "string", "default": f"Analysis_{len(p.analyses) + 1}"},
+                                     "type": {"type": "string", "enum": list(self._atypes["types"]), "default": "static"},
+                                     "mesh": {"type": "string", "enum": p.mesh_names(), "default": DEFAULT_MESH}}}
+            return SchemaForm(schema, initial=initial)
+
+        def apply():
+            v = self.form.values()
+            self.session.run("add_analysis", **v)
+            return "add", "analysis", v["name"]
+        self._set_page(build(), "New analysis", "The settings come after it is added.", apply)
+
+    # -- features
+    def _feature_state(self, kind: str, key: Any) -> tuple[str, str, int, Any]:
+        """(analysis, case, index, feature) of a support / load / connection / probe item."""
+        a = self.session.project_data().analysis(key[0])
+        if kind == "load":
+            return key[0], key[1], key[2], next(c for c in a.cases if c.name == key[1]).loads[key[2]]
+        return key[0], "", key[1], getattr(a, kind + "s")[key[1]]
+
+    def _edit_feature(self, kind: str, key: Any) -> None:
+        analysis, case, index, f = self._feature_state(kind, key)
+        domain = "probe" if kind == "probe" else kind
+
+        def build():
+            cur = self._feature_state(kind, key)[3]
+            return SchemaForm(self._fschemas[cur.KIND], initial=dump(cur), context=self.context(analysis),
+                              validator=lambda v: load_feature({"kind": cur.KIND, **v}, cur.KIND, "tool" if kind == "probe" else kind))
+
+        def apply():
+            v = self.form.values(omit_none=False)
+            self.session.run("update_feature", analysis=analysis, domain=domain, index=index, in_case=case, **v)
+            return "update", kind, key
+        self._set_page(build(), f"{f.KIND} ({kind})", f"Analysis {analysis}" + (f", load case {case}" if case else ""), apply)
+
+    _edit_support = _edit_load = _edit_connection = _edit_probe = _edit_feature
+
+    def _kinds_for(self, analysis: str, domain: str) -> list[str]:
+        a = self.session.project_data().analysis(analysis)
+        meta = self._atypes["types"][a.type]
+        all_exc = {e for t in self._atypes["types"].values() for e in t["excitations"]}
+        if domain == "probe":
+            return ["probe"]
+        return [k for k, s in self._fschemas.items()
+                if s["x-domain"] == domain and s["x-physics"] == meta["physics"] and (k in meta["excitations"] or k not in all_exc)]
+
+    def _new_feature(self, domain: str, analysis: str, initial: dict | None) -> None:
+        kinds = self._kinds_for(analysis, domain)
+        if not kinds:
+            a = self.session.project_data().analysis(analysis)
+            self._set_page(None, f"New {domain}", f"The analysis type {a.type} has no {domain} features.", None)
+            return
+        self.row_kind.show()
+        self.cmb_kind.blockSignals(True)
+        self.cmb_kind.clear()
+        for k in kinds:
+            self.cmb_kind.addItem(f"{k}  -  {self._fschemas[k].get('title', k)}" if domain != "probe" else k, k)
+        self.cmb_kind.blockSignals(False)
+        self._new_context = (domain, analysis, initial)
+        self._feature_form(domain, analysis, initial)
+
+    def _kind_changed(self) -> None:
+        domain, analysis, initial = self._new_context
+        if domain and self.cmb_kind.currentData():
+            self._feature_form(domain, analysis, initial)
+
+    def _feature_form(self, domain: str, analysis: str, initial: dict | None) -> None:
+        kind = self.cmb_kind.currentData()
+        schema = dict(self._fschemas[kind])
+        ctx = self.context(analysis)
+        a = self.session.project_data().analysis(analysis)
+        if domain == "load":
+            # the load case of add_load comes first; a feature field `case` (temperature_field: the case of its source) is not
+            # reachable through add_load, so it is not offered
+            props = {k: v for k, v in schema["properties"].items() if k != "case"}
+            first = a.cases[0].name if a.cases else "LC1"
+            schema["properties"] = {"case": {"type": "string", "default": first, "description": "Load case: an existing one or a new name"},
+                                    **props}
+            ctx.cases = [c.name for c in a.cases]
+
+        def check(v: dict) -> None:
+            data = {k: x for k, x in v.items() if not (domain == "load" and k == "case")}
+            load_feature({"kind": kind, **data}, kind, "tool" if domain == "probe" else domain)
+
+        def build():
+            return SchemaForm(schema, initial=initial, context=ctx, validator=check)
+
+        def apply():
+            v = self.form.values()
+            if domain == "load":
+                case = v.pop("case")
+                self.session.run("add_load", analysis=analysis, case=case, kind=kind, **v)
+                a2 = self.session.project_data().analysis(analysis)
+                lc = next(c for c in a2.cases if c.name == case)
+                return "add", "load", (analysis, case, len(lc.loads) - 1)
+            cmd = {"support": "add_support", "connection": "add_connection", "probe": "add_probe"}[domain]
+            args = dict(v) if domain == "probe" else {"kind": kind, **v}
+            self.session.run(cmd, analysis=analysis, **args)
+            return "add", domain, (analysis, len(getattr(self.session.project_data().analysis(analysis), domain + "s")) - 1)
+        self._set_page(build(), f"New {domain} ({analysis})", "", apply)
+        self.row_kind.show()
+
+    # ---------------------------------------------------------------- apply and revert
+    def apply(self) -> bool:
+        """Run the command of the open form. True when it succeeded; the message of a refusal is shown under the form."""
+        if self._apply is None:
+            return False
+        if self.form is not None and not self.form.validate(show_all=True):
+            self._message("Fix the marked fields first.", ok=False)
+            return False
+        try:
+            action, kind, key = self._apply()
+        except ERRORS as e:
+            self._message(str(e), ok=False)
+            self.error.emit(str(e))
+            return False
+        self._message("Added." if action == "add" else "Applied.", ok=True)
+        self.status.emit(f"{action}: {kind} {key if not isinstance(key, tuple) else ''}".strip())
+        self.modified.emit(action, kind, key)
+        if action == "add" and self.edit_new:
+            self.show_item(kind, key)
+        return True
+
+    def revert(self) -> None:
+        """Show the values of the project again (or the empty form of a new item)."""
+        if self.current is None:
+            return
+        if self.adding:
+            self.show_new(*self.current)
+        else:
+            self.show_item(*self.current)
+
+    def _message(self, text: str, *, ok: bool) -> None:
+        self.lbl_message.setStyleSheet("color: #4caf50;" if ok else "color: #d9534f;")
+        self.lbl_message.setText(text)

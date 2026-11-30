@@ -1,0 +1,336 @@
+"""The schema forms and the material dialog (Qt offscreen): a form for every feature kind and analysis type, the widgets of the fields."""
+import os
+
+import pytest
+
+pytest.importorskip("PySide6")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QLabel, QTableWidget  # noqa: E402
+
+from feab.app import Session  # noqa: E402
+from feab.model import field_role  # noqa: E402
+from feab.model import Material, MeshSettings, Selection, SchemaError, describe, load, load_feature  # noqa: E402
+from feab.ui import forms  # noqa: E402
+from feab.ui.forms import SchemaForm, default_for, settings_schema  # noqa: E402
+from feab.ui.materials import MaterialDialog, MaterialEditor  # noqa: E402
+
+app = QApplication.instance() or QApplication([])
+NAMES = {"selection": "A", "case": "C", "analysis": "X", "node": "N1", "member": "M1", "part": "P", "material": "Steel"}
+CTX = dict(selections=["A", "B"], cases=["C"], parts=["P", "Q"], analyses=["X"], nodes=["N1"], members=["M1"], materials=["Steel"])
+
+
+def norm(x):
+    if isinstance(x, (list, tuple)):
+        return [norm(i) for i in x]
+    if isinstance(x, dict):
+        return {a: norm(b) for a, b in x.items()}
+    return x
+
+
+def filled(schema: dict) -> dict:
+    """The defaults of a schema, with an existing name in every field that names a selection, case, part ..."""
+    out = {}
+    for n, sp in schema["properties"].items():
+        v, r = default_for(sp), field_role(n)
+        if r in NAMES and sp.get("type") == "string" and v in ("", None):
+            v = NAMES[r]
+        if r == "parts" and sp.get("minItems"):
+            v = ["P", "Q"][:sp["minItems"]]
+        if n in schema.get("required", ()) and sp.get("type") == "string" and v == "":
+            v = "n1"                                                     # a required text (the name of a probe)
+        out[n] = v
+    return out
+
+
+@pytest.fixture(scope="module")
+def session():
+    return Session(in_process=True)
+
+
+def test_a_form_for_every_feature_kind_round_trips_its_defaults(session):
+    kinds = session.run("feature_kinds")
+    assert len(kinds) >= 38
+    for kind, schema in kinds.items():
+        sample = filled(schema)
+        form = SchemaForm(schema, initial=sample, **CTX)
+        assert norm(form.values(omit_none=False)) == norm(sample), kind
+        # the same form with the schema of the whole feature as validator: only the model's own rules can refuse the defaults
+        form.validator = lambda v, kind=kind: load_feature({"kind": kind, **v}, kind)
+        errs = form.errors()
+        assert set(errs) <= {""}, (kind, errs)                         # no field editor refuses a default value
+        if errs:
+            with pytest.raises(SchemaError):
+                load_feature({"kind": kind, **sample}, kind)            # and then the model itself refuses the sample too
+
+
+def test_a_valid_sample_of_each_kind_is_accepted_with_no_error(session):
+    good = {
+        "fixed": {"selection": "A"}, "force": {"selection": "A", "F": [0, -1, 0]}, "pressure": {"selection": "A", "value": 1.0},
+        "displacement": {"selection": "A", "ux": 0.0}, "acceleration": {"a": [0, 0, -9810]},
+        "contact": {"slave": "A", "master": "B", "mu": 0.2}, "probe": {"name": "P1", "point": [1, 2, 3], "selection": "", "quantities": ["displacement"]},
+        "bolt": {"head": "A", "nut": "B", "d": 8.0, "preload": 10000.0},
+        "weld": {"parts": ["P", "Q"], "a": 4.0, "lines": [[[0, 0, 0], [10, 0, 0]]]},
+        "temperature": {"selection": "A", "value": 80.0, "curve": {"shape": "ramp", "start": 0.0, "duration": 10.0}},
+    }
+    kinds = session.run("feature_kinds")
+    for kind, vals in good.items():
+        form = SchemaForm(kinds[kind], initial={**filled(kinds[kind]), **vals}, **CTX,
+                          validator=lambda v, kind=kind: load_feature({"kind": kind, **v}, kind))
+        assert form.errors() == {}, (kind, form.errors())
+        load_feature({"kind": kind, **form.values()}, kind)             # what the form returns is accepted by the model
+
+
+def test_a_form_for_every_analysis_type_gives_settings_the_session_accepts(session):
+    types = session.run("analysis_types")["types"]
+    assert len(types) >= 20
+    for t, meta in types.items():
+        schema = settings_schema(meta, mesh_names=["default"])
+        form = SchemaForm(schema)
+        values = form.values()
+        assert values.pop("mesh") == "default"
+        for k, dv in meta["settings"].items():
+            if dv is None:
+                assert k not in values and form.values(omit_none=False)[k] is None        # required, empty
+            elif k in meta["choices"] or isinstance(dv, str):
+                assert values[k] == dv or (dv == "" and values[k] == "") or values[k] in meta["choices"][k]
+            else:
+                assert values[k] == pytest.approx(dv), (t, k)
+        for k in meta["choices"]:
+            assert isinstance(form.field_editor(k), forms.EnumEditor)
+        s = Session(in_process=True)
+        s.run("add_analysis", name="A", type=t, **values)                # the session takes every default the form shows
+        s.run("set_settings", analysis="A", **values)
+
+
+def test_a_selection_field_is_a_combo_of_the_selections_and_starts_empty():
+    schema = describe(__import__("feab.model.schema", fromlist=["features"]).features()["force"])
+    form = SchemaForm(schema, selections=["Root", "Tip"])
+    ed = form.field_editor("selection")
+    assert isinstance(ed, forms.ChoiceEditor) and ed.combo.currentText() == "" and not ed.combo.isEditable()
+    assert [ed.combo.itemText(i) for i in range(ed.combo.count())] == ["", "Root", "Tip"]
+    with pytest.raises(ValueError, match="selection: choose selection"):
+        form.values()                                                    # nothing was chosen silently
+    assert not form.is_valid() and "selection" in form.errors()
+    assert not form.rows["selection"].err.isHidden()                     # a refused values() shows the message under the field
+    ed.combo.setCurrentText("Tip")
+    assert form.values()["selection"] == "Tip"
+    assert form.errors().get("selection") is None
+
+
+def test_a_selection_that_is_not_in_the_project_is_kept_visible():
+    schema = describe(__import__("feab.model.schema", fromlist=["features"]).features()["fixed"])
+    form = SchemaForm(schema, initial={"selection": "Gone"}, selections=["Root"])
+    assert form.values() == {"selection": "Gone"}
+
+
+def test_case_field_is_a_combo_of_the_cases_that_also_takes_a_new_name():
+    from feab.model.schema import features
+    form = SchemaForm(describe(features()["load_history"]), cases=["Down", "Side"])
+    ed = form.field_editor("load_case")
+    assert [ed.combo.itemText(i) for i in range(ed.combo.count())] == ["", "Down", "Side"] and ed.combo.currentText() == ""
+    assert ed.combo.isEditable()                                          # the case may belong to the source analysis or be new
+    schema = {"properties": {"case": {"type": "string", "default": "LC1"}}}
+    form = SchemaForm(schema, cases=["Down"])
+    assert form.field_editor("case").combo.isEditable() and form.values() == {"case": "LC1"}
+    form.field_editor("case").combo.setCurrentText("Brand new")
+    assert form.values() == {"case": "Brand new"}
+
+
+def test_enum_bool_vector_and_unit_widgets():
+    form = SchemaForm(describe(MeshSettings), initial={"algorithm": 4, "size": 2.5})
+    alg = form.field_editor("algorithm")
+    assert isinstance(alg, forms.EnumEditor) and [alg.combo.itemData(i) for i in range(alg.combo.count())] == [1, 4, 10]
+    assert form.values()["algorithm"] == 4 and form.values()["size"] == 2.5
+    alg.combo.setCurrentIndex(0)
+    assert form.values()["algorithm"] == 1
+    from feab.model.schema import features
+    bolt = SchemaForm(describe(features()["bolt"]), initial={"head": "A", "nut": "B", "d": 8.0}, selections=["A", "B"])
+    assert isinstance(bolt.field_editor("washer_head"), forms.BoolEditor)
+    bolt.field_editor("washer_head").box.setChecked(True)
+    assert bolt.values()["washer_head"] is True
+    force = SchemaForm(describe(features()["force"]), initial={"selection": "A", "F": [1, 2, 3]}, selections=["A"])
+    vec = force.field_editor("F")
+    assert isinstance(vec, forms.VecEditor) and len(vec.spins) == 3 and all(isinstance(s, QDoubleSpinBox) for s in vec.spins)
+    vec.spins[1].setValue(-2.5)
+    assert force.values()["F"] == [1.0, -2.5, 3.0]
+    # the unit is shown next to the field
+    mat = SchemaForm(describe(Material))
+    units = {w.text() for w in mat.findChildren(QLabel)}
+    assert {"MPa", "t/mm^3", "1/K", "W/(m K)", "J/(kg K)"} <= units
+
+
+def test_spin_box_shows_and_keeps_numbers_of_any_size():
+    sb = forms.SciSpin()
+    for v in (7.85e-9, 210000.0, 0.3, 1.2e-5, 1e-12, -3.5e7):
+        sb.setValue(v)
+        assert sb.value() == v and float(sb.text()) == pytest.approx(v)
+    sb.lineEdit().setText("2e-3")
+    assert sb.value() == pytest.approx(2e-3)
+    assert sb.validate("1e", 2)[0].name == "Intermediate" and sb.validate("abc", 3)[0].name == "Invalid"
+    assert forms.SciSpin(lo=0.0).validate("-1", 2)[0].name == "Intermediate"
+
+
+def test_selection_form_tables_lists_and_optional_groups():
+    form = SchemaForm(describe(Selection), initial={"name": "S", "faces": [1, 2, 3, 4, 7], "parts": ["Q"],
+                                                    "plane": {"point": [0, 0, 5], "normal": [0, 0, 1], "tol": 0.01}}, parts=["P", "Q"])
+    assert form.field_editor("faces").edit.text() == "1-4, 7"
+    assert isinstance(form.field_editor("parts"), forms.ChecklistEditor)
+    vals = form.values()
+    assert vals["faces"] == [1, 2, 3, 4, 7] and vals["parts"] == ["Q"] and vals["plane"]["point"] == [0.0, 0.0, 5.0]
+    assert "box" not in vals                                             # an optional object that is switched off is None
+    form.field_editor("faces").edit.setText("2, 5-8, x")
+    with pytest.raises(ValueError, match="faces: 'x' is not a whole number"):
+        form.values()
+    form.field_editor("faces").edit.setText("2, 5-8")
+    assert form.values()["faces"] == [2, 5, 6, 7, 8]
+    form.field_editor("box").box.setChecked(True)
+    assert form.values()["box"] == {"lo": [0.0, 0.0, 0.0], "hi": [0.0, 0.0, 0.0]}
+    load(Selection, {"name": "S", **form.values()})                      # the model takes it
+    plane = form.field_editor("plane")
+    plane.box.setChecked(False)
+    assert "plane" not in form.values() and form.values(omit_none=False)["plane"] is None
+
+
+def test_mesh_form_tables_for_spheres_face_sizes_and_part_sizes():
+    sph = {"center": [1, 2, 3], "radius": 5.0, "size": 1.0, "transition": 2.0}
+    form = SchemaForm(describe(MeshSettings), initial={"part_sizes": {"P": 2.0}, "spheres": [sph],
+                                                       "face_sizes": [{"selection": "A", "size": 1.5, "transition": 0.0}]},
+                      selections=["A", "B"], parts=["P", "Q"])
+    for name in ("spheres", "face_sizes", "part_sizes"):
+        assert isinstance(form.field_editor(name), forms.TableEditor)
+        assert isinstance(form.field_editor(name).table, QTableWidget)
+    sp = form.field_editor("spheres")
+    assert [c.title for c in sp.cols][:2] == ["center.x", "center.y"] and sp.cols[2].title.startswith("center.z") and sp.table.rowCount() == 1
+    assert form.values() == {"size": 5.0, "min_size": 0.0, "part_sizes": {"P": 2.0}, "algorithm": 10, "spheres": [sph],
+                             "face_sizes": [{"selection": "A", "size": 1.5, "transition": 0.0}]}
+    sp.add_row()
+    assert sp.table.rowCount() == 2 and form.values()["spheres"][1] == {"center": [0.0, 0.0, 0.0], "radius": 0.0, "size": 1e-06, "transition": 0.0}
+    sp.table.item(1, 3).setText("abc")
+    with pytest.raises(ValueError, match="spheres: row 2, radius"):
+        form.values()
+    sp.remove_rows()
+    assert sp.table.rowCount() == 1 and form.is_valid()
+    face = form.field_editor("face_sizes")
+    assert face.cols[0].kind == "choice" and face.cols[0].choices == ["A", "B"]
+    form.field_editor("part_sizes").add_row(["Q", "3"])
+    assert form.values()["part_sizes"] == {"P": 2.0, "Q": 3.0}
+    form.field_editor("part_sizes").add_row(["Q", "4"])
+    with pytest.raises(ValueError, match="listed twice"):
+        form.values()
+
+
+def test_curve_points_and_nested_object_of_a_load():
+    from feab.model.schema import features
+    schema = describe(features()["force"])
+    curve = {"shape": "table", "points": [[0.0, 0.0], [1.0, 1.0]]}
+    form = SchemaForm(schema, initial={"selection": "A", "F": [0, 0, 1], "curve": curve}, selections=["A"])
+    c = form.field_editor("curve")
+    assert isinstance(c, forms.ObjectEditor) and isinstance(c.fields["points"][0], forms.TableEditor)
+    assert form.values()["curve"]["points"] == [[0.0, 0.0], [1.0, 1.0]]
+    c.fields["shape"][0].combo.setCurrentIndex(c.fields["shape"][0].combo.findData("ramp"))
+    assert form.values()["curve"]["shape"] == "ramp"
+
+
+def test_an_invalid_value_is_shown_inline_and_the_validator_speaks_for_the_whole_object():
+    from feab.model.schema import features
+    cls = features()["bolt"]
+    form = SchemaForm(describe(cls), initial={"head": "A", "nut": "A", "d": 8.0}, selections=["A", "B"],
+                      validator=lambda v: load_feature({"kind": "bolt", **v}, "bolt"))
+    assert not form.is_valid() and "head and the nut" in form.errors()[""]
+    assert form.lbl_error.isHidden()                                     # nothing touched yet: no red text on a form just opened
+    seen = []
+    form.validityChanged.connect(seen.append)
+    form.field_editor("nut").combo.setCurrentText("B")
+    assert form.is_valid() and seen[-1] is True and form.lbl_error.isHidden()
+    form.field_editor("nut").combo.setCurrentText("A")
+    assert not form.lbl_error.isHidden() and "head and the nut" in form.lbl_error.text() and seen[-1] is False
+    # a number with a range: a spin box clamps, an optional one reports
+    pitch = form.field_editor("pitch")
+    assert isinstance(pitch, forms.NumberEditor) and pitch.edit is not None
+    pitch.edit.setText("abc")
+    assert "pitch" in form.errors() and not form.rows["pitch"].err.isHidden()
+    pitch.edit.setText("")
+    assert pitch.get() is None
+
+
+def test_many_fields_are_split_into_parameters_and_closed_options():
+    from feab.model.schema import features
+    form = SchemaForm(describe(features()["bolt"]), selections=["A"])
+    assert set(form.boxes) == {"Parameters", "Options"}
+    assert form.boxes["Parameters"].is_expanded() and not form.boxes["Options"].is_expanded()
+    form = SchemaForm(describe(features()["bolt"]), initial={"washer_head": True}, selections=["A"])
+    assert form.boxes["Options"].is_expanded()                           # an option that differs from the default opens its section
+    form = SchemaForm(describe(features()["force"]), selections=["A"])
+    assert form.boxes == {}                                              # few fields: one plain form
+
+
+def test_set_values_and_reset():
+    form = SchemaForm(describe(MeshSettings))
+    form.set_values({"size": 9.0, "part_sizes": {"P": 1.0}})
+    assert form.values()["size"] == 9.0 and form.values()["part_sizes"] == {"P": 1.0}
+    form.reset()
+    assert form.values()["size"] == 5.0 and form.values()["part_sizes"] == {}
+
+
+def test_the_form_without_widget_falls_back_to_json():
+    from feab.model.schema import features
+    form = SchemaForm(describe(features()["weld"]), initial={"parts": ["P", "Q"], "lines": [[[0, 0, 0], [1, 0, 0]]]}, parts=["P", "Q"])
+    ed = form.field_editor("lines")
+    assert isinstance(ed, forms.JsonEditor) and form.values()["lines"] == [[[0, 0, 0], [1, 0, 0]]]
+    ed.edit.setPlainText("[[1, 2")
+    with pytest.raises(ValueError, match="lines: invalid JSON"):
+        form.values()
+
+
+# ------------------------------------------------------------------------------------------------ materials
+
+def test_material_editor_groups_and_library():
+    ed = MaterialEditor(existing=["Steel"])
+    assert [t for t in ed.form.boxes] == ["Identification", "Elastic", "Density", "Thermal", "Strength", "Fatigue S-N curve",
+                                          "Fatigue strain-life", "Plasticity"]
+    assert ed.form.boxes["Elastic"].is_expanded() and not ed.form.boxes["Fatigue S-N curve"].is_expanded()
+    assert ed.values()["E"] == 210000.0 and "will be replaced" in ed.lbl_hint.text()
+    m = ed.apply_library("6082-T6")
+    v = ed.values()
+    assert v["name"] == "6082-T6" and v["E"] == 70000.0 and v["Re"] == 250.0 and v["rho"] == 2.7e-9 and v["k"] == 170.0
+    assert "EN 755-2" in ed.lbl_source.text() and m["group"] == "Aluminium"
+    ed.apply_library("S355J2")
+    assert ed.values()["Re"] == 355.0 and ed.values()["alpha"] == 1.2e-5
+    load(Material, ed.values())
+    ed.form.field_editor("E").spin.setValue(210.0)
+    assert "E is in MPa" in ed.lbl_hint.text()
+    # a material of the project: the name is fixed and a library entry keeps it
+    ed2 = MaterialEditor({"name": "Plate", "E": 200000.0, "nu": 0.3, "rho": 7.9e-9}, editing=True)
+    assert not ed2.form.field_editor("name").isEnabled()
+    ed2.apply_library("1.4301")
+    assert ed2.values()["name"] == "Plate" and ed2.values()["Rm"] == 540.0
+
+
+def test_material_dialog_returns_values_for_add_material(session):
+    dlg = MaterialDialog(existing=[])
+    dlg.editor.apply_library("42CrMo4")
+    assert dlg.buttons.button(dlg.buttons.StandardButton.Ok).isEnabled()
+    vals = dlg.values()
+    s = Session(in_process=True)
+    name = vals.pop("name")
+    out = s.run("add_material", name=name, **vals)
+    assert out["name"] == "42CrMo4" and out["Re"] == 750.0 and s.project.default_material == "42CrMo4"
+
+
+def test_required_fields_follow_the_schema_not_the_absence_of_a_default():
+    from feab.model.schema import features
+    assert SchemaForm(describe(Selection)).required == {"name"}              # lists with a default factory are optional
+    assert SchemaForm(describe(features()["bolt"]), selections=["A"]).required == {"head", "nut", "d"}
+    assert SchemaForm({"properties": {"a": {"type": "string"}, "b": {"type": "string", "default": ""},
+                                      "c": {"type": "number", "nullable": True}}}).required == {"a"}
+    form = SchemaForm(describe(Selection))
+    assert form.rows["name"].label.text().endswith("*") and not form.rows["faces"].label.text().endswith("*")
+
+
+def test_an_enum_without_a_value_shows_the_first_choice_or_a_blank_when_optional():
+    form = SchemaForm({"properties": {"k": {"type": "string", "enum": ["a", "b"], "default": None},
+                                      "o": {"type": "string", "enum": ["a", "b"], "default": None, "nullable": True}}})
+    assert form.values(omit_none=False) == {"k": "a", "o": None} and form.values() == {"k": "a"}
+    form.set_values({"o": "b", "k": "zz"})                                 # a value the schema does not list stays visible
+    assert form.values() == {"k": "zz", "o": "b"}

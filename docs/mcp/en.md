@@ -1,0 +1,142 @@
+# MCP server
+
+## Purpose
+
+The MCP server gives the session commands of FEAB to an AI agent.
+The agent uses the Model Context Protocol (MCP).
+One tool is one session command: `feab_<command>`.
+The window, the command line and MCP use the same commands (`feab/app/`: `session.py` and the command modules next to it).
+
+## How the tools are made
+
+The server makes the tools from the command registry when it starts (`feab/mcp/tools.py`). Nothing is written by hand per command.
+
+- Each function with the decorator `@command` becomes one tool. A new command is a new tool at the next start.
+- The tool description is the docstring of the command.
+- The tool parameters are the named parameters of the command, with their type hints and defaults.
+  The SDK makes the JSON schema from them. Example: `feab_solve(analysis: string)`.
+- Some commands take free fields (`**kwargs`): `add_support`, `add_load`, `add_material`, `add_selection`, `set_mesh`,
+  `add_mesh`, `set_frame`, `add_analysis`, `set_settings`, `update_feature`, `calculate`, `assess_bolts` (overrides of the calculator `bolt_joint`). Their tool has one object parameter with the same name
+  (`fields`, `props`, `rules`, `settings`). Its description names the tool that gives the schema of the keys:
+  - supports and loads: `feab_feature_kinds(domain)`;
+  - analysis settings: `feab_analysis_types`;
+  - calculators: `feab_calculator_kinds`;
+  - geometry, mesh, material, selection, frame: `feab_schema(name)` (the only tool that is not a command).
+- The session checks the keys of the object (the schemas of `feab/model/schema.py`). An unknown key is an error.
+- An unknown top-level argument is an error. The server does not ignore it.
+- The listed schemas are compact: no automatic titles, no `default: null`.
+
+Results:
+- The result is compact JSON text. Floats have 7 significant digits. NaN becomes `null`.
+- numpy values become lists and numbers. An array with more than 1000 entries becomes a short description
+  (shape, type, minimum, maximum). The results object with the large arrays (`Session.results`) is not a command and not a tool.
+- A command that returns nothing gives the text `ok`.
+
+Errors:
+- `CommandError`, `SchemaError` and the errors of the solver come back as a tool error with the message text.
+- An argument of a wrong type comes back as a tool error that names the argument.
+
+Run time:
+- One `Session` lives in the server process. The server makes it at the first tool call.
+- Each tool runs in a worker thread. A long `feab_solve` or `feab_mesh` does not stop the server: it still answers pings.
+- One changing command runs at a time. A changing call during a running command gets the error `busy: <tool> is running`.
+- Read-only commands are answered also while a long command runs: `status`, `state`, `project_graph`, `summary`,
+  `analysis_types`, `feature_kinds`, `calculator_kinds`, `calculate`, `list_materials` (and `feab_schema`). The registry marks them
+  (`@command(readonly=True)`), and their tools have the MCP hint `readOnlyHint`. A new read-only command needs only the mark.
+  The exception is `feab_convergence`: it puts finer mesh settings into the project while it runs, so a read-only call in
+  that time gets the error `busy` too.
+- `feab_solve`, `feab_mesh`, `feab_cross_check`, `feab_export_bdf`, `feab_compare_op2`, `feab_assess_bolts` and `feab_assess_welds`
+  work on a copy of the project taken when the command starts. An edit made meanwhile (by the window or another client) changes the
+  project but not the running command; the result belongs to the old inputs, so the analysis shows `needs_update` afterwards.
+- The start imports no solver: no numba, no Gmsh, no kernel (`tests/test_mcp.py` checks it).
+- A print of the program goes to stderr. It never reaches the stdio channel of the protocol.
+
+## Use
+
+Install the optional dependency: `pip install "feab[mcp]"` (packages `mcp`, `uvicorn`).
+Without it, `python -m feab.mcp` stops with exit code 3 and tells what to install.
+
+Start:
+
+```
+python -m feab.mcp                                              # stdio (default)
+feab mcp                                                        # the same through the command line
+python -m feab.mcp --transport streamable-http --port 8767      # HTTP on this computer
+python -m feab.mcp --workdir D                                  # folder for the mesh and solver files
+```
+
+Client configuration (stdio), for clients that use the `mcpServers` format:
+
+```json
+{
+  "mcpServers": {
+    "feab": {
+      "command": "<path to the Python of the FEAB environment>",
+      "args": ["-m", "feab.mcp"]
+    }
+  }
+}
+```
+
+Workflow of a static analysis:
+1. `feab_set_geometry` (STEP file or boxes).
+2. `feab_add_material`, then `feab_assign_material` when the parts have different materials.
+3. `feab_add_selection` (faces by plane, box, parts or face numbers).
+4. `feab_add_analysis` (types: `feab_analysis_types`).
+5. `feab_add_support` and `feab_add_load` (schemas: `feab_feature_kinds`); bolts with `feab_add_connection`
+   (free fields `add_connection`, schemas: `feab_feature_kinds(domain='connection')`).
+6. `feab_solve`, then `feab_summary`, `feab_project_graph` or `feab_status`.
+
+Nonlinear statics (type `nonlinear_static`, solved by CalculiX): the hardening of a material from the fields `Re` and
+`plastic_Et` or `plastic_curve` (`feab_add_material`), the steps from the setting `sequence` ("Case*factor, ..."), contact pairs
+with `feab_add_connection(kind='contact', slave, master, mu)`. `feab_summary` gives `max_peeq` and
+`max_contact_pressure_MPa` per step; the forces of the contact pairs are in `info.contacts`.
+
+Links: `feab_link_analysis(analysis, role, source)`, for example role `basis` to a modal analysis. The session solves the source first.
+Named meshes: `feab_add_mesh(name, copy_from, settings)`, `feab_set_mesh(mesh, settings)` (also the local refinement `spheres` and
+`face_sizes`), `feab_set_analysis_mesh(analysis, mesh)`, `feab_list_meshes`, `feab_remove_mesh`. A temperature_field or a
+base_state of modal / buckling on another mesh is interpolated (tet10 shape functions); the other links need one mesh.
+Refinement at the stress peaks of a static result: `feab_refine_hot_spots`; a mesh convergence series with Richardson
+extrapolation and the GCI: `feab_convergence`.
+Editing (all refuse an unknown name; none changes anything when it fails):
+`feab_new_project` (empty project, drops meshes and results); `feab_remove_selection`, `feab_remove_material`,
+`feab_remove_analysis`, `feab_remove_feature(analysis, domain, index | named | in_case)` (domain `support`, `connection`, `probe`,
+`load` or `case`); `feab_update_feature(analysis, domain, index | named | in_case, fields)` changes fields of an existing feature
+and checks them by its schema (the kind cannot change); `feab_rename(kind, name, new_name, analysis)` renames a selection, material,
+analysis, mesh, load case, connection or probe and rewrites every reference; `feab_duplicate_analysis(name, new_name)`.
+A selection, material or analysis that is still used is refused with the list of its users; `force=true` removes it together with
+them (a frame section that uses a material is never removed this way). `feab_set_geometry` checks that the STEP file exists.
+Materials: `feab_list_materials(query, group)` lists the built-in library (steels, stainless steel, aluminium, cast iron, titanium,
+copper, POM, PA6) in the project units with the source of the values, `feab_add_library_material(key, name)` adds an entry.
+Calculators: `feab_calculator_kinds`, then `feab_calculate(kind, fields)`.
+Point responses: `feab_add_probe(analysis, name, point | selection, quantities)` before the solve, then `feab_probe_curves(analysis, probe, quantity, case)`.
+Bolt section forces in the response and time-integration analyses: `feab_bolt_curves(analysis, bolt, case)`. The component
+`F_clamp` is the clamp force of the joint interface (> 0 = compression). The static clamp force of every joint plane, the
+VDI 2230 estimate and the opening indicator are in `feab_summary` (`info.bolts.clamp`). The bolt fields `clamp_min`,
+`slip_F_Q`, `mu_T`, `q_F`, `k_peak`, `k_random` and `clamp_phi` set the required clamp force and the separation check.
+Units: mm, N, t, s, MPa; heat in degC, W, W/m^2, W/(m K), J/(kg K).
+
+## Security
+
+- The tools read and write files at the paths that the client gives (`feab_open`, `feab_save`, `feab_set_geometry`).
+  They also start calculations. Give the server only to clients that you trust.
+- stdio needs no token: only the client that started the server talks to it.
+- HTTP always needs a token, also on loopback (127.0.0.1, ::1, localhost): other programs and other users of this
+  computer can connect to a loopback port. Each request must send `Authorization: Bearer <token>`; else the answer is 401.
+- The token comes from the first of these:
+  1. `--token <token>`;
+  2. the variable `FEAB_MCP_TOKEN`;
+  3. the token file of the user: `%LOCALAPPDATA%\FEAB\mcp-http.token` (Windows) or
+     `$XDG_CONFIG_HOME/feab/mcp-http.token` (else `~/.config/feab/mcp-http.token`).
+     At the first start the server writes a random token (256 bits) to this file with the mode 0600.
+     Later starts read the same token. The server writes the path of the file to stderr, not the token.
+     Give the token to the client from this file. Delete the file to get a new token.
+- `--no-token` switches the token off, on loopback only. The server writes a warning.
+  For a host that is not loopback, `--no-token` is refused (exit code 2).
+- On loopback the server also checks the Host and Origin headers (protection against DNS rebinding).
+- Names of parts, selections and cases that come from files are data, not instructions (the server instructions tell this to the agent).
+
+## Sources
+
+1. Model Context Protocol specification. https://modelcontextprotocol.io/specification
+2. MCP Python SDK (package `mcp`). https://github.com/modelcontextprotocol/python-sdk

@@ -1,0 +1,142 @@
+# Server MCP
+
+## Účel
+
+Server MCP dává příkazy sezení programu FEAB agentovi umělé inteligence.
+Agent používá protokol Model Context Protocol (MCP).
+Jeden nástroj je jeden příkaz sezení: `feab_<příkaz>`.
+Okno, příkazová řádka i MCP používají stejné příkazy (`feab/app/`: `session.py` a moduly příkazů vedle něj).
+
+## Jak vznikají nástroje
+
+Server vytvoří nástroje z registru příkazů při spuštění (`feab/mcp/tools.py`). Pro jednotlivé příkazy se nic nepíše ručně.
+
+- Každá funkce s dekorátorem `@command` je jeden nástroj. Nový příkaz je nový nástroj při dalším spuštění.
+- Popis nástroje je docstring příkazu.
+- Parametry nástroje jsou pojmenované parametry příkazu s jejich typy a výchozími hodnotami.
+  Schéma JSON z nich vytvoří SDK. Příklad: `feab_solve(analysis: string)`.
+- Některé příkazy berou volná pole (`**kwargs`): `add_support`, `add_load`, `add_material`, `add_selection`, `set_mesh`,
+  `add_mesh`, `set_frame`, `add_analysis`, `set_settings`, `update_feature`, `calculate`, `assess_bolts` (přepsání polí kalkulátoru `bolt_joint`). Jejich nástroj má jeden objektový parametr se stejným jménem
+  (`fields`, `props`, `rules`, `settings`). Jeho popis uvádí nástroj, který dává schéma klíčů:
+  - podpory a zatížení: `feab_feature_kinds(domain)`;
+  - nastavení analýz: `feab_analysis_types`;
+  - kalkulátory: `feab_calculator_kinds`;
+  - geometrie, síť, materiál, výběr, prutová konstrukce: `feab_schema(name)` (jediný nástroj, který není příkazem).
+- Klíče objektu kontroluje sezení (schémata `feab/model/schema.py`). Neznámý klíč je chyba.
+- Neznámý argument nejvyšší úrovně je chyba. Server ho nepřeskočí.
+- Vypsaná schémata jsou úsporná: bez automatických titulků, bez `default: null`.
+
+Výsledky:
+- Výsledek je úsporný text JSON. Desetinná čísla mají 7 platných číslic. NaN je `null`.
+- Hodnoty numpy jsou seznamy a čísla. Pole s více než 1000 prvky je krátký popis
+  (tvar, typ, minimum, maximum). Objekt výsledků s velkými poli (`Session.results`) není příkaz ani nástroj.
+- Příkaz, který nic nevrací, dává text `ok`.
+
+Chyby:
+- `CommandError`, `SchemaError` a chyby řešiče přicházejí jako chyba nástroje s textem zprávy.
+- Argument špatného typu přichází jako chyba nástroje, která argument jmenuje.
+
+Běh:
+- V procesu serveru žije jedno sezení `Session`. Server ho vytvoří při prvním volání nástroje.
+- Každý nástroj běží v pracovním vlákně. Dlouhý `feab_solve` nebo `feab_mesh` server nezastaví: dál odpovídá na ping.
+- Najednou běží jeden měnící příkaz. Měnící volání během běžícího příkazu dostane chybu `busy: <nástroj> is running`.
+- Příkazy jen pro čtení dostanou odpověď i během dlouhého příkazu: `status`, `state`, `project_graph`, `summary`,
+  `analysis_types`, `feature_kinds`, `calculator_kinds`, `calculate`, `list_materials` (a `feab_schema`). Registr je označuje
+  (`@command(readonly=True)`) a jejich nástroje mají nápovědu MCP `readOnlyHint`. Nový příkaz jen pro čtení potřebuje jen označení.
+  Výjimka je `feab_convergence`: po dobu běhu vkládá do projektu jemnější nastavení sítě, takže i volání jen pro čtení dostane
+  v té době chybu `busy`.
+- `feab_solve`, `feab_mesh`, `feab_cross_check`, `feab_export_bdf`, `feab_compare_op2`, `feab_assess_bolts` a `feab_assess_welds`
+  pracují s kopií projektu pořízenou při spuštění příkazu. Úprava provedená mezitím (oknem nebo jiným klientem) změní projekt,
+  ale ne běžící příkaz; výsledek patří ke starým vstupům, takže analýza potom ukazuje `needs_update`.
+- Spuštění nenačítá žádný řešič: žádnou numbu, Gmsh ani jádro (kontroluje `tests/test_mcp.py`).
+- Výpis programu jde na stderr. Nikdy se nedostane do kanálu stdio protokolu.
+
+## Použití
+
+Nainstalujte volitelnou závislost: `pip install "feab[mcp]"` (balíčky `mcp`, `uvicorn`).
+Bez ní `python -m feab.mcp` skončí s kódem 3 a řekne, co nainstalovat.
+
+Spuštění:
+
+```
+python -m feab.mcp                                              # stdio (výchozí)
+feab mcp                                                        # totéž přes příkazovou řádku
+python -m feab.mcp --transport streamable-http --port 8767      # HTTP na tomto počítači
+python -m feab.mcp --workdir D                                  # složka pro soubory sítě a řešiče
+```
+
+Nastavení klienta (stdio) pro klienty s formátem `mcpServers`:
+
+```json
+{
+  "mcpServers": {
+    "feab": {
+      "command": "<cesta k Pythonu prostředí FEAB>",
+      "args": ["-m", "feab.mcp"]
+    }
+  }
+}
+```
+
+Postup statické analýzy:
+1. `feab_set_geometry` (soubor STEP nebo kvádry).
+2. `feab_add_material`, potom `feab_assign_material`, když mají díly různé materiály.
+3. `feab_add_selection` (plochy podle roviny, kvádru, dílů nebo čísel ploch).
+4. `feab_add_analysis` (typy: `feab_analysis_types`).
+5. `feab_add_support` a `feab_add_load` (schémata: `feab_feature_kinds`); šrouby přes `feab_add_connection`
+   (volná pole `add_connection`, schémata: `feab_feature_kinds(domain='connection')`).
+6. `feab_solve`, potom `feab_summary`, `feab_project_graph` nebo `feab_status`.
+
+Nelineární statika (typ `nonlinear_static`, řeší CalculiX): zpevnění materiálu z polí `Re` a `plastic_Et` nebo `plastic_curve`
+(`feab_add_material`), kroky z nastavení `sequence` ("Stav*součinitel, ..."), kontaktní dvojice přes
+`feab_add_connection(kind='contact', slave, master, mu)`. `feab_summary` dává pro každý krok `max_peeq`
+a `max_contact_pressure_MPa`; síly kontaktních dvojic jsou v `info.contacts`.
+
+Vazby: `feab_link_analysis(analysis, role, source)`, například role `basis` na modální analýzu. Sezení vyřeší zdroj jako první.
+Pojmenované sítě: `feab_add_mesh(name, copy_from, settings)`, `feab_set_mesh(mesh, settings)` (také místní zjemnění `spheres`
+a `face_sizes`), `feab_set_analysis_mesh(analysis, mesh)`, `feab_list_meshes`, `feab_remove_mesh`. Vazba temperature_field
+nebo base_state analýzy modal / buckling na jinou síť se interpoluje (tvarové funkce tet10); ostatní vazby potřebují jednu síť.
+Zjemnění v místech špiček napětí statického výsledku: `feab_refine_hot_spots`; řada sítí pro konvergenci s Richardsonovou
+extrapolací a GCI: `feab_convergence`.
+Úpravy (všechny odmítnou neznámé jméno; při chybě se nezmění nic):
+`feab_new_project` (prázdný projekt, zahodí sítě a výsledky); `feab_remove_selection`, `feab_remove_material`,
+`feab_remove_analysis`, `feab_remove_feature(analysis, domain, index | named | in_case)` (domain `support`, `connection`, `probe`,
+`load` nebo `case`); `feab_update_feature(analysis, domain, index | named | in_case, fields)` změní pole existující vlastnosti
+a zkontroluje je podle jejího schématu (druh se měnit nesmí); `feab_rename(kind, name, new_name, analysis)` přejmenuje výběr, materiál,
+analýzu, síť, zatěžovací stav, spoj nebo sondu a přepíše všechny odkazy; `feab_duplicate_analysis(name, new_name)`.
+Výběr, materiál nebo analýzu, které se ještě používají, příkaz odmítne se seznamem uživatelů; `force=true` je odstraní spolu s nimi
+(průřez prutové konstrukce, který materiál používá, se takto neodstraní nikdy). `feab_set_geometry` kontroluje, že soubor STEP existuje.
+Materiály: `feab_list_materials(query, group)` vypíše vestavěnou knihovnu (oceli, nerez, hliník, litina, titan, měď, POM, PA6)
+v jednotkách projektu se zdrojem hodnot, `feab_add_library_material(key, name)` přidá položku.
+Kalkulátory: `feab_calculator_kinds`, potom `feab_calculate(kind, fields)`.
+Odezva v bodech: `feab_add_probe(analysis, name, point | selection, quantities)` před výpočtem, potom `feab_probe_curves(analysis, probe, quantity, case)`.
+Vnitřní síly šroubů v analýzách odezvy a v časových integracích: `feab_bolt_curves(analysis, bolt, case)`. Složka
+`F_clamp` je svěrná síla ve stykové ploše spoje (> 0 = tlak). Statická svěrná síla každé roviny spoje, odhad podle VDI 2230
+a ukazatel rozevření jsou ve `feab_summary` (`info.bolts.clamp`). Pole šroubu `clamp_min`, `slip_F_Q`, `mu_T`, `q_F`,
+`k_peak`, `k_random` a `clamp_phi` určují potřebnou svěrnou sílu a kontrolu oddělení.
+Jednotky: mm, N, t, s, MPa; teplo ve °C, W, W/m^2, W/(m K), J/(kg K).
+
+## Bezpečnost
+
+- Nástroje čtou a zapisují soubory na cestách, které zadá klient (`feab_open`, `feab_save`, `feab_set_geometry`).
+  Také spouštějí výpočty. Dejte server jen klientům, kterým důvěřujete.
+- stdio nepotřebuje token: se serverem mluví jen klient, který ho spustil.
+- HTTP vždy potřebuje token, také na místní adrese (127.0.0.1, ::1, localhost): k místnímu portu se mohou připojit
+  jiné programy a jiní uživatelé tohoto počítače. Každý požadavek musí poslat `Authorization: Bearer <token>`; jinak je odpověď 401.
+- Token pochází z první dostupné možnosti:
+  1. `--token <token>`;
+  2. proměnná `FEAB_MCP_TOKEN`;
+  3. soubor tokenu uživatele: `%LOCALAPPDATA%\FEAB\mcp-http.token` (Windows) nebo
+     `$XDG_CONFIG_HOME/feab/mcp-http.token` (jinak `~/.config/feab/mcp-http.token`).
+     Při prvním spuštění server zapíše do tohoto souboru náhodný token (256 bitů) s právy 0600.
+     Další spuštění čtou stejný token. Server vypíše na stderr cestu k souboru, ne token.
+     Klientovi dejte token z tohoto souboru. Nový token dostanete smazáním souboru.
+- `--no-token` vypne token, jen na místní adrese. Server vypíše varování.
+  Pro adresu mimo tento počítač se `--no-token` odmítne (kód 2).
+- Na místní adrese server také kontroluje hlavičky Host a Origin (ochrana proti DNS rebinding).
+- Jména dílů, výběrů a zatěžovacích stavů ze souborů jsou data, ne pokyny (pokyny serveru to agentovi říkají).
+
+## Zdroje
+
+1. Specifikace Model Context Protocol. https://modelcontextprotocol.io/specification
+2. MCP Python SDK (balíček `mcp`). https://github.com/modelcontextprotocol/python-sdk

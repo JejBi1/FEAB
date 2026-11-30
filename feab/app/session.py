@@ -1,0 +1,995 @@
+"""Session: the one command set used by the window, MCP, REST and the command line.
+
+A command is a function marked with `@command`: a method of `Session` (the core: project file, geometry, materials, analyses,
+features, the cache of meshes and results, the solve) or a free function whose first parameter is the session, named `self` like a
+method, in a module of `feab/app` that this package imports (`edit`, `meshes`, `refine`, `catalog`, `checks`, `preview`, `runctl`,
+`results_api`) or, above the application, in a module listed in `feab.app.extensions` (`feab.report.command`).
+`Session.run(name, **args)` validates the arguments by the signature, and `Session.commands()` describes them (for MCP tools and
+the CLI help). Artefacts (mesh, results) are kept in a cache keyed by a hash of their inputs, so the state of an analysis follows
+from the keys.
+"""
+from __future__ import annotations
+
+import contextlib
+import copy
+import dataclasses
+import functools
+import hashlib
+import inspect
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+from typing import Any, Callable
+
+from feab import plugins
+from feab.mesh import Mesh, generate, mesh_key
+from feab.model import (DEFAULT_MESH, Analysis, Frame, Geometry, LoadCase, Material, MeshSettings, Project, SchemaError, Selection,
+                        dump, load, load_feature)
+
+
+class CommandError(RuntimeError):
+    pass
+
+
+# links between analyses on different meshes (docs/methods/en/links.md#mesh_transfer): what is interpolated
+CROSS_MESH_FEATURES = ("temperature_field",)          # nodal temperatures of a heat analysis
+CROSS_MESH_BASE_STATE = ("modal", "buckling")         # the displacements of the static state; K_G on the target elements
+CROSS_MESH_REFUSED = {
+    "basis": "a modal basis is the set of eigenvectors of one discrete model; interpolated shapes are not eigenvectors "
+             "of another mesh",
+    "source": "fatigue evaluates the nodal stresses of its source; give the fatigue analysis the mesh of its source",
+    "base_state": "the static state of the bolts of a response analysis belongs to the discrete model of its basis",
+}
+
+
+def _result_checks(res) -> dict:
+    """The self-checks of a result in one small dict (worst equilibrium / heat balance, eigen completeness, warnings)."""
+    out: dict = {}
+    eq = getattr(res, "equilibrium", None)
+    if isinstance(eq, dict) and eq:
+        vals = [v for v in eq.values() if isinstance(v, (int, float))]
+        if vals:
+            out["equilibrium"] = max(vals)
+    bal = getattr(res, "balance", None)
+    if isinstance(bal, dict):
+        vals = [v for v in bal.values() if isinstance(v, (int, float))]
+        if vals:
+            out["heat_balance"] = max(vals)
+    info = getattr(res, "info", {}) or {}
+    if isinstance(info.get("sturm"), dict):
+        out["modes_complete"] = bool(info["sturm"].get("complete", True))
+    if info.get("warnings"):
+        out["warnings"] = list(info["warnings"])
+    return out
+
+
+_COMMANDS: dict[str, Callable] = {}
+
+
+def command(fn: Callable | None = None, *, readonly: bool = False):
+    """Register a session command. `@command(readonly=True)` = the command only reads the session (no change, no
+    long calculation), so a server may answer it while another command runs (attribute `readonly` of the function)."""
+    def register(f: Callable) -> Callable:
+        f.readonly = readonly                       # type: ignore[attr-defined]  # read by is_readonly
+        old = _COMMANDS.get(f.__name__)
+        if old is not None and (old.__module__, old.__qualname__) != (f.__module__, f.__qualname__):
+            raise RuntimeError(f"command {f.__name__!r} is defined twice ({old.__module__} and {f.__module__})")
+        _COMMANDS[f.__name__] = f
+        return f
+    return register(fn) if fn is not None else register
+
+
+def command_functions() -> dict[str, Callable]:
+    """The registered command functions by name (the registry itself, not a copy): the MCP server builds its tools from them."""
+    return _COMMANDS
+
+
+def is_readonly(name: str) -> bool:
+    """True for a command registered with `@command(readonly=True)`."""
+    return bool(getattr(_COMMANDS.get(name), "readonly", False))
+
+
+def _on_snapshot(fn: Callable) -> Callable:
+    """The command works on a copy of the project taken when it starts (see `Session._frozen`)."""
+    @functools.wraps(fn)
+    def run(self, *a, **kw):
+        with self._frozen():
+            return fn(self, *a, **kw)
+    return run
+
+
+def _hash(obj: Any) -> str:
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()[:20]
+
+
+class Session:
+    def __init__(self, project: Project | None = None, path: str | Path | None = None, workdir: str | Path | None = None,
+                 in_process: bool = False):
+        plugins.load()
+        self._tls = threading.local()                        # the snapshot of the project of the running command
+        self._project = project or Project()
+        self.path = Path(path).resolve() if path else None
+        self._own_workdir = not workdir                      # a temporary folder made here is removed by close()
+        self.workdir = Path(workdir) if workdir else Path(tempfile.mkdtemp(prefix="feab_"))
+        self.workdir.mkdir(parents=True, exist_ok=True)
+        self.in_process = in_process
+        self._worker: subprocess.Popen | None = None        # compute worker kept for all solves (its matrix cache)
+        self._worker_lock = threading.Lock()
+        self.memory_budget_gb: float | None = None
+        self._meshes: dict[str, Mesh] = {}                 # mesh name -> generated mesh (key = its inputs)
+        self._transfers: dict[tuple, Any] = {}             # (source mesh key, target mesh key) -> feab.mesh.transfer.Transfer
+        self._results: dict[str, tuple[str, Any]] = {}      # analysis -> (key, results)
+        self._failed: dict[str, tuple[str, str]] = {}       # analysis -> (key, message)
+
+    def stop_worker(self, timeout: float = 5.0) -> None:
+        """End the compute worker (it ends when its input closes; killed after `timeout` s). The next solve starts a new one."""
+        w, self._worker = self._worker, None
+        if w is not None:
+            try:
+                w.stdin.close()
+                w.wait(timeout=timeout)
+            except (OSError, subprocess.TimeoutExpired):
+                w.kill()
+                w.wait()
+            w.stdout.close()
+
+    def close(self) -> None:
+        """Stop the compute worker and remove the working folder when the session made it itself (no `workdir` was given); a
+        folder given by the caller is left as it is. Calling it again is harmless."""
+        self.stop_worker()
+        if self._own_workdir:
+            shutil.rmtree(self.workdir, ignore_errors=True)
+
+    def __enter__(self) -> Session:
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    @property
+    def project(self) -> Project:
+        """The project. A thread that runs a long command (`solve`, `mesh`, the exports) sees the copy that was taken when
+        the command started, so edits made meanwhile (the window, MCP) change this live project and never the one the
+        command is working on; the result then belongs to the old inputs and the analysis shows needs_update."""
+        snap = getattr(self._tls, "project", None)
+        return self._project if snap is None else snap
+
+    @project.setter
+    def project(self, p: Project) -> None:
+        self._project = p
+
+    # ---------------------------------------------------------------- read access of the front ends
+    # What the window and the report may use besides `run` / `commands` (tests/test_architecture.py keeps the list): these methods
+    # read, none of them is a command. `project` itself is the live object of the commands; a front end reads `project_data()`.
+    def project_data(self) -> Project:
+        """A copy of the project to read (names, settings, features). Editing the copy changes nothing: every change of the
+        project is a command (`run`). As cheap as the project is small; take it once per redraw, not per row."""
+        return copy.deepcopy(self.project)
+
+    def stored(self, kind: str, name: str) -> Any:
+        """The object the cache holds for the mesh (`kind` "mesh") or the results (`kind` "result") of a name, up to date or not;
+        None when there is none. For comparing identities only: a window follows the progress of a long command by whether
+        the object of a name has been replaced (read with `cached_mesh` / `results`)."""
+        if kind == "mesh":
+            return self._meshes.get(name)
+        if kind == "result":
+            return self._results.get(name)
+        raise ValueError(f"stored: kind 'mesh' or 'result' (got {kind!r})")
+
+    def clear_failure(self, analysis: str) -> None:
+        """Forget the failure of an analysis (the error of a solve that was cancelled is no failure of the analysis)."""
+        self._failed.pop(analysis, None)
+
+    @contextlib.contextmanager
+    def _frozen(self):
+        """Run with a deep copy of the project (nested calls keep the first copy). The copy is private to this thread."""
+        if getattr(self._tls, "project", None) is not None:
+            yield
+            return
+        self._tls.project = copy.deepcopy(self._project)
+        try:
+            yield
+        finally:
+            self._tls.project = None
+
+    @property
+    def _mesh(self) -> Mesh | None:
+        """The generated default mesh (kept for the callers that know one mesh only)."""
+        return self._meshes.get(DEFAULT_MESH)
+
+    @_mesh.setter
+    def _mesh(self, m: Mesh | None) -> None:
+        if m is None:
+            self._meshes.pop(DEFAULT_MESH, None)
+        else:
+            self._meshes[DEFAULT_MESH] = m
+
+    # -------------------------------------------------------------------------------- command machinery
+    @classmethod
+    def commands(cls) -> dict[str, dict]:
+        out = {}
+        for name, fn in _COMMANDS.items():
+            sig = inspect.signature(fn)
+            params = {p: {"required": a.default is inspect.Parameter.empty,
+                          **({} if a.default is inspect.Parameter.empty else {"default": a.default})}
+                      for p, a in sig.parameters.items() if p != "self" and a.kind != a.VAR_KEYWORD}
+            out[name] = {"help": inspect.getdoc(fn) or "", "params": params}
+        return out
+
+    def run(self, name: str, /, **args) -> Any:
+        fn = _COMMANDS.get(name)
+        if fn is None:
+            raise CommandError(f"unknown command {name!r}")
+        sig = inspect.signature(fn)
+        try:
+            sig.bind(self, **args)
+        except TypeError as e:
+            raise CommandError(f"{name}: {e}") from None
+        return fn(self, **args)
+
+    @property
+    def base(self) -> Path:
+        return self.path.parent if self.path else Path.cwd()
+
+    # -------------------------------------------------------------------------------- project
+    @command
+    def open(self, path: str) -> dict:
+        """Open a project file (.feab.json); `notes` lists what was moved in an older file (connections among supports)."""
+        self.project = Project.open(path)
+        self.path = Path(path).resolve()
+        self._forget_artefacts()
+        out = self.status()
+        if getattr(self.project, "notes", None):
+            out["notes"] = list(self.project.notes)
+        return out
+
+    def _forget_artefacts(self) -> None:
+        """Drop every generated mesh, transfer and result (a new project: nothing of the old one may be reused)."""
+        self._meshes.clear()
+        self._transfers.clear()
+        self._results.clear()
+        self._failed.clear()
+
+
+    @command
+    def save(self, path: str = "") -> str:
+        """Save the project (to `path`, or where it was opened)."""
+        p = Path(path).resolve() if path else self.path
+        if p is None:
+            raise CommandError("save: no path")
+        self.project.save(p)
+        self.path = p
+        return str(p)
+
+    @command
+    def set_geometry(self, kind: str = "step", path: str = "", boxes: list | None = None) -> dict:
+        """Set the geometry: a STEP file (it must exist; a relative path is read from the folder of the project file) or
+        boxes (x, y, z, dx, dy, dz)."""
+        try:
+            g = load(Geometry, {"kind": kind, "path": path, "boxes": boxes or []}, "geometry")
+        except SchemaError as e:
+            raise CommandError(f"set_geometry: {e}") from None
+        if g.kind == "step":
+            f = Path(g.path)
+            f = f if f.is_absolute() else self.base / f
+            if not f.is_file():
+                raise CommandError(f"set_geometry: the STEP file {f} does not exist")
+        self.project.geometry = g
+        return self.status()
+
+
+    def _put_mesh(self, name: str, ms: MeshSettings) -> None:
+        if name == DEFAULT_MESH:
+            self.project.mesh = ms
+        else:
+            self.project.meshes[name] = ms
+
+
+    @command
+    def add_material(self, name: str, **props) -> dict:
+        """Add or replace a material (E, nu, rho, alpha, k, cp, Re, Rm; S-N curve fatigue_SD, fatigue_ND, fatigue_k, fatigue_k2;
+        strain-life en_sigma_f, en_b, en_eps_f, en_c, en_K, en_n; strain-based critical plane en_tau_f, en_b0, en_gamma_f,
+        en_c0, en_k_fs, en_sigma_y, en_bm_s)."""
+        m = load(Material, {"name": name, **props}, f"material {name}")
+        self.project.put_material(m)
+        return dump(m)
+
+    @command
+    def assign_material(self, part: str, material: str) -> None:
+        """Assign a material to a part ("*" = default of all parts)."""
+        self.project.material(material)
+        if part == "*":
+            self.project.default_material = material
+        else:
+            self.project.assignment[part] = material
+
+    @command
+    def set_shell_thickness(self, part: str, thickness: float, offset: float = 0.0) -> dict:
+        """Thickness [mm] of a surface part for the shell analyses (shell_static, shell_modal); 0 removes it. `offset` = the
+        position of the mesh surface in the wall, in units of the thickness (CalculiX OFFSET): 0 mid-surface, 0.5 the mesh is
+        the top face (the side of the surface normal), -0.5 the bottom face."""
+        for k, v in (("thickness", thickness), ("offset", offset)):
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or (k == "thickness" and v < 0):
+                raise CommandError(f"set_shell_thickness: a finite {k}{' >= 0' if k == 'thickness' else ''} is required, got {v!r}")
+        self.project.shell_offset.pop(part, None)
+        if thickness:
+            self.project.shell_thickness[part] = float(thickness)
+            if offset:
+                self.project.shell_offset[part] = float(offset)
+        else:
+            self.project.shell_thickness.pop(part, None)
+        return dict(self.project.shell_thickness)
+
+    @command
+    def add_selection(self, name: str, **rules) -> dict:
+        """Add or replace a face selection (faces, parts, plane {point, normal, tol}, box {lo, hi})."""
+        s = load(Selection, {"name": name, **rules}, f"selection {name}")
+        self.project.selections = [x for x in self.project.selections if x.name != name] + [s]
+        return dump(s)
+
+    @command
+    def set_frame(self, **fields) -> dict:
+        """Set or change the frame model (nodes, sections, members, shear, arc_angle); given keys replace the old ones."""
+        old = dump(self.project.frame) if self.project.frame is not None else {}
+        self.project.frame = load(Frame, {**old, **fields}, "frame")
+        return dump(self.project.frame)
+
+    @command
+    def add_analysis(self, name: str, type: str = "static", **settings) -> dict:
+        """Add an analysis of a type (static, heat, transient_heat) with its settings (see `analysis_types`); the
+        setting `mesh` names the mesh it uses (default 'default')."""
+        from feab.analyses import TYPES
+        if type not in TYPES:
+            raise CommandError(f"unknown analysis type {type!r} (known: {', '.join(TYPES)})")
+        if any(a.name == name for a in self.project.analyses):
+            raise CommandError(f"analysis {name!r} exists")
+        a = Analysis(name=name, type=type)
+        mesh = settings.pop("mesh", DEFAULT_MESH)
+        if not isinstance(mesh, str):
+            raise CommandError(f"add_analysis: the mesh name must be a text, got {mesh!r}")
+        try:
+            self.project.mesh_settings(mesh)
+        except SchemaError as e:
+            raise CommandError(f"add_analysis: {e}") from None
+        a.mesh = mesh
+        self._check_settings(a, settings)
+        a.settings.update(settings)
+        self.project.analyses.append(a)
+        return dump(a)
+
+    @command
+    def set_settings(self, analysis: str, **settings) -> dict:
+        """Change settings of an analysis (for example end_time, dt, theta, frames, initial_temperature of transient_heat)."""
+        a = self.project.analysis(analysis)
+        self._check_settings(a, settings)
+        a.settings.update(settings)
+        return dict(a.settings)
+
+    def _check_link_type(self, a, role: str, source: str) -> None:
+        """The source of a link must be of a type the input names (`INPUTS`: "modal", "static | random_vibration")."""
+        from feab.analyses import TYPES
+        want = getattr(TYPES[a.type], "INPUTS", {}).get(role)
+        got = self.project.analysis(source).type
+        if want is not None and got not in [w.strip() for w in want.split("|")]:
+            raise CommandError(f"{a.name!r}: input {role!r} needs a {want} analysis, {source!r} is {got}")
+
+    @command
+    def link_analysis(self, analysis: str, role: str, source: str) -> dict:
+        """Link an input of an analysis to another analysis (for example role 'basis' -> a modal analysis)."""
+        from feab.analyses import TYPES
+        a = self.project.analysis(analysis)
+        self.project.analysis(source)
+        roles = getattr(TYPES[a.type], "INPUTS", {})
+        if role not in roles:
+            raise CommandError(f"{a.type} has no input {role!r} (inputs: {', '.join(roles) or 'none'})")
+        self._check_link_type(a, role, source)
+        old = a.links.get(role)
+        a.links[role] = source
+        try:
+            self.solve_order(analysis)                              # refuses a circle at once
+        except CommandError:
+            if old is None:
+                a.links.pop(role)
+            else:
+                a.links[role] = old
+            raise
+        return dict(a.links)
+
+
+    @command(readonly=True)
+    def project_graph(self) -> dict:
+        """The project schematic as data, for a window or an MCP client: model state, one card per analysis (type, group,
+        state, every setting with its value and source entered / default / missing, result checks and warnings) and the
+        links between the cards (link roles and features that read another analysis). Nothing is drawn that is not in
+        the model, so a link cannot disappear silently."""
+        from feab.analyses import TYPES, group_of
+        p = self.project
+        meshes = {k: v["state"] for k, v in self.run("list_meshes").items()}
+        mesh_state = meshes[DEFAULT_MESH]
+        cards, edges = [], []
+        memo: dict = {}
+        for a in p.analyses:
+            mod = TYPES.get(a.type)
+            defaults = dict(getattr(mod, "SETTINGS", {}))
+            settings = {k: {"value": a.settings.get(k, v),
+                            "source": "entered" if k in a.settings else ("missing" if v is None else "default")}
+                        for k, v in defaults.items()}
+            state = self._state(a.name, memo)
+            card = {"name": a.name, "type": a.type, "group": group_of(a.type), "mesh": a.mesh,
+                    "needs_mesh": not getattr(mod, "SOLVES_PROJECT", False), "state": state, "settings": settings,
+                    "supports": len(a.supports),
+                    "connections": [{"kind": f.KIND, "name": getattr(f, "name", "") or f"{f.KIND} {i + 1}"}
+                                    for i, f in enumerate(a.connections)],
+                    "cases": [c.name for c in a.cases]}
+            if state == "up_to_date":
+                card["checks"] = _result_checks(self._results[a.name][1])
+            elif state == "failed":
+                card["error"] = self._failed[a.name][1]
+            cards.append(card)
+            for role, src in a.links.items():
+                edges.append({"from": src, "to": a.name, "role": role})
+            for f in [*a.supports, *a.connections]:
+                for src in f.sources():
+                    edges.append({"from": src, "to": a.name, "role": f.KIND})
+            for c in a.cases:
+                for ld in c.loads:
+                    for src in ld.sources():
+                        edges.append({"from": src, "to": a.name, "role": ld.KIND, "case": c.name})
+        return {"model": {"geometry": dump(p.geometry), "mesh_state": mesh_state, "meshes": meshes,
+                          "materials": [m.name for m in p.materials],
+                          "selections": [s.name for s in p.selections], "frame": p.frame is not None},
+                "analyses": cards, "links": edges}
+
+    @staticmethod
+    def _check_excitation(a: Analysis, kind: str, case: str) -> None:
+        """Refuse a base excitation feature that the analysis type does not use (it would be ignored silently)."""
+        from feab.analyses import excitation_kinds, excitations_of, users_of
+        if kind in excitation_kinds() and kind not in excitations_of(a.type):
+            raise CommandError(f"analysis {a.name!r} ({a.type}), case {case!r}: the {kind} excitation is not used by this "
+                               f"analysis type; it belongs to {', '.join(users_of(kind))}")
+
+    @staticmethod
+    def _check_settings(a: Analysis, settings: dict) -> None:
+        from feab.analyses import TYPES
+        known = TYPES[a.type].SETTINGS
+        bad = sorted(set(settings) - set(known))
+        if bad:
+            raise CommandError(f"{a.type} has no setting(s) {', '.join(bad)} (known: {', '.join(known) or 'none'})")
+        choices = getattr(TYPES[a.type], "CHOICES", {})
+        for k, v in settings.items():
+            if k in choices:
+                if v not in choices[k]:
+                    raise CommandError(f"setting {k}: {v!r} is not one of {', '.join(choices[k])}")
+            elif k in getattr(TYPES[a.type], "TEXT_SETTINGS", ()):
+                if not isinstance(v, str):
+                    raise CommandError(f"setting {k}: a text is required, got {v!r}")
+            elif isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise CommandError(f"setting {k}: a number is required, got {v!r}")
+            else:
+                settings[k] = float(v)
+
+    @command
+    def add_support(self, analysis: str, kind: str, **fields) -> dict:
+        """Add a support feature (see `feature_kinds`) to an analysis."""
+        return self._add_feature(analysis, kind, fields, "supports", "support")
+
+    @command
+    def add_connection(self, analysis: str, kind: str, **fields) -> dict:
+        """Add a connection feature (for example `bolt`; see `feature_kinds` with domain connection) to an analysis."""
+        return self._add_feature(analysis, kind, fields, "connections", "connection")
+
+    def _add_feature(self, analysis: str, kind: str, fields: dict, attr: str, domain: str) -> dict:
+        a = self.project.analysis(analysis)
+        f = load_feature({"kind": kind, **fields}, f"{analysis}.{attr}", domain)
+        getattr(a, attr).append(f)
+        return dump(f)
+
+    @command
+    def add_load(self, analysis: str, case: str, kind: str, **fields) -> dict:
+        """Add a load feature to a load case of an analysis (the case is created when missing). A base excitation
+        (sine_base, random_base, shock_base, base_acceleration_history) is refused when the analysis type does not use it."""
+        a = self.project.analysis(analysis)
+        self._check_excitation(a, kind, case)
+        lc = next((c for c in a.cases if c.name == case), None)
+        if lc is None:
+            lc = LoadCase(name=case)
+            a.cases.append(lc)
+        f = load_feature({"kind": kind, **fields}, f"{analysis}.{case}", "load")
+        lc.loads.append(f)
+        return dump(f)
+
+    @command
+    def add_probe(self, analysis: str, name: str, point: list[float] | None = None, selection: str = "",
+                  quantities: list[str] | None = None, location: str = "interpolate", tolerance: float = 0.0) -> dict:
+        """Add a probe (the response at a point, or the mean over the nodes of a selection) to a harmonic,
+        random_vibration, response_spectrum, transient or explicit_dynamics analysis. quantities: any of displacement,
+        acceleration (absolute, g), von_mises, stress (default the first three). location: interpolate (tet10 shape
+        functions at the point) | node (nearest node). The curves: command probe_curves; the peaks are in the summary."""
+        from feab.analyses import TYPES
+        a = self.project.analysis(analysis)
+        if not getattr(TYPES.get(a.type), "PROBES", False):
+            users = ", ".join(k for k, m in TYPES.items() if getattr(m, "PROBES", False))
+            raise CommandError(f"analysis {analysis!r} ({a.type}) does not record probes; {users} do")
+        if any(getattr(p, "name", None) == name for p in a.probes):
+            raise CommandError(f"analysis {analysis!r} has a probe {name!r} already")
+        data: dict = {"kind": "probe", "name": name, "selection": selection, "location": location, "tolerance": tolerance}
+        if point is not None:
+            data["point"] = point
+        if quantities is not None:
+            data["quantities"] = quantities
+        f = load_feature(data, f"{analysis}.probes", "tool")
+        a.probes.append(f)
+        return dump(f)
+
+    # -------------------------------------------------------------------------------- computation
+    def _mesh_job(self, name: str = DEFAULT_MESH) -> dict:
+        """Settings of a named mesh for the mesher: the face refinements carry the rules of their selections."""
+        ms = dump(self.project.mesh_settings(name))
+        if ms.get("face_sizes"):
+            ms["face_sizes"] = [{**fs, "rule": dump(self.project.selection(fs["selection"]))} for fs in ms["face_sizes"]]
+        return ms
+
+    def _mesh_key(self, name: str = DEFAULT_MESH) -> str:
+        return mesh_key(dump(self.project.geometry), self._mesh_job(name), self.base)
+
+    def _mesh_for(self, name: str = DEFAULT_MESH) -> Mesh:
+        """The generated mesh of a name (meshed again when its key changed)."""
+        key = self._mesh_key(name)
+        m = self._meshes.get(name)
+        if m is None or m.key != key:
+            wd = self.workdir / ("mesh" if name == DEFAULT_MESH else f"mesh_{_hash(name)[:8]}")
+            if not self.in_process:
+                with self._worker_lock:
+                    self._start_worker()
+            m = generate(dump(self.project.geometry), self._mesh_job(name), self.base, wd)
+            self._meshes[name] = m
+        return m
+
+    def _inputs(self, a: Analysis) -> dict:
+        """Results of the sources of `a`; a source on another mesh is moved onto the mesh of `a` when the link allows it."""
+        out = {}
+        for src in self.sources(a):
+            res = self._results[src][1]
+            sa = self.project.analysis(src)
+            if sa.mesh == a.mesh or self.solves_project(a) or self.solves_project(sa):
+                out[src] = res
+                continue
+            out[src] = self._transferred(sa, a, res)
+        return out
+
+    def _cross_mesh_refusal(self, a: Analysis, src: str) -> str | None:
+        """Why the results of `src` (on another mesh) cannot be moved to the mesh of `a`; None = interpolation allowed."""
+        for role, s_ in a.links.items():
+            if s_ != src:
+                continue
+            if role == "base_state" and a.type in CROSS_MESH_BASE_STATE:
+                continue
+            return CROSS_MESH_REFUSED.get(role, f"the link {role!r} needs one discrete model")
+        for f in [*a.supports, *a.connections, *(ld for c in a.cases for ld in c.loads)]:
+            if src in f.sources() and f.KIND not in CROSS_MESH_FEATURES:
+                return f"the feature {f.KIND!r} reads the nodal results of one discrete model"
+        if a.links.get("base_state") == src:
+            from feab.discrete import split_features
+            if a.connections:
+                return "this analysis has connections (FE bolts, welds): the prestress state belongs to one discrete model"
+            if split_features(self.project, a):
+                return ("this analysis copies nodes of a contact or weld root; the prestress state is moved only onto a "
+                        "mesh without copied nodes")
+        return None
+
+    def _transferred(self, sa: Analysis, a: Analysis, res):
+        from feab.mesh.transfer import TransferError, locate
+        from feab.post.mesh_transfer import transfer_results
+        why = self._cross_mesh_refusal(a, sa.name)
+        if why is not None:
+            raise CommandError(f"analysis {a.name!r} (mesh {a.mesh!r}) takes the results of {sa.name!r} (mesh {sa.mesh!r}): "
+                               f"{why}; use the same mesh for both (command set_analysis_mesh)")
+        src_mesh, tgt_mesh = self._mesh_for(sa.mesh), self._mesh_for(a.mesh)
+        k = (src_mesh.key, tgt_mesh.key)
+        try:
+            if k not in self._transfers:
+                self._transfers[k] = locate(src_mesh.nodes, src_mesh.tets, tgt_mesh.nodes)
+            tr = self._transfers[k]
+            report = {"source": sa.name, "source_mesh": sa.mesh, "target_mesh": a.mesh, **tr.info}
+            return transfer_results(res, tr, report)
+        except TransferError as e:
+            raise CommandError(f"analysis {a.name!r}: the results of {sa.name!r} cannot be moved from mesh {sa.mesh!r} to "
+                               f"mesh {a.mesh!r}: {e}") from None
+
+    def sources(self, a: Analysis) -> list[str]:
+        """Analyses whose results `a` takes (its links and the sources of its features)."""
+        out = list(a.links.values())
+        for f in [*a.supports, *a.connections, *(ld for c in a.cases for ld in c.loads)]:
+            out += f.sources()
+        return sorted(set(out))
+
+    def solve_order(self, name: str, seen: tuple = ()) -> list[str]:
+        """The analysis and everything it depends on, dependencies first."""
+        if name in seen:
+            raise CommandError(f"analyses link to each other in a circle: {' -> '.join((*seen, name))}")
+        a = self.project.analysis(name)
+        out: list[str] = []
+        for src in self.sources(a):
+            for x in self.solve_order(src, (*seen, name)):
+                if x not in out:
+                    out.append(x)
+        return out + [name]
+
+    def _result_key(self, a: Analysis, _seen: tuple = (), memo: dict | None = None) -> str:
+        """Key of the inputs of an analysis. `memo` (one dict per pass over the project) keeps the key of every analysis
+        and mesh once, so the analysis graph is walked once however many analyses look at the same source."""
+        p = self.project
+        if memo is None:
+            memo = {}
+        hit = memo.get(("r", a.name))
+        if hit is not None:
+            return hit
+        deps = {}
+        for src in self.sources(a):
+            if src in _seen or src == a.name:
+                raise CommandError(f"analyses link to each other in a circle: {' -> '.join((*_seen, a.name, src))}")
+            deps[src] = self._result_key(p.analysis(src), (*_seen, a.name), memo)
+        if self.solves_project(a):                        # frame types: the frame model instead of the mesh
+            key = _hash({"frame": dump(p.frame), "materials": dump(p.materials), "analysis": dump(a),
+                         "budget": self.memory_budget_gb, "inputs": deps})
+        else:
+            mk = memo.get(("m", a.mesh))
+            if mk is None:
+                mk = memo[("m", a.mesh)] = self._mesh_key(a.mesh)
+            key = _hash({"mesh": mk, "materials": dump(p.materials), "assignment": p.assignment,
+                         "default": p.default_material, "selections": dump(p.selections), "analysis": dump(a),
+                         **({"shell_thickness": p.shell_thickness} if p.shell_thickness else {}),
+                         **({"shell_offset": p.shell_offset} if p.shell_offset else {}),
+                         "budget": self.memory_budget_gb, "inputs": deps})
+        memo[("r", a.name)] = key
+        return key
+
+    @staticmethod
+    def solves_project(a: Analysis) -> bool:
+        """True for an analysis type that solves the project itself (frames, ...) instead of a mesh: it needs no mesh."""
+        from feab.analyses import TYPES
+        return bool(getattr(TYPES.get(a.type), "SOLVES_PROJECT", False))
+
+    @command
+    @_on_snapshot
+    def mesh(self, name: str = DEFAULT_MESH) -> dict:
+        """Mesh the geometry with a named mesh (kept until the geometry, its settings or the selections of its face
+        refinements change)."""
+        try:
+            return self._mesh_for(name).summary()
+        except SchemaError as e:
+            raise CommandError(f"mesh: {e}") from None
+
+    @command(readonly=True)
+    def state(self, analysis: str) -> str:
+        """State of an analysis: up_to_date, needs_update, failed."""
+        return self._state(analysis)
+
+    def _state(self, analysis: str, memo: dict | None = None) -> str:
+        a = self.project.analysis(analysis)
+        try:
+            key = self._result_key(a, memo=memo)
+        except (OSError, SchemaError):
+            return "input_missing"
+        if analysis in self._results and self._results[analysis][0] == key:
+            return "up_to_date"
+        if analysis in self._failed and self._failed[analysis][0] == key:
+            return "failed"
+        return "needs_update"
+
+    @command
+    @_on_snapshot
+    def solve(self, analysis: str) -> dict:
+        """Solve an analysis and the analyses it is linked to (only what is not up to date); returns its summary."""
+        for name in self.solve_order(analysis):
+            self._solve_one(name)
+        return self._results[analysis][1].summary()
+
+    def _solve_one(self, analysis: str) -> None:
+        from feab.analyses import TYPES
+        a = self.project.analysis(analysis)
+        key = self._result_key(a)
+        if analysis in self._results and self._results[analysis][0] == key:
+            return
+        mod = TYPES.get(a.type)
+        if mod is None:
+            raise CommandError(f"analysis {analysis!r}: unknown type {a.type!r}")
+        for c in a.cases:                                  # a project file can hold an excitation that add_load refuses
+            for ld in c.loads:
+                self._check_excitation(a, ld.KIND, c.name)
+        settings = {**mod.SETTINGS, **a.settings}
+        missing = [k for k, v in settings.items() if v is None]
+        if missing:
+            raise CommandError(f"analysis {analysis!r} needs the setting(s) {', '.join(missing)} (command set_settings)")
+        roles = getattr(mod, "INPUTS", {})
+        missing_links = [r for r in roles if r not in a.links and r not in getattr(mod, "OPTIONAL_INPUTS", ())]
+        if missing_links:
+            raise CommandError(f"analysis {analysis!r} needs a link {', '.join(missing_links)} -> another analysis "
+                               f"(command link_analysis)")
+        for role, src in a.links.items():
+            self._check_link_type(a, role, src)
+        try:
+            inputs = self._inputs(a)
+            if getattr(mod, "SOLVES_PROJECT", False):       # no mesh: solved from the project in this process
+                res = mod.solve_project(self.project, a, settings, inputs, budget_gb=self.memory_budget_gb)
+            else:
+                res = self._solve_discrete(a, mod, settings, inputs, roles)
+        except Exception as e:
+            self._failed[analysis] = (key, str(e))
+            raise
+        self._results[analysis] = (key, res)
+        self._failed.pop(analysis, None)
+
+    def _solve_discrete(self, a: Analysis, mod, settings: dict, inputs: dict, roles: dict) -> Any:
+        from feab.discrete import build
+        mesh = self._mesh_for(a.mesh)
+        target = a
+        if getattr(mod, "INHERIT_SUPPORTS", None) and not a.supports and mod.INHERIT_SUPPORTS in a.links:
+            # the response uses the basis of its source, so it also uses the source's supports (and its connections
+            # when it has none of its own: the model of the basis)
+            src = self.project.analysis(a.links[mod.INHERIT_SUPPORTS])
+            target = dataclasses.replace(a, supports=list(src.supports),
+                                         connections=list(a.connections or src.connections))
+        if not len(mesh.tets) and mod.PHYSICS not in ("shell", "twod"):
+            raise CommandError(f"analysis {a.name!r} ({a.type}): the geometry has only surface parts (shells); use "
+                               "shell_static or shell_modal (twod_static or twod_modal for a planar 2D section). Solids "
+                               "and shells are not mixed in one analysis")
+        dm = getattr(mod, "build", build)(self.project, mesh, target, mod.PHYSICS, inputs, settings,
+                                          getattr(mod, "REQUIRES_SUPPORT", True))
+        moved = {k: v.info["mesh_transfer"] for k, v in inputs.items()
+                 if self.project.analysis(k).mesh != a.mesh and "mesh_transfer" in (getattr(v, "info", None) or {})}
+        if moved:                                          # the result info says which inputs were interpolated
+            dm.info["mesh_transfer"] = moved
+            warn = [f"{k}: {v['warning']}" for k, v in moved.items() if v.get("warning")]
+            if warn:
+                dm.info["warnings"] = [*dm.info.get("warnings", []), *warn]
+        if getattr(mod, "MATERIAL_DATA", False):           # post-processing types read material fields (fatigue: S-N, Rm, Re)
+            dm.info["material_data"] = {nm: dump(self.project.material(nm)) for nm in dm.info["materials"]}
+        if roles:
+            mod.attach(dm, {r: inputs[a.links[r]] for r in roles if r in a.links})
+        if self.in_process:
+            return mod.solve(dm, budget_gb=self.memory_budget_gb)
+        return self._solve_in_worker(a, dm)
+
+    def _start_worker(self) -> subprocess.Popen:
+        """The compute worker of the session: started at the first mesh (its imports overlap the meshing) or solve, and
+        again after a worker ended (out of memory, killed). It ends when the session closes its input."""
+        w = self._worker
+        if w is None or w.poll() is not None:
+            self.workdir.mkdir(parents=True, exist_ok=True)         # the folder of a closed session is made again
+            root = str(Path(__file__).resolve().parents[2])
+            env = dict(os.environ, PYTHONPATH=root + os.pathsep + os.environ.get("PYTHONPATH", ""), PYTHONIOENCODING="utf-8")
+            with open(self.workdir / "worker.log", "w", encoding="utf-8") as log:
+                w = self._worker = subprocess.Popen([sys.executable, "-m", "feab.analyses.worker"], stdin=subprocess.PIPE,
+                                                    stdout=subprocess.PIPE, stderr=log, env=env, text=True, encoding="utf-8",
+                                                    creationflags=0x08000000 if os.name == "nt" else 0)
+        return w
+
+    def _solve_in_worker(self, a: Analysis, dm) -> Any:
+        from feab.analyses import TYPES
+        job = self.workdir / f"job_{_hash(a.name)[:8]}"
+        shutil.rmtree(job, ignore_errors=True)
+        job.mkdir(parents=True)
+        dm.save(job / "discrete.npz")
+        (job / "job.json").write_text(json.dumps({"type": a.type, "budget_gb": self.memory_budget_gb}), encoding="utf-8")
+        with self._worker_lock:
+            w = self._start_worker()
+            try:
+                w.stdin.write(f"{job}\n")
+                w.stdin.flush()
+                done = w.stdout.readline().strip() == "done"
+            except OSError:
+                done = False
+            if not done:
+                rc = w.wait()
+                self._worker = None
+                tail = (self.workdir / "worker.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-3:]
+                raise CommandError(f"the compute worker ended with code {rc}: {' | '.join(tail)}")
+        if (job / "error.json").is_file():
+            err = json.loads((job / "error.json").read_text(encoding="utf-8"))
+            raise CommandError(f"{err['type']}: {err['message']}")
+        res = TYPES[a.type].Results.load(job / "results.npz")
+        shutil.rmtree(job, ignore_errors=True)
+        return res
+
+    def results(self, analysis: str):
+        """The results object of a solved analysis (not a command: large arrays)."""
+        if self.state(analysis) != "up_to_date":
+            raise CommandError(f"analysis {analysis!r} is not solved")
+        return self._results[analysis][1]
+
+    def mesh_object(self, name: str = DEFAULT_MESH) -> Mesh:
+        """The generated Mesh object of a named mesh (meshes when missing or out of date)."""
+        try:
+            return self._mesh_for(name)
+        except SchemaError as e:
+            raise CommandError(f"mesh: {e}") from None
+
+    def cached_mesh(self, name: str = DEFAULT_MESH) -> Mesh | None:
+        """Up-to-date Mesh object in memory without triggering Gmsh, or None."""
+        try:
+            key = self._mesh_key(name)
+        except (OSError, SchemaError):
+            return None
+        m = self._meshes.get(name)
+        return m if m is not None and m.key == key else None
+
+    def failure(self, analysis: str) -> str | None:
+        """Last failure message of an analysis when its current state is 'failed', else None."""
+        return self._failed[analysis][1] if self.state(analysis) == "failed" else None
+
+    def _discrete(self, a: Analysis):
+        """The discrete model of a mesh analysis with its settings and the results of its sources (sources solved)."""
+        from feab.analyses import TYPES
+        from feab.discrete import build
+        mod = TYPES[a.type]
+        return getattr(mod, "build", build)(self.project, self._mesh_for(a.mesh), a, mod.PHYSICS, self._inputs(a),
+                                            {**mod.SETTINGS, **a.settings}, getattr(mod, "REQUIRES_SUPPORT", True))
+
+    def _static_assessment(self, analysis: str, cmd: str, cases):
+        """(analysis, mesh, discrete model, case names) of a solved static analysis for the bolt / weld assessments."""
+        a = self.project.analysis(analysis)
+        if a.type != "static":
+            raise CommandError(f"{cmd}: {analysis!r} is a {a.type} analysis (static is required)")
+        self.solve(analysis)
+        names = [c.strip() for c in cases.split(",") if c.strip()] if isinstance(cases, str) else list(cases)
+        return a, self._mesh_for(a.mesh), self._discrete(a), names
+
+    @command
+    @_on_snapshot
+    def cross_check(self, analysis: str, backend: str = "calculix", threads: int = 0, keep_files: bool = False) -> dict:
+        """Solve the same discrete model of a static or modal analysis in an external program (backend 'calculix', run
+        as a separate process) and report the largest relative differences in displacements, von Mises stress,
+        reactions or frequencies and MAC against the own results (the analysis is solved first when needed)."""
+        from feab.backends import calculix
+        if backend != "calculix":
+            raise CommandError(f"unknown backend {backend!r} (calculix)")
+        a = self.project.analysis(analysis)
+        if a.type not in ("static", "modal"):
+            raise CommandError(f"cross_check: no CalculiX cross-check for {a.type!r} yet (static, modal)")
+        if a.links:
+            raise CommandError("cross_check: an analysis with linked inputs (prestress) is not cross-checked yet")
+        self.solve(analysis)
+        own = self._results[analysis][1]
+        dm = self._discrete(a)
+        try:
+            return calculix.cross_check(dm, own, a.type, self.workdir / f"ccx_{_hash(a.name)[:8]}", title=a.name,
+                                        keep_files=keep_files, threads=threads)
+        except (calculix.CcxError, calculix.DeckError) as e:
+            raise CommandError(f"cross_check: {e}") from None
+
+    def _nastran_model(self, analysis: str, cmd: str, solve: bool):
+        """(analysis, discrete model, own results or None) of a static / modal analysis for the Nastran commands."""
+        a = self.project.analysis(analysis)
+        if a.type not in ("static", "modal"):
+            raise CommandError(f"{cmd}: no Nastran export / comparison for {a.type!r} yet (static, modal)")
+        if a.links:
+            raise CommandError(f"{cmd}: an analysis with linked inputs (prestress) is not exported yet")
+        if solve:
+            self.solve(analysis)
+        else:
+            for name in self.solve_order(analysis)[:-1]:            # the sources (a heat analysis of a temperature field)
+                self._solve_one(name)
+        return a, self._discrete(a), (self._results[analysis][1] if solve else None)
+
+    @command
+    @_on_snapshot
+    def export_bdf(self, analysis: str, path: str, modes: int = 0) -> dict:
+        """Write the discrete model of a static (SOL 101) or modal (SOL 103) analysis as a Nastran bulk data file for NX /
+        Simcenter Nastran, MSC Nastran or MYSTRAN: the same nodes, tet10 elements, materials, supports, consistent nodal
+        forces and temperatures as the own solution (GRID = node + 1, CTETRA = element + 1, units mm t s N MPa). `modes`
+        of a modal analysis: 0 = its setting, plus 6 for a free body (rigid-body modes). Returns what was written."""
+        from feab.backends import nastran
+        a, dm, _ = self._nastran_model(analysis, "export_bdf", solve=False)
+        if a.type == "modal" and modes <= 0:
+            modes = int(float(a.settings.get("modes", 10))) + (0 if dm.fixed.any() else 6)
+        p = Path(path)
+        p = (p if p.is_absolute() else self.base / p).resolve()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            return nastran.write_bdf(dm, p, a.type, modes=max(int(modes), 1), title=a.name)
+        except nastran.BdfError as e:
+            raise CommandError(f"export_bdf: {e}") from None
+
+    @command
+    @_on_snapshot
+    def compare_op2(self, analysis: str, path: str = "", mode: str = "nx", tol: dict | None = None,
+                    keep_files: bool = False) -> dict:
+        """Compare the own results of a static or modal analysis with Nastran results in an OP2 file (NX / Simcenter
+        Nastran, MSC, MYSTRAN; needs the optional package pyNastran): displacements, support reactions, frequencies, MAC
+        matrix with mode pairing; stresses informative only. The same mesh (an exported BDF) is matched by GRID id or by
+        coordinates, another mesh gives global quantities only. `path` '' = export the BDF, run MYSTRAN (FEAB_MYSTRAN,
+        tools/mystran, PATH) and compare its OP2. `mode` 'nx' | 'msc' (pyNastran reader), `tol` = limits of the verdict."""
+        from feab.backends import nastran
+        a, dm, own = self._nastran_model(analysis, "compare_op2", solve=True)
+        try:
+            if path:
+                p = Path(path)
+                op = nastran.read_op2(p if p.is_absolute() else self.base / p, mode=mode)
+                return nastran.compare(dm, own, a.type, op, tol)
+            wd = self.workdir / f"mystran_{_hash(a.name)[:8]}"
+            shutil.rmtree(wd, ignore_errors=True)
+            wd.mkdir(parents=True)
+            try:
+                modes = len(own.frequencies) if a.type == "modal" else 0
+                nastran.write_bdf(dm, wd / "feab.bdf", a.type, modes=max(modes, 1), title=a.name)
+                run = nastran.run_mystran(wd / "feab.bdf")
+                out = nastran.compare(dm, own, a.type, nastran.read_op2(run["op2"], mode=mode), tol)
+                out["mystran"] = {"exe": run["exe"], "seconds": run["seconds"]}
+                if keep_files:
+                    out["workdir"] = str(wd)
+                return out
+            finally:
+                if not keep_files:
+                    shutil.rmtree(wd, ignore_errors=True)
+        except (nastran.BdfError, nastran.Op2Error, nastran.MystranError) as e:
+            raise CommandError(f"compare_op2: {e}") from None
+
+    @command
+    @_on_snapshot
+    def assess_bolts(self, analysis: str, cases: str = "", per_bolt: dict | None = None,
+                     preload_meaning: str = "after_settlement", pairs: list | None = None, **overrides) -> dict:
+        """Assess every FE bolt of a static analysis by VDI 2230 (calculator bolt_joint): thread, class and preload from
+        the bolt feature, layers, grip and bearing diameters from the mesh, F_A, F_Q and M_b per case from the FE forces
+        (force through the joint plane; the calculator gets n = Phi_FE / Phi_K, so its F_SA is the FE value). `cases`:
+        comma-separated names ('' = all, with the preload case). Keyword overrides go to the calculator of every bolt
+        (for example alpha_A, mu_T, p_G, en1993; n, load_introduction_table or load_introduction 'classic' = the VDI split
+        instead of the FE one), `per_bolt` = {bolt name: overrides}. `preload_meaning`: the FE preload F_V is
+        'after_settlement' (default: F_M,min = F_V + F_Z, F_M,max = alpha_A F_M,min), 'assembly_max' (F_M,max = F_V) or
+        'assembly_mean'. `pairs` = [[case_a, case_b, cycles]] (case_b '' = zero): Miner fatigue sum of the bolt force
+        ranges F_SA(a) - F_SA(b). Returns per bolt and case the rows, utilization, warnings, the FE values and their
+        origin, Phi_FE against the VDI Phi, and a table bolt x case."""
+        from feab.post.bolt_assessment import BoltAssessmentError, assess
+        a, mesh, dm, names = self._static_assessment(analysis, "assess_bolts", cases)
+        try:
+            from feab.mesh.split import model_mesh     # the copied nodes of open weld roots, as in the results
+            return assess(self.project, model_mesh(mesh, dm), a, dm, self._results[analysis][1], names, overrides, per_bolt,
+                          preload_meaning, pairs)
+        except BoltAssessmentError as e:
+            raise CommandError(f"assess_bolts: {e}") from None
+
+    @command
+    @_on_snapshot
+    def assess_welds(self, analysis: str, cases: str = "", pairs: list | None = None) -> dict:
+        """Assess every FE weld (connection 'weld') of a static analysis: per weld and case the segment table (line
+        forces f_n, f_o, f_l [N/mm] from the bonded contact, throat stresses sigma_perp, tau_perp, tau_par, EN 1993-1-8
+        directional method / butt weld, optional fatigue and IIW hot-spot stress at the toe, utilization) and the
+        governing segment. `cases`: comma-separated names ('' = all). `pairs` = [[case_a, case_b, cycles]] (case_b '' =
+        zero) replaces `fatigue.pairs` of the welds: Miner sum of the stress differences of the cases. Open root
+        (default): the contact is bonded only in the weld strips; see `limitation` and `open_root` in the result."""
+        from feab.post.weld_assessment import WeldError, assess
+        a, mesh, dm, names = self._static_assessment(analysis, "assess_welds", cases)
+        try:
+            return assess(self.project, mesh, a, dm, self._results[analysis][1], names, pairs)
+        except WeldError as e:
+            raise CommandError(f"assess_welds: {e}") from None
+
+    @command(readonly=True)
+    def summary(self, analysis: str) -> dict:
+        """Summary of the results of a solved analysis."""
+        return self.results(analysis).summary()
+
+    @command(readonly=True)
+    def status(self) -> dict:
+        """Project overview: geometry, parts, selections, analyses and their states."""
+        p = self.project
+        memo: dict = {}
+        return {"file": str(self.path) if self.path else None, "geometry": dump(p.geometry),
+                "parts": self._mesh.part_names if self._mesh else None,
+                "materials": [m.name for m in p.materials], "selections": [s.name for s in p.selections],
+                "meshes": p.mesh_names(),
+                "analyses": {a.name: {"type": a.type, "state": self._state(a.name, memo), "inputs": self.sources(a),
+                                      **({} if a.mesh == DEFAULT_MESH else {"mesh": a.mesh})}
+                             for a in p.analyses}}
+
+    @command
+    def set_memory_budget(self, gb: float | None = None) -> dict:
+        """Memory budget of the solver in GB (None = 80 % of the free memory)."""
+        self.memory_budget_gb = None if gb is None else float(gb)
+        return {"memory_budget_gb": self.memory_budget_gb}

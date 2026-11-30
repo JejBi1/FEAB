@@ -1,0 +1,194 @@
+# FEAB
+
+Finite element program built from one model, linked analyses and features as plugins (working name).
+Specification: `docs/projekt/FEAB_zadani.md` of the FEA Studio repository (to be moved here when the folder is separated).
+
+This folder is self-contained: it imports nothing of FEA Studio (`tests/test_layers.py` checks it) and can be moved
+into its own repository as it is.
+
+## State
+
+Works end to end: geometry (STEP or boxes) -> Gmsh tet10 in a child process -> discrete model -> assembly with the
+constraints eliminated element by element -> one rslab factorization for all load cases (memory plan before it) ->
+stresses and internal forces -> reactions and the equilibrium check, all through the session commands.
+
+Analysis types:
+
+| Type | Method |
+|---|---|
+| `static` | linear statics, one factorization for all load cases |
+| `heat` | steady conduction with convection, heat flux / flow / generation, radiation to the ambient and between faces (`cavity_radiation`: view factors with shadowing, radiosity, open to space; Newton with GMRES) |
+| `transient_heat` | implicit theta method (theta 0.5 ... 1, one factorization) or explicit forward Euler (theta 0, lumped capacity, no factorization) |
+| `transient` | implicit structural dynamics HHT-alpha / Newmark, one factorization for all steps and cases |
+| `explicit_dynamics` | explicit central differences, lumped (HRZ) mass, no factorization, automatic sub-steps below the stable step |
+| `modal` | natural frequencies: shift-invert Lanczos (ARPACK) over one rslab factor, completeness proved by the Sturm count (negative pivots of K - sigma M), dense LAPACK for small models; participation factors, effective masses, rigid modes of a free body |
+| `harmonic` | steady sine response to forces or a sine base excitation: mode superposition + static correction (`method` modal) or the complex symmetric system per frequency (`direct`, rslab complex LDL^T, one symbolic analysis per sweep) - the two check each other |
+| `random_vibration` | RMS (1-sigma, 3-sigma in the summary) to a base PSD: transfer functions over a grid dense around every mode, Segalman von Mises RMS, absolute acceleration in g |
+| `response_spectrum` | shock: modal peaks from an SRS, SRSS or CQC, missing mass by the static correction times the ZPA |
+| `frame_static` | frames and trusses (no mesh): exact Timoshenko element (one element per member is exact), hinges by condensation, springs, node / member / temperature / acceleration loads, one rslab factorization for all cases; diagrams N V T M and displacements analytic from the end forces; force + moment balance and nodal residual checked, a mechanism reported with its node |
+| `frame_modal` | natural frequencies of a frame: consistent Timoshenko mass on `segments` elements per member, the same eigen driver as `modal` (dense LAPACK or ARPACK over rslab, Sturm-proved completeness) |
+| `frame_buckling` | linear buckling (K + lambda K_G) phi = 0 of the one load case: load factors > 0, Sturm count of K + sigma K_G, Engesser shear correction; "no compression" is an error |
+| `buckling` | linear buckling of solids (K + lambda K_G) phi = 0: tet10 geometric stiffness at the 4 Gauss points from one case of a linked `static` analysis (link `base_state`, setting `base_case`, thermal strain included), load factors > 0, Sturm count of K + sigma K_G; "no compression" is an error. The same link on `modal` gives prestressed natural frequencies (K + K_G) phi = lambda M phi (stress stiffening) |
+| `nonlinear_static` | nonlinear statics solved by CalculiX (one ccx job): von Mises plasticity with isotropic hardening (material `Re` + `plastic_Et` bilinear, or a `plastic_curve` table) or linear kinematic / combined hardening (`plastic_hardening`; these run with NLGEOM), optional NLGEOM, load-controlled step sequence `Case*factor, ...` (load, unload, reload), increment control; surface-to-surface penalty contact pairs (connection `contact`: K = 10 x min E per mm, Coulomb friction mu, stick slope K / 100); results U, S, PEEQ, contact pressure / opening / slip / status per step end, pair forces from CF, equilibrium of RF vs the applied loads |
+| `shell_static`, `shell_modal` | thin-walled surface parts (faces of the STEP without a solid, thickness and offset per part `shell_thickness` / `shell_offset`, command `set_shell_thickness`) solved by CalculiX with S6 elements (expanded to C3D15): Gmsh tri6 mesh conforming on shared edges; supports `shell_support` fixed / pinned / symmetry / roller on the nodes of a selection (inclined ones in local node axes, `*TRANSFORM`), prescribed displacements and rotations `shell_displacement`, loads `shell_force` (area or edge), `shell_moment` (edge), `shell_pressure`, `shell_acceleration`; U, in-plane rotations, stresses top / mid / bottom (global axes or a surface frame), reactions with moments, equilibrium 1e-6 and moment balance 1e-4; modal: frequencies, shapes, participation, effective masses from ccx, free body with 6 rigid modes. Solids and shells are not mixed (docs `docs/methods/en/shells.md`) |
+| `twod_static`, `twod_modal` | 2D sections solved by CalculiX (setting `kind` axisymmetric CAX6 / plane_stress CPS6 / plane_strain CPE6, `thickness` for the plane kinds): planar faces of the STEP in the x-y plane (axisymmetric: x = r >= 0, y = the axis; axis nodes held radially), Gmsh tri6; supports `twod_support` fixed / symmetry / roller (x or y), loads `twod_pressure` and `twod_force` on edges, `twod_acceleration`, `twod_rotation` (centrifugal), `twod_temperature` (uniform dT); U, stresses (axisymmetric sigma_r, sigma_z, sigma_theta, tau_rz), reactions as totals over the circumference or thickness, equilibrium 1e-6 (axisymmetric: axial DOFs); modal: frequencies, shapes and effective masses of the whole body. Solids, shells and 2D sections are not mixed (docs `docs/methods/en/twod.md`) |
+| `model_check` | NASA-STD-5002B 4.9.3.1 model checks in one table: mass properties (CG, inertia), free-free rigid modes < 1e-4 Hz (or the float64 rounding floor of the mesh, then a warning), unit rigid-motion strain energy, grid point singularities, unit 1 g reactions = weight, and (link `basis`, optional) effective mass vs the 90 % goal and the modes vs 1.5 x `cutoff_Hz` |
+| `fatigue` | high-cycle fatigue per node, post-processing of a linked analysis (link `source`): from a `static` one = load history (`load_history` channels: factors of the static cases over time, superposition), signed von Mises or max principal, rainflow ASTM E1049, Goodman / Gerber, S-N of the material (`fatigue_SD`, `fatigue_ND`, `fatigue_k`, `fatigue_k2`, or an ESTIMATE from Rm for steels), Miner damage, life in blocks, safety on the stress; from a `random_vibration` one = spectral fatigue over `exposure_s` by Dirlik with the narrow band as a comparison, from the spectral moments of the equivalent von Mises stress process, 3-sigma information; load history options: multiaxial critical plane (`equivalent` critical_plane: Findley or normal stress, plane search over a hemisphere with refinement, shear projected onto directions of the plane, critical plane normal per node) and strain-life (`life_model` strain_life: Coffin-Manson-Basquin with SWT or Morrow, Neuber or Glinka notch rule on the cyclic Ramberg-Osgood curve, material fields `en_*` or an ESTIMATE by the uniform material law) |
+
+The three response types take a modal basis through a link (`link_analysis(analysis, "basis", "Modal")`) and use its
+supports; base excitations are the plugins `sine_base`, `random_base`, `shock_base` (tables in Hz, g or g^2/Hz,
+log-log interpolated). They warn when the basis carries less than 90 % of the mass in an excited direction.
+
+Probes (command `add_probe`, list `probes` of an analysis): the response at a point (interpolated with the tet10 shape
+functions, or the nearest node) or the mean over a selection, for the response analyses and the two structural time
+integrations: complex response and transmissibility (harmonic), response PSDs with RMS, 3-sigma and a Miles line
+(random vibration), peak values (response spectrum), the history at every time step (transient, explicit dynamics).
+Only the probe curves are kept; the peaks are in the summary, the curves come from `probe_curves(analysis, probe)`.
+Code `feab/post/probes.py`, feature `feab_plugins/probes.py`, docs `docs/methods/en/analyses.md#probes`.
+
+The frame model (`Project.frame`: nodes, sections = EN profile or shape + material, members straight or arcs, beam or
+truss, releases, orientation) is set by the command `set_frame`; its supports and loads are the plugins of
+`feab_plugins/frame.py` (`frame_support`, `node_load`, `member_load`, `member_temperature`, `frame_acceleration`, physics
+"frame"). Frame analyses are solved in the main process; their cache key holds the frame model instead of the mesh.
+
+Explicit = no matrix factorization and no factor memory, but a step below the stability limit (estimated by power
+iteration, capped by the Gershgorin bound); implicit = any step, chosen for accuracy. Dynamics: loads from rest, as a step or over time
+(load curves, base acceleration history), Rayleigh damping. Analyses are linked by their features: a
+`temperature_field` load of a static case takes the temperatures of a heat analysis (at a time for a transient one);
+the session solves the sources first and the cache key of an analysis includes the keys of its sources, so a change of
+the heat analysis makes the static one out of date. Heat balance is checked like the equilibrium.
+
+Meshes: the project mesh is the mesh `default`; further named meshes (`add_mesh`) let analyses use different meshes of the
+same geometry (for example coarse heat, fine stress). A change of one mesh makes only its analyses out of date. A
+`temperature_field` or the `base_state` of `modal` / `buckling` on another mesh is interpolated with the tet10 shape
+functions of the source mesh (the base state as displacements; the stresses and K_G are computed again on the target
+elements); a modal `basis`, a fatigue `source` and states with bolts are refused across meshes. Docs:
+`docs/methods/en/links.md#mesh_transfer`, `solvers.md#local_refinement`, `kernel.md#mesh_convergence`.
+
+| Part | Where |
+|---|---|
+| Schemas (validation, JSON, description for forms / MCP) | `feab/model/schema.py` |
+| Project: model + analyses + links | `feab/model/project.py` |
+| Mesh (Gmsh child process); named meshes (`Project.meshes`, `Analysis.mesh`, commands `add_mesh`, `set_mesh`, `set_analysis_mesh`, `list_meshes`, `remove_mesh`); local refinement (spheres, face sizes on selections: Gmsh fields Ball / Distance + Threshold / Min; `refine_hot_spots` from a static result); mesh-to-mesh field transfer with the tet10 shape functions (`transfer.py`) | `feab/mesh/` |
+| Mesh convergence: Richardson extrapolation, observed order, GCI (Celik et al. 2008), singularity warnings; commands `convergence`, `refine_hot_spots` | `feab/post/convergence.py` (numerics), `feab/app/refine.py` (commands) |
+| Reference elements, assembly, recovery, loads, solver | `feab/kernel/` |
+| Discrete model and the plugin context | `feab/discrete/` |
+| Analysis types (static, heat, transient_heat), compute worker process | `feab/analyses/` |
+| Results, reactions, equilibrium | `feab/post/` |
+| Analytic calculators: sections (EN profiles in `data/profiles_en.json`, parametric shapes), beams (Macaulay, continuous), curved bars (Winkler-Bach), arcs and rings (Castigliano), column buckling; bolted joints (VDI 2230-1:2015 + EN 1993-1-8:2005, fastener tables in `data/fasteners.json`), bolt groups, fillet weld lines / groups (EN 1993-1-8 directional method, EN 1993-1-9 / IIW fatigue) | `feab/analytic/` (commands `calculator_kinds`, `calculate`) |
+| Frame element, assembly, loads, diagrams | `feab/analytic/frame.py`; model `feab/model/frame.py`; eigen driver shared with `modal` `feab/analyses/_eigen.py` |
+| Session commands (shared by window, MCP, CLI): the core (project file, geometry, materials, analyses, features, cache of meshes and results, solve, the verification and export commands) | `feab/app/session.py` |
+| Commands that edit the model (`new_project`, `remove_*`, `update_feature`, `rename`, `duplicate_analysis`, `add_library_material`) and find what refers to an object | `feab/app/edit.py` |
+| Commands of the named meshes (`add_mesh`, `set_mesh`, `remove_mesh`, `list_meshes`, `set_analysis_mesh`), the lists of what exists (`analysis_types`, `feature_kinds`, `calculator_kinds`, `calculate`, `list_materials`), the setup check (`check_setup`), the geometry preview, `cancel` | `feab/app/meshes.py`, `catalog.py`, `checks.py`, `preview.py`, `runctl.py` |
+| Result access of the window and MCP: fields, `result_overview` (extremes, reactions, equilibrium, safety against Re / Rm, modes: the one place that computes them), `probe_point`, `hotspots`, `export_results`, probe and bolt curves | `feab/app/results_api.py` |
+| Calculation report (HTML, PDF through Qt; command `report`, loaded by `feab/app/extensions.py`) | `feab/report/` (`command.py`, `data.py`, `html.py`, `pdf.py`, `images.py`) |
+| Desktop window (optional extra `feab[ui]`: PySide6 + VTK viewer, face picking, model tree with states, inspector with schema forms, result tables, plots, animation; see "Desktop window" below) | `feab/ui/` |
+| MCP server: one tool per session command, generated from the `@command` registry | `feab/mcp/` (docs `docs/mcp/en.md`, `docs/mcp/cs.md`) |
+| Supports and loads | `feab_plugins/structural.py`, `feab_plugins/thermal.py`, `feab_plugins/frame.py` |
+| CalculiX backend: deck from the DiscreteModel, ccx as a separate process (FEAB_CCX, else the FEA Studio build `tools/calculix/**/ccx_spooles`, else PATH), .dat / .frd readers; session command `cross_check(analysis)` compares the own `static` / `modal` results with ccx on the same model; `nonlinear.py` = the nonlinear static deck (plasticity, steps, contact) and its readers | `feab/backends/calculix/` |
+| Nastran cross-check (optional, for NX / Simcenter Nastran, MSC Nastran, MYSTRAN): `export_bdf(analysis, path)` writes the discrete model as a bulk data file (SOL 101 / SOL 103, the same consistent nodal forces); `compare_op2(analysis, path)` reads an OP2 (needs the optional package pyNastran, extra `feab[nastran]`) and compares displacements, reactions, frequencies and the MAC matrix (same mesh by GRID id or coordinates, another mesh: global values only); `path` "" = run MYSTRAN on the exported file. Docs `docs/crosscheck/en.md` (Czech `cs.md`) | `feab/backends/nastran/` |
+| FE bolt with preload (a connection: `Analysis.connections`, command `add_connection`; rigid bearing faces + Timoshenko beam, VDI 2230 stiffness, thermal elongation alpha L dT with expanding rigid faces, head / nut / washer masses on the faces); constraint equations between nodes (master-slave elimination T^T K T, extra nodes) | `feab_plugins/bolt.py`, `feab/kernel/constraints.py`, `feab/analyses/_space.py` (the one reduced space of every structural analysis, free or bolted: static with temperature and acceleration loads in `static.py`; modal, buckling, model_check: T^T M T with the bolt mass, T^T K_G T + N K_G of the bolt; response analyses and time integrations: the reduced system, mode shapes back to the reduced unknowns, bolt section forces as response quantities with the preload as the static state or the start state; command `bolt_curves`) |
+| FE weld (a connection: a line with a throat a on the contact of two conforming parts, no weld body; open root by default = the contact is bonded only in a strip along each line, the other contact nodes of the attached part are copied in the discrete model (`feab/mesh/split.py`); fillet or butt; session command `assess_welds`: line forces per segment from the internal nodal forces of the attached part, throat stresses, EN 1993-1-8 4.5.3.2 / 4.7.1, optional EN 1993-1-9 / IIW fatigue per case or from pairs of cases, IIW structural hot-spot stress at the toes of fillet welds) | `feab_plugins/weld.py`, `feab/post/weld_assessment.py` |
+
+Not yet: sequence memory of the hysteresis loops in strain-life, frames connected to solids, steel member checks, contact / separation of bolted parts, contact pressure on an open weld root, and arc-length control in `nonlinear_static`.
+
+## Use
+
+```
+python -m feab run examples/cantilever.feab.json
+python -m feab run examples/heated_plate.feab.json   # transient heat -> thermal stress
+python -m feab ui [project.feab.json]               # desktop window (= python -m feab.ui; needs the extra feab[ui])
+python -m feab commands        # the command set (what MCP will expose)
+python -m feab features        # feature schemas
+python -m feab mcp             # MCP server over stdio (= python -m feab.mcp; needs the extra feab[mcp])
+```
+
+### Desktop window
+
+`python -m feab ui [project.feab.json]` (extra `feab[ui]`). Everything the window does goes through the session commands, so it
+shows what MCP and the CLI would do.
+
+- **Project**: New / Open / Save / Open Recent (asks before unsaved changes are lost, `*` in the title), Import STEP (the faces
+  are shown and can be picked right after the import, before meshing).
+- **Model tree** (left dock): geometry, parts, materials, selections, meshes, analyses with supports, loads (per case),
+  connections, probes, links and results; kind and state columns (solved / stale / error); a context menu and the keys F2 /
+  Delete rename, duplicate and delete (an item that others use is refused with the list of its users, then forced on request).
+- **Inspector** (right dock): the form of the selected item, generated from the schemas (selections, materials and cases are
+  offered as choices, errors show under the field); Apply runs `update_feature` / `add_*` / `set_*`. **Add** menu: material
+  (dialog with the material library), selection from the picked faces (Shift adds), mesh, analysis, support, load, load case,
+  connection, probe. Faces picked in the view go into the open selection form.
+- **View**: Fit / Iso / X / Y / Z, edges, colouring by part / face / result, supports, loads and connections drawn on the model
+  (**Setup**; hidden over a result unless switched on), the probe mode (click a point: values of the shown case in the view, the
+  history over time in the plots), screenshot. A mesh or result that went out of date after an edit stays on screen with an
+  OUT OF DATE badge (it is not cleared; probe and export are off until the analysis is solved again).
+- **Run**: Mesh / Mesh all, Check (errors, warnings and notes about the setup; the same check runs before every solve), Solve,
+  Report (self-contained HTML, PDF through Qt). Meshing and solving run in the background with progress and Cancel; the tree,
+  the inspector and the file commands are locked meanwhile.
+- **Results** (bottom dock): tables of the extremes, reactions with the equilibrium check, safety against Re / Rm per part,
+  modes with the effective masses, solver warnings; curve plots (probes, FE bolts, history of a point); the raw JSON summary.
+  The result toolbar chooses the field, the case or mode, the deformation scale, the legend range (automatic or fixed), the
+  number of colour bands, min / max markers and the undeformed outline. Static, modal / buckling, time and response results
+  animate (play, speed, time slider).
+- **Export**: PNG of the view, results as CSV or VTU (ParaView, with the displacement vector). **Tools**: the analytic calculators.
+
+MCP server: every session command is a tool `feab_<command>` (the server makes the tools from the `@command` registry,
+so a new command is a new tool). Commands with free fields take them as one object (`fields`, `props`, `rules`,
+`settings`); `feab_feature_kinds`, `feab_analysis_types`, `feab_calculator_kinds` and `feab_schema` give their schemas.
+HTTP: `python -m feab.mcp --transport streamable-http --port 8767`; a host that is not loopback needs `--token`
+(or `FEAB_MCP_TOKEN`). Client configuration (stdio, `mcpServers` format):
+
+```json
+{"mcpServers": {"feab": {"command": "<path to the Python of the FEAB environment>", "args": ["-m", "feab.mcp"]}}}
+```
+
+Details, security and the workflow: `docs/mcp/en.md` (Czech: `docs/mcp/cs.md`).
+
+Needs Python 3.11+, numpy, scipy, numba, gmsh; rslab for the direct solver (without it SciPy SuperLU is used - slow);
+pyNastran only for reading Nastran OP2 files (optional).
+
+## Tests
+
+```
+python -m pytest              # fast: schemas, exact patch tests, gravity, cantilever, heat (exact 1D, Fourier), links, layers
+python -m pytest -m ""        # also the whole chain with Gmsh and the compute worker
+```
+
+## Architecture rules
+
+Tests keep these (`tests/test_layers.py`, `tests/test_architecture.py`); a change that breaks one fails the fast suite.
+
+- **Layers.** `model` -> `analytic` -> `mesh` -> `kernel` -> `discrete` -> `post` -> `backends` -> `analyses` -> `app` -> `mcp` -> `ui` -> `report` -> `cli`:
+  an import goes to the same or a lower layer, the lazy ones inside functions and `importlib.import_module("...")` included. Plugins
+  (`feab_plugins`) stay above `post` and below `analyses`. FEAB never imports FEA Studio. Every package of `feab/` has its place in the order.
+- **The application does not import upwards.** A command that needs a higher layer (`report` draws with the scene of the window) lives
+  there (`feab/report/command.py`) and is named in `feab/app/extensions.py`; `import feab.app` registers it, so a window, the MCP
+  server, the command line and a test all have the same commands. A module listed there must be above `app`.
+- **The window and the report use the session through its public API only.** `feab/ui` and `feab/report` call `Session.run(...)` and the
+  documented read methods (`project_data()` = a copy of the project, `state`, `failure`, `results`, `cached_mesh`, `path`, `base`,
+  `workdir`, ...; the list is `SESSION_API` in the test). Every change of the project is a command. The live `session.project`, the
+  caches and every `_private` attribute are off limits; a front end that needs more gets a documented method on `Session`.
+- **No `_private` name is imported across packages.** The name is public or the caller does not use it.
+- **One source of numbers.** Safety factors, reactions, the equilibrium verdict, modes and warnings of a result come from `result_overview`
+  (`feab/app/results_api.py`): the result panel, the MCP tool and the report show the same rows. The feature fields that name a selection,
+  a load case, an analysis, a material or a part are listed once, in `feab/model/refs.py`.
+- **Commands.** A module of `feab/app` that defines `@command` is imported by `feab/app/__init__.py`; a command defined twice is an error.
+- **No dead names.** `vulture --min-confidence 80` finds no unused import, variable or argument (the test runs it when vulture is installed).
+
+## Plugin
+
+```python
+@feature("pressure", "load", "Pressure")
+class Pressure(Feature):
+    selection: str = field(help="Selection of faces")
+    value: float = field(unit="MPa", help="Positive = into the body")
+
+    def discretize(self, ctx):
+        ctx.add_load(integrate.pressure(ctx.mesh.nodes, ctx.faces(self.selection), self.value))
+```
+
+A module in `feab_plugins/` is found automatically. `@feature(..., physics="thermal")` for heat analyses; a feature that
+reads another analysis returns its name from `sources()`. Units: mm, N, t, s, MPa; heat in degC, W, W/m^2, W/(m K), J/(kg K).
+
+## Licence
+
+GPL-3.0-or-later.

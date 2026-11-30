@@ -1,0 +1,295 @@
+"""The 3D view without a window: surface / field preparation, setup markers, legend options, stale badge, probe pick.
+
+The markers and the geometry helpers are pure NumPy; the `VtkScene` state is checked on the VTK objects (no GL context
+needed); one test renders a PNG offscreen and looks at its pixels."""
+import numpy as np
+import pytest
+
+pytest.importorskip("vtkmodules.vtkRenderingCore")
+pytest.importorskip("PySide6.QtWidgets")
+
+from feab.app import Session
+from feab.ui.scene import (arrow_mesh, barycentric, extract_fields, legend_entries, legend_range, reference_point,
+                           setup_markers, surface_triangles, value_extrema)
+from feab.ui.viewer import VtkScene
+from tests.helpers import box_mesh
+
+L = (10.0, 10.0, 60.0)
+
+
+@pytest.fixture(scope="module")
+def sess(tmp_path_factory):
+    s = Session(workdir=tmp_path_factory.mktemp("scene"), in_process=True)
+    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, *L]])
+    s.run("add_material", name="Steel", E=210000.0, nu=0.3, rho=7.85e-9)
+    for i in range(1, 7):
+        s.run("add_selection", name=f"F{i}", faces=[i])
+    s.run("add_selection", name="Nowhere", plane={"point": [0, 0, 500], "normal": [0, 0, 1]})
+    mesh = box_mesh(L, (2, 2, 8))
+    mesh.key = s._mesh_key()
+    s._mesh = mesh
+    s.run("add_analysis", name="Static", type="static")
+    s.run("add_support", analysis="Static", kind="fixed", selection="F5")
+    s.run("add_load", analysis="Static", case="Pull", kind="force", selection="F6", F=[0, 100, 0])
+    s.run("add_load", analysis="Static", case="Pull", kind="pressure", selection="F2", value=2.0)
+    s.run("add_load", analysis="Static", case="Suck", kind="pressure", selection="F2", value=-1.0)
+    s.run("add_load", analysis="Static", case="G", kind="acceleration", a=[0, 0, -9810.0])
+    s.run("solve", analysis="Static")
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def scene(sess):
+    sc = VtkScene()
+    sc.set_surface(surface_triangles(sess._mesh))
+    return sc
+
+
+def by_kind(markers, kind, i=0):
+    return [m for m in markers if m["kind"] == kind][i]
+
+
+def test_surface_and_extract_fields(sess):
+    mesh = sess._mesh
+    surf = surface_triangles(mesh)
+    assert len(surf["triangles"]) == len(surf["face_id"]) == 4 * len(surf["edges"]) and len(surf["edges"]) == int((mesh.tri_parts[:, 1] == -1).sum())
+    res = sess.results("Static")
+    f = extract_fields(res, mesh.n_nodes)
+    assert f["cases"] == list(res.case_names) == ["Pull", "Suck", "G"]
+    assert f["default_field"] == "von Mises [MPa]" and f["animation"] == "static" and f["times"] is None
+    assert np.array_equal(f["fields"]["von Mises [MPa]"](1), res.vm[:, 1])
+    assert np.array_equal(f["disp"](0), res.U[:, :, 0]) and f["view"].cases == f["cases"]
+    empty = extract_fields(object(), 5)
+    assert empty["cases"] == [] and empty["fields"] == {} and empty["disp"](0) is None and empty["default_field"] == ""
+
+
+def test_markers_of_supports_and_loads(sess):
+    mesh = sess._mesh
+    ms = setup_markers(sess.project, mesh, "Static")
+    assert [m["kind"] for m in ms] == ["fixed", "force", "pressure", "pressure", "acceleration"]
+    fix = by_kind(ms, "fixed")
+    assert fix["role"] == "support" and fix["selection"] == "F5" and fix["arrows"] == []
+    tri = np.asarray(fix["triangles"])
+    assert tri.shape[1] == 3 and np.allclose(mesh.nodes[tri][:, :, 2], 0.0)                # the faces at z = 0
+    assert len(tri) == 4 * int(np.isclose(mesh.nodes[mesh.tris[:, :3]][:, :, 2], 0).all(axis=1).sum())
+    force = by_kind(ms, "force")
+    (a,) = force["arrows"]
+    assert np.allclose(a["tail"], [5, 5, 60]) and a["tip"][0] == pytest.approx(5) and a["tip"][1] > 5 and a["tip"][2] == pytest.approx(60)
+    assert np.linalg.norm(a["tip"] - a["tail"]) == pytest.approx(0.16 * np.linalg.norm(L), rel=0.02)
+    # positive pressure on the face x = 10 pushes in: the arrows end on the face and come from outside
+    p = by_kind(ms, "pressure", 0)
+    assert 1 <= len(p["arrows"]) <= 9
+    assert all(a["tip"][0] == pytest.approx(10.0) and a["tail"][0] > 10.0 for a in p["arrows"])
+    s = by_kind(ms, "pressure", 1)                                                           # suction: away from the face
+    assert all(a["tail"][0] == pytest.approx(10.0) and a["tip"][0] > 10.0 for a in s["arrows"])
+    g = by_kind(ms, "acceleration")
+    (ga,) = g["arrows"]
+    assert np.allclose(ga["tail"], [5, 5, 30]) and ga["tip"][2] < 30 and len(g["triangles"]) == 0
+    assert len(setup_markers(sess.project, mesh, "Static", case="G")) == 2                   # support + the case G only
+    assert [m["role"] for m in setup_markers(sess.project, mesh, "Static", case="Pull")] == ["support", "load", "load"]
+    names = [lab for lab, _ in legend_entries(ms)]
+    assert names == ["Fixed support", "Force", "Pressure", "Acceleration"]
+
+
+def test_markers_of_other_features(sess):
+    s = sess
+    s.run("add_analysis", name="Miss", type="static")
+    s.run("add_load", analysis="Miss", case="C", kind="force", selection="Nowhere", F=[1, 0, 0])
+    (lost,) = setup_markers(s.project, s._mesh, "Miss")
+    assert lost["kind"] == "force" and len(lost["triangles"]) == 0 and lost["arrows"]         # a selection without a face
+    s.run("add_analysis", name="Dyn", type="harmonic", f_min=10.0, f_max=100.0, points=5)
+    s.run("add_load", analysis="Dyn", case="Sine", kind="sine_base", direction=[0, 1, 0], g=1.0)
+    s.run("add_probe", analysis="Dyn", name="P", point=[5.0, 5.0, 40.0])
+    ms = setup_markers(s.project, s._mesh, "Dyn")
+    base, probe = by_kind(ms, "sine_base"), by_kind(ms, "probe")
+    assert base["label"] == "Base excitation" and base["arrows"][0]["tip"][1] > base["arrows"][0]["tail"][1]
+    assert np.allclose(probe["points"], [[5, 5, 40]]) and probe["role"] == "tool"
+    s.run("add_analysis", name="Th", type="heat")
+    s.run("add_support", analysis="Th", kind="temperature", selection="F5", value=20.0)
+    s.run("add_support", analysis="Th", kind="convection", selection="F6", h=10.0, ambient=20.0)
+    s.run("add_load", analysis="Th", case="C", kind="heat_flux", selection="F1", q=100.0)
+    th = setup_markers(s.project, s._mesh, "Th")
+    assert [m["kind"] for m in th] == ["temperature", "convection", "heat_flux"]
+    assert len(by_kind(th, "heat_flux")["arrows"]) >= 1 and all(len(m["triangles"]) for m in th)
+
+
+def test_arrow_mesh_geometry():
+    pts, tri = arrow_mesh([[0, 0, 0], [1, 1, 1]], [[0, 0, 10], [1, 1, 1]], sides=6)         # the second has no length
+    assert pts.shape == (2 * 19, 3) and tri.shape == (2 * (6 * 5), 3) and tri.max() == len(pts) - 1
+    assert np.allclose(pts[18], [0, 0, 10]) and np.allclose(pts[:6].mean(axis=0), [0, 0, 0])   # tip last, tail ring around the tail
+    assert np.allclose(pts[6:12].mean(axis=0), [0, 0, 7.0])                                   # the shaft ends at 70 %
+    assert np.abs(np.linalg.norm(pts[:6, :2], axis=1) - 0.25).max() < 1e-12
+    assert np.isfinite(pts).all()
+    assert arrow_mesh(np.zeros((0, 3)), np.zeros((0, 3)))[0].shape == (0, 3)
+
+
+def test_legend_and_probe_helpers():
+    assert value_extrema(np.array([3.0, np.nan, -1.0, 7.0])) == {"min": (2, -1.0), "max": (3, 7.0)}
+    assert value_extrema(np.array([np.nan])) is None
+    assert legend_range(np.array([2.0, 5.0])) == (2.0, 5.0) and legend_range(np.array([2.0, 5.0]), (9.0, 1.0)) == (1.0, 9.0)
+    lo, hi = legend_range(np.array([4.0, 4.0]))
+    assert lo == 4.0 and hi > lo
+    a, b, c = np.array([0.0, 0, 0]), np.array([4.0, 0, 0]), np.array([0.0, 4, 0])
+    w = barycentric(np.array([1.0, 1.0, 0.0]), a, b, c)
+    assert w.sum() == pytest.approx(1.0) and np.allclose(w, [0.5, 0.25, 0.25])
+    shown = np.array([a, b, c]) + np.array([0, 0, 3.0])                                       # the triangle moved up
+    ref = np.array([a, b, c]) * 2
+    assert np.allclose(reference_point(np.array([1.0, 1.0, 3.0]), shown, ref), [2.0, 2.0, 0.0])
+
+
+def test_stale_clear_and_scalar_bar(sess, scene):
+    res = sess.results("Static")
+    view = extract_fields(res, sess._mesh.n_nodes)["view"]
+    info = scene.show_result(view, 0, "von Mises [MPa]")
+    assert scene.scalar_bar.GetVisibility() and info["scale"] > 0 and scene.deform_scale == pytest.approx(info["scale"])
+    assert scene.scale_actor.GetVisibility() and "x" in scene.scale_actor.GetInput()
+    scene.set_stale(True)
+    assert scene.stale and scene.stale_actor.GetVisibility() and "OUT OF DATE" in scene.stale_actor.GetInput()
+    scene.set_stale(True, "REMESH")
+    assert scene.stale_actor.GetInput() == "REMESH"
+    scene.set_stale(False)
+    assert not scene.stale_actor.GetVisibility()
+    scene.set_stale(True)
+    scene.show_setup(setup_markers(sess.project, sess._mesh, "Static"))
+    scene.clear()
+    assert not scene.scalar_bar.GetVisibility() and not scene.stale_actor.GetVisibility() and not scene.scale_actor.GetVisibility()
+    assert not scene.setup_actor.GetVisibility() and not scene.arrow_actor.GetVisibility() and not scene.setup_legend.GetVisibility()
+    assert not scene.mm_actor.GetVisibility() and scene._surf_pd.GetNumberOfPolys() == 0 and scene._pts.GetNumberOfPoints() == 0
+
+
+def test_legend_options(sess, scene):
+    res = sess.results("Static")
+    view = extract_fields(res, sess._mesh.n_nodes)["view"]
+    scene.show_result(view, 0, "von Mises [MPa]")
+    vm = view.field("von Mises [MPa]", 0)
+    assert scene.lut.GetTableRange() == (vm.min(), vm.max()) and scene.lut.GetNumberOfTableValues() == 256
+    scene.set_legend(range=(0.0, 100.0), bands=6)
+    assert scene.lut.GetTableRange() == (0.0, 100.0) and scene.lut.GetNumberOfTableValues() == 6
+    assert scene._surf_map.GetScalarRange() == (0.0, 100.0) and scene.scalar_bar.GetNumberOfLabels() == 7
+    scene.show_result(view, 1, "von Mises [MPa]")                                              # the options survive a new field
+    assert scene.lut.GetTableRange() == (0.0, 100.0) and scene.lut.GetNumberOfTableValues() == 6
+    scene.set_legend(range=None, bands=0, minmax=True)
+    k = view.field("von Mises [MPa]", 1)
+    assert scene.lut.GetTableRange() == (k.min(), k.max()) and scene.lut.GetNumberOfTableValues() == 256
+    assert scene.mm_actor.GetVisibility() and all(scene._mm_labels[x].GetVisibility() for x in ("min", "max"))
+    assert f"node {int(np.argmax(k))}" in scene._mm_labels["max"].GetInput() and f"{k.max():.4g}" in scene._mm_labels["max"].GetInput()
+    node = int(np.argmax(k))
+    assert np.allclose(scene._mm_labels["max"].GetPosition(), scene._pts.GetPoint(node))        # on the deformed node
+    scene.set_legend(minmax=False)
+    assert not scene.mm_actor.GetVisibility()
+    scene.set_coloring("Part")                                                                    # no result: no bar, no markers
+    assert not scene.scalar_bar.GetVisibility()
+
+
+def test_undeformed_outline_and_scale(sess, scene):
+    view = extract_fields(sess.results("Static"), sess._mesh.n_nodes)["view"]
+    scene.show_result(view, 0, "|U| [mm]", scale_mult=2.0)
+    s2 = scene.deform_scale
+    scene.show_result(view, 0, "|U| [mm]", scale_mult=1.0)
+    assert s2 == pytest.approx(2 * scene.deform_scale) and "x" in scene.scale_actor.GetInput()
+    assert not scene.undef_actor.GetVisibility()
+    scene.set_undeformed(True)
+    assert scene.undef_actor.GetVisibility() and np.allclose(
+        np.array([scene._undef_pd.GetPoint(i) for i in range(5)]), sess._mesh.nodes[:5])
+    assert not np.allclose(scene._pts.GetPoint(sess._mesh.n_nodes - 1), sess._mesh.nodes[-1])    # the shown model moved
+    scene.update_geometry(sess._mesh.nodes)                                                        # undeformed: no scale text
+    assert scene.deform_scale == 0.0 and not scene.scale_actor.GetVisibility()
+    scene.update_geometry(sess._mesh.nodes, np.ones((sess._mesh.n_nodes, 3)), 3.0, label_scale=9.0)
+    assert "9" in scene.scale_actor.GetInput() and scene.deform_scale == 3.0
+
+
+def test_show_setup_and_pick_point(sess, scene):
+    ms = setup_markers(sess.project, sess._mesh, "Static")
+    scene.show_setup(ms)
+    assert scene.setup_actor.GetVisibility() and scene.arrow_actor.GetVisibility() and scene.setup_legend.GetNumberOfEntries() == 4
+    assert scene._setup_pd.GetNumberOfPolys() == sum(len(m["triangles"]) for m in ms)
+    assert scene._arrow_pd.GetNumberOfPolys() == sum(len(m["arrows"]) for m in ms) * 40
+    bad = [dict(ms[0], triangles=np.array([[0, 1, 10 ** 6]]))]                                    # a node that does not exist is dropped
+    scene.show_setup(bad)
+    assert scene._setup_pd.GetNumberOfPolys() == 0 and not scene.setup_actor.GetVisibility()
+    scene.show_setup(ms)
+    scene.set_surface(surface_triangles(sess._mesh))                                               # a new surface drops the markers
+    assert not scene.setup_actor.GetVisibility() and scene.setup == []
+    scene.set_view("iso")
+    hit = scene.pick_point(400, 300)
+    assert hit is not None and hit["face"] in range(1, 7)
+    d = np.asarray(hit["xyz"])
+    assert (np.abs(d - np.clip(d, 0, L)) < 1e-6).all()                                             # on the undeformed model
+    scene.clear()
+    assert scene.pick_point(400, 300) is None
+
+
+def test_pick_point_maps_a_deformed_hit_back(sess, scene):
+    view = extract_fields(sess.results("Static"), sess._mesh.n_nodes)["view"]
+    scene.show_result(view, 0, "|U| [mm]", scale_mult=1.0)
+    scene.set_view("iso")
+    hit = scene.pick_point(400, 300)
+    assert hit is not None
+    assert np.linalg.norm(np.array(hit["shown"]) - np.array(hit["xyz"])) > 0                      # shown moved, reference did not
+    d = np.asarray(hit["xyz"])
+    assert (np.abs(d - np.clip(d, 0, L)) < 1e-6).all()
+
+
+def test_png_pixels(sess, scene, tmp_path):
+    from PIL import Image
+    view = extract_fields(sess.results("Static"), sess._mesh.n_nodes)["view"]
+    scene.show_result(view, 0, "von Mises [MPa]")
+    scene.set_view("iso")
+    scene.set_stale(True)
+    path = tmp_path / "result.png"
+    scene.save_png(path, size=(480, 360))
+    im = np.asarray(Image.open(path).convert("RGB")).astype(int)
+    assert im.shape == (360, 480, 3)
+    bg = im[2, 2]
+    assert (np.abs(im - bg).sum(axis=2) > 60).mean() > 0.04                                       # something is drawn
+    red = (im[:, :, 0] > 180) & (im[:, :, 1] < 90) & (im[:, :, 2] < 90)
+    blue = (im[:, :, 2] > 180) & (im[:, :, 0] < 90) & (im[:, :, 1] < 120)
+    assert red.sum() > 20 and blue.sum() > 20                                                      # the colour map (bar and field)
+    scene.clear()
+    scene.save_png(tmp_path / "empty.png", size=(480, 360))
+    em = np.asarray(Image.open(tmp_path / "empty.png").convert("RGB")).astype(int)
+    assert (np.abs(em - em[2, 2]).sum(axis=2) > 60).mean() < 0.01                                  # nothing left on the screen
+
+
+def test_probe_text_and_click_probe(sess, tmp_path):
+    from feab.ui.scene import probe_text
+    out = sess.run("probe_point", analysis="Static", point=[5.0, 5.0, 30.0], case="Pull")
+    t = probe_text(out)
+    assert t.startswith("(5, 5, 30) ") and "von Mises [MPa] = " in t and t.count(";") == 3 and "[Pull]" not in t
+    assert "[Pull]" in probe_text(sess.run("probe_point", analysis="Static", point=[5.0, 5.0, 30.0]))
+    assert probe_text({"values": {}}) == ""
+
+
+def test_viewer_probe_mode_emits_the_clicked_point(sess, tmp_path):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+    from feab.ui.viewer import VtkViewer
+    _app = QApplication.instance() or QApplication(["feab-test"])   # noqa: F841 (keeps the application alive)
+    v = VtkViewer()
+    v.resize(400, 300)
+    v.scene.set_surface(surface_triangles(sess._mesh))
+    v.scene.set_view("iso")
+    faces, points = [], []
+    v.facePicked.connect(lambda f, p, s: faces.append(f))
+    v.pointProbed.connect(points.append)
+    QTest.mouseClick(v.iren, Qt.MouseButton.LeftButton, pos=QPoint(200, 150))
+    assert len(faces) == 1 and points == [] and not v.probe_mode                                   # face picking by default
+    v.set_probe_mode(True)
+    assert v.probe_mode
+    QTest.mouseClick(v.iren, Qt.MouseButton.LeftButton, pos=QPoint(200, 150))
+    assert len(faces) == 1 and len(points) == 1 and len(points[0]) == 3
+    assert (np.abs(np.asarray(points[0]) - np.clip(points[0], 0, L)) < 1e-6).all() and v.last_probe["xyz"] == points[0]
+    v.show_probe_label("P = 1")
+    assert v.scene.probe_actor.GetVisibility() and v.scene.probe_label.GetInput() == "P = 1"
+    assert np.allclose(v.scene._probe_pd.GetPoint(0), v.last_probe["shown"])
+    v.set_probe_mode(False)
+    assert not v.scene.probe_actor.GetVisibility() and v.last_probe is None
+    v.show_probe_label("text only")
+    assert not v.scene.probe_actor.GetVisibility() and v.scene.probe_label.GetVisibility()
+    out = v.save_screenshot(tmp_path / "s.png", size=(320, 240))
+    assert os.path.getsize(out) > 500
+    v.deleteLater()

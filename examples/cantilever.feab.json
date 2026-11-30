@@ -1,0 +1,19 @@
+{
+ "version": 1,
+ "geometry": {"kind": "boxes", "boxes": [[0, 0, 0, 20, 20, 200]]},
+ "mesh": {"size": 5.0},
+ "materials": [{"name": "S235", "E": 210000, "nu": 0.3, "rho": 7.85e-9, "Re": 235, "Rm": 360}],
+ "default_material": "S235",
+ "selections": [
+  {"name": "Root", "plane": {"point": [0, 0, 0], "normal": [0, 0, 1]}},
+  {"name": "Tip", "plane": {"point": [0, 0, 200], "normal": [0, 0, 1]}}
+ ],
+ "analyses": [
+  {"name": "Static", "type": "static",
+   "supports": [{"kind": "fixed", "selection": "Root"}],
+   "cases": [
+    {"name": "Tip force", "loads": [{"kind": "force", "selection": "Tip", "F": [0, -100, 0]}]},
+    {"name": "Gravity", "loads": [{"kind": "acceleration", "a": [0, -9810, 0]}]}
+   ]}
+ ]
+}

@@ -1,0 +1,23 @@
+{
+ "version": 1,
+ "geometry": {"kind": "boxes", "boxes": [[0, 0, 0, 100, 40, 5]]},
+ "mesh": {"size": 4.0},
+ "materials": [{"name": "AlMg3", "E": 70000, "nu": 0.33, "rho": 2.66e-9, "alpha": 23.8e-6, "k": 130, "cp": 900, "Re": 80, "Rm": 190}],
+ "default_material": "AlMg3",
+ "selections": [
+  {"name": "Hot end", "plane": {"point": [0, 0, 0], "normal": [1, 0, 0]}},
+  {"name": "Cold end", "plane": {"point": [100, 0, 0], "normal": [1, 0, 0]}},
+  {"name": "Top", "plane": {"point": [0, 0, 5], "normal": [0, 0, 1]}}
+ ],
+ "analyses": [
+  {"name": "Warm-up", "type": "transient_heat",
+   "settings": {"end_time": 600, "dt": 5, "frames": 12, "initial_temperature": 20},
+   "supports": [{"kind": "temperature", "selection": "Hot end", "value": 80},
+                {"kind": "convection", "selection": "Top", "h": 10, "ambient": 20}],
+   "cases": [{"name": "Heater", "loads": [{"kind": "heat_flow", "selection": "Cold end", "P": -2}]}]},
+  {"name": "Thermal stress", "type": "static",
+   "supports": [{"kind": "fixed", "selection": "Hot end"}, {"kind": "displacement", "selection": "Cold end", "ux": 0}],
+   "cases": [{"name": "After 10 min", "loads": [{"kind": "temperature_field", "source": "Warm-up", "case": "Heater"}]},
+             {"name": "After 2 min", "loads": [{"kind": "temperature_field", "source": "Warm-up", "case": "Heater", "time": 120}]}]}
+ ]
+}

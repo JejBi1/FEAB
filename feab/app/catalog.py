@@ -1,0 +1,54 @@
+"""Commands that list what exists: analysis types, features, calculators, the material library. They read no project and change
+nothing (`readonly`). Registered from this module (`@command` free functions: the first parameter is the session, named `self` like a
+method)."""
+from __future__ import annotations
+
+from feab.analytic import registry
+from feab.app.session import CommandError, Session, command
+from feab.model import SchemaError
+from feab.model.schema import describe, features
+
+
+@command(readonly=True)
+def analysis_types(self: Session) -> dict:
+    """Analysis types with their group, physics, settings (default; null = required), choices, the text settings, link inputs, the base
+    excitation features they use and whether they need a mesh - everything the "add analysis" picker of a window or an MCP client needs."""
+    from feab.analyses import GROUPS, TYPES, group_of
+    types = {k: {"group": group_of(k), "physics": m.PHYSICS, "settings": dict(m.SETTINGS),
+                 "choices": {a: list(b) for a, b in getattr(m, "CHOICES", {}).items()}, "text": list(getattr(m, "TEXT_SETTINGS", ())),
+                 "inputs": dict(getattr(m, "INPUTS", {})),
+                 "needs_mesh": not getattr(m, "SOLVES_PROJECT", False), "excitations": sorted(getattr(m, "EXCITATIONS", ())),
+                 "help": (m.__doc__ or "").strip().splitlines()[0]}
+             for k, m in TYPES.items()}
+    return {"groups": {g: {"title": t, "types": list(kinds)} for g, (t, kinds) in GROUPS.items()}, "types": types}
+
+
+@command(readonly=True)
+def calculator_kinds(self: Session) -> dict:
+    """Schemas of the analytic calculators (section, beam, continuous_beam, curved_beam, column, arc, ring)."""
+    return registry.kinds()
+
+
+@command(readonly=True)
+def calculate(self: Session, kind: str, **fields) -> dict:
+    """Run an analytic calculator (see `calculator_kinds`); returns results, units, method, validity, self-check."""
+    try:
+        return registry.calculate(kind, fields)
+    except (SchemaError, ValueError) as e:
+        raise CommandError(f"calculate {kind}: {e}") from None
+
+
+@command(readonly=True)
+def feature_kinds(self: Session, domain: str = "") -> dict:
+    """Schemas of the registered features (optionally of one domain: support, load, connection, tool)."""
+    return {k: describe(c) for k, c in features(domain or None).items()}
+
+
+@command(readonly=True)
+def list_materials(self: Session, query: str = "", group: str = "") -> dict:
+    """The built-in material library (steels, stainless steel, aluminium, cast iron, titanium, copper, POM, PA6) in the
+    project units (MPa, t/mm^3, W/(m K), J/(kg K)): per entry id, name, group, designation, the source of the values and
+    the properties. `query` = a part of the id, name or group, `group` = a group name. Add an entry to the project with
+    add_library_material (or add_material with its properties)."""
+    from feab.model.library import library_groups, library_materials, library_note
+    return {"note": library_note(), "groups": library_groups(), "materials": library_materials(query, group)}

@@ -1,0 +1,231 @@
+"""Result panel: the numbers of a solved analysis as tables (instead of the raw JSON summary).
+
+Tabs: Extremes (min / max of every field per case), Reactions (reactions of the supports and the equilibrium check), Safety
+(largest von Mises stress per part against Re / Rm of its material), Modes (frequencies / load factors and effective masses)
+and Warnings (the solver warnings). Tabs without content are hidden. The data come from the session command
+`result_overview` (`feab.app.results_api`); `ResultsPanel.load(session, analysis)` runs it, `set_overview(dict)` shows any
+such dict.
+
+Selecting a row emits `caseSelected(case index)` (also `modeSelected(mode index)` in the modes table and `fieldSelected(name)`
+in the extremes table) so the viewer can show that case / mode / field."""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QBrush, QColor
+from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QLabel, QPlainTextEdit, QTableWidget, QTableWidgetItem,
+                               QTabWidget, QVBoxLayout, QWidget)
+
+_RED, _AMBER, _GREEN = QColor(200, 60, 50), QColor(205, 150, 30), QColor(60, 150, 80)
+SAFETY_WARN = 1.5            # a safety factor below this is amber, below 1 red
+SINGULARITY_NOTE = ("Peak stresses at supports, sharp inner corners and point loads are singularities: they grow with the mesh "
+                    "refinement. Judge the safety on the stress away from them (hot spots / refined mesh).")
+
+
+def fmt(x, digits: int = 5) -> str:
+    """A number for a table cell ('-' for None / NaN)."""
+    if x is None:
+        return "-"
+    try:
+        if x != x:
+            return "-"
+        return f"{x:.{digits}g}"
+    except (TypeError, ValueError):
+        return str(x)
+
+
+def _table(headers: list[str]) -> QTableWidget:
+    t = QTableWidget(0, len(headers))
+    t.setHorizontalHeaderLabels(headers)
+    t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+    t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    t.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    t.verticalHeader().setVisible(False)
+    t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+    t.horizontalHeader().setStretchLastSection(False)
+    return t
+
+
+def _item(text: str, *, right: bool = False, color: QColor | None = None) -> QTableWidgetItem:
+    it = QTableWidgetItem(text)
+    if right:
+        it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+    if color is not None:
+        it.setForeground(QBrush(color))
+    return it
+
+
+def _fill(table: QTableWidget, rows: list[list]) -> None:
+    """rows of cells: str, or (str, QColor) for a coloured cell; numeric-looking cells are right aligned."""
+    table.setRowCount(len(rows))
+    for r, row in enumerate(rows):
+        for c, cell in enumerate(row):
+            text, color = cell if isinstance(cell, tuple) else (cell, None)
+            table.setItem(r, c, _item(text, right=c > 0 and text[:1] in "-0123456789", color=color))
+
+
+class ResultsPanel(QWidget):
+    """Tables of a result; see the module text."""
+
+    caseSelected = Signal(int)
+    modeSelected = Signal(int)
+    fieldSelected = Signal(str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._cases: list[str] = []
+        self._overview: dict = {}
+        self.lbl_status = QLabel("No result.")
+        self.lbl_status.setWordWrap(True)
+        self.tabs = QTabWidget()
+
+        self.tbl_extremes = _table(["Case", "Field", "Min", "Max", "Max at node", "Max at time [s]"])
+        self.tbl_extremes.itemSelectionChanged.connect(self._on_extremes)
+        self.tbl_reactions = _table(["Case", "Support", "Fx / Q", "Fy", "Fz", "Mx", "My", "Mz"])
+        self.tbl_reactions.itemSelectionChanged.connect(lambda: self._emit_case(self.tbl_reactions))
+        self.tbl_balance = _table(["Case", "Sum Fx / Q", "Sum Fy", "Sum Fz", "Imbalance", "Check"])
+        self.tbl_balance.itemSelectionChanged.connect(lambda: self._emit_case(self.tbl_balance))
+        rx = QWidget()
+        lay = QVBoxLayout(rx)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(QLabel("Reactions of the supports (N, N mm; heat flows W)"))
+        lay.addWidget(self.tbl_reactions, 3)
+        lay.addWidget(QLabel("Equilibrium check: sum of the reactions and the imbalance of the free DOFs"))
+        lay.addWidget(self.tbl_balance, 2)
+
+        self.tbl_safety = _table(["Case", "Part", "Material", "Max von Mises [MPa]", "Re [MPa]", "n (Re)", "Rm [MPa]", "n (Rm)"])
+        self.tbl_safety.itemSelectionChanged.connect(lambda: self._emit_case(self.tbl_safety))
+        sf = QWidget()
+        lay = QVBoxLayout(sf)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.tbl_safety)
+        note = QLabel(SINGULARITY_NOTE)
+        note.setWordWrap(True)
+        lay.addWidget(note)
+
+        self.tbl_modes = _table(["Mode", "f [Hz] / factor", "Rigid", "Eff. mass x [%]", "y [%]", "z [%]", "Cum. x [%]", "y [%]", "z [%]"])
+        self.tbl_modes.itemSelectionChanged.connect(self._on_modes)
+        self.txt_warnings = QPlainTextEdit()
+        self.txt_warnings.setReadOnly(True)
+
+        self._tabs = {"extremes": self.tabs.addTab(self.tbl_extremes, "Extremes"), "reactions": self.tabs.addTab(rx, "Reactions"),
+                      "safety": self.tabs.addTab(sf, "Safety"), "modes": self.tabs.addTab(self.tbl_modes, "Modes"),
+                      "warnings": self.tabs.addTab(self.txt_warnings, "Warnings")}
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.lbl_status)
+        lay.addWidget(self.tabs, 1)
+        self.clear()
+
+    # ------------------------------------------------------------------------------------------------ data
+    def load(self, session, analysis: str) -> bool:
+        """Fill the tables from the session (command `result_overview`); False (panel cleared) when it has no result."""
+        from feab.app import CommandError
+        try:
+            self.set_overview(session.run("result_overview", analysis=analysis))
+        except CommandError:
+            self.clear()
+            return False
+        return True
+
+    def clear(self) -> None:
+        self._cases, self._overview = [], {}
+        for t in (self.tbl_extremes, self.tbl_reactions, self.tbl_balance, self.tbl_safety, self.tbl_modes):
+            t.setRowCount(0)
+        self.txt_warnings.clear()
+        for i in self._tabs.values():
+            self.tabs.setTabVisible(i, False)
+        self.tabs.setTabText(self._tabs["warnings"], "Warnings")
+        self.lbl_status.setText("No result.")
+
+    def set_overview(self, ov: dict) -> None:
+        """Show an overview dict (the output of `result_overview`)."""
+        self.clear()
+        self._overview = ov
+        self._cases = list(ov.get("cases", []))
+        has_t = bool(ov.get("times"))
+        _fill(self.tbl_extremes, [[r["case"], f'{r["field"]}', fmt(r["min"]), fmt(r["max"]), str(r["max_node"]),
+                                   fmt(r.get("max_time_s")) if has_t else "-"] for r in ov.get("extremes", [])])
+        self.tabs.setTabVisible(self._tabs["extremes"], bool(ov.get("extremes")))
+
+        rx = ov.get("reactions", [])
+        _fill(self.tbl_reactions, [[r["case"], r["support"], *[fmt(v) for v in r["values"]], *["-"] * (6 - len(r["values"]))] for r in rx])
+        rows = []
+        for b in ov.get("balance", []):
+            ok = b.get("ok")
+            tot = b.get("sum") or []
+            rows.append([b["case"], *[fmt(v) for v in tot[:3]], *["-"] * (3 - len(tot[:3])), fmt(b.get("imbalance"), 3),
+                         ("ok" if ok else "CHECK", _GREEN if ok else _RED) if ok is not None else "-"])
+        _fill(self.tbl_balance, rows)
+        self.tabs.setTabVisible(self._tabs["reactions"], bool(rx or rows))
+
+        srows = []
+        for r in ov.get("safety", []):
+            srows.append([r["case"], r["part"], r["material"], fmt(r["max_von_mises_MPa"]), fmt(r["Re"] or None),
+                          self._safety_cell(r["safety_Re"]), fmt(r["Rm"] or None), self._safety_cell(r["safety_Rm"])])
+        _fill(self.tbl_safety, srows)
+        self.tabs.setTabVisible(self._tabs["safety"], bool(srows))
+
+        mrows = []
+        for m in ov.get("modes", []):
+            em, cum = m.get("effective_mass_ratio"), m.get("cumulative")
+            val = m.get("frequency_Hz", m.get("load_factor"))
+            mrows.append([str(m["mode"]), fmt(val), "yes" if m.get("rigid") else "",
+                          *[fmt(100 * em[d], 3) if em else "-" for d in "xyz"], *[fmt(100 * cum[d], 3) if cum else "-" for d in "xyz"]])
+        _fill(self.tbl_modes, mrows)
+        self.tabs.setTabVisible(self._tabs["modes"], bool(mrows))
+        self.tbl_modes.horizontalHeaderItem(1).setText("Load factor" if str(ov.get("kind", "")).endswith("buckling") else "f [Hz]")
+
+        warns = ov.get("warnings", [])
+        self.txt_warnings.setPlainText("\n".join(warns))
+        self.tabs.setTabVisible(self._tabs["warnings"], bool(warns))
+        self.tabs.setTabText(self._tabs["warnings"], f"Warnings ({len(warns)})" if warns else "Warnings")
+        self._set_status(ov, warns)
+        first = next((i for i in self._tabs.values() if self.tabs.isTabVisible(i)), 0)
+        self.tabs.setCurrentIndex(self._tabs["modes"] if mrows else first)
+
+    @staticmethod
+    def _safety_cell(n):
+        if n is None:
+            return "-"
+        return fmt(n, 3), (_RED if n < 1.0 else _AMBER if n < SAFETY_WARN else _GREEN)
+
+    def _set_status(self, ov: dict, warns: list[str]) -> None:
+        parts = [f"{ov.get('analysis', '')}: {ov.get('kind', '')}, {len(self._cases)} case(s)"]
+        bad = [b["case"] for b in ov.get("balance", []) if b.get("ok") is False]
+        if bad:
+            parts.append(f"EQUILIBRIUM CHECK FAILED in {', '.join(bad)}")
+        elif ov.get("balance"):
+            parts.append("equilibrium ok")
+        weak = [r for r in ov.get("safety", []) if r["safety_Re"] is not None and r["safety_Re"] < 1.0]
+        if weak:
+            parts.append(f"stress above Re in {len(weak)} row(s)")
+        if warns:
+            parts.append(f"{len(warns)} warning(s)")
+        self.lbl_status.setText("; ".join(parts))
+
+    # ------------------------------------------------------------------------------------------------ selection
+    def _case_of_row(self, table: QTableWidget) -> int | None:
+        rows = table.selectionModel().selectedRows()
+        if not rows:
+            return None
+        name = table.item(rows[0].row(), 0).text()
+        return self._cases.index(name) if name in self._cases else None
+
+    def _emit_case(self, table: QTableWidget) -> None:
+        k = self._case_of_row(table)
+        if k is not None:
+            self.caseSelected.emit(k)
+
+    def _on_extremes(self) -> None:
+        rows = self.tbl_extremes.selectionModel().selectedRows()
+        if not rows:
+            return
+        self._emit_case(self.tbl_extremes)
+        self.fieldSelected.emit(self.tbl_extremes.item(rows[0].row(), 1).text())
+
+    def _on_modes(self) -> None:
+        rows = self.tbl_modes.selectionModel().selectedRows()
+        if rows:
+            k = rows[0].row()
+            self.modeSelected.emit(k)
+            self.caseSelected.emit(k)

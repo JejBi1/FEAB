@@ -1,0 +1,422 @@
+"""Nastran cross-check: BDF writer (read back by pyNastran), the CTETRA node order, the OP2 reader and the comparison.
+
+Without a Nastran solver the OP2 side is tested with OP2 files that pyNastran writes from known arrays (the FEAB results
+themselves, renumbered, perturbed, with the modes swapped). With MYSTRAN (FEAB_MYSTRAN, tools/mystran, PATH) the
+exported BDF is also solved (SOL 101, SOL 103) and its OP2 compared with FEAB; without it those tests are skipped.
+"""
+import sys
+
+import numpy as np
+import pytest
+
+from feab.analyses import modal, static
+from feab.app import CommandError, Session
+from feab.backends import nastran
+from feab.backends.nastran import bdf as bdfmod
+from feab.discrete import build
+from feab.kernel.elements import tet10_N
+from feab.kernel.recovery import recover
+from feab.model import Analysis, LoadCase, Project, Selection, load_feature
+from tests.helpers import box_mesh
+
+E, NU, RHO, ALPHA = 210000.0, 0.3, 7.85e-9, 1.2e-5
+MYSTRAN = nastran.find_mystran()
+needs_mystran = pytest.mark.skipif(MYSTRAN is None, reason="MYSTRAN not found: set FEAB_MYSTRAN")
+
+
+def has_pynastran() -> bool:
+    try:
+        nastran.op2.pynastran()
+        return True
+    except nastran.PyNastranMissing:
+        return False
+
+
+needs_pynastran = pytest.mark.skipif(not has_pynastran(), reason="pyNastran not installed")
+
+
+def project(supports, cases=None, kind="static", modes=6):
+    p = Project.from_json('{"materials": [{"name": "Steel", "E": %r, "nu": %r, "rho": %r, "alpha": %r}]}' % (E, NU, RHO, ALPHA))
+    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)]
+    a = Analysis(name="A", type=kind, supports=[load_feature(s) for s in supports],
+                 cases=[LoadCase(name=n, loads=[load_feature(x) for x in ls]) for n, ls in (cases or {}).items()])
+    if kind == "modal":
+        a.settings = {"modes": float(modes)}
+    p.analyses = [a]
+    return p
+
+
+def static_dm(p, mesh):
+    return build(p, mesh, p.analyses[0])
+
+
+def modal_dm(p, mesh):
+    return build(p, mesh, p.analyses[0], "structural", None, {**modal.SETTINGS, **p.analyses[0].settings}, False)
+
+
+CASES = {"Tip": [{"kind": "force", "selection": "F6", "F": [100, -50, 0]}],
+         "Pressure": [{"kind": "pressure", "selection": "F2", "value": 1.0}],
+         "Gravity": [{"kind": "acceleration", "a": [0, 0, -9810]}]}
+
+
+def cantilever(n=(2, 2, 10)):
+    p = project([{"kind": "fixed", "selection": "F5"}], CASES)
+    return static_dm(p, box_mesh((10, 10, 100), n))
+
+
+# ------------------------------------------------------------------------------------------------ synthetic OP2
+def write_op2(path, nodes, *, static_res=None, dm=None, modal_res=None, ids=None, perm=None, scale=None, df=0.0):
+    """An OP2 written by pyNastran: GRID geometry (ids[i] for node i), the static results of `static_res` (SPC forces =
+    the internal minus the external forces on the constrained DOFs), or the modes of `modal_res` (order `perm`, sign or
+    scale `scale`, frequencies x (1 + df))."""
+    from pyNastran.op2.op2_geom import OP2Geom
+    from pyNastran.op2.tables.lama_eigenvalues.lama_objects import RealEigenvalues
+    from pyNastran.op2.tables.oqg_constraintForces.oqg_spc_forces import RealSPCForcesArray
+    from pyNastran.op2.tables.oug.oug_displacements import RealDisplacementArray
+    from pyNastran.op2.tables.oug.oug_eigenvectors import RealEigenvectorArray
+    n = len(nodes)
+    ids = np.arange(1, n + 1) if ids is None else np.asarray(ids)
+    order = np.argsort(ids)
+    op = OP2Geom(debug=False)
+    for i in order:
+        op.add_grid(int(ids[i]), nodes[i])
+    ng = np.column_stack([ids[order], np.ones(n, int)])
+    if static_res is not None:
+        U = static_res.U.reshape(3 * n, -1)
+        _, Fint = recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, U, dm.arrays.get("alpha"), dm.arrays.get("dT"))
+        R = np.where(dm.fixed[:, None], Fint - dm.F, 0.0).reshape(n, 3, -1)
+        for k in range(U.shape[1]):
+            d = np.zeros((1, n, 6), np.float32)
+            d[0, :, :3] = static_res.U[order, :, k]
+            op.displacements[k + 1] = RealDisplacementArray.add_static_case("OUGV1", ng, d, k + 1, is_sort1=True)
+            s = np.zeros((1, n, 6), np.float32)
+            s[0, :, :3] = R[order, :, k]
+            op.spc_forces[k + 1] = RealSPCForcesArray.add_static_case("OQG1", ng, s, k + 1, is_sort1=True)
+    if modal_res is not None:
+        k = len(modal_res.frequencies)
+        perm = np.arange(k) if perm is None else np.asarray(perm)
+        sc = np.ones(k) if scale is None else np.asarray(scale, float)
+        sh = modal_res.shapes[:, :, perm] * sc
+        d = np.zeros((k, n, 6), np.float32)
+        d[:, :, :3] = np.moveaxis(sh[order], -1, 0)
+        f = np.asarray(modal_res.frequencies, float)[perm] * (1 + df)
+        lam = (2 * np.pi * f) ** 2
+        op.eigenvectors[1] = RealEigenvectorArray.add_modal_case("OUGV1", ng, d, 1, np.arange(1, k + 1), lam, f, is_sort1=True)
+        ev = RealEigenvalues("FEAB", "LAMA", k)
+        for j in range(k):
+            ev.add_f06_line([j + 1, j + 1, lam[j], 2 * np.pi * f[j], f[j], 1.0, lam[j]], j)
+        op.eigenvalues["FEAB"] = ev
+    op.write_op2(str(path), nastran_format="nx")
+    return path
+
+
+# ------------------------------------------------------------------------------------------------ BDF writer
+def test_real_fields_fit_and_carry_a_point():
+    for v in (0.0, 1.0, -1.0, 210000.0, 7.85e-9, -1.234567890123e-150, 3.3e200, 1e-5):
+        s = nastran.real16(v)
+        assert len(s) <= 16 and "." in s
+        assert float(s.replace("D", "E")) == pytest.approx(v, rel=1e-8)
+    with pytest.raises(nastran.BdfError):
+        nastran.real16(float("nan"))
+
+
+def test_ctetra_order_is_the_tet10_order():
+    """Nastran CTETRA: G1-G4 corners, G5..G10 on the edges 1-2, 2-3, 3-1, 1-4, 2-4, 3-4. In the natural coordinates of the
+    FEAB element every Nastran node j has shape function 1 at its own point and 0 at the others."""
+    corners = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], float)
+    edges = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)]
+    pts = np.vstack([corners, [(corners[a] + corners[b]) / 2 for a, b in edges]])     # Nastran G1..G10
+    order = np.array(bdfmod.CTETRA_ORDER)
+    for j, x in enumerate(pts):
+        N = tet10_N(*x)[order]                                       # FEAB local node order[j] -> Nastran G(j + 1)
+        assert np.allclose(N, np.eye(10)[j], atol=1e-14), j
+    # on a real mesh: mid-side nodes at the middle of the Nastran edges, positive volume
+    m = box_mesh((10, 20, 30), (2, 2, 2))
+    X = m.nodes[m.tets[:, order]]
+    for j, (a, b) in enumerate(edges):
+        assert np.allclose(X[:, 4 + j], (X[:, a] + X[:, b]) / 2, atol=1e-12)
+    det = np.einsum("ij,ij->i", np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0]), X[:, 3] - X[:, 0])
+    assert (det > 0).all()
+
+
+@needs_pynastran
+def test_bdf_round_trip_through_the_pynastran_reader(tmp_path):
+    from pyNastran.bdf.bdf import read_bdf
+    sup = [{"kind": "fixed", "selection": "F5"}, {"kind": "displacement", "selection": "F6", "uz": 0.01}]
+    p = project(sup, {**CASES, "Hot": [{"kind": "uniform_temperature", "T": 120.0}], "Empty": []})
+    dm = static_dm(p, box_mesh((10, 10, 40), (2, 2, 4)))
+    info = nastran.write_bdf(dm, tmp_path / "m.bdf", "static", title="A")
+    txt = (tmp_path / "m.bdf").read_text(encoding="ascii")
+    assert all(len(ln) <= 80 for ln in txt.splitlines())
+    b = read_bdf(str(tmp_path / "m.bdf"), debug=None)
+    n = len(dm.nodes)
+    assert sorted(b.nodes) == list(range(1, n + 1))
+    xyz = np.array([b.nodes[i + 1].xyz for i in range(n)])
+    assert np.abs(xyz - dm.nodes).max() <= 1e-9 * np.abs(dm.nodes).max()
+    assert sorted(b.elements) == list(range(1, len(dm.tets) + 1))
+    conn = np.array([b.elements[e + 1].node_ids for e in range(len(dm.tets))]) - 1
+    assert np.array_equal(conn, dm.tets) and all(b.elements[e].type == "CTETRA" for e in b.elements)
+    (mat,) = b.materials.values()
+    assert mat.e == pytest.approx(E, rel=1e-12) and mat.nu == pytest.approx(NU, rel=1e-12)
+    assert mat.rho == pytest.approx(RHO, rel=1e-9) and mat.a == pytest.approx(ALPHA, rel=1e-9) and mat.tref == 0.0
+    # loads: the FORCE cards of every subcase = the FEAB consistent nodal forces
+    for k, c in enumerate(info["cases"]):
+        f = np.zeros((n, 3))
+        for card in b.loads.get(c["load_sid"], []):
+            f[card.node - 1] += card.mag * np.asarray(card.xyz)
+        assert np.abs(f.ravel() - dm.F[:, k]).max() <= 1e-9 * max(np.abs(dm.F).max(), 1.0), c["name"]
+        assert b.subcases[k + 1].get_parameter("LOAD")[0] == c["load_sid"]
+        assert b.subcases[k + 1].get_parameter("TEMPERATURE(LOAD)")[0] == c["temp_sid"]
+        temps = {}
+        for card in b.loads.get(c["temp_sid"], []) + list(b.tempds.values()):
+            if getattr(card, "sid", None) == c["temp_sid"] and hasattr(card, "temperatures"):
+                temps.update(card.temperatures)
+        dT = np.array([temps.get(i + 1, 0.0) for i in range(n)])
+        assert np.allclose(dT, dm.arrays["dT"][:, k], rtol=1e-9, atol=0), c["name"]
+    # supports: SPC1 (zero) + SPC (value), together exactly the fixed DOFs and their values
+    fixed, val = np.zeros(3 * n, bool), np.zeros(3 * n)
+    for card in b.spcs[1]:
+        if card.type == "SPC1":
+            for g in card.node_ids:
+                for comp in card.components:
+                    fixed[3 * (g - 1) + int(comp) - 1] = True
+        else:
+            for g, comp, d in zip(card.node_ids, card.components, card.enforced):
+                fixed[3 * (g - 1) + int(comp) - 1] = True
+                val[3 * (g - 1) + int(comp) - 1] = d
+    assert np.array_equal(fixed, dm.fixed) and np.allclose(val, dm.g, rtol=1e-9, atol=0)
+    assert info["prescribed_nonzero"] > 0 and info["thermal"]
+
+
+@needs_pynastran
+def test_modal_bdf_has_eigrl_and_consistent_mass(tmp_path):
+    from pyNastran.bdf.bdf import read_bdf
+    p = project([{"kind": "fixed", "selection": "F5"}], kind="modal")
+    dm = modal_dm(p, box_mesh((10, 10, 40), (1, 1, 4)))
+    nastran.write_bdf(dm, tmp_path / "m.bdf", "modal", modes=7)
+    b = read_bdf(str(tmp_path / "m.bdf"), debug=None)
+    (eig,) = b.methods.values()
+    assert eig.type == "EIGRL" and eig.nd == 7 and eig.norm == "MASS"
+    assert b.params["COUPMASS"].values[0] == 1 and b.sol == 103
+    assert not b.loads
+
+
+def test_user_text_cannot_start_a_card_or_a_command(tmp_path):
+    evil = "Down\nBEGIN BULK\nGRID,99,,0.,0.,0.\n$x"
+    p = project([{"kind": "fixed", "selection": "F5"}], {evil: [{"kind": "force", "selection": "F6", "F": [0, -1, 0]}]})
+    dm = static_dm(p, box_mesh((1, 1, 4), (1, 1, 2)))
+    nastran.write_bdf(dm, tmp_path / "x.bdf", title="T\nSOL 103\x00")
+    lines = (tmp_path / "x.bdf").read_text(encoding="ascii").splitlines()
+    assert sum(ln.strip() == "BEGIN BULK" for ln in lines) == 1
+    assert not any(ln.startswith("GRID,") for ln in lines) and sum(ln.startswith("SOL ") for ln in lines) == 1
+    assert nastran.text("a\nb$c") == "a b c" and len(nastran.text("x" * 200)) == 64
+
+
+def test_bdf_refuses_what_it_cannot_express(tmp_path):
+    dm = cantilever((1, 1, 2))
+    dm.Ctab = dm.Ctab.copy()
+    dm.Ctab[0, 0, 0] *= 1.1
+    with pytest.raises(nastran.BdfError, match="isotropic"):
+        nastran.write_bdf(dm, tmp_path / "x.bdf")
+    with pytest.raises(nastran.BdfError, match="unknown solution"):
+        nastran.write_bdf(cantilever((1, 1, 2)), tmp_path / "x.bdf", "buckling")
+    dm = cantilever((1, 1, 2))
+    dm.arrays["con_dep"] = np.zeros(1)
+    with pytest.raises(nastran.BdfError, match="bolts"):
+        nastran.write_bdf(dm, tmp_path / "x.bdf")
+
+
+def test_export_works_without_pynastran(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "pyNastran", None)
+    nastran.write_bdf(cantilever((1, 1, 2)), tmp_path / "x.bdf")
+    with pytest.raises(nastran.PyNastranMissing, match="pip install pyNastran"):
+        nastran.read_op2(tmp_path / "x.bdf")
+
+
+# ------------------------------------------------------------------------------------------------ OP2 reader + comparison
+@needs_pynastran
+def test_static_comparison_same_mesh_by_ids_and_renumbered(tmp_path):
+    dm = cantilever()
+    own = static.solve(dm)
+    n = len(dm.nodes)
+    op = nastran.read_op2(write_op2(tmp_path / "a.op2", dm.nodes, static_res=own, dm=dm))
+    r = nastran.compare(dm, own, "static", op)
+    assert r["node_match"] == "ids" and r["agrees"], r["worst"]
+    assert r["worst"]["U"] < 1e-6 and r["worst"]["reactions"] < 1e-6      # float32 of the OP2
+    assert r["cases"]["Tip"]["reactions_nastran_N"]["F5"][0] == pytest.approx(-100.0, rel=1e-5)
+    # a pre-processor that renumbered the grids: found by the coordinates
+    ids = 1000 + np.random.default_rng(1).permutation(n) * 7
+    op = nastran.read_op2(write_op2(tmp_path / "b.op2", dm.nodes, static_res=own, dm=dm, ids=ids))
+    r = nastran.compare(dm, own, "static", op)
+    assert r["node_match"] == "coordinates" and r["agrees"] and r["worst"]["U"] < 1e-6
+
+
+@needs_pynastran
+def test_static_comparison_finds_a_difference_and_another_mesh(tmp_path):
+    dm = cantilever()
+    own = static.solve(dm)
+    bad = static.solve(dm)
+    bad.U = bad.U * 1.001
+    r = nastran.compare(dm, own, "static", nastran.read_op2(write_op2(tmp_path / "a.op2", dm.nodes, static_res=bad, dm=dm)))
+    assert not r["agrees"] and r["worst"]["U"] == pytest.approx(1e-3, rel=1e-3)
+    # another mesh of the same cantilever: only global quantities
+    dm2 = cantilever((2, 2, 12))
+    own2 = static.solve(dm2)
+    r = nastran.compare(dm, own, "static", nastran.read_op2(write_op2(tmp_path / "b.op2", dm2.nodes, static_res=own2, dm=dm2)))
+    assert "differ" in r["node_match"] and "limits" in r
+    tip = r["cases"]["Tip"]
+    assert tip["reaction_resultant_N"]["rel"] < 1e-6 and tip["max_U_mm"]["rel"] < 2e-2
+    assert r["agrees"]                                          # the verdict is the reaction resultant only
+
+
+@needs_pynastran
+def test_modal_comparison_pairs_the_modes_by_mac(tmp_path):
+    p = project([{"kind": "fixed", "selection": "F5"}], kind="modal", modes=6)
+    dm = modal_dm(p, box_mesh((10, 12, 100), (2, 2, 10)))
+    own = modal.solve(dm)
+    k = len(own.frequencies)
+    perm = np.arange(k)
+    perm[[0, 1]] = perm[[1, 0]]                                    # Nastran lists the first two in the other order
+    scale = np.where(np.arange(k) % 2, -1.0, 2.0)                  # sign and normalization do not change the MAC
+    op = nastran.read_op2(write_op2(tmp_path / "m.op2", dm.nodes, modal_res=own, perm=perm, scale=scale, df=2e-5))
+    r = nastran.compare(dm, own, "modal", op)
+    assert r["agrees"] and r["compared"] == 6 and r["node_match"] == "ids"
+    assert [m["nastran_mode"] for m in r["modes"][:2]] == [2, 1]
+    assert all(m["mac"] > 0.99999 and m["frequency_rel"] == pytest.approx(2e-5, rel=1e-2) for m in r["modes"])
+    M = np.array(r["mac_matrix"])
+    assert M.shape == (6, 6) and M[0, 1] > 0.99999 and M[0, 0] < 1e-3
+    r = nastran.compare(dm, own, "modal", op, {"frequency": 1e-5})
+    assert not r["agrees"]
+
+
+@needs_pynastran
+def test_modal_comparison_of_a_free_body_leaves_out_the_rigid_modes(tmp_path):
+    p = project([], kind="modal", modes=4)
+    dm = modal_dm(p, box_mesh((10, 12, 60), (1, 1, 6)))
+    own = modal.solve(dm)
+    assert own.rigid.sum() == 6
+    op = nastran.read_op2(write_op2(tmp_path / "m.op2", dm.nodes, modal_res=own))
+    r = nastran.compare(dm, own, "modal", op)
+    assert r["agrees"] and r["compared"] == 4 and r["rigid_modes_feab"] == 6 and r["rigid_modes_nastran"] == 6
+
+
+@needs_pynastran
+def test_ctetra_corner_stresses_are_averaged_per_grid(tmp_path, monkeypatch):
+    """CTETRA stress tables (centroid + 4 corners per element, pyNastran column order oxx oyy ozz txy tyz txz) through
+    a stand-in of the pyNastran model: corner values averaged per grid, an OP2 without geometry matched by ids."""
+    from types import SimpleNamespace as NS
+    dm = cantilever((1, 1, 4))
+    own = static.solve(dm)
+    n, m, nc = len(dm.nodes), len(dm.tets), len(own.case_names)
+    ng = np.column_stack([np.arange(1, n + 1), np.ones(n, int)])
+    disp, spc, st = {}, {}, {}
+    to_op2 = [0, 1, 2, 3, 5, 4]                                     # FEAB xx yy zz xy xz yz -> oxx oyy ozz txy tyz txz
+    en = np.array([[e + 1, nid] for e in range(m) for nid in [0, *(dm.tets[e, :4] + 1)]])
+    rng = np.random.default_rng(0)
+    for k in range(nc):
+        d = np.zeros((1, n, 6))
+        d[0, :, :3] = own.U[:, :, k]
+        disp[k + 1] = NS(node_gridtype=ng, data=d, label=f"L{k}", analysis_code=1)
+        spc[k + 1] = NS(node_gridtype=ng, data=np.zeros((1, n, 6)))
+        rows = []
+        for e in range(m):
+            rows.append(rng.normal(size=6))                           # the centroid row: not used for the grids
+            rows += [own.S[g, to_op2, k] for g in dm.tets[e, :4]]
+        data = np.zeros((1, len(en), 10))
+        data[0, :, :6] = np.array(rows)
+        st[k + 1] = NS(element_node=en, data=data)
+    fake = NS(displacements=disp, spc_forces=spc, eigenvectors={}, op2_results=NS(stress=NS(ctetra_stress=st)))
+    monkeypatch.setattr(nastran.op2, "_load", lambda path, mode: (fake, False))
+    (tmp_path / "f.op2").write_bytes(b"")
+    op = nastran.read_op2(tmp_path / "f.op2")
+    assert op.labels == ["L0", "L1", "L2"] and op.xyz is None and op.stress_centroid["S"].shape == (m, 6, nc)
+    corners = np.unique(dm.tets[:, :4])
+    assert np.allclose(op.stress_corner[corners], own.S[corners], rtol=0, atol=1e-9 * np.abs(own.S).max())
+    assert np.isnan(op.stress_corner[np.setdiff1d(np.arange(n), corners)]).all()     # mid-side grids: no stress
+    r = nastran.compare(dm, own, "static", op)
+    assert r["node_match"].startswith("ids (no geometry")
+    assert all(c["stress_informative"]["tensor"] < 1e-12 for c in r["cases"].values())
+    assert "informative" in r["stress_note"]
+
+
+@needs_pynastran
+def test_reader_errors(tmp_path):
+    with pytest.raises(nastran.Op2Error, match="no OP2"):
+        nastran.read_op2(tmp_path / "missing.op2")
+    dm = cantilever((1, 1, 2))
+    own = static.solve(dm)
+    op = nastran.read_op2(write_op2(tmp_path / "a.op2", dm.nodes, static_res=own, dm=dm))
+    with pytest.raises(nastran.Op2Error, match="eigenvectors"):
+        nastran.compare(dm, own, "modal", op)
+    own.case_names = own.case_names[:2]
+    with pytest.raises(nastran.Op2Error, match="subcase"):
+        nastran.compare(dm, own, "static", op)
+
+
+# ------------------------------------------------------------------------------------------------ session
+def _session(tmp_path):
+    s = Session(workdir=tmp_path / "w", in_process=True)
+    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 60]])
+    s.run("add_material", name="Steel", E=E, nu=NU, rho=RHO, alpha=ALPHA)
+    for i in range(1, 7):
+        s.run("add_selection", name=f"F{i}", faces=[i])
+    mesh = box_mesh((10, 10, 60), (2, 2, 6))
+    mesh.key = s._mesh_key()
+    s._mesh = mesh                                                   # structured mesh instead of Gmsh
+    s.run("add_analysis", name="Static")
+    s.run("add_support", analysis="Static", kind="fixed", selection="F5")
+    s.run("add_load", analysis="Static", case="Tip", kind="force", selection="F6", F=[0, -100, 0])
+    s.run("add_analysis", name="Free", type="modal", modes=4)
+    return s
+
+
+def test_session_export_bdf(tmp_path):
+    s = _session(tmp_path)
+    r = s.run("export_bdf", analysis="Static", path=str(tmp_path / "out" / "static.bdf"))
+    assert r["sol"] == 101 and (tmp_path / "out" / "static.bdf").is_file() and r["cases"][0]["name"] == "Tip"
+    r = s.run("export_bdf", analysis="Free", path=str(tmp_path / "free.bdf"))
+    assert r["sol"] == 103 and r["modes"] == 10                      # 4 elastic + 6 rigid-body modes of the free body
+    assert s.state("Static") == "needs_update"                       # the export does not solve
+    s.run("add_analysis", name="Heat", type="heat")
+    with pytest.raises(CommandError, match="no Nastran export"):
+        s.run("export_bdf", analysis="Heat", path=str(tmp_path / "h.bdf"))
+
+
+@needs_pynastran
+def test_session_compare_op2(tmp_path):
+    s = _session(tmp_path)
+    s.run("solve", analysis="Static")
+    own = s.results("Static")
+    dm = build(s.project, s._mesh, s.project.analysis("Static"))
+    write_op2(tmp_path / "nx.op2", dm.nodes, static_res=own, dm=dm)
+    r = s.run("compare_op2", analysis="Static", path=str(tmp_path / "nx.op2"))
+    assert r["agrees"] and r["backend"] == "nastran" and r["type"] == "static"
+    with pytest.raises(CommandError, match="no OP2"):
+        s.run("compare_op2", analysis="Static", path=str(tmp_path / "none.op2"))
+
+
+# ------------------------------------------------------------------------------------------------ MYSTRAN round trip
+@needs_mystran
+@needs_pynastran
+def test_mystran_sol101_round_trip(tmp_path):
+    dm = cantilever()
+    own = static.solve(dm)
+    nastran.write_bdf(dm, tmp_path / "s.bdf", "static")
+    run = nastran.run_mystran(tmp_path / "s.bdf")
+    r = nastran.compare(dm, own, "static", nastran.read_op2(run["op2"]))
+    print("MYSTRAN SOL 101:", r["worst"], {k: c.get("stress_informative") for k, c in r["cases"].items()})
+    assert r["node_match"].startswith("ids")
+    assert r["worst"]["U"] < 1e-4 and r["worst"]["reactions"] < 1e-4
+
+
+@needs_mystran
+@needs_pynastran
+def test_mystran_sol103_round_trip(tmp_path):
+    p = project([{"kind": "fixed", "selection": "F5"}], kind="modal", modes=6)
+    dm = modal_dm(p, box_mesh((10, 12, 100), (2, 2, 10)))
+    own = modal.solve(dm)
+    nastran.write_bdf(dm, tmp_path / "m.bdf", "modal", modes=6)
+    run = nastran.run_mystran(tmp_path / "m.bdf")
+    r = nastran.compare(dm, own, "modal", nastran.read_op2(run["op2"]))
+    print("MYSTRAN SOL 103:", [(m["frequency_rel"], m.get("mac")) for m in r["modes"]])
+    assert r["compared"] == 6 and r["worst"]["frequency"] < 1e-3 and r["worst"]["mac"] > 0.99

@@ -1,0 +1,103 @@
+"""The method documentation (docs/methods) covers every analysis type and calculator kind in English and Czech,
+with the same entries and the same subsections in both languages. No solving and no import of the kernel: the analysis
+types and the calculator kinds are read from the source by `ast` (importing numba and the kernels can take long)."""
+import ast
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+DOCS = ROOT / "docs" / "methods"
+LANGS = ("en", "cs")
+TEMPLATE = {"en": ["Purpose", "Method", "Why this option", "Internal procedure", "Checks", "Validation", "Sources"],
+            "cs": ["Účel", "Metoda", "Proč tato volba", "Vnitřní postup", "Kontroly", "Ověření", "Zdroje"]}
+FORBIDDEN_HEADINGS = ("black box", "černá skříňka")
+
+
+def analysis_types() -> set[str]:
+    """Keys of the dict TYPES in feab/analyses/__init__.py."""
+    tree = ast.parse((ROOT / "feab" / "analyses" / "__init__.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "TYPES" for t in node.targets):
+            return {k.value for k in node.value.keys}
+    raise AssertionError("TYPES not found in feab/analyses/__init__.py")
+
+
+def calculator_kinds() -> set[str]:
+    """Kinds of every @calculator("kind", ...) decorator in feab/ and feab_plugins/ (what feab.analytic.registry registers)."""
+    out = set()
+    for path in [*(ROOT / "feab").rglob("*.py"), *(ROOT / "feab_plugins").rglob("*.py")]:
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ClassDef):
+                for d in node.decorator_list:
+                    if isinstance(d, ast.Call) and getattr(d.func, "id", getattr(d.func, "attr", "")) == "calculator" and d.args:
+                        out.add(d.args[0].value)
+    return out
+
+
+def entries(path: Path) -> dict[str, list[str]]:
+    """{entry key ('## key'): [its '### ' subsection headings]} in file order."""
+    out: dict[str, list[str]] = {}
+    current = None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            current = line[3:].strip()
+            assert current not in out, f"{path}: entry {current!r} twice"
+            out[current] = []
+        elif line.startswith("### "):
+            assert current is not None, f"{path}: subsection before the first entry"
+            out[current].append(line[4:].strip())
+    return out
+
+
+def files(lang: str) -> list[Path]:
+    return sorted((DOCS / lang).glob("*.md"))
+
+
+def all_keys(lang: str) -> set[str]:
+    return {k for f in files(lang) for k in entries(f)}
+
+
+def test_both_languages_have_the_same_non_empty_files():
+    names = {lang: [f.name for f in files(lang)] for lang in LANGS}
+    assert names["en"] and names["en"] == names["cs"]
+    for lang in LANGS:
+        for f in files(lang):
+            assert f.read_text(encoding="utf-8").strip(), f
+    readme = (DOCS / "README.md").read_text(encoding="utf-8")
+    for lang in LANGS:
+        for name in names[lang]:
+            assert f"{lang}/{name}" in readme, f"README does not link {lang}/{name}"
+
+
+@pytest.mark.parametrize("name", [f.name for f in files("en")])
+def test_entries_and_subsections_match(name):
+    en, cs = entries(DOCS / "en" / name), entries(DOCS / "cs" / name)
+    assert list(en) == list(cs), f"{name}: the entries differ between en and cs"
+    assert en, f"{name}: no entry"
+    for key in en:
+        assert en[key] == TEMPLATE["en"], f"en/{name} {key!r}: {en[key]}"
+        assert cs[key] == TEMPLATE["cs"], f"cs/{name} {key!r}: {cs[key]}"
+
+
+def test_every_analysis_type_has_an_entry():
+    assert {"static", "modal", "frame_static"} <= analysis_types()
+    for lang in LANGS:
+        missing = sorted(analysis_types() - all_keys(lang))
+        assert not missing, f"{lang}: no entry for the analysis type(s) {missing}"
+
+
+def test_every_calculator_kind_has_an_entry():
+    kinds = calculator_kinds()
+    assert {"section", "beam", "column", "bolt_joint", "bolt_group", "weld"} <= kinds
+    for lang in LANGS:
+        missing = sorted(kinds - all_keys(lang))
+        assert not missing, f"{lang}: no entry for the calculator kind(s) {missing}"
+
+
+def test_no_black_box_heading():
+    for path in [DOCS / "README.md", *files("en"), *files("cs")]:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            if re.match(r"#+ ", line) or line.startswith("|"):
+                assert not any(w in line.lower() for w in FORBIDDEN_HEADINGS), f"{path}: {line}"

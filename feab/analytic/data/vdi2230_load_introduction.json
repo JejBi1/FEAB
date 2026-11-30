@@ -1,0 +1,17 @@
+{
+ "title": "VDI 2230 Part 1:2015, section 5.2.2.2, table 2: load introduction factor n for the joint types SV1 to SV6",
+ "source": "FVA Workbench 9.2 help, attribute 'Krafteinleitungsfaktor' (PMID_19113), https://adoc.fva-service.de/help/9.2/de/attr/PMID_19113.htm, quoting 'VDI 2230 Blatt 1, VDI Verlag Duesseldorf, 2015, S. 62, Tabelle 2'; the German and English help pages give the same values",
+ "checks": "first column (SV1 ... SV6) and the SV1 row at a_k/h = 0 agree with mechCalc (https://mechcalc.net/calc/machine_elements/vdi2230-bolt-calculation); the kadkraft example (SV4, a_k/h = 0.0926) gives n = 0.3459 as printed (n l_K = 14.53 mm)",
+ "note": "not compared with the printed standard",
+ "lA_h": [0.0, 0.1, 0.2, 0.3],
+ "ak_h": [0.0, 0.1, 0.3, 0.5],
+ "layout": "rows[SV][i][j]: i = index of l_A/h, j = index of a_k/h; the last values mean '>= 0.3' and '>= 0.5'",
+ "rows": {
+  "SV1": [[0.70, 0.55, 0.30, 0.13], [0.52, 0.41, 0.22, 0.10], [0.34, 0.28, 0.16, 0.07], [0.16, 0.14, 0.12, 0.04]],
+  "SV2": [[0.57, 0.46, 0.30, 0.13], [0.44, 0.36, 0.21, 0.10], [0.30, 0.25, 0.16, 0.07], [0.16, 0.14, 0.12, 0.04]],
+  "SV3": [[0.44, 0.37, 0.26, 0.12], [0.35, 0.30, 0.20, 0.09], [0.26, 0.23, 0.15, 0.07], [0.16, 0.14, 0.12, 0.04]],
+  "SV4": [[0.42, 0.34, 0.25, 0.12], [0.33, 0.27, 0.16, 0.08], [0.23, 0.19, 0.12, 0.06], [0.14, 0.13, 0.12, 0.03]],
+  "SV5": [[0.30, 0.25, 0.22, 0.10], [0.24, 0.21, 0.15, 0.07], [0.19, 0.17, 0.12, 0.06], [0.14, 0.13, 0.10, 0.03]],
+  "SV6": [[0.15, 0.14, 0.14, 0.07], [0.13, 0.12, 0.10, 0.06], [0.11, 0.11, 0.11, 0.06], [0.10, 0.10, 0.08, 0.03]]
+ }
+}

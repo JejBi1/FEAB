@@ -1,0 +1,44 @@
+"""Start the FEAB window: `python -m feab ui [project.feab.json]` or `python -m feab.ui [project.feab.json]`."""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import sys
+
+
+def _missing() -> str | None:
+    for pkg, mod in (("PySide6", "PySide6.QtWidgets"), ("vtk", "vtkmodules.vtkRenderingCore")):
+        if importlib.util.find_spec(mod) is None:
+            return pkg
+    return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    missing = _missing()
+    if missing is not None:
+        print(f"feab.ui: optional package {missing!r} is not installed; install feab[ui] (pip install \"feab[ui]\")",
+              file=sys.stderr)
+        return 3
+    ap = argparse.ArgumentParser(prog="feab ui", description="Open the FEAB desktop window.")
+    ap.add_argument("project", nargs="?", help="Project file (.feab.json) to open")
+    a = ap.parse_args(sys.argv[1:] if argv is None else list(argv))
+
+    from PySide6.QtWidgets import QApplication
+    from feab.app import Session
+    from feab.ui.window import MainWindow
+
+    app = QApplication.instance() or QApplication(["feab"])
+    app.setApplicationName("FEAB")
+    sess = Session()
+    win = MainWindow(sess)
+    if a.project:
+        win.open_project(a.project)
+    win.show()
+    try:
+        return int(app.exec())
+    finally:
+        sess.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

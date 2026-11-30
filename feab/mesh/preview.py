@@ -1,0 +1,213 @@
+"""Surface preview of the geometry: the faces of a STEP file (or boxes) tessellated WITHOUT meshing the volume, with a table
+of the faces (id, area, centroid, normal, surface type, parts). The face ids are the geometry face numbers of the meshing
+(`Mesh.tri_face`): the same Gmsh import and the same fragmentation of touching parts run in both, so a face picked in the
+preview is the face of the later mesh.
+
+Like the mesher it runs in a child process (`python -m feab.mesh.preview job.json`, Gmsh never lives in the session) and
+is cached by the hash of the STEP file under the work folder of the session.
+"""
+from __future__ import annotations
+
+import dataclasses as dc
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from feab.mesh import MeshError, mesh_key, run_child
+
+VERSION = 1             # part of the cache key: a change of the tessellation or of the face table makes a new preview
+
+
+@dc.dataclass
+class Preview:
+    nodes: np.ndarray            # (n, 3) float64
+    tris: np.ndarray             # (k, 3) int64 linear triangles of the faces
+    tri_face: np.ndarray         # (k,) int32 geometry face number
+    tri_part: np.ndarray         # (k,) int32 first part of the face (index into part_names), -1 for a loose surface
+    edges: np.ndarray            # (m, 2) int64 segments of the face boundaries (the geometry edges)
+    part_names: list[str]
+    faces: list[dict]            # per face: id, area [mm^2], centroid, normal (outward), type, parts, outer
+    key: str = ""
+
+    def face(self, face_id: int) -> dict | None:
+        return next((f for f in self.faces if f["id"] == int(face_id)), None)
+
+    def bbox(self) -> list[list[float]]:
+        return [self.nodes.min(axis=0).tolist(), self.nodes.max(axis=0).tolist()] if len(self.nodes) else [[0.0] * 3, [0.0] * 3]
+
+    def summary(self) -> dict:
+        """The JSON-friendly description (no arrays): bounding box, parts, the face table."""
+        return {"key": self.key, "bbox": self.bbox(), "parts": list(self.part_names), "triangles": int(len(self.tris)),
+                "faces": self.faces}
+
+    def surface(self) -> dict:
+        """The outer faces in the layout of `feab.ui.scene.surface_triangles` (for the viewer): nodes, triangles, edges
+        (segments), face_id, part_id, part_names. Interfaces between two parts are not drawn (as in a mesh)."""
+        outer = {f["id"] for f in self.faces if f["outer"]}
+        keep = np.isin(self.tri_face, np.fromiter(outer, np.int32, len(outer))) if len(self.tris) else np.zeros(0, bool)
+        return {"nodes": self.nodes, "triangles": self.tris[keep], "edges": self.edges, "face_id": self.tri_face[keep],
+                "part_id": self.tri_part[keep], "part_names": list(self.part_names)}
+
+    def save(self, folder: Path) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        np.savez(folder / "preview.npz", nodes=self.nodes, tris=self.tris.astype(np.int32), tri_face=self.tri_face,
+                 tri_part=self.tri_part, edges=self.edges.astype(np.int32))
+        (folder / "faces.json").write_text(json.dumps({"parts": self.part_names, "faces": self.faces, "key": self.key}),
+                                           encoding="utf-8")
+
+    @classmethod
+    def load(cls, folder: Path) -> "Preview":
+        meta = json.loads((folder / "faces.json").read_text(encoding="utf-8"))
+        with np.load(folder / "preview.npz", allow_pickle=False) as z:
+            return cls(z["nodes"].astype(np.float64), z["tris"].astype(np.int64), z["tri_face"].astype(np.int32),
+                       z["tri_part"].astype(np.int32), z["edges"].astype(np.int64), list(meta["parts"]), list(meta["faces"]),
+                       meta.get("key", ""))
+
+
+def preview_key(geometry: dict, base: Path) -> str:
+    """Hash of the geometry (the content of a STEP file included): the preview is made again when it changes."""
+    return mesh_key(geometry, {"preview": VERSION}, base)
+
+
+_MEMORY: dict[str, Preview] = {}                 # key -> preview, the last few used (a preview is small, reading it is not free)
+
+
+def _remember(key: str, pv: Preview) -> Preview:
+    pv.key = key
+    while len(_MEMORY) >= 4:
+        _MEMORY.pop(next(iter(_MEMORY)))
+    _MEMORY[key] = pv
+    return pv
+
+
+def cached_preview(geometry: dict, base: Path, workdir: Path) -> Preview | None:
+    """The preview of a geometry when it is in the cache (memory, then `workdir/preview_<key>`), else None: no child process."""
+    key = preview_key(geometry, base)
+    hit = _MEMORY.get(key)
+    if hit is not None:
+        return hit
+    folder = workdir / f"preview_{key}"
+    if (folder / "faces.json").is_file() and (folder / "preview.npz").is_file():
+        try:
+            return _remember(key, Preview.load(folder))
+        except (OSError, ValueError, KeyError):
+            return None
+    return None
+
+
+def make_preview(geometry: dict, base: Path, workdir: Path, cancel=None) -> Preview:
+    """The preview of a geometry: from the cache or made in a child process. `base` = folder of the project file (relative
+    STEP paths); `cancel` as in `feab.mesh.generate`."""
+    pv = cached_preview(geometry, base, workdir)
+    if pv is None:
+        key = preview_key(geometry, base)
+        folder = workdir / f"preview_{key}"
+        g = dict(geometry)
+        if g.get("kind") == "step":
+            p = (base / g["path"]).resolve()
+            if not p.is_file():
+                raise MeshError(f"STEP file not found: {p}")
+            g["path"] = str(p)
+        folder.mkdir(parents=True, exist_ok=True)
+        out = folder / "preview.npz"
+        out.unlink(missing_ok=True)
+        job = folder / "preview_job.json"
+        job.write_text(json.dumps({"geometry": g, "out": str(out), "faces": str(folder / "faces.json")}), encoding="utf-8")
+        rc = run_child("feab.mesh.preview", job, folder, folder / "preview.log", cancel, "preview cancelled")
+        if rc != 0 or not out.is_file():
+            tail = (folder / "preview.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-5:]
+            raise MeshError("geometry preview failed: " + (" | ".join(tail) or f"exit code {rc}"))
+        pv = _remember(key, Preview.load(folder))
+        pv.save(folder)
+    return pv
+
+
+# ------------------------------------------------------------------------------------------------ the child process
+
+def _tessellate(gmsh, g: dict, out: str, faces_path: str) -> int:
+    from feab.mesh.worker import import_geometry, name_surfaces, name_volumes
+    gmsh.model.add("feab")
+    import_geometry(gmsh, g)
+    vols = gmsh.model.getEntities(3)
+    loose = [e for e in gmsh.model.getEntities(2) if not len(gmsh.model.getAdjacencies(*e)[0])]
+    if vols and loose:
+        print("the geometry mixes solids and surface parts (faces without a solid, shells)", flush=True)
+        return 2
+    if loose:                                                       # surface parts: the same naming as the shell mesh
+        _, part_names, surf_part = name_surfaces(gmsh)
+        vol_part: dict = {}
+    elif vols:
+        vols, part_names, vol_part, _ = name_volumes(gmsh, vols)
+        surf_part = {}
+    else:
+        print("no solid and no surface in the geometry", flush=True)
+        return 2
+    lo, hi = np.array([1e300] * 3), np.array([-1e300] * 3)
+    for d, t in gmsh.model.getEntities(2):
+        b = gmsh.model.getBoundingBox(d, t)
+        lo, hi = np.minimum(lo, b[:3]), np.maximum(hi, b[3:])
+    diag = float(np.linalg.norm(hi - lo)) or 1.0
+    gmsh.option.setNumber("Mesh.MeshSizeMax", diag / 8)
+    gmsh.option.setNumber("Mesh.MeshSizeMin", diag / 400)
+    gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 24)          # elements per full circle: round faces look round
+    gmsh.option.setNumber("Mesh.ElementOrder", 1)
+    gmsh.model.mesh.generate(2)
+    tags, xyz, _ = gmsh.model.mesh.getNodes()
+    lut = np.full(int(tags.max()) + 1, -1, np.int64)
+    lut[tags.astype(np.int64)] = np.arange(len(tags))
+    xyz = xyz.reshape(-1, 3)
+
+    tris, tri_face, tri_part, faces = [], [], [], []
+    for _, t in gmsh.model.getEntities(2):
+        types, _, conn = gmsh.model.mesh.getElements(2, t)
+        n_t = 0
+        for ty, c in zip(types, conn):
+            if ty == 2:
+                c = lut[np.asarray(c, np.int64)].reshape(-1, 3)
+                tris.append(c)
+                n_t += len(c)
+        up, _ = gmsh.model.getAdjacencies(2, t)
+        owners = [int(v) for v in up if int(v) in vol_part]
+        pidx = [vol_part[v] for v in owners] if owners else ([surf_part[t]] if t in surf_part else [])
+        tri_face.append(np.full(n_t, t, np.int32))
+        tri_part.append(np.full(n_t, pidx[0] if pidx else -1, np.int32))
+        c = gmsh.model.occ.getCenterOfMass(2, t)
+        try:
+            _, par = gmsh.model.getClosestPoint(2, t, list(c))
+            nrm = [float(x) for x in gmsh.model.getNormal(t, par)[:3]]
+        except Exception:                                            # noqa: BLE001 - a face without a usable parametrization
+            nrm = [0.0, 0.0, 0.0]
+        faces.append({"id": int(t), "area": float(gmsh.model.occ.getMass(2, t)), "centroid": [float(x) for x in c],
+                      "normal": nrm, "type": gmsh.model.getType(2, t), "parts": sorted({part_names[i] for i in pidx}),
+                      "outer": len(owners) < 2})
+    edges = []
+    for _, t in gmsh.model.getEntities(1):
+        types, _, conn = gmsh.model.mesh.getElements(1, t)
+        for ty, c in zip(types, conn):
+            if ty == 1:
+                edges.append(lut[np.asarray(c, np.int64)].reshape(-1, 2))
+    tris = np.concatenate(tris) if tris else np.zeros((0, 3), np.int64)
+    edges = np.concatenate(edges) if edges else np.zeros((0, 2), np.int64)
+    np.savez(out, nodes=xyz, tris=tris.astype(np.int32), tri_face=np.concatenate(tri_face) if tri_face else np.zeros(0, np.int32),
+             tri_part=np.concatenate(tri_part) if tri_part else np.zeros(0, np.int32), edges=edges.astype(np.int32))
+    Path(faces_path).write_text(json.dumps({"parts": part_names, "faces": faces}), encoding="utf-8")
+    print(f"preview: {len(faces)} faces, {len(tris)} triangles, {len(part_names)} parts", flush=True)
+    return 0
+
+
+def main(job_path: str) -> int:
+    import gmsh
+    job = json.loads(open(job_path, encoding="utf-8").read())
+    gmsh.initialize(["-noenv"], readConfigFiles=False)
+    try:
+        gmsh.option.setNumber("General.Terminal", 1)
+        gmsh.option.setNumber("General.NumThreads", 1)
+        return _tessellate(gmsh, job["geometry"], job["out"], job["faces"])
+    finally:
+        gmsh.finalize()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1]))
