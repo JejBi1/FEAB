@@ -180,6 +180,27 @@ class RefineFaces:
 
 
 @dc.dataclass
+class Imprint:
+    """A curve imprinted on a geometry face (the mesh follows it; the face keeps its number): a circle (center, radius) or
+    a rectangle (opposite corners lo, hi on a face normal to a global axis). The patch inside is then selected by a
+    `sphere` (circle) or `box` (rectangle) rule of a selection: a load or support patch without editing the CAD."""
+
+    face: int = field(help="Geometry face number")
+    shape: str = field("circle", choices=("circle", "rectangle"))
+    center: Vec3 = field((0.0, 0.0, 0.0), unit="mm", help="circle: centre (on the face)")
+    radius: float = field(0.0, unit="mm", min=0.0, help="circle: radius")
+    lo: Vec3 = field((0.0, 0.0, 0.0), unit="mm", help="rectangle: one corner (on the face)")
+    hi: Vec3 = field((0.0, 0.0, 0.0), unit="mm", help="rectangle: the opposite corner")
+
+    def validate(self) -> None:
+        if self.shape == "circle" and not self.radius > 0:
+            raise SchemaError("imprint: a circle needs a radius > 0")
+        if self.shape == "rectangle" and sum(abs(a - b) > 0 for a, b in zip(self.lo, self.hi)) != 2:
+            raise SchemaError("imprint: the rectangle corners lo, hi must differ in exactly two coordinates (a face normal "
+                              "to a global axis)")
+
+
+@dc.dataclass
 class MeshSettings:
     size: float = field(5.0, unit="mm", min=1e-6, help="Largest element size")
     min_size: float = field(0.0, unit="mm", min=0.0, help="Smallest element size (0 = no limit)")
@@ -188,11 +209,12 @@ class MeshSettings:
     spheres: list[RefineSphere] = field(default_factory=list, help="Local refinement spheres {center, radius, size, transition}")
     face_sizes: list[RefineFaces] = field(default_factory=list, help="Element size on selections {selection, size, transition}")
     parts: list[str] = field(default_factory=list, help="Mesh only these parts (empty = all; a submodel of one part)")
+    imprints: list[Imprint] = field(default_factory=list, help="Curves imprinted on faces {face, shape, center, radius | lo, hi}")
     geometry: Geometry | None = field(None, help="Own geometry of this mesh (a submodel of a detail; none = the project geometry)")
 
 
 # keys written only when they are used (a project without them is saved as before)
-OPTIONAL_MESH_KEYS = ("spheres", "face_sizes", "parts", "geometry")
+OPTIONAL_MESH_KEYS = ("spheres", "face_sizes", "parts", "imprints", "geometry")
 
 
 @dc.dataclass
@@ -200,6 +222,12 @@ class Plane:
     point: Vec3 = field(unit="mm")
     normal: Vec3 = field()
     tol: float = field(1e-3, unit="mm", min=0.0)
+
+
+@dc.dataclass
+class Sphere:
+    center: Vec3 = field(unit="mm")
+    radius: float = field(unit="mm", min=0.0)
 
 
 @dc.dataclass
@@ -221,6 +249,12 @@ class Selection:
     parts: list[str] = field(default_factory=list, help="Only faces of these parts")
     plane: Plane | None = None
     box: Box | None = None
+    sphere: Sphere | None = None
+
+    @property
+    def has_point_rules(self) -> bool:
+        """A geometric rule that every node must satisfy (`feab.discrete.point_rules`): plane, box or sphere."""
+        return self.plane is not None or self.box is not None or self.sphere is not None
 
 
 ACTION_CATEGORIES = ("", "permanent", "variable", "accidental")
@@ -298,6 +332,9 @@ class Project:
                                                                                     "material axes)")
     analyses: list[Analysis] = field(default_factory=list)
     frame: Frame | None = field(None, help="Frame model (nodes, sections, members) of the frame analyses")
+    hidden_parts: list[str] = field(default_factory=list, help="Parts not drawn in the viewer (still meshed and solved)")
+    ignored_parts: list[str] = field(default_factory=list,
+                                     help="Parts left out of every mesh and analysis, without editing the geometry file")
     shell_thickness: dict[str, float] = field(default_factory=dict, unit="mm",
                                               help="Shell analyses: part -> thickness of the surface part")
     shell_layups: dict[str, ShellLayup] = field(default_factory=dict,
@@ -403,7 +440,7 @@ def _named(items: list, name: str, what: str):
 def compact(data: dict) -> dict:
     """The saved layout: keys of the named meshes and of the local refinement only when they are used, so a project
     that does not use them is written exactly as before (and an older program reads it)."""
-    for k in ("meshes", "shell_thickness", "shell_layups", "shell_offset", "coordinate_systems"):
+    for k in ("meshes", "hidden_parts", "ignored_parts", "shell_thickness", "shell_layups", "shell_offset", "coordinate_systems"):
         if not data.get(k):
             data.pop(k, None)
     for m in data.get("materials") or []:

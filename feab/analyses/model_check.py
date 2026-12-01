@@ -148,22 +148,17 @@ def _extra_forces(dm: DiscreteModel, U: np.ndarray) -> np.ndarray:
     return F
 
 
-def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0) -> ModelCheckResults:
-    s = {**SETTINGS, **dm.info.get("settings", {})}
-    t: dict[str, float] = {}
-    rows: list[dict] = []
-    info: dict = {"dof": int(dm.ndof), **dm.info}
-    nd, n = dm.ndof, len(dm.nodes)
-
-    # unconstrained K and the consistent mass of all DOFs, on one pattern
-    t0 = time.perf_counter()
-    st0 = stiffness(dm, np.zeros(nd, bool), springs=False)
-    nr, ip, ix, dK = st0.n, st0.indptr, st0.indices, st0.dK
-    dM = st0.consistent_mass()
-    K, M = Upper(nr, ip, ix, dK), Upper(nr, ip, ix, dM)
-    t["assembly"] = time.perf_counter() - t0
-
-    # 1. mass properties
+def mass_properties(dm: DiscreteModel, st0: Space | None = None, M: Upper | None = None) -> tuple[dict, float]:
+    """(mass properties, consistency): mass, CG, inertia about the CG and the origin from the rigid mass matrix R^T M R of the
+    consistent mass of ALL DOFs (= the 6 x 6 MO of the Nastran grid point weight generator about the origin), cross-checked
+    by the nodal masses of the element integration (+ bolts, point and surface masses); consistency = the largest relative
+    difference of the two and of the three translational masses. `st0`, `M` = the unconstrained space and its consistent
+    mass when the caller has them."""
+    if st0 is None:
+        st0 = stiffness(dm, np.zeros(dm.ndof, bool), springs=False)
+    if M is None:
+        M = Upper(st0.n, st0.indptr, st0.indices, st0.consistent_mass())
+    n = len(dm.nodes)
     R0 = st0.rigid_motions()
     MR = R0.T @ (M @ R0)
     MR = 0.5 * (MR + MR.T)
@@ -200,6 +195,28 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         mprops["bolt_mass_t"] = float(m_b.sum())
     if m_blk:
         mprops["point_surface_mass_t"] = m_blk
+    return mprops, consist
+
+
+def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0) -> ModelCheckResults:
+    s = {**SETTINGS, **dm.info.get("settings", {})}
+    t: dict[str, float] = {}
+    rows: list[dict] = []
+    info: dict = {"dof": int(dm.ndof), **dm.info}
+    nd, n = dm.ndof, len(dm.nodes)
+
+    # unconstrained K and the consistent mass of all DOFs, on one pattern
+    t0 = time.perf_counter()
+    st0 = stiffness(dm, np.zeros(nd, bool), springs=False)
+    nr, ip, ix, dK = st0.n, st0.indptr, st0.indices, st0.dK
+    dM = st0.consistent_mass()
+    K, M = Upper(nr, ip, ix, dK), Upper(nr, ip, ix, dM)
+    t["assembly"] = time.perf_counter() - t0
+
+    # 1. mass properties
+    mprops, consist = mass_properties(dm, st0, M)
+    mass, cg = mprops["mass_t"], np.array(mprops["cg_mm"])
+    mass_ok = mass > 0
     if not mass_ok:
         rows.append(_row("mass", "Mass properties", "fail", mass, "> 0", "mass", "The model has no mass: every material needs a density."))
     elif consist > 1e-9:

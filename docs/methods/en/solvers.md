@@ -349,6 +349,15 @@ Settings:
 - A mesh with 2 million nodes or more is refused (the face keys would overflow).
 - The mesh key is a SHA-256 of the geometry, the settings and the STEP bytes.
 
+- Imprints (`MeshSettings.imprints`: a circle {face, center, radius} about the face normal at the centre, or a rectangle
+  {face, lo, hi} on a face normal to a global axis): the curves are embedded in the face (`gmsh.model.mesh.embed`), so
+  the mesh follows them and the face keeps its number; a selection with a `sphere` or `box` rule then takes the patch
+  (load or support patch without editing the CAD). The rules plane / box / sphere are evaluated in one place,
+  `feab/mesh/rules.py`, for the mesher and for `feab.discrete.point_rules`.
+- Geometry replacement (`replace_geometry`): the face tables of the old and the new preview are matched
+  (`match_faces`: the nearest centroid within 5 % of the model size, normal within about 25 deg, area within a factor
+  2, a face claimed twice goes to the nearer); the face numbers of the selections and imprints are mapped, the
+  faces without a match are removed and reported. Curve and point numbers are not remapped.
 ### Checks
 - Element type other than tet10: exit code 3. No solid: exit code 2.
 - A surface triangle that belongs to no tetrahedron: error.
@@ -359,6 +368,10 @@ Settings:
 `tests/test_session.py` (marked slow) meshes a cantilever with Gmsh and checks the tip deflection to 2 %.
 The fast tests use `tests/helpers.box_mesh` (a structured tet10 mesh without Gmsh).
 
+- `tests/test_imprint.py`: a circle r = 5 on a cube face: mesh nodes on the circle, the patch area pi r^2 to 1e-3 (without
+  the imprint > 5 % off), the face number unchanged; a rectangle patch area exact to 1e-9.
+- `tests/test_replace_geometry.py`: a selection and an imprint follow the top face of a box that is renumbered and
+  made taller; a face that is gone empties its selection; `match_faces` refuses a flipped normal and a 5 x area.
 ### Sources
 1. C. Geuzaine, J.-F. Remacle: Gmsh: A 3-D finite element mesh generator with built-in pre- and post-processing facilities. International Journal for Numerical Methods in Engineering 79 (11), 1309-1331, 2009.
 2. C. Marot, J. Pellerin, J.-F. Remacle: One machine, one minute, three billion tetrahedra. International Journal for Numerical Methods in Engineering, 2019, doi:10.1002/nme.5987. (volume and pages not verified)

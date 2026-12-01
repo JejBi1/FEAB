@@ -2,7 +2,11 @@
 from a surface mesh, the context of the shell features (`feab_plugins/shell.py`) and the CalculiX solutions.
 
 The mesh is the project mesh of surface parts (the mesher gives tri6 faces and no tet10 when the geometry has faces
-without a solid). Every part needs a thickness in `Project.shell_thickness`; `Project.shell_offset` places the mesh surface
+without a solid), or a MIXED mesh: solid parts (tet10, C3D10 in the deck) and shell parts (the faces without a solid)
+that share the nodes where a shell edge meets a solid face (CalculiX couples the expanded shell to the solid there).
+The shell elements are the faces of the shell parts (the parts without tet10); the faces of the solids only carry loads
+and supports. A node of the solids alone has no rotation: its rotational DOFs are never held, a moment on it is refused.
+Every shell part needs a thickness in `Project.shell_thickness`; `Project.shell_offset` places the mesh surface
 in the wall (CalculiX OFFSET, units of the thickness: the mid-surface is at x - offset t n).
 Supports are held in global axes, or in local node axes (`ShellContext.T`, written as *TRANSFORM, TYPE=R): CalculiX then
 reads every *BOUNDARY and *CLOAD of the node in those axes, so the deck writer turns the loads of the node into them.
@@ -23,7 +27,8 @@ import numpy as np
 
 from feab.backends.calculix import frd, shell as ccs
 from feab.backends.calculix.run import run_ccx
-from feab.discrete import DiscreteModel, DiscretizationError, part_materials, point_rules, resolve_selection, selection_tris
+from feab.discrete import (DiscreteModel, DiscretizationError, elasticity, part_materials, point_rules, resolve_selection,
+                           selection_tris)
 from feab.kernel import integrate
 from feab.kernel.elements import iso_C
 from feab.kernel.recovery import von_mises
@@ -82,13 +87,22 @@ class SurfaceContext:
 class ShellContext(SurfaceContext):
     """What a shell feature may do when it is discretized (`apply_shell(ctx)`)."""
 
-    def __init__(self, project, mesh, n_cases: int):
+    def __init__(self, project, mesh, n_cases: int, shell_tris: np.ndarray | None = None):
         super().__init__(project, mesh, n_cases, 6)
         n = len(mesh.nodes)
         self.T = np.tile(np.eye(3), (n, 1, 1))   # local axes (columns) of every node; identity = global axes
         self.dropped_drilling = 0
-        self.normals = node_normals(mesh.nodes, mesh.tris)
-        self.rho_t = np.zeros(len(mesh.tris))      # filled by `build`
+        self.shell_tris = mesh.tris if shell_tris is None else shell_tris     # the shell elements (mixed: not the solid faces)
+        self.normals = node_normals(mesh.nodes, self.shell_tris)
+        self.rho_t = np.zeros(len(self.shell_tris))   # filled by `build`
+        self.density = np.zeros(len(mesh.tets))       # of the solid elements (mixed), filled by `build`
+
+    def nodal_mass(self) -> np.ndarray:
+        """(n,) consistent nodal masses of the shells (rho t over the area) and of the solid elements of a mixed model."""
+        m = integrate.face_scalar(self.mesh.nodes, self.shell_tris, self.rho_t)
+        if len(self.mesh.tets):
+            m = m + integrate.volume_scalar(self.mesh.nodes, self.mesh.tets, self.density)
+        return m
 
     def fix(self, label: str, nodes: np.ndarray, dofs, values=None, frame=None) -> None:
         """Hold the DOFs (0-5: ux uy uz rx ry rz) of nodes at `values` (default 0), in the axes `frame` (3, 3) or (k, 3, 3)
@@ -222,52 +236,78 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
     """Shell DiscreteModel of an analysis (the signature of `feab.discrete.build`)."""
     from feab import plugins
     plugins.load()
-    if len(mesh.tets):
-        raise DiscretizationError(f"analysis {analysis.name!r} ({analysis.type}): shell analyses need surface parts (faces "
-                                  "without a solid); this geometry has solids. Solids and shells are not mixed in one analysis")
-    if not len(mesh.tris):
-        raise DiscretizationError("the mesh has no shell element")
+    shell_idx = shell_parts(mesh)
+    is_shell = np.isin(mesh.tri_parts[:, 0], shell_idx)
+    if not is_shell.any():
+        raise DiscretizationError("the mesh has no shell element" + (" (a solid mesh: use static or modal; a mixed mesh needs "
+                                                                     "faces without a solid)" if len(mesh.tets) else ""))
+    tris = mesh.tris[is_shell].astype(np.int64)
+    solid_names = [mesh.part_names[i] for i in np.unique(mesh.tet_part)]
+    shell_names = [mesh.part_names[i] for i in shell_idx]
     for f in [*analysis.supports, *analysis.connections, *(ld for c in analysis.cases for ld in c.loads), *analysis.probes]:
         if f.PHYSICS != "shell":
             raise DiscretizationError(f"{f.KIND!r} is a {f.PHYSICS} feature; analysis {analysis.name!r} is a shell analysis "
                                       "(shell_support, shell_displacement, shell_force, shell_moment, shell_pressure, shell_acceleration)")
     cases = analysis.cases or []
-    ctx = ShellContext(project, mesh, len(cases))
+    ctx = ShellContext(project, mesh, len(cases), tris)
     th, offs, lays = project.shell_thickness, project.shell_offset, project.shell_layups
-    missing = [p for p in mesh.part_names if p not in lays and not th.get(p, 0.0) > 0]
+    missing = [p for p in shell_names if p not in lays and not th.get(p, 0.0) > 0]
     if missing:
         raise DiscretizationError(f"part {missing[0]!r} has no shell thickness (command set_shell_thickness or set_shell_layup)")
-    plain = [p for p in mesh.part_names if p not in lays]
+    plain = [p for p in shell_names if p not in lays]
     mats, of_plain = part_materials(project, plain, isotropic_elastic=True)
-    part = mesh.tri_parts[:, 0]
+    part = mesh.tri_parts[is_shell, 0]
     layups = [layup_info(project, mesh, i, p, lays[p]) for i, p in enumerate(mesh.part_names) if p in lays]
     lay_of_part = np.full(len(mesh.part_names), -1, np.int32)
     for k, li in enumerate(layups):
         lay_of_part[li["part_index"]] = k
     mat_of_part = np.full(len(mesh.part_names), -1, np.int32)
     mat_of_part[[mesh.part_names.index(p) for p in plain]] = of_plain
-    t_part = [lays[p].thickness if p in lays else float(th[p]) for p in mesh.part_names]
-    rho_t_part = [layups[lay_of_part[i]]["areal_mass_t_mm2"] if lay_of_part[i] >= 0 else mats[mat_of_part[i]].rho * t_part[i]
-                  for i in range(len(mesh.part_names))]
+    t_part = [lays[p].thickness if p in lays else float(th.get(p, 0.0)) for p in mesh.part_names]
+    rho_t_part = [layups[lay_of_part[i]]["areal_mass_t_mm2"] if lay_of_part[i] >= 0 else
+                  (mats[mat_of_part[i]].rho * t_part[i] if mat_of_part[i] >= 0 else 0.0) for i in range(len(mesh.part_names))]
     t_el = np.asarray(t_part)[part]
     o_el = np.array([float(offs.get(p, 0.0)) for p in mesh.part_names])[part]
     rho_el = np.asarray(rho_t_part)[part] / t_el
     ctx.rho_t = rho_el * t_el
+    smats, of_solid = part_materials(project, solid_names) if len(mesh.tets) else ([], [])
+    tet_mat = np.zeros(len(mesh.tets), np.int32)
+    if len(mesh.tets):
+        solid_of_part = np.full(len(mesh.part_names), -1, np.int32)
+        solid_of_part[[mesh.part_names.index(p) for p in solid_names]] = np.asarray(of_solid) + len(mats)
+        tet_mat = solid_of_part[mesh.tet_part]
+        ctx.density = np.array([smats[i - len(mats)].rho for i in tet_mat], float)
     for s in analysis.supports:
         s.apply_shell(ctx)
     for i, case in enumerate(cases):
         ctx.case = i
         for ld in case.loads:
             ld.apply_shell(ctx)
+    solid_only = np.ones(len(mesh.nodes), bool)
+    solid_only[np.unique(tris)] = False
+    if len(mesh.tets):                                    # nodes of the solids alone have no rotation (C3D10)
+        so = np.zeros(len(mesh.nodes), bool)
+        so[np.unique(mesh.tets)] = True
+        so &= solid_only
+        rot = (6 * np.nonzero(so)[0][:, None] + np.arange(3, 6)[None, :]).ravel()
+        ctx.fixed[rot], ctx.g[rot], ctx.owner[rot] = False, 0.0, -1
+        if np.abs(ctx.F.reshape(-1, 6, ctx.F.shape[1])[so][:, 3:]).max(initial=0.0) > 0:
+            raise DiscretizationError("a moment acts on nodes of the solids alone (no rotation there): put it on a shell or "
+                                      "use a remote load")
     if require_support and not ctx.fixed.any():
         raise DiscretizationError(f"analysis {analysis.name!r} has no support")
     names = [c.name for c in cases] or ["(no load)"]
-    area = integrate.face_scalar(mesh.nodes, mesh.tris, 1.0)
+    area = integrate.face_scalar(mesh.nodes, tris, 1.0)
     info = {"physics": "shell", "type": analysis.type, "settings": dict(settings or {}), "mesh": mesh.summary(),
-            "materials": [m.name for m in mats], "thickness": {p: t_part[i] for i, p in enumerate(mesh.part_names)},
-            "area": float(area.sum()), "mass_t": float(integrate.face_scalar(mesh.nodes, mesh.tris, ctx.rho_t).sum()),
+            "materials": [m.name for m in mats + smats],
+            "thickness": {p: t_part[mesh.part_names.index(p)] for p in shell_names},
+            "area": float(area.sum()), "mass_t": float(ctx.nodal_mass().sum()),
             "element": "S6 (CalculiX: expanded to C3D15)",
-            "offset": {p: float(offs.get(p, 0.0)) for p in mesh.part_names}}
+            "offset": {p: float(offs.get(p, 0.0)) for p in shell_names}}
+    if len(mesh.tets):
+        info["mixed"] = {"solid_parts": solid_names, "shell_parts": shell_names, "tet10": int(len(mesh.tets)),
+                         "solid_mass_t": float(integrate.volume_scalar(mesh.nodes, mesh.tets, ctx.density).sum()),
+                         "coupling": "shared nodes: CalculiX ties the expanded shell to the solid elements there"}
     if ctx.dropped_drilling:
         info["drilling_rotations_left_free"] = ctx.dropped_drilling
     if layups:
@@ -281,12 +321,19 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
                             "leaves its mid-surface node free, so the membrane response near those supports is too soft "
                             "(bending is not affected; see docs/methods shells)"]
     sup = {lab: np.nonzero(ctx.owner == i)[0] for i, lab in enumerate(ctx.labels)}
-    arrays = {"shell_tris": mesh.tris.astype(np.int64), "shell_mat": mat_of_part[part], "shell_layup": lay_of_part[part],
+    arrays = {"shell_tris": tris, "shell_mat": mat_of_part[part], "shell_layup": lay_of_part[part],
               "shell_t": t_el, "shell_rho": rho_el, "shell_part": part.astype(np.int32), "shell_offset": o_el,
               "shell_frames": ctx.T}
-    Ctab = np.stack([iso_C(m.E, m.nu) for m in mats]) if mats else np.zeros((0, 6, 6))
-    return DiscreteModel(mesh.nodes, np.zeros((0, 10), np.int64), np.zeros(0, np.int32), Ctab,
-                         np.zeros(0), ctx.fixed, ctx.g, ctx.F, names, sup, info, 6, arrays)
+    Ctab = np.stack([iso_C(m.E, m.nu) for m in mats] + [elasticity(project, m) for m in smats]) if mats or smats \
+        else np.zeros((0, 6, 6))
+    return DiscreteModel(mesh.nodes, mesh.tets.astype(np.int64), tet_mat, Ctab, ctx.density, ctx.fixed, ctx.g, ctx.F, names,
+                         sup, info, 6, arrays)
+
+
+def shell_parts(mesh) -> list[int]:
+    """The shell parts of a mesh: the parts of its faces that have no tet10 (all parts of a surface mesh)."""
+    solid = set(np.unique(mesh.tet_part).tolist())
+    return sorted(set(np.unique(mesh.tri_parts[:, 0]).tolist()) - solid - {-1})
 
 
 def workdir(dm) -> Path:
@@ -337,6 +384,11 @@ def solve_static(dm, threads: int = 0):
             raise ccs.DeckError(f"the .frd output has not {nc} DISP, STRESS and FORC blocks")
         nrm = node_normals(dm.nodes, tris)
         t_el = dm.arrays["shell_t"]
+        solid_nodes = None
+        if len(dm.tets):
+            on_shell = np.zeros(n, bool)
+            on_shell[np.unique(tris)] = True
+            solid_nodes = np.setdiff1d(np.unique(dm.tets), np.nonzero(on_shell)[0])
         per = np.stack([t_el, dm.arrays.get("shell_offset", 0 * t_el) * t_el], axis=1)
         t_node, ot_node = ccs.node_mean(tris, np.repeat(per[:, None, :], 6, axis=1), n).T
         St, Sb, rot = np.zeros((n, 6, nc)), np.zeros((n, 6, nc)), np.zeros((n, 3, nc))
@@ -346,7 +398,10 @@ def solve_static(dm, threads: int = 0):
             St[:, :, k] = ccs.node_mean(tris, ccs.gather(stress[k], conn[:, TOP_], 6), n)[:, [0, 1, 2, 3, 5, 4]]
             Sb[:, :, k] = ccs.node_mean(tris, ccs.gather(stress[k], conn[:, BOT_], 6), n)[:, [0, 1, 2, 3, 5, 4]]
             du = ccs.node_mean(tris, ccs.gather(disp[k], conn[:, TOP_], 3) - ccs.gather(disp[k], conn[:, BOT_], 3), n)
-            rot[:, :, k] = np.cross(nrm, du) / t_node[:, None]
+            rot[:, :, k] = np.cross(nrm, du) / np.where(t_node > 0, t_node, np.inf)[:, None]
+            if solid_nodes is not None:                       # mixed: the solid nodes keep their ids in the .frd
+                Ss = ccs.gather(stress[k], solid_nodes + 1, 6)[:, [0, 1, 2, 3, 5, 4]]
+                St[solid_nodes, :, k] = Sb[solid_nodes, :, k] = Ss
             reactions[name], balance[name], moments[name] = _balance(dm, RF[:, :, k], dm.F[:, k].reshape(n, 6), forc[k],
                                                                      layers, expanded, -ot_node[:, None] * nrm)
     finally:
@@ -354,7 +409,10 @@ def solve_static(dm, threads: int = 0):
             shutil.rmtree(wd, ignore_errors=True)
     worst = max(balance.values())
     if worst > EQUILIBRIUM_TOL:
-        raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {EQUILIBRIUM_TOL:.0e})")
+        hint = ("; a shell joined to a solid along a line is a hinge about that line (the solid nodes have no rotation): "
+                "the model may be a mechanism under this load - hold the shell otherwise or join it over an area"
+                if len(dm.tets) else "")
+        raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {EQUILIBRIUM_TOL:.0e}){hint}")
     worst_m = max((m["moment_imbalance"] for m in moments.values() if m["moment_imbalance"] is not None), default=0.0)
     if worst_m > MOMENT_TOL:
         raise EquilibriumError(f"moment balance check failed: imbalance {worst_m:.2e} (limit {MOMENT_TOL:.0e})")
@@ -461,7 +519,12 @@ def _balance(dm, RF: np.ndarray, F: np.ndarray, forc, layers: np.ndarray, expand
     scale = float(np.abs(F[:, :3]).sum() + np.abs(R[held]).sum()
                   + (np.abs(F[:, 3:]).sum() + np.abs(Mr[held]).sum()) / t_el.mean()) + 1e-300
     Rl = np.einsum("nji,nj->ni", dm.arrays["shell_frames"], R)             # in the node axes of the held DOFs
-    resid = float(np.abs(Rl[~fixed[:, :3]]).sum() / scale)
+    free = ~fixed[:, :3]
+    if len(dm.tets):                                    # mixed: at a node shared by a shell and a solid CalculiX reports the
+        coupled = np.zeros(n, bool)                     # force of the expanded shell as RF (measured), not a residual
+        coupled[np.intersect1d(np.unique(tris), np.unique(dm.tets))] = True
+        free &= ~coupled[:, None]
+    resid = float(np.abs(Rl[free]).sum() / scale)
     fsum = F[:, :3].sum(axis=0) + R[held].sum(axis=0)
     x = dm.nodes - dm.nodes.mean(axis=0)                                  # moments about the centroid of the nodes
     mF, mR = np.cross(x + arm_load, F[:, :3]) + F[:, 3:], np.cross(x[held], R[held]) + Mr[held]

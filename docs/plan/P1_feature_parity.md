@@ -41,7 +41,7 @@ here). Order = value for the effort; every item ends with tests, docs and a comm
 
 ## 4. Nonlinear and special (CalculiX module)
 - [x] nonlinear buckling with an imperfection (scaled buckling mode) and the limit load (last converged increment, load path)
-- [ ] arc-length (Riks) control: not in CalculiX 2.23; needs an own nonlinear solver
+- [x] arc-length (Riks) control (not in CalculiX 2.23): own solver, analysis type `arc_length` (total Lagrangian tet10, St. Venant-Kirchhoff, Crisfield)
 - [x] compression-only support (contact with a generated rigid ground, foundation modulus, gap, friction)
 - [x] contact of bolted parts (separation): FE bolts and constraint equations in the CalculiX deck, preload step + locked elongation
 - [x] interference fit (contact `interference`, CalculiX *CLEARANCE)
@@ -49,40 +49,42 @@ here). Order = value for the effort; every item ends with tests, docs and a comm
 - [x] cyclic symmetry (own kernel, nodal diameter 0; projection onto tri6 faces, non-matching cuts)
 
 ## 5. Modules
-- [ ] EN 1993-1-1 member checks (frames)
-- [ ] margins of safety (ECSS-E-ST-32-10) table over parts and cases
-- [ ] topology optimization (SIMP on the own kernel)
-- [ ] 3D printing (FDM wall / infill model)
-- [ ] geometry replacement that keeps the set-up (faces matched by position and area)
-- [ ] Czech user interface
-- [ ] installer (Windows)
+- [x] EN 1993-1-1 member checks (frames): `steel_check` (class, 6.2, 6.3.1, 6.3.2 with C1, 6.3.3 Annex B; not class 4)
+- [x] margins of safety (ECSS-E-ST-32-10) table over parts and cases (command `margins`, S7)
+- [x] topology optimization (SIMP on the own kernel): analysis type `topology`
+- [x] 3D printing (FDM wall / infill model): calculator `fdm_print` -> orthotropic material
+- [x] geometry replacement that keeps the set-up (faces matched by position, normal and area: `replace_geometry`)
+- [x] Czech user interface (window texts: menus, toolbars, docks, tree, dialogs; `feab/ui/i18n.py`; the method docs exist in cs)
+- [x] installer (Windows): `Install FEAB.bat` + `installer/install.py` (venv, extras, modules, launchers, Start menu, doctor)
 
 ## 6. Stand-alone calculators (no mesh, `calculate`)
-- [ ] snap-fit (cantilever hook: deflection, strain, mating and release force)
-- [ ] press fit as a calculator check of the FE interference fit (exists as `press_fit`; add the assembly force, temperature)
-- [ ] friction (inclined plane, wedge, screw, belt: Euler-Eytelwein)
-- [ ] convection (film coefficient of plates, cylinders and channels: Nusselt correlations)
-- [ ] damping (loss factor, Q, half-power bandwidth, Rayleigh alpha / beta from two frequencies)
-- [ ] drop (drop height -> impact velocity, energy, the equivalent static load and the half-sine shock)
+- [x] snap-fit (cantilever hook: deflection, strain, mating and release force)
+- [x] press fit as a calculator check of the FE interference fit (exists as `press_fit`; add the assembly force, temperature)
+- [x] friction (inclined plane, wedge, screw, belt: Euler-Eytelwein)
+- [x] convection (film coefficient of plates, cylinders and channels: Nusselt correlations)
+- [x] damping (loss factor, Q, half-power bandwidth, Rayleigh alpha / beta from two frequencies)
+- [x] drop (drop height -> impact velocity, energy, the equivalent static load and the half-sine shock)
 
 ## 7. Geometry handling
-- [ ] imprints (split a face by a curve / a projected outline: a load or support patch without CAD)
-- [ ] hide and ignore parts (shown / not meshed / not solved, without editing the STEP)
+- [x] imprints (a circle / rectangle embedded in a face, `MeshSettings.imprints`, selection rule `sphere`)
+- [x] hide and ignore parts (shown / not meshed / not solved, without editing the STEP): `set_part_state`
 
 ## S. Thesis: a small satellite, FEAB vs a commercial solver (Nastran)
 Priority over sections 4-7. A satellite is panels, PCBs, a frame, bolted joints and units modelled as masses; the comparison
 needs the same model in both programs and the evaluation of ECSS.
 - [x] S1 point mass on a reference point carried by RBE3 / RBE2 (CONM2: mass, inertia tensor, offset) and non-structural mass
       per area
-- [ ] S2 mixed model in the own kernel: shells (tri6 / MITC) and beams together with tet10 solids, shell-solid and beam-solid
-      couplings
+- [~] S2 mixed model: done = solids (tet10 / C3D10) and shells (tri6 / S6) in one mesh and one CalculiX analysis
+      (shell_static / shell_modal), joint by shared nodes (a hinge about a line joint); open = beams in the mixed model,
+      a rotation-stiff shell-solid coupling, the mixed model in the own kernel
 - [x] S3 tied (bonded) contact of non-conforming meshes (node-to-surface equations, the gap tolerance)
 - [x] S4 layered shells (PCOMP: plies, first-ply failure; flat parts; a sandwich core = an isotropic or orthotropic ply)
-- [~] S5 Nastran export: done = reference points, MPC, FE bolts, springs and masses (exact mode cards, MYSTRAN round
-      trip); open = shells (CQUAD8 / CTRIA6, PSHELL / PCOMP), SOL 111 sine base (SPCD / RLOAD), random (RANDPS / TABRND1),
-      OP2 comparison of FRFs and RMS
-- [~] S6 comparison on own meshes of both programs: done = displacements and MAC on the mapped grids; open = mass and CG
-      (GRDPNT), interface forces. Plan: (whole-procedure verification: mass, CG, frequencies by MAC on mapped
+- [x] S5 Nastran export: done = reference points, MPC, FE bolts, springs and masses (exact mode cards, MYSTRAN round
+      trip), shells (CTRIA6, PSHELL / PCOMP + MAT8, ZOFFS, local axes CD; comparison in the grid axes), SOL 111 / 108 harmonic
+      (FREQ = the FEAB points, base as the FEAB inertia load, RLOAD1 / TABLED1, damping cards; OP2 curves and envelopes);
+      random (one subcase per random_base, RANDPS / TABRND1; RMS integrated from the OP2 transfer functions as FEAB)
+- [x] S6 comparison on own meshes of both programs: displacements and MAC on the mapped grids, mass / CG / inertia
+      (GRDPNT MO against R^T M R), section and interface forces (GPFORCE of the same mesh, sign read from the file). Plan: (whole-procedure verification: mass, CG, frequencies by MAC on mapped
       points, interface forces, peak stresses away from singularities)
 - [x] S7 margins of safety ECSS-E-ST-32-10 (FOSY, FOSU, model factor, KQ; quasi-static g loads in three axes and their
       combinations; MoS table over parts and cases)

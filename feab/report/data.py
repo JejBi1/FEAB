@@ -125,6 +125,8 @@ def _rule(sel) -> str:
         out.append(f"plane n={fmt(sel.plane.normal)} p={fmt(sel.plane.point)} tol={fmt(sel.plane.tol)}")
     if sel.box is not None:
         out.append(f"box {fmt(sel.box.lo)} .. {fmt(sel.box.hi)}")
+    if sel.sphere is not None:
+        out.append(f"sphere {fmt(sel.sphere.center)} r {sel.sphere.radius:g}")
     return "; ".join(out) or "all outer faces"
 
 

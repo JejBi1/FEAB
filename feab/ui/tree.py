@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from feab.app.session import CommandError, Session
 from feab.model import DEFAULT_MESH, SchemaError, dump, field_role
+from feab.ui.i18n import tr
 
 ROLE = Qt.ItemDataRole.UserRole
 STATE_TEXT = {"up_to_date": "solved", "needs_update": "stale", "failed": "error", "input_missing": "incomplete"}
@@ -126,14 +127,17 @@ class ModelTree(QWidget):
         sel_names = {s.name for s in p.selections}
 
         g = dump(p.geometry)
-        self._add(v, "geometry", "", "Geometry", g["kind"], "", detail=(g["path"] if g["kind"] == "step" else f"{len(g['boxes'])} box(es)"))
+        self._add(v, "geometry", "", tr("Geometry"), g["kind"], "", detail=(g["path"] if g["kind"] == "step" else f"{len(g['boxes'])} box(es)"))
 
         parts = self._group(v, "parts", "Parts")
         names = next((m.part_names for m in (self.session.cached_mesh(n) for n in p.mesh_names()) if m is not None), [])
+        names = [*names, *(x for x in p.ignored_parts if x not in names)]       # an ignored part is not in the mesh
         for pn in names:
             th = p.shell_thickness.get(pn)
             mat = p.assignment.get(pn) or p.default_material or "-"
-            self._add(parts, "part", pn, pn, mat, "", detail=f"material {mat}" + (f", thickness {th:g} mm" if th else ""))
+            state = "ignored" if pn in p.ignored_parts else "hidden" if pn in p.hidden_parts else ""
+            self._add(parts, "part", pn, pn, mat, state, detail=f"material {mat}" + (f", thickness {th:g} mm" if th else "")
+                      + (f", {state}" if state else ""))
         parts.setText(1, str(len(names)))
 
         mats = self._group(v, "materials", "Materials")
@@ -224,7 +228,7 @@ class ModelTree(QWidget):
             grp.setText(1, str(len(cases) or 1))
 
     def _group(self, parent, kind: str, title: str, key: Any = "") -> QTreeWidgetItem:
-        return self._add(parent, kind, key, title, "", "")
+        return self._add(parent, kind, key, tr(title), "", "")
 
     def _add(self, parent, kind: str, key: Any, text: str, kindtext: str, state: str, detail: str = "") -> QTreeWidgetItem:
         it = QTreeWidgetItem(parent, [text, kindtext, state])
@@ -324,7 +328,19 @@ class ModelTree(QWidget):
                 menu.addAction(text, fn)
         if kind in ADD_KIND:
             menu.addAction(f"Add {LABEL[ADD_KIND[kind]]}...", lambda: self.addRequested.emit(ADD_KIND[kind], key))
+        if kind == "part":                                     # hide / ignore without editing the geometry
+            p = self.session.project_data()
+            now = "ignored" if key in p.ignored_parts else "hidden" if key in p.hidden_parts else "shown"
+            for text, state in (("Show", "shown"), ("Hide", "hidden"), ("Ignore (do not mesh or solve)", "ignored")):
+                if state != now:
+                    menu.addAction(text, lambda s=state: self.set_part_state(key, s))
         return menu
+
+    def set_part_state(self, part: str, state: str) -> None:
+        """Show, hide or ignore a part (`set_part_state`) and redraw the tree."""
+        self._run("set_part_state", part=part, state=state)
+        self.refresh()
+        self.modified.emit("part_state", "part", part)
 
     @staticmethod
     def _renamable(kind: str, key: Any) -> bool:

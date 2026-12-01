@@ -231,7 +231,8 @@ def loss_speed(D_F, D_i, D_a, U, shaft: FitPart, hub: FitPart) -> float:
 class PressFitCalc:
     """Cylindrical interference fit of a shaft (solid or hollow) in a hub of the same length: contact pressure from Lame,
     smoothing of the roughness, change with temperature, transmissible axial force and torque with mu, shaft and hub
-    stresses, the joining temperature of a shrink fit and the speed at which rotation releases the fit."""
+    stresses, the press-in force, the joining temperature of a shrink fit and the speed at which rotation releases the
+    fit."""
     D_F: float = field(unit="mm", min=0.0, help="joint diameter")
     D_a: float = field(unit="mm", min=0.0, help="outer diameter of the hub")
     L: float = field(unit="mm", min=0.0, help="length of the joint")
@@ -250,6 +251,7 @@ class PressFitCalc:
     torque: float = field(0.0, unit="N mm", help="torque to transmit")
     speed_rpm: float = field(0.0, unit="1/min", min=0.0, help="operating speed (reduces the pressure)")
     joining_clearance: float | None = field(None, unit="mm", min=0.0, help="clearance for the shrink fit (None = 0.001 D_F)")
+    mu_press: float | None = field(None, min=0.0, help="friction coefficient of pressing in (None = mu)")
 
     def run(self) -> dict:
         DF, Da, Di = self.D_F, self.D_a, self.D_i
@@ -289,6 +291,7 @@ class PressFitCalc:
         res = {"states": states, "p_min": p_min, "p_max": worst["p"], "F_axial_transmissible": F_t,
                "torque_transmissible": T_t, "smoothing": smooth, "dU_thermal": dU_th, "compliance": C,
                "T_joining_hub": T_join, "joining_clearance": s_j,
+               "F_press_in_max": (self.mu if self.mu_press is None else self.mu_press) * states["assembly_max"]["p"] * math.pi * DF * self.L,
                "loss_speed_rpm": loss_speed(DF, Di, Da, U_min - smooth + dU_th, sh, hb) * 60 / (2 * math.pi)}
         if states["operation_min"]["U_eff"] <= 0:
             warns.append("the smallest effective interference is not positive in operation: the fit is loose")
@@ -319,7 +322,8 @@ class PressFitCalc:
                 "method": ["p = U_eff / (D_F [((1 + Q_a^2) / (1 - Q_a^2) + nu_a) / E_a + ((1 + Q_i^2) / (1 - Q_i^2) - nu_i) / E_i]), "
                            "Q_a = D_F / D_a, Q_i = D_i / D_F (Lame, plane stress, open ends)",
                            "U_eff = U - 0.8 (Rz_shaft + Rz_hub) + D_F (alpha_i dT_i - alpha_a dT_a) - 2 du_rotation",
-                           "F = mu p pi D_F L, T = F D_F / 2", "T_joining = T_ref + (U_max + s) / (alpha_a D_F)",
+                           "F = mu p pi D_F L, T = F D_F / 2", "F_press_in_max = mu_press p_max pi D_F L (pressing in)",
+                           "T_joining = T_ref + (U_max + s) / (alpha_a D_F)",
                            "loss speed: free rotation growth of hub bore minus shaft = U_eff / 2"],
                 "validity": {"theory": "linear elastic, plane stress, hub and shaft of the same length, uniform pressure; "
                                        "no edge peaks at the hub ends", "smoothing": "0.8 (Rz_i + Rz_a) (not verified)"},

@@ -16,7 +16,6 @@ import pytest
 from feab.app.session import CommandError, Session
 from feab.backends import calculix
 from feab.discrete import DiscretizationError
-from feab.mesh import MeshError
 
 needs_ccx = pytest.mark.skipif(calculix.find_ccx() is None, reason="CalculiX (ccx) not found: set FEAB_CCX")
 E, RHO = 210000.0, 7.85e-9
@@ -166,11 +165,20 @@ def test_natural_frequencies_strip_and_plate(tmp_path):
     assert s2.run("summary", analysis="M")["modes"][0]["frequency_Hz"] == pytest.approx(m.frequencies[0])
 
 
-def test_solids_and_shells_are_not_mixed(tmp_path):
+def test_solids_and_shells_make_a_mixed_mesh(tmp_path):
+    """A face beside a solid is a shell part of a mixed mesh (tests/test_shell_mixed.py); the shell part needs a
+    thickness."""
     s = Session(workdir=tmp_path / "w")
     s.run("set_geometry", kind="step", path=str(step(tmp_path / "mix.step", [(0, 0, 20, 10, 10)], [(0, 0, 0, 10, 10, 10)])))
-    with pytest.raises(MeshError, match="mixes solids and surface parts"):
-        s.run("mesh")
+    parts = s.run("mesh")["parts"]
+    m = s._mesh_for()
+    assert len(parts) == 2 and len(m.tets) and (m.tri_parts[:, 0] == 1).any()
+    s.run("add_material", name="Steel", E=E, nu=0.3, rho=RHO)
+    s.run("add_analysis", name="A", type="shell_static")
+    s.run("add_selection", name="Base", plane={"point": [0, 0, 0], "normal": [0, 0, 1], "tol": 1e-6})
+    s.run("add_support", analysis="A", kind="shell_support", selection="Base", type="fixed")
+    with pytest.raises(DiscretizationError, match="no shell thickness"):
+        s.run("solve", analysis="A")
 
 
 def test_refusals_on_a_shell_mesh(tmp_path):

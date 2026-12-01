@@ -340,3 +340,57 @@ vstupu, který udrží odezvu na této mezi.
 1. ECSS-E-HB-32-26A: Spacecraft mechanical loads analysis handbook. ESA-ESTEC, 2013 (sinusová zkouška, notching). (neověřeno)
 2. NASA-HDBK-7004C: Force limited vibration testing. NASA, 2012. (neověřeno)
 3. W. T. Thomson, M. D. Dahleh: Theory of Vibration with Applications. Prentice Hall, 1998 (šířka pásma polovičního výkonu).
+
+
+## steel_check
+
+### Účel
+Posouzení prutů ocelového rámu ve tvaru EN 1993-1-1 z vyřešené analýzy `frame_static`: třída průřezu, únosnost
+průřezu, vzpěr a klopení a jejich interakce, pro každý prut a zatěžovací stav.
+
+### Metoda
+- Pro každý prut a stav: N_Ed = největší tlak po délce prutu, M_y,Ed a M_z,Ed = největší |M|, V_Ed = největší |V|; psi =
+  poměr koncových momentů (menší ku většímu se znaménkem; žádný, když největší moment leží v poli).
+- Třída (tabulka 5.2, eps = sqrt(235 / fy)): průřezy I (přečnívající pásnice 9 / 10 / 14 eps, stojina 72 / 83 / 124 eps
+  v ohybu, 33 / 38 / 42 eps v tlaku), stěny RHS c = b - 3 t, CHS d / t <= 50 / 70 / 90 eps^2; ostatní tvary třída 3
+  předpokládána; třída 4 označena (účinné průřezy nejsou zahrnuty).
+- Únosnosti: N_Rk = A fy, M_Rk = W_pl fy (třída 1, 2) nebo W_el fy (třída 3), V_pl,Rd = A_v fy / (sqrt 3 gamma_M0);
+  posouzení průřezu N / N_Rd + M_y / M_y,Rd + M_z / M_z,Rd <= 1 (6.2.1(7)), V / V_pl,Rd <= 1.
+- Vzpěr (6.3.1): chi křivky podle tabulky 6.2, L_cr = k L (k pro každý prut, výchozí 1).
+- Klopení průřezů I (6.3.2.2): M_cr = C1 pi^2 E I_z / (k L)^2 sqrt(I_w / I_z + (k L)^2 G I_t / (pi^2 E I_z)),
+  C1 = 1,88 - 1,40 psi + 0,52 psi^2 <= 2,70 (1,0 s největším momentem v poli), křivka podle tabulky 6.4; uzavřené a plné
+  průřezy a podepřené pruty chi_LT = 1.
+- Interakce (6.3.3, příloha B): rovnice 6.61 a 6.62 s C_m = 0,6 + 0,4 psi >= 0,4 (1,0 s největším momentem v poli), k podle
+  tabulky B.1 (nejsou náchylné ke zkroucení) nebo B.2.
+
+### Proč tato volba
+- Výsledky rámu obsahují síly v prutech, průřezy mají Wpl, Wel, Iw, It a rozměry: posouzení plyne bez dalšího modelu,
+  stejně jako dimenzování prutů v programech pro rámy.
+- Posouzení průřezu 6.2.1(7) je konzervativní lineární součet (plastická interakce 6.2.9 by pro třídu 1, 2 dala více).
+- C1 podle koncových momentů a C_m = 1 pro momenty v poli jsou obvyklá zjednodušení na bezpečné straně.
+
+### Vnitřní postup
+- `feab/post/steel_check.py` (numerika, `chi_buckling` kalkulačky vzpěru), příkaz relace `steel_check` v
+  `feab/app/evaluate.py` (jen čtení): fy = Re materiálu průřezu, G = E / (2 (1 + nu)), gamma_M0 = gamma_M1 = 1,0 (lze
+  změnit); `buckling` {prut: {ky, kz, k_LT}}, `restrained` pruty bez klopení; zakřivené pruty se neposuzují.
+- Nezahrnuto: průřezy třídy 4, snížení fy tlustých částí (t > 40 mm), kroucení, místní zavedení zatížení, klopení
+  jednoose symetrických průřezů (z_j), boulení stojin ve smyku.
+
+### Kontroly
+- Materiál bez Re: `CommandError`; výsledek, který není rámový: `CommandError`.
+
+### Ověření
+- `tests/test_steel_check.py::test_pinned_column_buckles_about_the_weak_axis`: IPE 200, L = 3 m, 100 kN: třída 1, křivky
+  a / b, chi_z shodné s kalkulačkou vzpěru (1e-9), 6.62 = N / N_b,Rd (1e-6).
+- `test_uniform_moment_beam_lateral_torsional_buckling`: IPE 200, L = 4 m, koncové momenty 20 kNm: psi = 1, M_cr ručně
+  (1e-6), chi_LT křivky a (1e-9); podepřený nosník má chi_LT = 1 a menší 6.61.
+- `test_section_classes_and_curves`: IPE 200 třída 1, štíhlý svařovaný I třída 4 (stojina), CHS 100 x 1,6 třída 2 v S235
+  a třída 4 v S355, prut třídy 4 nevyhoví.
+
+### Zdroje
+1. EN 1993-1-1:2005 Eurokód 3: Navrhování ocelových konstrukcí - Obecná pravidla a pravidla pro pozemní stavby (tabulky
+   5.2, 6.1, 6.2, 6.4, 6.3.1, 6.3.2.2, 6.3.3, příloha B). (neověřeno proti textu: součinitele přílohy B z literatury)
+2. ECCS: Rules for Member Stability in EN 1993-1-1, Background documentation and design guidelines. ECCS No. 119, 2006.
+   (neověřeno)
+3. Přibližný vztah C1 = 1,88 - 1,40 psi + 0,52 psi^2: např. SN003 (Access Steel), NCCI: Elastic critical moment for LTB.
+   (neověřeno)

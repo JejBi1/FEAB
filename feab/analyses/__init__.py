@@ -18,6 +18,8 @@ from feab.analyses import fatigue
 from feab.analyses import nonlinear_static
 from feab.analyses import shell_modal, shell_static
 from feab.analyses import twod_modal, twod_static
+from feab.analyses import topology
+from feab.analyses import arc_length
 
 TYPES = {"static": static, "heat": heat, "transient_heat": transient_heat, "transient": transient,
          "explicit_dynamics": explicit_dynamics, "modal": modal, "harmonic": harmonic, "random_vibration": random_vibration,
@@ -25,7 +27,8 @@ TYPES = {"static": static, "heat": heat, "transient_heat": transient_heat, "tran
          "frame_buckling": frame_buckling, "buckling": buckling,
          "model_check": model_check, "fatigue": fatigue,
          "nonlinear_static": nonlinear_static, "shell_static": shell_static, "shell_modal": shell_modal,
-         "twod_static": twod_static, "twod_modal": twod_modal}
+         "twod_static": twod_static, "twod_modal": twod_modal, "topology": topology,
+         "arc_length": arc_length}
 
 
 def capabilities_of(kind: str) -> frozenset[str]:

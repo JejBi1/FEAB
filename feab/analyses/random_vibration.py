@@ -47,6 +47,27 @@ CHOICES = {"spacing": ("log", "linear")}
 Results = ResponseResults
 
 
+def frequency_grid(dm: DiscreteModel) -> np.ndarray:
+    """The frequencies of the integration: the grid of the settings (f_min / f_max 0 = the band of the PSD tables) plus a
+    dense set of points around every mode of the basis (the peaks are about 2 zeta f_j wide)."""
+    s = {**SETTINGS, **dm.info.get("settings", {})}
+    tables = [np.asarray(e["table"], float) for e in (x for v in dm.info.get("excitation", {}).values() for x in v)
+              if e["kind"] == "psd"]
+    if not tables:
+        raise rsp.ResponseError("no random_base excitation")
+    s["f_min"] = float(s["f_min"]) or min(tb[0, 0] for tb in tables)
+    s["f_max"] = float(s["f_max"]) or max(tb[-1, 0] for tb in tables)
+    return rsp.grid(s, dm.arrays["lam"], max(float(s["damping"]), 0.5 * float(s["eta"])), dense=True)
+
+
+def trapezoid_weights(f: np.ndarray) -> np.ndarray:
+    """Weights of the trapezoid rule over the frequency points: integral g df = sum w g."""
+    w = np.zeros_like(f)
+    w[1:] += 0.5 * np.diff(f)
+    w[:-1] += 0.5 * np.diff(f)
+    return w
+
+
 def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0) -> ResponseResults:
     s = {**SETTINGS, **dm.info.get("settings", {})}
     t, t0 = {}, time.perf_counter()
@@ -57,15 +78,9 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     L = sysm.base_loads(dirs)
     nc, n, m = len(dm.case_names), len(dm.nodes), len(cols)
     tables = [np.asarray(e["table"], float) for (_, e, _) in cols]
-    lo = min(tb[0, 0] for tb in tables)
-    hi = max(tb[-1, 0] for tb in tables)
-    s["f_min"] = float(s["f_min"]) or lo
-    s["f_max"] = float(s["f_max"]) or hi
     phi, lam = dm.arrays["phi"], dm.arrays["lam"]
-    f = rsp.grid(s, lam, max(float(s["damping"]), 0.5 * float(s["eta"])), dense=True)
-    w = np.zeros_like(f)                                                  # trapezoid weights
-    w[1:] += 0.5 * np.diff(f)
-    w[:-1] += 0.5 * np.diff(f)
+    f = frequency_grid(dm)
+    w = trapezoid_weights(f)
     phi_r = sysm.basis(phi)                                               # the mode shapes in the unknowns
     p = phi_r.T @ L
     R, plan = sysm.static_correction(L, phi_r, lam, p, budget_gb)

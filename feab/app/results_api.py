@@ -102,6 +102,8 @@ def describe(res, n_nodes: int | None = None) -> ResultView:
             f["dT [K]"] = lambda k, j: res.dT[n, k]
         if getattr(res, "peeq", None) is not None:
             f["PEEQ [-]"] = lambda k, j: res.peeq[n, k]
+        if getattr(res, "density", None) is not None:              # topology optimization
+            f["density [-]"] = lambda k, j: res.density[n]
         for cname, arr in (getattr(res, "contact", None) or {}).items():
             f[cname] = lambda k, j, arr=arr: arr[n, k]
         return ResultView("static", list(res.case_names), f, lambda k, j: res.U[n, :, k], "von Mises [MPa]")

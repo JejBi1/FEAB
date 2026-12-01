@@ -26,6 +26,7 @@ from feab.kernel import heat as hk
 from feab.kernel import integrate
 from feab.kernel.elements import iso_C, ortho_C, rotate_C
 from feab.mesh import Mesh
+from feab.mesh.rules import satisfies
 from feab.model import Analysis, Project, SchemaError, Selection
 
 
@@ -124,18 +125,12 @@ def _material_axes(project: Project, m) -> np.ndarray:
 
 
 def point_rules(sel: Selection, X: np.ndarray) -> np.ndarray:
-    """The geometric rules of a selection (`plane`, `box`) at points X (..., 3): True where a point satisfies both (no rule = True).
+    """The geometric rules of a selection (`plane`, `box`, `sphere`) at points X (..., 3): True where a point satisfies all
+    of them (no rule = True).
 
     The one evaluation of these rules. Its callers differ only in what must hold at all points (see `selection_tris`):
     a mesh triangle (all its 6 nodes), a geometry face of the preview (all its nodes) or a single node (shell supports)."""
-    ok = np.ones(X.shape[:-1], bool)
-    if sel.plane is not None:
-        n = np.asarray(sel.plane.normal, float)
-        n = n / np.linalg.norm(n)
-        ok &= np.abs((X - np.asarray(sel.plane.point, float)) @ n) <= sel.plane.tol
-    if sel.box is not None:
-        ok &= ((X >= np.asarray(sel.box.lo, float)) & (X <= np.asarray(sel.box.hi, float))).all(axis=-1)
-    return ok
+    return satisfies(X, sel.plane, sel.box, sel.sphere)
 
 
 def selection_tris(sel: Selection, mesh: Mesh, *, outer: bool = True, rules: bool = True) -> np.ndarray:
@@ -149,7 +144,7 @@ def selection_tris(sel: Selection, mesh: Mesh, *, outer: bool = True, rules: boo
         ok &= np.isin(mesh.tri_face, np.asarray(sel.faces, np.int32))
     if sel.parts:
         ok &= np.isin(mesh.tri_parts[:, 0], [mesh.part_index(p) for p in sel.parts])
-    if rules and (sel.plane is not None or sel.box is not None) and len(mesh.tris):
+    if rules and sel.has_point_rules and len(mesh.tris):
         ok &= point_rules(sel, mesh.nodes[mesh.tris]).all(axis=1)
     return ok
 
@@ -159,7 +154,7 @@ def selection_edges(sel: Selection, mesh: Mesh) -> np.ndarray:
     if not sel.edges or not len(mesh.edges):
         return np.zeros(0, np.int64)
     ok = np.isin(mesh.edge_id, np.asarray(sel.edges, np.int32))
-    if sel.plane is not None or sel.box is not None:
+    if sel.has_point_rules:
         ok &= point_rules(sel, mesh.nodes[mesh.edges]).all(axis=1)
     return np.nonzero(ok)[0]
 
@@ -169,7 +164,7 @@ def selection_points(sel: Selection, mesh: Mesh) -> np.ndarray:
     if not sel.points or not len(mesh.vertex_node):
         return np.zeros(0, np.int64)
     ok = np.isin(mesh.vertex_id, np.asarray(sel.points, np.int32))
-    if sel.plane is not None or sel.box is not None:
+    if sel.has_point_rules:
         ok &= point_rules(sel, mesh.nodes[mesh.vertex_node])
     return np.unique(mesh.vertex_node[ok])
 
@@ -675,6 +670,12 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
     takes from the discretization ("constraints", "probes"; default: those registered for its type in `CAPABILITIES`)."""
     caps = CAPABILITIES.get(analysis.type, frozenset()) if capabilities is None else capabilities
     cases = analysis.cases or []
+    if len(mesh.tets) and len(mesh.tris):
+        loose = set(np.unique(mesh.tri_parts[:, 0]).tolist()) - set(np.unique(mesh.tet_part).tolist()) - {-1}
+        if loose:
+            raise DiscretizationError(f"analysis {analysis.name!r} ({analysis.type}): the mesh has shell parts (faces without "
+                                      f"a solid: {', '.join(mesh.part_names[i] for i in sorted(loose))}); a model of solids "
+                                      "and shells is solved by shell_static / shell_modal")
     mesh, split = _open_contacts(project, mesh, analysis, physics)      # weld roots, contacts: copy nodes first
     ctx = Context(project, mesh, len(cases), physics, inputs)
     ctx.split_alias = None if split is None else split["alias"]

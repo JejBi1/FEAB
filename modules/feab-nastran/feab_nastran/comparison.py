@@ -28,7 +28,8 @@ from feab.discrete import DiscreteModel
 from feab.post import support_reactions
 
 # OP2 is float32 (7 digits); NX may integrate the mass of the CTETRA with another rule than FEAB (14 points)
-TOLERANCES = {"U": 1e-4, "reactions": 1e-4, "frequency": 1e-3, "mac": 0.99,
+TOLERANCES = {"U": 1e-4, "reactions": 1e-4, "frequency": 1e-3, "mac": 0.99, "mass": 1e-5, "sections": 1e-4,
+              "harmonic": 0.02, "harmonic_direct": 1e-4, "random": 0.02, "random_mapped": 0.05,
               "U_mapped": 0.05, "frequency_mapped": 0.05, "mac_mapped": 0.9}       # another mesh: discretization
 MAPPED_FAR = 0.05                  # a Nastran grid farther than this x the FEAB element size outside the mesh is left out
 RIGID_REL = 1e-2
@@ -63,6 +64,36 @@ def mapped_grids(dm: DiscreteModel, op: Op2Data):
     return ok[keep], (lambda v: tr.apply(v)[keep])
 
 
+def to_basic(dm: DiscreteModel, op: Op2Data, idx: np.ndarray, A: np.ndarray) -> np.ndarray:
+    """Nastran values A (n, 3, ...) at the FEAB nodes (OP2 positions `idx`) from the CD axes of their grids to the basic
+    axes: a shell node with local axes has GRID CD = a CORD2R of its axes (`feab_nastran.shell`); a grid of the OP2 with
+    CD 0 is left as it is (another deck), an unknown CD (no geometry in the OP2) is taken as the FEAB export's."""
+    T = dm.arrays.get("shell_frames")
+    if T is None:
+        return A
+    local = ~np.isclose(T, np.eye(3), atol=1e-12).all(axis=(1, 2))
+    if op.cd is not None:
+        local &= op.cd[idx] != 0
+    out = np.array(A, float, copy=True)
+    out[local] = np.einsum("nij,nj...->ni...", T[local], A[local])
+    return out
+
+
+def shell_reactions(dm: DiscreteModel, F: np.ndarray, M: np.ndarray) -> dict:
+    """{support: [Fx Fy Fz Mx My Mz]} of the nodal SPC forces F and moments M (n, 3) in basic axes, moments about the
+    origin; a node held by two supports counts for the first (as the FEAB shell reactions)."""
+    seen = np.zeros(len(dm.nodes), bool)
+    out = {}
+    for lab, dofs in dm.support_dofs.items():
+        nodes = np.unique(np.asarray(dofs, np.int64) // 6)
+        nodes = nodes[~seen[nodes]]
+        seen[nodes] = True
+        f = F[nodes].sum(axis=0)
+        m = (np.cross(dm.nodes[nodes], F[nodes]) + M[nodes]).sum(axis=0)
+        out[lab] = [float(x) for x in (*f, *m)]
+    return out
+
+
 def compare_static(own, op: Op2Data, dm: DiscreteModel, tol: dict | None = None) -> dict:
     """Own StaticResults against the SOL 101 subcases of the OP2 (subcase k <-> FEAB case k of the deck, in increasing
     order; result cases that are not load cases of the deck, the bolt preload case and combinations, are not compared)."""
@@ -79,13 +110,20 @@ def compare_static(own, op: Op2Data, dm: DiscreteModel, tol: dict | None = None)
     idx, how = node_map(op, dm.nodes)
     mapped = mapped_grids(dm, op) if idx is None else None
     corners = np.unique(dm.tets[:, :4])
+    shell = dm.ncomp == 6
+    n = len(dm.nodes)
+    U_n = S_n = M_n = None
+    if idx is not None:
+        U_n, S_n = to_basic(dm, op, idx, op.U[idx]), to_basic(dm, op, idx, op.spc[idx])
+        M_n = to_basic(dm, op, idx, op.spc_moment[idx]) if op.spc_moment is not None else np.zeros_like(S_n)
     cases = {}
     for k, name in enumerate(names):
         ko = list(own.case_names).index(name)
-        Ro = np.array([own.reactions[name][lab] for lab in dm.support_dofs]).reshape(-1, 3)
+        Ro6 = np.array([own.reactions[name][lab] for lab in dm.support_dofs], float).reshape(-1, dm.ncomp)
+        Ro = Ro6[:, :3]                                       # forces (a shell reaction also has the moments)
         R_tot_own = Ro.sum(axis=0) if len(Ro) else np.zeros(3)
-        R_tot_nas = op.spc[:, :, k].sum(axis=0)
-        rscale = reaction_scale(Ro, dm.F[:, k], float(np.abs(op.spc[:, :, k]).sum()))
+        R_tot_nas = (S_n if S_n is not None else op.spc)[:, :, k].sum(axis=0)
+        rscale = reaction_scale(Ro, dm.F[:, k].reshape(n, dm.ncomp)[:, :3], float(np.abs(op.spc[:, :, k]).sum()))
         u_own = np.linalg.norm(own.U[:, :, ko], axis=1)
         u_nas = np.linalg.norm(np.nan_to_num(op.U[:, :, k]), axis=1)
         c = {"subcase": int(op.subcases[k]), "label": op.labels[k] if k < len(op.labels) else "",
@@ -95,10 +133,17 @@ def compare_static(own, op: Op2Data, dm: DiscreteModel, tol: dict | None = None)
                                       "rel": float(np.abs(R_tot_nas - R_tot_own).max() / rscale)},
              "reaction_scale_N": rscale}
         if idx is not None:
-            Un = op.U[idx, :, k]
-            c["U"] = _rel(Un, own.U[:, :, ko])
-            Rs = support_reactions(dm, op.spc[idx, :, k].reshape(-1))
-            Rn_sup = np.array(list(Rs.values())).reshape(-1, 3)
+            c["U"] = _rel(U_n[:, :, k], own.U[:, :, ko])
+            if shell:
+                Rs = shell_reactions(dm, S_n[:, :, k], M_n[:, :, k])
+                Rn6 = np.array(list(Rs.values())).reshape(-1, 6)
+                size = float(np.linalg.norm(np.ptp(dm.nodes, axis=0))) or 1.0
+                c["reaction_moments_informative"] = (float(np.abs(Rn6[:, 3:] - Ro6[:, 3:]).max() / (rscale * size))
+                                                     if len(Ro) else 0.0)
+                Rn_sup = Rn6[:, :3]
+            else:
+                Rs = support_reactions(dm, S_n[:, :, k].reshape(-1))
+                Rn_sup = np.array(list(Rs.values())).reshape(-1, 3)
             c["reactions"] = float(np.abs(Rn_sup - Ro).max() / rscale) if len(Ro) else 0.0
             c["reactions_nastran_N"] = Rs
             if op.stress_corner is not None:
@@ -161,7 +206,7 @@ def compare_modal(own, op: Op2Data, dm: DiscreteModel, tol: dict | None = None) 
     if (idx is not None or mapped is not None) and len(el) and len(ne):
         if idx is not None:
             A = own.shapes.reshape(3 * len(dm.nodes), -1)[:, el]
-            B = op.shapes[idx].reshape(3 * len(dm.nodes), -1)[:, ne]
+            B = to_basic(dm, op, idx, op.shapes[idx]).reshape(3 * len(dm.nodes), -1)[:, ne]
         else:
             grids, interp = mapped
             A = interp(own.shapes[:, :, el]).reshape(3 * len(grids), -1)
@@ -203,14 +248,260 @@ def compare_modal(own, op: Op2Data, dm: DiscreteModel, tol: dict | None = None) 
     return out
 
 
-def compare(dm: DiscreteModel, own, kind: str, op: Op2Data, tol: dict | None = None) -> dict:
-    """Dispatch by the FEAB analysis type ('static' | 'modal'); the report is plain JSON."""
+def compare_mass(dm: DiscreteModel, op: Op2Data, same_mesh: bool, tol: dict | None = None) -> dict | None:
+    """The mass properties of the OP2 (PARAM GRDPNT 0: MO about the origin) against FEAB's rigid mass matrix R^T M R
+    (`feab.analyses.model_check.mass_properties`, the same 6 x 6): mass, CG (distance / model size) and the inertia about
+    the origin (largest difference / largest term). In the verdict for the same mesh (`agrees`); another mesh: informative.
+    Shells: only the masses (the FEAB shell mass is the integral of rho t over the area)."""
+    if op.mass_matrix is None:
+        return None
+    tol = {**TOLERANCES, **(tol or {})}
+    MO = op.mass_matrix
+    m_n = float(MO[0, 0])
+    if dm.ncomp != 3:
+        m_f = float(dm.info.get("mass_t", float("nan")))
+        return {"mass_t": {"feab": m_f, "nastran": m_n}, "mass_rel": abs(m_n - m_f) / max(abs(m_f), 1e-300),
+                "note": "shells: the masses only (informative)"}
+    from feab.analyses.model_check import mass_properties
+    mp, _ = mass_properties(dm)
+    MR = np.asarray(mp["rigid_mass_matrix_origin"])
+    m_f = float(MR[0, 0])
+    cg_f = np.asarray(mp["cg_mm"])
+    cg_n = np.array([MO[1, 5], MO[2, 3], MO[0, 4]]) / m_n if m_n > 0 else np.full(3, np.nan)
+    size = float(np.linalg.norm(np.ptp(dm.nodes, axis=0))) or 1.0
+    out = {"mass_t": {"feab": m_f, "nastran": m_n}, "mass_rel": abs(m_n - m_f) / max(abs(m_f), 1e-300),
+           "cg_mm": {"feab": cg_f.tolist(), "nastran": cg_n.tolist()},
+           "cg_rel": float(np.linalg.norm(cg_n - cg_f)) / size,
+           "inertia_origin_rel": float(np.abs(MO[3:, 3:] - MR[3:, 3:]).max() / max(np.abs(MR[3:, 3:]).max(), 1e-300)),
+           "tolerance": tol["mass"]}
+    worst = max(out["mass_rel"], out["cg_rel"], out["inertia_origin_rel"])
+    out["worst"] = worst
+    out["agrees"] = bool(worst <= tol["mass"]) if same_mesh else None
+    if not same_mesh:
+        out["note"] = "another mesh: informative (the two meshes hold different volumes)"
+    return out
+
+
+def compare_sections(mesh, dm: DiscreteModel, own, op: Op2Data, sections: list[dict], tol: dict | None = None) -> dict:
+    """Section forces (`feab.post.section`) of FEAB against Nastran's grid point forces (GPFORCE) of the same mesh: the
+    internal forces of the elements of the positive side at the cut grids, summed (the OP2 of the deck that FEAB exported: element id
+    = FEAB element + 1). `sections` = [{name, point, normal | None, parts (indices) | None}]. The difference of the force
+    / the case scale (the largest of |T|, the total load, the reactions), of the moment / (scale x model size)."""
+    from feab.post.section import cut, resultant, section_forces
+    tol = {**TOLERANCES, **(tol or {})}
+    if op.grid_forces is None:
+        raise Op2Error("the OP2 holds no grid point forces: the deck needs GPFORCE(PLOT) = ALL (export_bdf grid_forces=true)")
+    idx, how = node_map(op, dm.nodes)
+    if idx is None:
+        raise Op2Error("section forces are compared on the same mesh only (the OP2 of the deck that FEAB exported)")
+    names = list(dm.case_names)
+    kc = [list(own.case_names).index(nm) for nm in names]
+    n = len(dm.nodes)
+    node_of = np.full(len(op.grid_ids), -1, np.int64)
+    node_of[idx] = np.arange(n)
+    size = float(np.linalg.norm(np.ptp(dm.nodes, axis=0))) or 1.0
+    out, worst = {}, 0.0
+    for j, sd in enumerate(sections):
+        name = str(sd.get("name") or f"section {j + 1}")
+        point, normal, parts = sd["point"], sd.get("normal"), sd.get("parts")
+        plus, at = cut(mesh, point, normal, parts)
+        own_s = section_forces(mesh, dm, own, kc, point, normal, parts)["cases"]
+        eids = np.nonzero(plus)[0] + 1
+        on_cut = np.zeros(n, bool)
+        on_cut[at] = True
+        rows = {}
+        for k, cname in enumerate(names):
+            g = op.grid_forces[k]
+            node = node_of[op.index(g["grid"])]
+            sel = np.isin(g["eid"], eids) & (node >= 0)
+            sel[sel] = on_cut[node[sel]]
+            F = np.zeros((n, 3))
+            np.add.at(F, node[sel], g["f"][sel, :3])       # the internal forces of E+ at the cut nodes (op2 reader)
+            nas = resultant(dm.nodes[at], F[at], point, normal)
+            o = own_s[cname]
+            To, Tn = np.array(o["force_N"]), np.array(nas["force_N"])
+            Mo, Mn = np.array(o["moment_Nmm"]), np.array(nas["moment_Nmm"])
+            scale = max(float(np.linalg.norm(To)), float(np.linalg.norm(dm.F[:, k].reshape(n, dm.ncomp)[:, :3].sum(axis=0))),
+                        float(np.abs(op.spc[:, :, k]).sum()) * 1e-2, 1e-300)
+            rel = max(float(np.linalg.norm(Tn - To)) / scale, float(np.linalg.norm(Mn - Mo)) / (scale * size))
+            worst = max(worst, rel)
+            rows[cname] = {"feab": o, "nastran": nas, "rel": rel}
+        out[name] = {"cases": rows, "cut_nodes": int(len(at)), "elements_positive": int(plus.sum())}
+    return {"sections": out, "worst": worst, "tolerance": tol["sections"], "agrees": bool(worst <= tol["sections"]),
+            "node_match": how}
+
+
+def compare_harmonic(own, op: Op2Data, dm: DiscreteModel, tol: dict | None = None) -> dict:
+    """Own harmonic results (`feab.analyses.harmonic`) against the frequency response of the OP2 (SOL 111 / 108 of the
+    deck `feab_nastran.response`, subcase k <-> the k-th FEAB case with a load): at the common frequencies (the deck has
+    the FEAB points) the curves over frequency of the largest displacement amplitude and of the largest absolute
+    acceleration [g] (-w^2 u + the base acceleration of the case), and their envelopes per node (largest over the
+    frequencies), both from the complex displacements (amplitude = |u| largest over the phase, as FEAB). Differences
+    relative to the largest FEAB value. Tolerance: `harmonic_direct` (1e-4) for the direct method, `harmonic` (2 %) for
+    the modal one (the FEAB static correction and the Nastran residual vectors differ)."""
+    from feab.analyses.harmonic import max_over_phase_norm
+    from feab_nastran.response import G, amplitude, columns
+    tol = {**TOLERANCES, **(tol or {})}
+    r = op.response
+    if r is None:
+        raise Op2Error("the OP2 holds no frequency response (SOL 108 / 111)")
+    cols = columns(dm)
+    loaded = sorted({c["case"] for c in cols})
+    if len(r["subcases"]) != len(loaded):
+        raise Op2Error(f"the OP2 holds {len(r['subcases'])} subcase(s), the FEAB analysis {len(loaded)} loaded case(s)")
+    f_own, f_nas = np.asarray(own.frequencies, float), r["frequencies"]
+    j_own, j_nas = [], []
+    for i, fr in enumerate(f_own):
+        j = int(np.argmin(np.abs(f_nas - fr)))
+        if abs(f_nas[j] - fr) <= 1e-6 * fr:
+            j_own.append(i)
+            j_nas.append(j)
+    if not j_own:
+        raise Op2Error("the OP2 has none of the FEAB frequencies (export the deck with export_bdf)")
+    f = f_own[j_own]
+    idx, how = node_map(op, dm.nodes)
+    mapped = mapped_grids(dm, op) if idx is None else None
+    if idx is None and mapped is None:
+        raise Op2Error("the frequency response is compared on the same mesh or on the Nastran grids inside the FEAB mesh")
+    method = str(own.info.get("method", "modal"))
+    limit = tol["harmonic_direct"] if method == "direct" else tol["harmonic"]
+    cases, worst = {}, 0.0
+    for jc, k in enumerate(loaded):
+        name = dm.case_names[k]
+        ko = list(own.case_names).index(name)
+        U = r["U"][:, :, j_nas, jc]                                       # (g, 3, nf) complex
+        if idx is not None:
+            U = U[idx]
+        else:
+            U = U[mapped[0]]
+        b = np.zeros((len(f), 3))
+        for col in cols:
+            if col["case"] == k and col["kind"] == "sine":
+                b += G * amplitude(col, f)[:, None] * np.asarray(col["excitation"]["direction"], float)[None, :]
+        om2 = (2 * np.pi * f) ** 2
+        planes = np.moveaxis(U, 1, 0)                                      # (3, nodes, nf)
+        um = max_over_phase_norm(planes.real, planes.imag)                 # (nodes, nf)
+        acc = -om2[None, None, :] * planes + b.T[:, None, :]
+        am = max_over_phase_norm(acc.real, acc.imag) / G
+        c_u, c_a = um.max(axis=0), am.max(axis=0)
+        o_u, o_a = own.curves["max_u_mm"][j_own, ko], own.curves["max_acc_g"][j_own, ko]
+        row = {"subcase": int(r["subcases"][jc]), "frequencies": int(len(f)),
+               "curve_u": float(np.abs(c_u - o_u).max() / max(o_u.max(), 1e-300)),
+               "curve_acc": float(np.abs(c_a - o_a).max() / max(o_a.max(), 1e-300)),
+               "peak_u_mm": {"feab": float(o_u.max()), "nastran": float(c_u.max()),
+                             "feab_Hz": float(f[o_u.argmax()]), "nastran_Hz": float(f[c_u.argmax()])},
+               "peak_acc_g": {"feab": float(o_a.max()), "nastran": float(c_a.max()),
+                              "feab_Hz": float(f[o_a.argmax()]), "nastran_Hz": float(f[c_a.argmax()])}}
+        if idx is not None and len(j_own) == len(f_own):                 # the envelopes need every FEAB frequency
+            e_u, e_a = um.max(axis=1), am.max(axis=1)
+            row["envelope_u"] = float(np.abs(e_u - own.fields["u_mm"][:, ko]).max() / max(own.fields["u_mm"][:, ko].max(), 1e-300))
+            row["envelope_acc"] = float(np.abs(e_a - own.fields["acc_g"][:, ko]).max() / max(own.fields["acc_g"][:, ko].max(), 1e-300))
+        worst = max(worst, *(v for q, v in row.items() if q.startswith(("curve_", "envelope_"))))
+        cases[name] = row
+    out = {"cases": cases, "node_match": how, "method": method, "worst": {"response": worst},
+           "tolerances": {"response": limit}, "agrees": bool(worst <= limit), "compared_frequencies": int(len(f))}
+    if mapped is not None:
+        out["mapped_grids"] = int(len(mapped[0]))
+        out["limits"] = "another mesh: the curves at the Nastran grids inside the FEAB mesh only (no envelopes per node)"
+    return out
+
+
+def compare_random(own, op: Op2Data, dm: DiscreteModel, tol: dict | None = None) -> dict:
+    """Own random vibration results (`feab.analyses.random_vibration`) against the transfer functions of the OP2 (the
+    random deck of `feab_nastran.response`: subcase j = the j-th random_base column per 1 g, at the FEAB frequencies):
+    the RMS (1-sigma) of the relative displacement and of the absolute acceleration per node, integrated here exactly as
+    FEAB does (variance = sum over the columns of the case and the frequencies of w S |H|^2, w = the trapezoid weights of
+    the FEAB grid, S = the log-log PSD of the column, zero outside its table; the vector sum of the three components).
+    Nastran's own RANDOM output is not needed. Same mesh: the fields per node (tolerance `random`); another mesh: the
+    FEAB RMS interpolated to the Nastran grids inside the FEAB mesh (`random_mapped`)."""
+    from feab.analyses.random_vibration import trapezoid_weights
+    from feab_nastran.response import G, columns
+    from feab.post.sine import loglog
+    tol = {**TOLERANCES, **(tol or {})}
+    r = op.response
+    if r is None:
+        raise Op2Error("the OP2 holds no frequency response (SOL 111 of the random deck)")
+    cols = columns(dm)
+    if len(r["subcases"]) != len(cols):
+        raise Op2Error(f"the OP2 holds {len(r['subcases'])} subcase(s), the random deck {len(cols)} (one per random_base)")
+    f = np.asarray(own.frequencies, float)
+    j_nas = np.array([int(np.argmin(np.abs(r["frequencies"] - fr))) for fr in f])
+    if np.any(np.abs(r["frequencies"][j_nas] - f) > 1e-6 * f):
+        raise Op2Error("the OP2 does not have every FEAB frequency (export the deck with export_bdf)")
+    idx, how = node_map(op, dm.nodes)
+    mapped = mapped_grids(dm, op) if idx is None else None
+    if idx is None and mapped is None:
+        raise Op2Error("the random response is compared on the same mesh or on the Nastran grids inside the FEAB mesh")
+    rows = idx if idx is not None else mapped[0]
+    w = trapezoid_weights(f)
+    om2 = (2 * np.pi * f) ** 2
+    var_u = np.zeros((len(rows), len(dm.case_names)))
+    var_a = np.zeros_like(var_u)
+    for j, col in enumerate(cols):
+        k = col["case"]
+        S = loglog(col["excitation"]["table"], f)                         # g^2/Hz
+        H = r["U"][rows][:, :, j_nas, j]                                   # (nodes, 3, nf) mm per g
+        A = (-om2[None, None, :] * H + G * np.asarray(col["excitation"]["direction"], float)[None, :, None]) / G
+        var_u[:, k] += (np.abs(H) ** 2).sum(axis=1) @ (w * S)
+        var_a[:, k] += (np.abs(A) ** 2).sum(axis=1) @ (w * S)
+    limit = tol["random"] if idx is not None else tol["random_mapped"]
+    cases, worst = {}, 0.0
+    for k in sorted({c["case"] for c in cols}):
+        name = dm.case_names[k]
+        ko = list(own.case_names).index(name)
+        row = {}
+        for key, var in (("u_rms_mm", var_u), ("acc_rms_g", var_a)):
+            o = own.fields[key][:, ko]
+            if mapped is not None:
+                o = mapped[1](o)
+            nrm = np.sqrt(var[:, k])
+            row[key] = {"rel": float(np.abs(nrm - o).max() / max(o.max(), 1e-300)),
+                        "max_feab": float(o.max()), "max_nastran": float(nrm.max())}
+            worst = max(worst, row[key]["rel"])
+        cases[name] = row
+    out = {"cases": cases, "node_match": how, "sigma": 1, "worst": {"random": worst}, "tolerances": {"random": limit},
+           "agrees": bool(worst <= limit), "compared_frequencies": int(len(f))}
+    if mapped is not None:
+        out["mapped_grids"] = int(len(rows))
+    return out
+
+
+MYSTRAN_COUPMASS = ("MYSTRAN 19.0 computes the grid point weight of a deck with PARAM COUPMASS (the consistent mass of "
+                    "SOL 103) from the diagonal of the mass matrix (measured: 37 % of the mass of a tet10 bar, while the "
+                    "frequencies agree): informative, not in the verdict")
+
+
+def compare(dm: DiscreteModel, own, kind: str, op: Op2Data, tol: dict | None = None, mesh=None,
+            sections: list[dict] | None = None, mass_note: str = "") -> dict:
+    """Dispatch by the FEAB analysis type ('static' | 'modal'), with the mass properties when the OP2 has them (`mass_note`
+    = a reason to leave them out of the verdict) and the section forces of `sections` (static, same mesh; needs `mesh`);
+    the report is plain JSON."""
     if kind == "static":
         out = compare_static(own, op, dm, tol)
     elif kind == "modal":
         out = compare_modal(own, op, dm, tol)
+    elif kind == "frequency":
+        out = compare_harmonic(own, op, dm, tol)
+    elif kind == "random":
+        out = compare_random(own, op, dm, tol)
     else:
-        raise Op2Error(f"no Nastran comparison for analysis type {kind!r} (static, modal)")
+        raise Op2Error(f"no Nastran comparison for analysis type {kind!r} (static, modal, frequency, random)")
+    same = node_map(op, dm.nodes)[0] is not None
+    mass = compare_mass(dm, op, same and not mass_note, tol)
+    if mass is not None and mass_note:
+        mass["note"] = mass_note
+    if mass is not None:
+        out["mass_properties"] = mass
+        if mass.get("agrees") is not None:
+            out["worst"]["mass"] = mass["worst"]
+            out["agrees"] = bool(out["agrees"] and mass["agrees"])
+    if sections:
+        if kind != "static" or mesh is None:
+            raise Op2Error("section forces are compared for a static analysis with its mesh")
+        sec = compare_sections(mesh, dm, own, op, sections, tol)
+        out["section_forces"] = sec
+        out["worst"]["sections"] = sec["worst"]
+        out["agrees"] = bool(out["agrees"] and sec["agrees"])
     out = {"backend": "nastran", "type": kind, "op2": op.path, "op2_info": op.info, **out}
     json.dumps(out)
     return out

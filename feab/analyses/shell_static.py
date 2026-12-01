@@ -8,7 +8,7 @@ Supports `shell_support` (fixed, pinned, symmetry, roller; inclined ones in loca
 about the in-plane axes, stresses on the top (+t/2 from the mid-surface, side of the element normal), mid and bottom
 surfaces in global axes (`surface_stress` = in a surface frame), reactions [Fx Fy Fz Mx My Mz] per support. Equilibrium:
 the residual of the free translations and the global force balance (limit EQUILIBRIUM_TOL) and the global moment balance
-(limit MOMENT_TOL, from the 6-digit .frd). Solids and shells are not mixed in one analysis. Shared code: `_shell`.
+(limit MOMENT_TOL, from the 6-digit .frd). With solids: a mixed model (docs shells.md mixed_model). Shared code: `_shell`.
 
 Layered parts (`Project.shell_layups`, PCOMP): CalculiX *SHELL SECTION, COMPOSITE; the ply stresses and the first-ply
 failure (setting `failure_criterion` tsai_wu | tsai_hill | max_stress) per case and part in info["laminate"]

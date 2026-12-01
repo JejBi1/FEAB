@@ -21,7 +21,7 @@ Hesla uvádějí čísla z kódu (tolerance, výchozí hodnoty, meze).
 | Shells (CalculiX S6: shell_static, shell_modal, layered shells PCOMP) | [en/shells.md](en/shells.md) | [cs/shells.md](cs/shells.md) |
 | 2D sections (CalculiX CAX6 / CPS6 / CPE6: twod_static, twod_modal) | [en/twod.md](en/twod.md) | [cs/twod.md](cs/twod.md) |
 | Supports and loads (remote loads and supports, supports in local axes, elastic and compression-only support, point and surface mass, rotation, hydrostatic and bearing loads) | [en/loads.md](en/loads.md) | [cs/loads.md](cs/loads.md) |
-| Result post-processing (load combinations, envelopes, paths and linearization, section forces, ZZ error, submodel, Neuber / Glinka, ECSS margins of safety, sine resonances and notching) | [en/results.md](en/results.md) | [cs/results.md](cs/results.md) |
+| Result post-processing (load combinations, envelopes, paths and linearization, section forces, ZZ error, submodel, Neuber / Glinka, ECSS margins of safety, sine resonances and notching, EN 1993-1-1 member checks) | [en/results.md](en/results.md) | [cs/results.md](cs/results.md) |
 
 The two languages have the same files, the same entries and the same facts.
 An entry heading is the key that the program uses, for example `## static` or `## beam`.

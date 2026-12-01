@@ -10,12 +10,16 @@ _SUB_TRIS = np.array([[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]], dtype=np.int6
 _EDGE_LOOP = np.array([0, 3, 1, 4, 2, 5, 0], dtype=np.int64)
 
 
-def surface_triangles(mesh) -> dict:
-    """Extract outer (solid) or all (shell/2D) tri6 faces subdivided into 4 linear triangles with element perimeter edges."""
+def surface_triangles(mesh, hidden=()) -> dict:
+    """Extract outer (solid) or all (shell/2D) tri6 faces subdivided into 4 linear triangles with element perimeter edges;
+    the faces of the `hidden` parts (names) are left out."""
     if not len(mesh.tris):
         return {"nodes": mesh.nodes, "triangles": np.zeros((0, 3), np.int64), "edges": np.zeros((0, 7), np.int64),
                 "face_id": np.zeros(0, np.int32), "part_id": np.zeros(0, np.int32), "part_names": list(mesh.part_names)}
     mask = (mesh.tri_parts[:, 1] == -1) if len(mesh.tets) else np.ones(len(mesh.tris), dtype=bool)
+    hide = [i for i, nm in enumerate(mesh.part_names) if nm in set(hidden)]
+    if hide:
+        mask &= ~np.isin(mesh.tri_parts[:, 0], hide)
     vis = mesh.tris[mask]
     nv = len(vis)
     return {
@@ -88,7 +92,7 @@ def selection_faces(mesh, sel) -> list[int]:
     that is not an outer face, so the user sees what was picked); any other rule shows what the solver takes."""
     if not len(mesh.tris):
         return []
-    if sel.faces and not sel.parts and sel.plane is None and sel.box is None:
+    if sel.faces and not sel.parts and not sel.has_point_rules:
         return sorted({int(f) for f in sel.faces})
     from feab.discrete import selection_face_ids
     return selection_face_ids(sel, mesh)

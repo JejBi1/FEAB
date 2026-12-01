@@ -54,6 +54,7 @@ from feab.ui.plots import PlotsWidget
 from feab.ui.projectfile import RecentFiles, project_signature
 from feab.ui.report_dialog import ReportDialog
 from feab.ui.results_panel import ResultsPanel
+from feab.ui import i18n
 from feab.ui.scene import frame_lines, probe_text, selection_faces, setup_markers, surface_triangles
 from feab.ui.tree import ModelTree
 from feab.ui.viewer import VtkViewer
@@ -458,8 +459,22 @@ class MainWindow(QMainWindow):
         v = self.menuBar().addMenu("&View")
         for d in (self.dock_tree, self.dock_inspector, self.dock_results):
             v.addAction(d.toggleViewAction())
+        v.addSeparator()
+        lang = v.addMenu("&Language")
+        for code, name in i18n.LANGUAGES.items():
+            act = QAction(name, self, checkable=True)
+            act.setChecked(code == i18n.language())
+            act.triggered.connect(lambda _=False, c=code: self.set_language(c))
+            lang.addAction(act)
         t = self.menuBar().addMenu("&Tools")
         t.addAction("&Calculators...", self.open_calculator_form)
+
+    def set_language(self, code: str) -> None:
+        """Save the language of the window; it applies from the next start (the texts are made when the window is built)."""
+        from feab.ui.projectfile import LANGUAGE_KEY, default_settings
+        default_settings().setValue(LANGUAGE_KEY, code)
+        self.statusBar().showMessage(f"{i18n.LANGUAGES[code]}: " + ("platí od příštího spuštění" if code == "cs"
+                                                                   else "applies from the next start"), 6000)
 
     def _rebuild_recent_menu(self) -> None:
         self.menu_recent.clear()
@@ -948,9 +963,10 @@ class MainWindow(QMainWindow):
         pv = None if (mesh is not None or stale_mesh) else self._current_preview()
         mode = self.cmb_color.currentText()
         if mesh is not None:
-            if self._surf is None or self._surf_src != ("mesh", mesh.key, mesh.n_nodes):
-                self._surf = surface_triangles(mesh)
-                self._surf_src = ("mesh", mesh.key, mesh.n_nodes)
+            hidden = tuple(project.hidden_parts)
+            if self._surf is None or self._surf_src != ("mesh", mesh.key, mesh.n_nodes, hidden):
+                self._surf = surface_triangles(mesh, hidden)
+                self._surf_src = ("mesh", mesh.key, mesh.n_nodes, hidden)
                 sc.set_surface(self._surf)
             self._surf_mesh, self._surf_mesh_name = mesh, mesh_name
         if mesh is not None or stale_mesh:

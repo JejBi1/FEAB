@@ -1191,6 +1191,7 @@ joining temperature of a shrink fit and the speed at which rotation releases the
   - dT = operating temperature - T_ref, per part.
   - du_rot = free radial growth of the rotating hub bore minus that of the shaft surface (see `rotating_disc`).
 - Transmissible force F = mu p_min pi D_F L, torque T = F D_F / 2. Row "slip": sqrt(F_ax^2 + (2 T / D_F)^2) <= F.
+- Press-in force F_press_in_max = mu_press p_max pi D_F L (mu_press, default mu).
 - Hub at the bore: sigma_t = p (1 + Q_a^2) / (1 - Q_a^2), sigma_r = -p. Hollow shaft at the bore: sigma_t = -2 p / (1 - Q_i^2).
   Solid shaft: sigma_r = sigma_t = -p.
 - Joining temperature of the hub: T = T_ref + (U_max + s) / (alpha_a D_F), s = joining clearance (default 0.001 D_F) [1].
@@ -1709,3 +1710,178 @@ Self-check:
    Literature survey. International Journal of Adhesion and Adhesives 29 (2009), 319-330. (not verified)
 4. M. Hetényi: Beams on Elastic Foundation. University of Michigan Press, Ann Arbor, 1946 (end moment on a semi-infinite
    beam, used for the peel estimate). (not verified)
+
+## snap_fit
+
+### Purpose
+A cantilever snap-fit hook of a plastic part: the root strain of the undercut deflection against the allowed strain,
+the deflection force and the forces to mate and to release the hook.
+
+### Method
+- Allowed deflection of a rectangular arm (Bayer): constant section y = 2/3 eps L^2 / h; thickness tapering to h/2
+  at the tip y = 1.09 eps L^2 / h. The calculator inverts it: eps = y h / (c L^2).
+- Deflection force P = b h^2 E_s eps / (6 L), E_s = the secant modulus at that strain.
+- Mating force W = P (mu + tan alpha) / (1 - mu tan alpha); the release force with the return angle (90 deg or
+  mu tan alpha >= 1: self-locking).
+
+### Why this option
+The design formulas of the plastics industry; a quick sizing before a nonlinear FE check of the hook.
+
+### Internal procedure
+`feab/analytic/machine.py`, `SnapFitCalc`; the allowed strain row when `eps_allow` is given.
+
+### Checks
+Self-check (constant section): P = 3 E I y / L^3 and eps = P L h / (2 E I) of beam theory to 1e-12.
+
+### Validation
+`tests/test_analytic_machine.py::test_snap_fit_bayer`: strain, force and mating force by hand; the tapered hook strains
+by the factor (2/3) / 1.09 less; a 90 deg return angle is self-locking; the utilization row.
+
+### Sources
+1. Bayer MaterialScience: Snap-Fit Joints for Plastics - A Design Guide. (not verified)
+
+## friction
+
+### Purpose
+Coulomb friction of three machine cases: a weight on an inclined plane, a power screw, a belt on a pulley.
+
+### Method
+- Inclined plane: force along the plane F_up = G (sin a + mu cos a), F_down = G (mu cos a - sin a); self-locking when
+  tan a <= mu.
+- Power screw: T_raise = F d2 / 2 tan(phi + rho'), T_lower = F d2 / 2 tan(rho' - phi), phi = atan(lead / (pi d2)),
+  rho' = atan(mu / cos(beta / 2)); efficiency tan phi / tan(phi + rho'); self-locking when phi <= rho'.
+- Belt (Euler-Eytelwein): T1 / T2 = exp(mu' theta), mu' = mu / sin(gamma / 2) for a V-belt, F = T1 - T2.
+
+### Why this option
+Closed forms of the textbooks; the screw without the collar friction (for a bolt the VDI 2230 calculator has it).
+
+### Internal procedure
+`feab/analytic/machine.py`, `FrictionCalc` (`case`).
+
+### Checks
+Self-checks: F_up = G sin(a + rho) / cos rho; efficiency = F lead / (2 pi T_raise); ln(T1 / T2) = mu' theta. Missing
+fields of a case: error.
+
+### Validation
+`tests/test_analytic_machine.py::test_friction_cases`: the three cases by hand (an M10 power screw, a flat and a V-belt).
+
+### Sources
+1. J. E. Shigley, C. R. Mischke: Mechanical Engineering Design. McGraw-Hill (power screws, belts).
+2. H. Wittel et al.: Roloff/Matek Maschinenelemente. Springer Vieweg (screw friction angle rho').
+
+## damping
+
+### Purpose
+Conversion of a damping value between the damping ratio zeta, the loss factor eta, the amplification Q, the
+half-power bandwidth and the logarithmic decrement; the Rayleigh coefficients alpha, beta of two (frequency, zeta) points
+(for the damping settings of the response analyses).
+
+### Method
+zeta = eta / 2 = 1 / (2 Q) = (f2 - f1) / (2 f_n) (small damping), delta = 2 pi zeta / sqrt(1 - zeta^2); Rayleigh
+zeta(w) = alpha / (2 w) + beta w / 2, solved for alpha, beta through (w1, zeta1), (w2, zeta2).
+
+### Why this option
+The response analyses take zeta, eta or Rayleigh; test reports give Q or the bandwidth.
+
+### Internal procedure
+`feab/analytic/machine.py`, `DampingCalc`: exactly one input value, or the Rayleigh pair.
+
+### Checks
+Self-checks: the log decrement back to zeta, both Rayleigh points reproduced to 1e-12; two inputs or zeta >= 1: error.
+
+### Validation
+`tests/test_analytic_machine.py::test_damping_conversions_and_rayleigh`: all five inputs of zeta = 0.02 give Q = 25.
+
+### Sources
+1. W. T. Thomson, M. D. Dahleh: Theory of Vibration with Applications. Prentice Hall, 1998.
+
+## drop
+
+### Purpose
+A packed or mounted mass dropped from a height: the impact velocity and energy, the shock pulse on a linear cushion
+(half-sine) or over a stopping distance, the velocity change and the equivalent static load.
+
+### Method
+v = sqrt(2 g h); linear cushion k: the undamped impact of `impact` without gravity, a = v sqrt(k / m),
+T = pi sqrt(m / k), delta_v = 2 v (elastic); stopping distance d: a = v^2 / (2 d), T = 2 d / v, delta_v = (1 + e) v;
+F_equivalent = m a.
+
+### Why this option
+The design shock of the equipment (half-sine pulse) and the load on the mount; the structure's own response needs the
+shock response spectrum (`response_spectrum`).
+
+### Internal procedure
+`feab/analytic/machine.py`, `DropCalc`; the cushion case calls `impact.linear_impact` (one model of the elastic
+impact).
+
+### Checks
+Self-checks: the half-sine velocity change 2 a T / pi = 2 v; the energy m a d = m v^2 / 2.
+
+### Validation
+`tests/test_analytic_machine.py::test_drop_pulse_and_stopping_distance`: 2 kg from 1 m on 200 N/mm by hand; a / g = h / d.
+
+### Sources
+1. C. M. Harris, A. G. Piersol: Harris' Shock and Vibration Handbook. McGraw-Hill (half-sine pulse).
+
+## convection
+
+### Purpose
+The film coefficient h [W/(m^2 K)] of standard cases for the `convection` condition of the heat analyses: a flat
+plate or a cylinder in a flow, a pipe inside, a vertical plate or a horizontal cylinder in still fluid.
+
+### Method
+Properties at the film temperature (air at 1 atm from Incropera Table A.4, linear between 250 and 500 K, or given
+k, nu, Pr, beta); Re = u L / nu, Ra = g beta dT L^3 / (nu alpha); Nu: laminar plate 0.664 Re^1/2 Pr^1/3, mixed plate
+(0.037 Re^4/5 - 871) Pr^1/3, Churchill-Bernstein (cylinder), 3.66 / Dittus-Boelter 0.023 Re^4/5 Pr^n (pipe),
+Churchill-Chu (vertical plate, horizontal cylinder); h = Nu k / L.
+
+### Why this option
+The correlations of the heat transfer textbooks with their ranges; the value goes straight into a convection
+boundary condition.
+
+### Internal procedure
+`feab/analytic/convection.py`, `ConvectionCalc`; warnings outside the range of a correlation (transition in a pipe,
+Re >= 1e7, Ra > 1e12).
+
+### Checks
+Self-check h L / k = Nu; a film temperature outside the air table, a forced case without a velocity: error.
+
+### Validation
+`tests/test_analytic_machine.py::test_convection_correlations`: the air table at 300 K, the laminar plate and
+Dittus-Boelter by hand, a vertical plate of still air in the usual 3 ... 6 W/(m^2 K).
+
+### Sources
+1. F. P. Incropera, D. P. DeWitt et al.: Fundamentals of Heat and Mass Transfer, 6th edition. Wiley, 2007 (Table A.4,
+eq. 7.30, 7.38, 7.54, 8.60, 9.26, 9.34).
+
+## fdm_print
+
+### Purpose
+The equivalent material of an FDM printed part: stiffness in the layer plane and across the layers, strength and
+density from the filament, the perimeters, the infill density and pattern; the result is an orthotropic material for the
+FE model (axis 3 = the build direction).
+
+### Method
+phi = min(1, 2 walls w / T); E_xy = E (phi + (1 - phi) C_xy rho^n_xy); E_z = k_z E (phi + (1 - phi) C_z rho^n_z);
+X = Rm (phi + (1 - phi) rho^n_xy), Z = k_zs Rm (phi + (1 - phi) rho^n_z); rho_eff = rho (phi + (1 - phi) rho_infill);
+pattern factors (C, n) of the Gibson-Ashby form: rectilinear and grid (0.5, 1) in the plane, triangles (1/3, 1), gyroid
+(1, 2), honeycomb (1.5, 3); along z (1, 1), gyroid (1, 2).
+
+### Why this option
+A smeared estimate is what a design of printed brackets needs: one orthotropic material per part, the weak direction
+across the layers explicit; the factors are inputs to calibrate with tests.
+
+### Internal procedure
+`feab/analytic/printing.py`, `FdmPrintCalc`; `results.material` goes to `add_material(..., orientation=<csys with z =
+the build direction>)`.
+
+### Checks
+Self-check: full rectilinear infill without walls and layer factor gives E_z = E (1e-12).
+
+### Validation
+`tests/test_analytic_machine.py::test_fdm_print_equivalent_material`: the mixing rule by hand, the walls filling a thin
+wall give the filament modulus, the material made by add_material is orthotropic with E3 = E_z.
+
+### Sources
+1. L. J. Gibson, M. F. Ashby: Cellular Solids, 2nd edition. Cambridge University Press, 1997 (E* / E = C rho^n).
+2. Pattern factors and the layer factors k_z, k_zs: typical values of the literature on FDM parts. (not verified)

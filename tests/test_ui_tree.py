@@ -138,7 +138,7 @@ def test_signals_activate_edit_add():
     assert menu("material", "Steel") == ["Edit...", "Rename...", "Duplicate", "Delete"]
     assert menu("mesh", "default") == ["Edit...", "Duplicate"]                    # the default mesh can be neither renamed nor deleted
     assert menu("loads", "Static") == ["Add load..."] and menu("geometry", "") == [] and menu("result", ("Static", "Down")) == []
-    assert menu("link", ("Static", "basis")) == [] and menu("part", "P") == ["Edit..."]
+    assert menu("link", ("Static", "basis")) == [] and menu("part", "P") == ["Edit...", "Hide", "Ignore (do not mesh or solve)"]
     act = t.build_menu("selection", "Tip").actions()[0]
     act.trigger()
     assert got["edit"][-1] == ("selection", "Tip")

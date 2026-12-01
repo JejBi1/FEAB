@@ -334,3 +334,4 @@ from feab.analytic import joint_calculators  # noqa: E402,F401  (registers bolt_
 from feab.analytic import frequencies, plate_buckling, shell_buckling, torsion  # noqa: E402,F401  (stability, vibration, torsion)
 from feab.analytic import plates, thermal_stress, vessels  # noqa: E402,F401  (plate, pressure_cylinder, press_fit, rotating_disc, thermal_mismatch)
 from feab.analytic import bonded, contact, impact, notch, springs  # noqa: E402,F401  (stress_concentration, hertz_contact, helical_spring, impact, bonded_lap)
+from feab.analytic import convection, machine, printing  # noqa: E402,F401  (convection, snap_fit, friction, damping, drop, fdm_print)

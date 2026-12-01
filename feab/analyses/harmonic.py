@@ -60,6 +60,33 @@ def _columns(dm: DiscreteModel, F: np.ndarray, kind: str):
     return cols, forces, dirs, onehot
 
 
+def frequency_grid(dm: DiscreteModel) -> np.ndarray:
+    """The frequencies of the sweep: the log or linear grid of the settings plus the points around every mode of the basis
+    (resonance, half-power points of the effective damping)."""
+    s = {**SETTINGS, **dm.info.get("settings", {})}
+    return rsp.grid(s, dm.arrays["lam"], max(float(s["damping"]), 0.5 * float(s["eta"])), dense=False)
+
+
+def base_load_vector(dm: DiscreteModel, direction) -> np.ndarray:
+    """The base load of a unit acceleration [mm/s^2] along `direction` as nodal forces on the extended DOFs (mesh, then the
+    extra nodes): the load -M r d of the unknowns (`_response.System.base_loads`: the fixed-base convention of the
+    participation factors, the rows of M of the free DOFs times the rigid translation of the free DOFs) placed on the DOF
+    that each unknown is, so that T^T f = that load (an external solver that reduces its constraints the same way sees the
+    same load)."""
+    sysm = rsp.System(dm, mass=True)
+    g = sysm.base_loads([direction])[:, 0]
+    T, _ = sysm.space.block_map()
+    T = T.tocsr()
+    rows = np.nonzero((np.diff(T.indptr) == 1) & (np.abs(T.data[np.minimum(T.indptr[:-1], len(T.data) - 1)] - 1.0) < 1e-15))[0]
+    own = np.full(sysm.nf, -1, np.int64)
+    own[T.indices[T.indptr[rows]]] = rows
+    if (own < 0).any():
+        raise rsp.ResponseError("an unknown of the model is no DOF of a node: the base load has no nodal form")
+    f = np.zeros(T.shape[0])
+    f[own] = g
+    return f
+
+
 def _amplitudes(cols, f: float) -> np.ndarray:
     out = np.empty(len(cols))
     for i, (_, e, _) in enumerate(cols):
@@ -72,7 +99,7 @@ def _amplitudes(cols, f: float) -> np.ndarray:
     return out
 
 
-def _max_over_phase_norm(re: np.ndarray, im: np.ndarray) -> np.ndarray:
+def max_over_phase_norm(re: np.ndarray, im: np.ndarray) -> np.ndarray:
     """|vector| largest over the phase of the complex vectors re + i im given by their component planes (3, nc, n)."""
     A = re[0] * re[0] + re[1] * re[1] + re[2] * re[2]
     B = im[0] * im[0] + im[1] * im[1] + im[2] * im[2]
@@ -100,8 +127,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     nc, n = len(dm.case_names), len(dm.nodes)
     basedir = np.array([d if d is not None else (0.0, 0.0, 0.0) for (_, _, d) in cols])      # (m, 3)
     phi, lam = dm.arrays["phi"], dm.arrays["lam"]
-    zeta_eff = max(float(s["damping"]), 0.5 * float(s["eta"]))
-    f = rsp.grid(s, lam, zeta_eff, dense=False)
+    f = frequency_grid(dm)
     t["setup"] = time.perf_counter() - t0
     t0 = time.perf_counter()
     info: dict = {"method": s["method"], "frequencies": len(f), "damping": {k: s[k] for k in rsp.DAMPING}, "warnings": rsp.mass_check(dm, dirs)}
@@ -168,10 +194,10 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
             sr, si = (np.ascontiguousarray(a.transpose(1, 2, 0)) for a in (Sri[:, :, :nc], Sri[:, :, nc:]))   # (6, nc, n)
             if pr is not None:
                 pu, ps = pr.vectors(U), pr.nodal(Sri[:, :, :nc] + 1j * Sri[:, :, nc:])      # (np, 3, nc), (np, 6, nc)
-        um = _max_over_phase_norm(ur, ui)
+        um = max_over_phase_norm(ur, ui)
         vm = rsp.vm_envelope(np.moveaxis(sr, 0, -1), np.moveaxis(si, 0, -1))   # (nc, n)
         b = (W.T @ basedir)                                                # (nc, 3) base acceleration amplitude per case
-        am = _max_over_phase_norm(-om * om * ur + b.T[:, :, None], -om * om * ui) / rsp.G
+        am = max_over_phase_norm(-om * om * ur + b.T[:, :, None], -om * om * ui) / rsp.G
         u_env, vm_env, a_env = np.maximum(u_env, um), np.maximum(vm_env, vm), np.maximum(a_env, am)
         if pr is not None:
             P_u[:, j], P_S[:, j] = pu, ps

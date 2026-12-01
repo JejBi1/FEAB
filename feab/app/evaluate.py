@@ -1,7 +1,7 @@
 """Commands that evaluate a solved analysis: `path_results` (fields on a line, stress linearization), `section_force`,
 `error_estimate` (Zienkiewicz-Zhu), `plasticity_assessment` (Neuber / Glinka), `margins` (ECSS margins of safety),
-`sine_assessment` (resonances, limit, notching).
-The numerics are in `feab.post` (path, section, error_estimate, plasticity, margins, sine); these commands find the result, the
+`sine_assessment` (resonances, limit, notching), `steel_check` (EN 1993-1-1 members of a frame).
+The numerics are in `feab.post` (path, section, error_estimate, plasticity, margins, sine, steel_check); these commands find the result, the
 mesh and the materials."""
 from __future__ import annotations
 
@@ -267,3 +267,58 @@ def sine_assessment(self: Session, analysis: str, probe: str, case: str = "", ke
     except (SineError, ValueError) as e:
         raise CommandError(f"sine_assessment: {e}") from None
     return out
+
+
+@command(readonly=True)
+def steel_check(self: Session, analysis: str, cases: str = "", members: list[str] | None = None,
+                buckling: dict | None = None, restrained: list[str] | None = None, gamma_M0: float = 1.0,
+                gamma_M1: float = 1.0) -> dict:
+    """Member checks of a solved frame_static analysis in the form of EN 1993-1-1 (feab/post/steel_check.py): per member
+    and case the section class (Table 5.2), the cross-section check (6.2), flexural buckling (6.3.1), lateral-torsional
+    buckling of I sections (6.3.2, M_cr with C1 of the end moments) and the interaction (6.3.3, Annex B); fy = Re of the
+    section material. `buckling` = {member: {ky, kz, k_LT}} effective length factors (default 1), `restrained` = members
+    with a continuous lateral restraint (no LTB). Returns the governing check of every member and the largest
+    utilization."""
+    from feab.analytic.frame import section_of
+    from feab.post.steel_check import SteelCheckError, check_member
+    res = self.results(analysis)
+    frame = self.project.frame
+    if not hasattr(res, "diagrams") or frame is None:
+        raise CommandError(f"analysis {analysis!r}: the steel check needs a solved frame_static analysis")
+    names = [c.strip() for c in cases.split(",") if c.strip()] or list(res.case_names)
+    nodes = {n.name: n.xyz for n in frame.nodes}
+    secs = {s.name: s for s in frame.sections}
+    out, worst = {}, None
+    for m in frame.members:
+        if members and m.name not in members:
+            continue
+        if m.through is not None:
+            out[m.name] = {"note": "a curved member is not checked (straight members only)"}
+            continue
+        fs = secs[m.section]
+        sec = section_of(fs)
+        mat = self.project.material(fs.material)
+        L = float(np.linalg.norm(np.subtract(nodes[m.end], nodes[m.start])))
+        bk = (buckling or {}).get(m.name, {})
+        rows = {}
+        for cn in names:
+            d = res.member(m.name, cn)
+            N = max(-float(np.min(d["N"])), 0.0)
+            ends = lambda q: (float(q[0]), float(q[-1]), float(q[int(np.argmax(np.abs(q)))]))   # noqa: E731
+            V = float(np.max(np.hypot(d["Vy"], d["Vz"])))
+            try:
+                rows[cn] = check_member(sec, float(mat.Re), mat.E, mat.E / (2 * (1 + mat.nu)), L, N, ends(np.asarray(d["My"])),
+                                        ends(np.asarray(d["Mz"])), V, ky=float(bk.get("ky", 1.0)), kz=float(bk.get("kz", 1.0)),
+                                        k_lt=float(bk.get("k_LT", 1.0)), restrained=m.name in (restrained or []),
+                                        gamma_M0=gamma_M0, gamma_M1=gamma_M1)
+            except SteelCheckError as e:
+                raise CommandError(f"steel_check: member {m.name!r}: {e}") from None
+        gc = max(rows, key=lambda c: rows[c]["max_utilization"])
+        out[m.name] = {"section": sec.name, "length_mm": L, "fy": float(mat.Re), "cases": rows, "governing_case": gc,
+                       "max_utilization": rows[gc]["max_utilization"], "governing": rows[gc]["governing"],
+                       "ok": all(r["ok"] for r in rows.values())}
+        if worst is None or rows[gc]["max_utilization"] > worst[1]:
+            worst = (m.name, rows[gc]["max_utilization"])
+    return {"analysis": analysis, "gamma_M0": gamma_M0, "gamma_M1": gamma_M1, "members": out,
+            "max_utilization": None if worst is None else {"member": worst[0], "value": worst[1]},
+            "ok": all(v.get("ok", True) for v in out.values())}

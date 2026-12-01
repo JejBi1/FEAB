@@ -321,6 +321,39 @@ def assemble_K(nodes, tets, mat_of, Ctab, free, g, indptr, indices, data, rhs_g,
 
 
 @nb.njit(cache=True)
+def _element_energies(nodes, tets, mat_of, Ctab, U, DN4, w, out):
+    X = np.empty((10, 3))
+    Ke = np.empty((30, 30))
+    G = np.empty((3, 10))
+    CBt = np.empty((30, 6))
+    ue = np.empty(30)
+    for e in range(tets.shape[0]):
+        for i in range(10):
+            for c in range(3):
+                X[i, c] = nodes[tets[e, i], c]
+        element_K(X, Ctab[mat_of[e]], DN4, w, Ke, G, CBt)
+        for k in range(U.shape[1]):
+            for i in range(10):
+                for c in range(3):
+                    ue[3 * i + c] = U[3 * tets[e, i] + c, k]
+            s = 0.0
+            for i in range(30):
+                t = 0.0
+                for j in range(30):
+                    t += Ke[i, j] * ue[j]
+                s += ue[i] * t
+            out[e, k] = s
+
+
+def element_energies(nodes, tets, mat_of, Ctab, U: np.ndarray) -> np.ndarray:
+    """u_e^T K_e u_e (twice the strain energy) of every element and column of U (3n, nc) -> (m, nc)."""
+    U = np.ascontiguousarray(U, float).reshape(3 * len(nodes), -1)
+    out = np.zeros((len(tets), U.shape[1]))
+    _element_energies(nodes, tets.astype(np.int64), np.asarray(mat_of, np.int64), Ctab, U, TET_DN4, TET_W4, out)
+    return out
+
+
+@nb.njit(cache=True)
 def add_blocks(conn, blocks, free, g, indptr, indices, data, rhs_g):
     """Add small dense blocks (e.g. face matrices) by their DOF lists: conn (k, d) DOFs, blocks (k, d, d) symmetric."""
     for e in range(conn.shape[0]):

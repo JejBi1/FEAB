@@ -1185,6 +1185,7 @@ kterých rotace spoj uvolní. Metoda sleduje styl DIN 7190-1 [1].
   - dT = provozní teplota - T_ref, pro každou část.
   - du_rot = volné radiální zvětšení díry rotujícího náboje minus zvětšení povrchu hřídele (viz `rotating_disc`).
 - Přenositelná síla F = mu p_min pi D_F L, moment T = F D_F / 2. Řádek „slip“: sqrt(F_ax^2 + (2 T / D_F)^2) <= F.
+- Síla nalisování F_press_in_max = mu_press p_max pi D_F L (mu_press, výchozí mu).
 - Náboj v díře: sigma_t = p (1 + Q_a^2) / (1 - Q_a^2), sigma_r = -p. Dutá hřídel v díře: sigma_t = -2 p / (1 - Q_i^2).
   Plná hřídel: sigma_r = sigma_t = -p.
 - Teplota nasazení náboje: T = T_ref + (U_max + s) / (alpha_a D_F), s = vůle pro nasazení (výchozí 0,001 D_F) [1].
@@ -1701,3 +1702,175 @@ Samokontrola:
    Literature survey. International Journal of Adhesion and Adhesives 29 (2009), 319-330. (neověřeno)
 4. M. Hetényi: Beams on Elastic Foundation. University of Michigan Press, Ann Arbor, 1946 (koncový moment na polonekonečném
    nosníku, použito pro odhad odlupovacího napětí). (neověřeno)
+
+## snap_fit
+
+### Účel
+Západkový háček (konzola) plastového dílu: přetvoření u kořene při průhybu o podříznutí proti dovolenému přetvoření,
+síla průhybu a síly pro zacvaknutí a uvolnění.
+
+### Metoda
+- Dovolený průhyb ramene obdélníkového průřezu (Bayer): stálý průřez y = 2/3 eps L^2 / h; tloušťka klesající na h/2
+  ke konci y = 1,09 eps L^2 / h. Kalkulačka vztah obrátí: eps = y h / (c L^2).
+- Síla průhybu P = b h^2 E_s eps / (6 L), E_s = sečný modul při tomto přetvoření.
+- Síla zacvaknutí W = P (mu + tan alfa) / (1 - mu tan alfa); síla uvolnění se zpětným úhlem (90 st. nebo
+  mu tan alfa >= 1: samosvorné).
+
+### Proč tato volba
+Návrhové vztahy výrobců plastů; rychlé dimenzování před nelineární kontrolou háčku MKP.
+
+### Vnitřní postup
+`feab/analytic/machine.py`, `SnapFitCalc`; řádek dovoleného přetvoření při zadaném `eps_allow`.
+
+### Kontroly
+Kontrola (stálý průřez): P = 3 E I y / L^3 a eps = P L h / (2 E I) z teorie nosníku na 1e-12.
+
+### Ověření
+`tests/test_analytic_machine.py::test_snap_fit_bayer`: přetvoření, síla a síla zacvaknutí ručně; zúžený háček má
+přetvoření menší o (2/3) / 1,09; zpětný úhel 90 st. je samosvorný; řádek využití.
+
+### Zdroje
+1. Bayer MaterialScience: Snap-Fit Joints for Plastics - A Design Guide. (neověřeno)
+
+## friction
+
+### Účel
+Coulombovo tření tří strojních případů: tíha na nakloněné rovině, pohybový šroub, řemen na kladce.
+
+### Metoda
+- Nakloněná rovina: síla podél roviny F_nahoru = G (sin a + mu cos a), F_dolů = G (mu cos a - sin a); samosvornost
+  při tan a <= mu.
+- Pohybový šroub: T_zdvih = F d2 / 2 tan(phi + rho'), T_spouštění = F d2 / 2 tan(rho' - phi), phi = atan(stoupání /
+  (pi d2)), rho' = atan(mu / cos(beta / 2)); účinnost tan phi / tan(phi + rho'); samosvornost při phi <= rho'.
+- Řemen (Euler-Eytelwein): T1 / T2 = exp(mu' theta), mu' = mu / sin(gama / 2) pro klínový řemen, F = T1 - T2.
+
+### Proč tato volba
+Uzavřené vztahy učebnic; šroub bez tření pod hlavou (pro šroubový spoj ho má kalkulačka VDI 2230).
+
+### Vnitřní postup
+`feab/analytic/machine.py`, `FrictionCalc` (`case`).
+
+### Kontroly
+Kontroly: F_nahoru = G sin(a + rho) / cos rho; účinnost = F stoupání / (2 pi T_zdvih); ln(T1 / T2) = mu' theta.
+Chybějící pole případu: chyba.
+
+### Ověření
+`tests/test_analytic_machine.py::test_friction_cases`: tři případy ručně (pohybový šroub M10, plochý a klínový řemen).
+
+### Zdroje
+1. J. E. Shigley, C. R. Mischke: Mechanical Engineering Design. McGraw-Hill (pohybové šrouby, řemeny).
+2. H. Wittel et al.: Roloff/Matek Maschinenelemente. Springer Vieweg (třecí úhel závitu rho').
+
+## damping
+
+### Účel
+Převod hodnoty tlumení mezi poměrným útlumem zeta, ztrátovým součinitelem eta, zesílením Q, šířkou pásma
+polovičního výkonu a logaritmickým dekrementem; Rayleighovy součinitele alfa, beta ze dvou bodů (frekvence, zeta) (pro
+nastavení tlumení odezvových analýz).
+
+### Metoda
+zeta = eta / 2 = 1 / (2 Q) = (f2 - f1) / (2 f_n) (malé tlumení), delta = 2 pi zeta / sqrt(1 - zeta^2); Rayleigh
+zeta(w) = alfa / (2 w) + beta w / 2, řešeno pro alfa, beta body (w1, zeta1), (w2, zeta2).
+
+### Proč tato volba
+Odezvové analýzy berou zeta, eta nebo Rayleigha; zkušební protokoly udávají Q nebo šířku pásma.
+
+### Vnitřní postup
+`feab/analytic/machine.py`, `DampingCalc`: právě jedna vstupní hodnota, nebo dvojice pro Rayleigha.
+
+### Kontroly
+Kontroly: logaritmický dekrement zpět na zeta, oba body Rayleigha na 1e-12; dvě vstupní hodnoty nebo zeta >= 1:
+chyba.
+
+### Ověření
+`tests/test_analytic_machine.py::test_damping_conversions_and_rayleigh`: všech pět vstupů zeta = 0,02 dá Q = 25.
+
+### Zdroje
+1. W. T. Thomson, M. D. Dahleh: Theory of Vibration with Applications. Prentice Hall, 1998.
+
+## drop
+
+### Účel
+Zabalená nebo uchycená hmota puštěná z výšky: rychlost a energie dopadu, rázový pulz na lineárním tlumiči (půlsinus)
+nebo na brzdné dráze, změna rychlosti a náhradní statické zatížení.
+
+### Metoda
+v = sqrt(2 g h); lineární tlumič k: netlumený dopad z `impact` bez tíže, a = v sqrt(k / m), T = pi sqrt(m / k),
+delta_v = 2 v (pružný); brzdná dráha d: a = v^2 / (2 d), T = 2 d / v, delta_v = (1 + e) v; F_náhradní = m a.
+
+### Proč tato volba
+Návrhový ráz zařízení (půlsinusový pulz) a zatížení uchycení; vlastní odezva konstrukce potřebuje spektrum odezvy
+(`response_spectrum`).
+
+### Vnitřní postup
+`feab/analytic/machine.py`, `DropCalc`; případ tlumiče volá `impact.linear_impact` (jeden model pružného dopadu).
+
+### Kontroly
+Kontroly: změna rychlosti půlsinu 2 a T / pi = 2 v; energie m a d = m v^2 / 2.
+
+### Ověření
+`tests/test_analytic_machine.py::test_drop_pulse_and_stopping_distance`: 2 kg z 1 m na 200 N/mm ručně; a / g = h / d.
+
+### Zdroje
+1. C. M. Harris, A. G. Piersol: Harris' Shock and Vibration Handbook. McGraw-Hill (půlsinusový pulz).
+
+## convection
+
+### Účel
+Součinitel přestupu tepla h [W/(m^2 K)] standardních případů pro podmínku `convection` tepelných analýz: rovinná
+deska nebo válec v proudu, vnitřek trubky, svislá deska nebo vodorovný válec v klidné tekutině.
+
+### Metoda
+Vlastnosti při teplotě filmu (vzduch za 1 atm z tabulky A.4 Incropery, lineárně mezi 250 a 500 K, nebo zadané k,
+nu, Pr, beta); Re = u L / nu, Ra = g beta dT L^3 / (nu alfa); Nu: laminární deska 0,664 Re^1/2 Pr^1/3, smíšená deska
+(0,037 Re^4/5 - 871) Pr^1/3, Churchill-Bernstein (válec), 3,66 / Dittus-Boelter 0,023 Re^4/5 Pr^n (trubka),
+Churchill-Chu (svislá deska, vodorovný válec); h = Nu k / L.
+
+### Proč tato volba
+Korelace učebnic sdílení tepla s jejich rozsahy; hodnota jde přímo do okrajové podmínky přestupu.
+
+### Vnitřní postup
+`feab/analytic/convection.py`, `ConvectionCalc`; varování mimo rozsah korelace (přechod v trubce, Re >= 1e7,
+Ra > 1e12).
+
+### Kontroly
+Kontrola h L / k = Nu; teplota filmu mimo tabulku vzduchu, nucený případ bez rychlosti: chyba.
+
+### Ověření
+`tests/test_analytic_machine.py::test_convection_correlations`: tabulka vzduchu při 300 K, laminární deska a
+Dittus-Boelter ručně, svislá deska v klidném vzduchu v obvyklých 3 ... 6 W/(m^2 K).
+
+### Zdroje
+1. F. P. Incropera, D. P. DeWitt et al.: Fundamentals of Heat and Mass Transfer, 6. vydání. Wiley, 2007 (tabulka A.4,
+rov. 7.30, 7.38, 7.54, 8.60, 9.26, 9.34).
+
+## fdm_print
+
+### Účel
+Náhradní materiál dílu tištěného FDM: tuhost v rovině vrstvy a napříč vrstvami, pevnost a hustota z filamentu,
+obvodových stěn, hustoty a vzoru výplně; výsledkem je ortotropní materiál pro model MKP (osa 3 = směr stavby).
+
+### Metoda
+phi = min(1, 2 stěny w / T); E_xy = E (phi + (1 - phi) C_xy rho^n_xy); E_z = k_z E (phi + (1 - phi) C_z rho^n_z);
+X = Rm (phi + (1 - phi) rho^n_xy), Z = k_zs Rm (phi + (1 - phi) rho^n_z); rho_eff = rho (phi + (1 - phi) rho_výplň);
+součinitele vzoru (C, n) ve tvaru Gibson-Ashby: přímočarý a mřížka (0,5, 1) v rovině, trojúhelníky (1/3, 1), gyroid
+(1, 2), plástev (1,5, 3); ve směru z (1, 1), gyroid (1, 2).
+
+### Proč tato volba
+Rozmazaný odhad je to, co potřebuje návrh tištěných konzol: jeden ortotropní materiál na díl, slabý směr napříč
+vrstvami výslovně; součinitele jsou vstupy ke kalibraci zkouškami.
+
+### Vnitřní postup
+`feab/analytic/printing.py`, `FdmPrintCalc`; `results.material` jde do `add_material(..., orientation=<souřadný systém
+se z ve směru stavby>)`.
+
+### Kontroly
+Kontrola: plná přímočará výplň bez stěn a bez součinitele vrstev dá E_z = E (1e-12).
+
+### Ověření
+`tests/test_analytic_machine.py::test_fdm_print_equivalent_material`: pravidlo směsi ručně, stěny vyplňující tenkou
+stěnu dají modul filamentu, materiál z add_material je ortotropní s E3 = E_z.
+
+### Zdroje
+1. L. J. Gibson, M. F. Ashby: Cellular Solids, 2. vydání. Cambridge University Press, 1997 (E* / E = C rho^n).
+2. Součinitele vzorů a vrstev k_z, k_zs: typické hodnoty literatury o dílech FDM. (neověřeno)

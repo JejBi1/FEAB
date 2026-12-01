@@ -158,10 +158,17 @@ def write(c, dm: DiscreteModel, lo: Layout, sol: str, n_elements: int, case_name
             "inertia_cards": inertia, "mpc_sid": MPC_SID if mpc else None}
 
 
-def _inertia(c, dm, lo: Layout, acc: np.ndarray, case_names, load_sid) -> int:
-    """FORCE / MOMENT of the masses on the extra DOFs under the uniform acceleration of every case."""
+def extended_size(lo: Layout) -> int:
+    """Number of the extended DOFs: the mesh nodes, then the extra nodes (3 DOFs each, a pair = one GRID)."""
+    return 3 * lo.n + (0 if lo.con is None else 3 * lo.con.n_extra)
+
+
+def inertia_forces(dm: DiscreteModel, lo: Layout, a3) -> np.ndarray:
+    """Forces A a_rigid (extended DOFs) of the mass blocks (bolt beams, point and surface masses) under the uniform
+    acceleration a3 [mm/s^2]: the translational DOFs (mesh, the displacement node of a pair) move with a3, the rotation
+    nodes not. The mesh part of the blocks is included (the caller drops it when the FEAB loads hold it)."""
+    nd = extended_size(lo)
     n3 = 3 * lo.n
-    nd = n3 + (0 if lo.con is None else 3 * lo.con.n_extra)
     blocks = []
     if lo.con is not None:
         blocks += [(d, A) for d, A in zip(lo.con.beam_dofs, lo.con.beam_m) if np.any(A)]
@@ -169,26 +176,46 @@ def _inertia(c, dm, lo: Layout, acc: np.ndarray, case_names, load_sid) -> int:
         for b in range(len(lo.M)):
             d = lo.M.dof[lo.M.ptr[b]:lo.M.ptr[b + 1]]
             blocks.append((d, lo.M.val[lo.M.vptr[b]:lo.M.vptr[b + 1]].reshape(len(d), len(d))))
-    count = 0
-    trans = np.zeros(nd, bool)                                  # the translational DOFs (mesh, displacement extra nodes)
+    trans = np.zeros(nd, bool)
     trans[:n3] = True
     ex = np.arange(n3, nd)
     trans[ex[((ex // 3 - lo.n) % 2) == 0]] = True
+    a = np.where(trans, np.tile(np.asarray(a3, float), nd // 3), 0.0)
+    f = np.zeros(nd)
+    for d, A in blocks:
+        np.add.at(f, d, A @ a[d])
+    return f
+
+
+def write_vector(c, sid: int, f: np.ndarray, n_mesh: int, lo: Layout | None, scale: float = 1.0) -> int:
+    """FORCE (mesh nodes; components 1-3 of an extra GRID) and MOMENT (components 4-6 of an extra GRID) cards of the set
+    `sid` for the extended force vector f x scale; returns the number of cards."""
+    count = 0
+    F3 = f[:3 * n_mesh].reshape(n_mesh, 3) * scale
+    for i in np.nonzero(np.abs(F3).sum(axis=1) > 0)[0]:
+        c.large("FORCE", [sid, int(i) + 1, None, 1.0, *(float(t) for t in F3[i])])
+        count += 1
+    if lo is None or len(f) == 3 * n_mesh:
+        return count
+    for x in range((len(f) - 3 * n_mesh) // 6):
+        v = f[3 * (n_mesh + 2 * x):3 * (n_mesh + 2 * x) + 6] * scale
+        g = n_mesh + x + 1
+        if np.any(v[:3]):
+            c.large("FORCE", [sid, g, None, 1.0, *(float(t) for t in v[:3])])
+            count += 1
+        if np.any(v[3:]):
+            c.large("MOMENT", [sid, g, None, 1.0, *(float(t) for t in v[3:])])
+            count += 1
+    return count
+
+
+def _inertia(c, dm, lo: Layout, acc: np.ndarray, case_names, load_sid) -> int:
+    """FORCE / MOMENT of the masses on the extra DOFs under the uniform acceleration of every case."""
+    count = 0
     for k in range(acc.shape[1]):
         if not np.any(acc[:, k]):
             continue
-        a = np.where(trans, np.tile(acc[:, k], nd // 3), 0.0)
-        f = np.zeros(nd)
-        for d, A in blocks:
-            np.add.at(f, d, A @ a[d])
-        f[:n3] = 0.0                                            # the mesh part is in the FEAB loads already
-        for g in np.unique([lo.grid_of(d)[0] for d in np.nonzero(f)[0]]):
-            x = int(g) - lo.n - 1
-            v = f[3 * (lo.n + 2 * x):3 * (lo.n + 2 * x) + 6]
-            if np.any(v[:3]):
-                c.large("FORCE", [load_sid[k], int(g), None, 1.0, *(float(t) for t in v[:3])])
-                count += 1
-            if np.any(v[3:]):
-                c.large("MOMENT", [load_sid[k], int(g), None, 1.0, *(float(t) for t in v[3:])])
-                count += 1
+        f = inertia_forces(dm, lo, acc[:, k])
+        f[:3 * lo.n] = 0.0                                      # the mesh part is in the FEAB loads already
+        count += write_vector(c, load_sid[k], f, lo.n, lo)
     return count

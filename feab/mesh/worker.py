@@ -1,7 +1,10 @@
 """Gmsh meshing process: `python -m feab.mesh.worker job.json` writes mesh.npz.
 
-Imports only numpy and gmsh (no OCP: Gmsh carries its own OpenCASCADE). Several volumes are fragmented together,
-so touching parts share nodes (conforming assembly mesh).
+Imports only numpy, gmsh (no OCP: Gmsh carries its own OpenCASCADE) and the numpy rules of `feab.mesh.rules`. Several volumes are fragmented together,
+so touching parts share nodes (conforming assembly mesh). A geometry of solids and faces without a solid (shells) is a
+mixed mesh: the volumes and the loose faces are fragmented together (a shell edge on a solid face is imprinted into it:
+shared nodes), the solids get tet10, the loose faces tri6 shell elements; the shell parts follow the solid parts in
+`parts` and have no tet10 (tri_parts = (shell part, -1)).
 """
 from __future__ import annotations
 
@@ -9,6 +12,8 @@ import json
 import sys
 
 import numpy as np
+
+from feab.mesh.rules import satisfies
 
 # Gmsh tet10 -> CalculiX C3D10: Gmsh mid-sides 8 = (2,3), 9 = (1,3); C3D10 8 = (1,3), 9 = (2,3)
 GMSH_TO_CCX = np.array([0, 1, 2, 3, 4, 5, 6, 7, 9, 8])
@@ -60,11 +65,11 @@ def _transition(item: dict, size: float) -> float:
 
 def _surfaces_of_rule(gmsh, rule: dict, vol_part: dict, part_names: list) -> list[int]:
     """Geometry surfaces of a selection rule (the rules of `feab.discrete.resolve_selection`): outer surfaces only; a
-    plane or box rule holds for a surface when every node of its surface mesh satisfies it."""
+    plane, box or sphere rule holds for a surface when every node of its surface mesh satisfies it (`feab.mesh.rules`)."""
     out = []
     want_faces = set(rule.get("faces") or [])
     want_parts = set(rule.get("parts") or [])
-    plane, box = rule.get("plane"), rule.get("box")
+    geo = (rule.get("plane"), rule.get("box"), rule.get("sphere"))
     for _, t in gmsh.model.getEntities(2):
         up, _ = gmsh.model.getAdjacencies(2, t)
         vols = [int(v) for v in up if int(v) in vol_part]
@@ -74,20 +79,11 @@ def _surfaces_of_rule(gmsh, rule: dict, vol_part: dict, part_names: list) -> lis
             continue
         if want_parts and part_names[vol_part[vols[0]]] not in want_parts:
             continue
-        if plane is not None or box is not None:
+        if any(r is not None for r in geo):
             _, xyz, _ = gmsh.model.mesh.getNodes(2, t, includeBoundary=True)
             X = np.asarray(xyz).reshape(-1, 3)
-            if not len(X):
+            if not len(X) or not satisfies(X, *geo).all():
                 continue
-            if plane is not None:
-                n = np.asarray(plane["normal"], float)
-                n /= np.linalg.norm(n)
-                if not (np.abs((X - np.asarray(plane["point"], float)) @ n) <= float(plane.get("tol", 1e-3))).all():
-                    continue
-            if box is not None:
-                lo, hi = np.asarray(box["lo"], float), np.asarray(box["hi"], float)
-                if not ((X >= lo) & (X <= hi)).all():
-                    continue
         out.append(int(t))
     return out
 
@@ -140,6 +136,37 @@ def refinement_fields(gmsh, s: dict, vol_part: dict, part_names: list) -> dict:
     return report
 
 
+def imprint_curves(gmsh, imprints: list[dict]) -> bool:
+    """Embed the curves of the imprints in their faces (the surface mesh follows them, no face is split, so the face
+    numbers stay). A circle: about the face normal at its centre; a rectangle: four lines lo -> hi in the plane of the
+    two coordinates that differ. True = an error (printed)."""
+    faces = {t for _, t in gmsh.model.getEntities(2)}
+    made = []
+    for im in imprints:
+        f = int(im["face"])
+        if f not in faces:
+            print(f"imprint: no face {f} in the geometry", flush=True)
+            return True
+        if im["shape"] == "circle":
+            c = [float(v) for v in im["center"]]
+            uv = gmsh.model.getParametrization(2, f, c)
+            n = [float(v) for v in gmsh.model.getNormal(f, uv)]
+            made.append((f, [gmsh.model.occ.addCircle(*c, float(im["radius"]), zAxis=n)]))
+        else:
+            lo, hi = [float(v) for v in im["lo"]], [float(v) for v in im["hi"]]
+            a, b = [i for i in range(3) if lo[i] != hi[i]]
+            corners = []
+            for ua, ub in ((lo[a], lo[b]), (hi[a], lo[b]), (hi[a], hi[b]), (lo[a], hi[b])):
+                p = list(lo)
+                p[a], p[b] = ua, ub
+                corners.append(gmsh.model.occ.addPoint(*p))
+            made.append((f, [gmsh.model.occ.addLine(corners[i], corners[(i + 1) % 4]) for i in range(4)]))
+    gmsh.model.occ.synchronize()
+    for f, curves in made:
+        gmsh.model.mesh.embed(1, curves, 2, f)
+    return False
+
+
 def name_surfaces(gmsh) -> tuple[list, list[str], dict]:
     """Surface parts: fragment the surfaces together (shared edges -> shared nodes); one part per surface name (unnamed
     surface t: 'Part<t>'). Returns the surfaces after the fragmentation, the part names and surface tag -> part index."""
@@ -164,7 +191,7 @@ def name_surfaces(gmsh) -> tuple[list, list[str], dict]:
     return surfs, part_names, surf_part
 
 
-def name_volumes(gmsh, vols: list) -> tuple[list, list[str], dict, dict]:
+def name_volumes(gmsh, vols: list, fragment: bool = True) -> tuple[list, list[str], dict, dict]:
     """Solid parts: several volumes are fragmented together (touching parts share their faces); every volume becomes a
     part named by its STEP name ('Part<t>' when unnamed, '_2', '_3' for a repeated name). Returns the volumes after the
     fragmentation, the part names, volume tag -> part index and volume tag -> the name before it was numbered."""
@@ -173,7 +200,7 @@ def name_volumes(gmsh, vols: list) -> tuple[list, list[str], dict, dict]:
     for d, t in vols:
         nm = gmsh.model.getEntityName(d, t)
         names0[t] = nm.split("/")[-1] if nm else ""
-    if len(vols) > 1:
+    if len(vols) > 1 and fragment:
         _, mp = occ.fragment(vols, [])
         occ.synchronize()
         names = {}
@@ -193,6 +220,25 @@ def name_volumes(gmsh, vols: list) -> tuple[list, list[str], dict, dict]:
         vol_base[t] = base                                # the name of the part before its volumes were numbered
         part_names.append(nm)
     return vols, part_names, vol_part, vol_base
+
+
+def fragment_mixed(gmsh, vols: list, loose: list) -> dict:
+    """Fragment the volumes and the loose faces together (touching parts share nodes, a shell edge on a solid face is
+    imprinted into the face); returns the name of every loose face after the fragmentation (surface tag -> STEP name,
+    'Shell<t>' when unnamed). The volumes keep their STEP names (`name_volumes` reads them again)."""
+    occ = gmsh.model.occ
+    names0 = {t: (gmsh.model.getEntityName(2, t) or "").split("/")[-1] for _, t in loose}
+    vnames = {t: gmsh.model.getEntityName(3, t) for _, t in vols}
+    _, mp = occ.fragment(list(vols) + list(loose), [])
+    occ.synchronize()
+    out = {}
+    for (d, t0), ch in zip(list(vols) + list(loose), mp):
+        for d1, t1 in ch:
+            if d == 3 and d1 == 3 and vnames.get(t0):
+                gmsh.model.setEntityName(3, t1, vnames[t0])
+            if d == 2 and d1 == 2:
+                out.setdefault(t1, names0.get(t0) or f"Shell{t0}")
+    return out
 
 
 def import_geometry(gmsh, g: dict) -> None:
@@ -262,16 +308,23 @@ def main(job_path: str) -> int:
         import_geometry(gmsh, g)
         vols = gmsh.model.getEntities(3)
         loose = [e for e in gmsh.model.getEntities(2) if not len(gmsh.model.getAdjacencies(*e)[0])]
-        if vols and loose:
-            print("the geometry mixes solids and surface parts (faces without a solid, shells): one project meshes either "
-                  "solids (tet10) or shells (tri6); put them in separate projects", flush=True)
-            return 2
-        if loose:
+        if loose and not vols:
             return shell_mesh(gmsh, s, job["out"])
         if not vols:
             print("no solid in the geometry", flush=True)
             return 2
-        vols, part_names, vol_part, vol_base = name_volumes(gmsh, vols)
+        shell_names = {}
+        if loose:                                             # mixed: the loose faces join the fragmentation of the solids
+            shell_names = fragment_mixed(gmsh, vols, loose)
+            vols = gmsh.model.getEntities(3)
+        vols, part_names, vol_part, vol_base = name_volumes(gmsh, vols, fragment=not loose)
+        shell_surfs = [t for _, t in gmsh.model.getEntities(2) if not len(gmsh.model.getAdjacencies(2, t)[0])]
+        shell_part = {}
+        for t in shell_surfs:
+            nm = shell_names.get(t) or f"Shell{t}"
+            if nm not in part_names:
+                part_names.append(nm)
+            shell_part[t] = part_names.index(nm)
 
         size = float(s.get("size", 5.0))
         gmsh.option.setNumber("Mesh.MeshSizeMax", size)
@@ -286,6 +339,8 @@ def main(job_path: str) -> int:
             if ts:                                            # combined=False: the common face of two volumes keeps its points
                 gmsh.model.mesh.setSize(gmsh.model.getBoundary(ts, combined=False, recursive=True), float(h))
         refine = refinement_fields(gmsh, s, vol_part, part_names)
+        if s.get("imprints") and imprint_curves(gmsh, s["imprints"]):
+            return 2
         try:
             gmsh.model.mesh.generate(3)
         except Exception as e:                                # HXT can fail on difficult shapes: Delaunay as the fallback
@@ -308,18 +363,23 @@ def main(job_path: str) -> int:
                 tet_part.append(np.full(len(c), vol_part[t], np.int32))
         tets = np.concatenate(tets)[:, GMSH_TO_CCX]
         tet_part = np.concatenate(tet_part)
-        if s.get("parts"):                                    # only these parts: the others are meshed and dropped
-            want = set(s["parts"])
-            keep_p = [i for i, nm in enumerate(part_names) if nm in want
-                      or any(vol_base[t] in want for t, j in vol_part.items() if j == i)]
+        if s.get("parts") or s.get("ignore_parts"):         # only these parts / not the ignored ones: meshed and dropped
+            def named(i, names):
+                return part_names[i] in names or any(vol_base[t] in names for t, j in vol_part.items() if j == i)
+            want, skip = set(s.get("parts") or []), set(s.get("ignore_parts") or [])
+            shells = set(shell_part.values())               # the shell parts: dropped with their faces below
+            keep_p = [i for i in range(len(part_names))
+                      if i in shells or ((not want or named(i, want)) and not named(i, skip))]
             if not keep_p:
-                print(f"none of the parts {sorted(want)} is in the geometry (parts: {', '.join(part_names)})", flush=True)
+                print(f"no part left to mesh (parts {sorted(want) or 'all'}, ignored {sorted(skip)}; geometry: "
+                      f"{', '.join(part_names)})", flush=True)
                 return 2
             sel = np.isin(tet_part, keep_p)
             remap = np.full(len(part_names), -1, np.int32)
             remap[keep_p] = np.arange(len(keep_p))
             tets, tet_part = tets[sel], remap[tet_part[sel]]
             part_names = [part_names[i] for i in keep_p]
+            shell_part = {t: int(remap[i]) for t, i in shell_part.items()}
         tris, tri_face = [], []
         for _, t in gmsh.model.getEntities(2):
             types, _, conn = gmsh.model.mesh.getElements(2, t)
@@ -331,8 +391,15 @@ def main(job_path: str) -> int:
         tris = np.concatenate(tris) if tris else np.zeros((0, 6), np.int64)
         tri_face = np.concatenate(tri_face) if tri_face else np.zeros(0, np.int32)
         edges, edge_id, vtx, vtx_id = curves_and_points(gmsh)
+        is_shell = np.isin(tri_face, list(shell_part))
+        skip = set(s.get("ignore_parts") or [])
+        want = set(s.get("parts") or [])
+        drop = [t for t in shell_part if part_names[shell_part[t]] in skip or (want and part_names[shell_part[t]] not in want)]
+        if drop:                                              # ignored shell parts: their faces leave the mesh
+            keep = ~np.isin(tri_face, drop)
+            tris, tri_face, is_shell = tris[keep], tri_face[keep], is_shell[keep]
 
-        used = np.unique(tets)
+        used = np.unique(np.concatenate([tets.ravel(), tris[is_shell].ravel()]))
         lut = np.full(int(tags.max()) + 1, -1, np.int64)
         lut[tags.astype(np.int64)] = np.arange(len(tags))
         coord = xyz[lut[used]]
@@ -343,10 +410,26 @@ def main(job_path: str) -> int:
         if (tris < 0).any():
             keep = (tris >= 0).all(axis=1)
             tris, tri_face = tris[keep], tri_face[keep]
-        if s.get("parts") and len(tris):                      # faces of the dropped parts whose nodes stay
+        if (s.get("parts") or s.get("ignore_parts")) and len(tris):   # faces of the dropped parts whose nodes stay
             known = np.isin(_face_keys(tris[:, :3], len(coord)), _face_keys(tets[:, TET_FACES].reshape(-1, 3), len(coord)))
+            known |= np.isin(tri_face, list(shell_part))
             tris, tri_face = tris[known], tri_face[known]
-        tris, tri_parts = orient(coord, tets, tet_part, tris)
+        is_shell = np.isin(tri_face, list(shell_part))
+        solid_tris, tri_parts = orient(coord, tets, tet_part, tris[~is_shell])
+        shell_tris = tris[is_shell]
+        shell_parts = np.full((len(shell_tris), 2), -1, np.int32)
+        shell_parts[:, 0] = [shell_part[int(t)] for t in tri_face[is_shell]]
+        tris = np.concatenate([solid_tris, shell_tris])
+        tri_parts = np.concatenate([tri_parts, shell_parts])
+        tri_face = np.concatenate([tri_face[~is_shell], tri_face[is_shell]])
+        if shell_part:                                        # parts without a shell element left (all ignored)
+            alive = set(np.unique(tet_part)) | set(np.unique(shell_parts[:, 0]))
+            remap = np.full(len(part_names), -1, np.int32)
+            kept = [i for i in range(len(part_names)) if i in alive]
+            remap[kept] = np.arange(len(kept))
+            tet_part = remap[tet_part]
+            tri_parts = np.where(tri_parts >= 0, remap[np.maximum(tri_parts, 0)], -1).astype(np.int32)
+            part_names = [part_names[i] for i in kept]
         edges, vtx = new[edges], new[vtx]
         keep = (edges >= 0).all(axis=1)
         edges, edge_id = edges[keep], edge_id[keep]
@@ -356,7 +439,9 @@ def main(job_path: str) -> int:
                  tri_face=tri_face, tri_parts=tri_parts, edges=edges.astype(np.int32), edge_id=edge_id,
                  vertex_node=vtx.astype(np.int32), vertex_id=vtx_id,
                  meta=np.array(json.dumps({"parts": part_names, "refinement": refine})))
-        print(f"mesh: {len(coord)} nodes, {len(tets)} tet10, {len(part_names)} parts", flush=True)
+        n_shell = int((tri_parts[:, 0] >= 0).sum() - len(solid_tris)) if shell_part else 0
+        print(f"mesh: {len(coord)} nodes, {len(tets)} tet10" + (f", {n_shell} tri6 shell elements" if n_shell else "")
+              + f", {len(part_names)} parts", flush=True)
         return 0
     finally:
         gmsh.finalize()

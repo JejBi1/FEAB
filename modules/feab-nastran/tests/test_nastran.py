@@ -522,3 +522,38 @@ def test_another_mesh_compares_mapped_displacements_and_mac(tmp_path):
     r = nastran.compare(m1, o1, "modal", nastran.read_op2(write_op2(tmp_path / "m.op2", m2.nodes, modal_res=o2)))
     assert r["compared"] == 6 and r["worst"]["mac"] > 0.99 and r["worst"]["frequency"] < 0.02 and r["agrees"]
     assert "mapped_grids" in r and r["tolerances"]["mac"] == 0.9
+
+
+def test_deck_asks_for_mass_properties_and_grid_forces(tmp_path):
+    dm = cantilever((1, 1, 2))
+    nastran.write_bdf(dm, tmp_path / "a.bdf")
+    txt = (tmp_path / "a.bdf").read_text()
+    assert "GRDPNT" in txt and "GPFORCE" not in txt
+    nastran.write_bdf(dm, tmp_path / "b.bdf", grid_forces=True)
+    assert "GPFORCE(PLOT) = ALL" in (tmp_path / "b.bdf").read_text()
+
+
+@needs_mystran
+@needs_pynastran
+def test_mystran_mass_properties_and_section_forces(tmp_path):
+    """MYSTRAN: the grid point weight generator (MO about the origin) = FEAB's R^T M R, and the grid point forces of the
+    elements above a cut = the FEAB section force (a plane cut and an interface between parts would sum the same rows)."""
+    s = _session(tmp_path)
+    s.run("add_load", analysis="Static", case="Tip", kind="force", selection="F6", F=[30.0, 0, 20.0])
+    r = s.run("compare_op2", analysis="Static", sections=[{"name": "Mid", "point": [5, 5, 30], "normal": [0, 0, 1]},
+                                                          {"point": [5, 5, 15], "normal": [0, 0, -1]}])
+    mp = r["mass_properties"]
+    print("MYSTRAN mass:", mp["mass_rel"], mp["cg_rel"], mp["inertia_origin_rel"], "sections:", r["section_forces"]["worst"])
+    assert mp["mass_t"]["feab"] == pytest.approx(10 * 10 * 60 * RHO, rel=1e-12)
+    assert mp["agrees"] and mp["cg_mm"]["nastran"] == pytest.approx([5, 5, 30], rel=1e-6)
+    sec = r["section_forces"]
+    assert sec["agrees"] and sec["worst"] < 1e-5 and r["agrees"]
+    mid = sec["sections"]["Mid"]["cases"]["Tip"]["feab"]
+    assert mid["force_N"] == pytest.approx([-30.0, 100.0, -20.0], abs=1e-6)   # the lower part holds the upper one
+    with pytest.raises(CommandError, match="free body"):
+        s.run("compare_op2", analysis="Free")
+    s.run("add_support", analysis="Free", kind="fixed", selection="F5")
+    m = s.run("compare_op2", analysis="Free")          # MYSTRAN SOL 103 (COUPMASS): the grid point weight is informative
+    assert m["agrees"] and m["mass_properties"]["agrees"] is None and "COUPMASS" in m["mass_properties"]["note"]
+    with pytest.raises(CommandError, match="static solid"):
+        s.run("compare_op2", analysis="Free", sections=[{"point": [0, 0, 1], "normal": [0, 0, 1]}])

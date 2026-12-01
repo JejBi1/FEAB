@@ -70,6 +70,55 @@ The writer stops with an error for: thermal analyses, a constraint equation with
 through a rigid face), a temperature change with constraint equations, elements that are not tet10, analyses with
 linked inputs (prestress).
 
+### Shells (shell_static, shell_modal)
+
+`feab_nastran/shell.py` writes the same model as the CalculiX S6 deck:
+- `CTRIA6` e + 1 for FEAB element e: the FEAB tri6 order (corners, mid-sides 1-2, 2-3, 3-1) is the CTRIA6 order, so the
+  element normal is the FEAB one;
+- a plain part: `MAT1` + `PSHELL` (the same material for membrane, bending with 12I/T^3 = 1 and transverse shear with
+  TS/T = 5/6); a layup: `MAT8` per ply material (E1 E2 NU12 G12 G1Z = G13 G2Z = G23 RHO) and `PCOMP` with the plies
+  from the bottom; the material axis is a `CORD2R` per layup (x = the layup axis, z = the part normal) in the MCID field
+  of the elements, the ply angle THETA turns about the element normal;
+- the offset of a part (the mesh surface at `offset` x t from the mid-surface) is `ZOFFS` = -offset x t;
+- a node with local axes (an inclined support) gets `CD` = a `CORD2R` of its axes: its SPC components and its results
+  are in those axes (the comparison turns them back to basic);
+- supports on components 1-6, `PARAM AUTOSPC YES` (CTRIA6 has no drilling stiffness); loads as `FORCE` and `MOMENT`.
+MYSTRAN has no CTRIA6, so `compare_op2` of a shell needs the OP2 of NX or MSC Nastran (`path`). The shell comparison
+compares the translations, the support forces (the support moments about the origin are informative: FEAB takes the
+moment of a composite support from the global balance) and the modes by the MAC of the translations.
+
+### Frequency response (harmonic: SOL 111 / SOL 108)
+
+`feab_nastran/response.py` writes a harmonic analysis (solid model) as SOL 111 (method modal) or SOL 108 (method direct):
+- `FREQ` with exactly the FEAB frequencies (the grid of the settings and the points around every mode), so both
+  programs answer at the same frequencies;
+- every load column of a case (as `feab.analyses.harmonic`): the structural load of the case (amplitude 1) and every
+  `sine_base` excitation as its inertia load per 1 g; each column is a static load set (`FORCE` / `MOMENT`, `LSEQ`,
+  `LOADSET`) with an `RLOAD1` and a `TABLED1` of its amplitude at the FEAB frequencies; the columns of a case form one
+  `DLOAD` of its SUBCASE;
+- the base load is the FEAB vector -M r d of the free DOFs (`feab.analyses.harmonic.base_load_vector`, placed on the
+  DOFs of the unknowns, so the constraint reduction of Nastran gives the FEAB load). This is the fixed-base convention
+  of the FEAB participation factors: the coupling of the free DOFs with the base nodes through the consistent mass is
+  not in it. A model built in NX with an enforced base motion includes that coupling; the difference comes from the
+  elements at the base and falls with the mesh size;
+- damping: modal ratio as `TABDMP1` (CRIT, `SDAMPING`), structural eta as `PARAM G`, Rayleigh as `PARAM ALPHA1 / ALPHA2`;
+- SOL 111: `EIGRL` with the number of elastic modes of the FEAB basis and `PARAM RESVEC YES` (residual vectors, the
+  counterpart of the FEAB static correction);
+- output: complex `DISPLACEMENT` (relative to the base).
+`compare_op2` of a harmonic analysis (OP2 of NX / MSC; MYSTRAN has no frequency response) compares at the common
+frequencies the curves over frequency of the largest displacement amplitude and of the largest absolute acceleration
+(-w^2 u + the base acceleration) and their envelopes per node; amplitude = |u| largest over the phase, as FEAB. Limits:
+`harmonic_direct` 1e-4 (method direct), `harmonic` 2 % (method modal: static correction against residual vectors).
+
+Random vibration (`random_vibration`) uses the same deck with one SUBCASE per `random_base` column: a unit base
+acceleration of 1 g (the transfer functions) at the FEAB frequencies (the dense grid around the modes), its PSD as
+`RANDPS` (J = K = the subcase: the columns are uncorrelated, as in FEAB) with a `TABRND1` (LOG LOG, as FEAB) in the
+`RANDOM` set of its case, so Nastran's own random output can be requested in the deck. `compare_op2` does not need that
+output: it integrates the RMS from the transfer functions of the OP2 exactly as FEAB does (variance = sum over the
+columns of the case and the frequencies of w S |H|^2, trapezoid weights of the FEAB grid, the vector sum of the
+components) and compares the 1-sigma RMS of the relative displacement and of the absolute acceleration per node
+(`random` 2 %; another mesh: the FEAB RMS interpolated to the Nastran grids, `random_mapped` 5 %).
+
 ## What the OP2 reader reads
 
 - Displacements and SPC forces of each SOL 101 subcase. An SPC force is the force of the support on the structure.
@@ -77,7 +126,15 @@ linked inputs (prestress).
 - CTETRA stresses. Nastran writes them for each element at the centroid and at the 4 corner grids. Nastran does not
   average them between elements. The reader averages the corner values at each grid.
 - SOL 103: eigenvalues, frequencies and eigenvectors.
+- SOL 108 / 111: the complex displacements of every subcase at its frequencies.
 - The geometry (`GRID`), if the OP2 file has it.
+- The grid point weight table (`PARAM GRDPNT 0`, written into every deck): the 6 x 6 rigid-body mass matrix MO about the
+  origin.
+- The grid point forces (`GPFORCE(PLOT) = ALL`: `export_bdf grid_forces=true`, or `compare_op2` with `sections`): the
+  element rows as the internal forces of the elements at the grids. The sign of the rows is read from the file: at a
+  grid with a load or an SPC force the element rows of NX / MSC sum to minus that force (the forces of the elements on
+  the grid, every grid sums to zero), those of MYSTRAN 19.0 to plus that force (measured); the reader turns both into the
+  internal forces.
 - OP2 stores float32 values. Thus each value has approximately 7 significant digits.
 
 ## How the comparison works
@@ -100,6 +157,17 @@ linked inputs (prestress).
 5. Stresses are information only. They are not in the verdict. Nastran gives element corner stresses (averaged by the
    reader). FEAB gives nodal stresses (Gauss point values extrapolated to the corners and averaged, the CalculiX
    rule). These are two different recoveries of the same field. The comparison uses the corner nodes only.
+
+6. Mass properties (the OP2 has the grid point weight table): mass, CG and inertia about the origin of MO against
+   FEAB's rigid mass matrix R^T M R of the consistent mass (`feab.analyses.model_check.mass_properties`, the same 6 x 6).
+   In the verdict with the same mesh (`mass` 1e-5), informative with another mesh or for shells (masses only).
+   MYSTRAN 19.0 sums the diagonal of the coupled mass of SOL 103 (`PARAM COUPMASS`) in its weight generator (measured:
+   37 % of the mass while the frequencies agree), so a MYSTRAN modal run shows the masses as informative.
+7. Section forces (`sections` = [{name, point, normal, parts}] as for `section_force`; static solid, same mesh, the
+   OP2 of the deck that FEAB exported: element id = FEAB element + 1): the force and moment that the negative side
+   exerts on the positive one, from the FEAB element forces and from the Nastran grid point forces of the same elements
+   at the same cut grids. Verdict `sections` 1e-4 (force / the case scale, moment / scale x model size). An interface
+   between parts (parts, no normal) is the interface force of the thesis.
 
 Default limits (`tol` changes them): displacements 1e-4, reactions 1e-4, frequencies 1e-3, MAC 0.99; another mesh
 (the discretization differs): `U_mapped` 0.05, `frequency_mapped` 0.05, `mac_mapped` 0.9. Validation:
@@ -136,9 +204,21 @@ Check the units in NX: FEAB uses mm, t, s, N, MPa. An NX model in other units gi
   face with gravity and an elastic support: U to 4e-8, reactions to 6e-9, frequencies to 4e-5, MAC 1.0; a rigid remote
   force with a moment: U to 3e-8; two plates with a preloaded M10: the load case U to 3e-8, the modes with the bolt mass
   to 5e-4 (`tests/test_nastran.py`).
+- MYSTRAN 19.0 mass properties and section forces (`test_mystran_mass_properties_and_section_forces`): mass, CG and
+  inertia of the static deck to 3e-8; two plane cuts of the cantilever to 6e-8. A free body in SOL 103 gives wrong
+  modes in MYSTRAN 19.0 (a spurious 689 Hz mode, elastic modes missing; an EIGRL shift does not help), so `compare_op2`
+  refuses a free modal model without `path`.
+- Frequency response: pyNastran reads the deck back (FREQ = the FEAB points, the tables = the FEAB amplitudes, the
+  base load reduced by the constraint map = the FEAB load, also with a rigid point mass); the comparison against an OP2
+  of the direct complex solution of the FEAB matrices: 5e-8 for both methods; random: the RANDPS / TABRND1 cards read
+  back, the RMS of the direct transfer functions against FEAB 1e-8 (`tests/test_nastran_response.py`).
 - NX / Simcenter Nastran: not run. The NX installation on the development computer has no solver executable.
 
-Not yet: shells, frame beams, native RBE2 / CBAR / CONM2 cards (the parts outside the mesh are exact MPC + mode
+- Shells: pyNastran reads the deck back (grids with local axes, CTRIA6, a mixed model with CTETRA after the shells, PSHELL / PCOMP / MAT8 and the material axis,
+  offsets, supports, FORCE / MOMENT = the FEAB loads); the comparison with an OP2 in the local axes of the grids
+  (`tests/test_nastran_shell.py`). Not run in Nastran (no solver here, MYSTRAN has no CTRIA6).
+
+Not yet: frame beams, native RBE2 / CBAR / CONM2 cards (the parts outside the mesh are exact MPC + mode
 springs and masses), SOL 105 (buckling), SOL 111 / 112 (response), SOL 200, PSOLID stress output options.
 
 ## Sources

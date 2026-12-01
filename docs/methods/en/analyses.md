@@ -1647,3 +1647,106 @@ segment that leaves the surface gives dp = (|sigma - a| - R) / H, a moves by Hk 
 3. J. Chakrabarty: Theory of Plasticity, 3rd edition. Elsevier, 2006 (elastic-plastic bending of beams: M_p = 1.5 M_e for a rectangle; linear hardening; isotropic and kinematic hardening, Bauschinger effect). (not verified)
 4. G. Dhondt: The Finite Element Method for Three-Dimensional Thermomechanical Applications. Wiley, Chichester, 2004 (chapter on the nonlinear solution procedure). (not verified)
 5. P. Wriggers: Computational Contact Mechanics, 2nd edition. Springer, Berlin, 2006 (penalty method, Coulomb friction with a stick slope). (not verified)
+
+
+## topology
+
+### Purpose
+Topology optimization of solid parts: the stiffest layout of a given volume fraction under the supports and load
+cases of the analysis (a concept for a bracket, a rib pattern, a lighter part), shown as the density field.
+
+### Method
+- SIMP with the modified interpolation E(x) = (x_min + (1 - x_min) x^p) E, element densities x in x_min ... 1, penalty p
+  (setting `penalty`, 3) [1, 2].
+- Objective: the compliance c = sum over the cases of F^T u; sensitivity dc/dx_e = -p x_e^(p-1) (1 - x_min) u_e^T K0_e u_e
+  (K0_e = the solid element, `feab.kernel.assembly.element_energies`).
+- Sensitivity filter (Sigmund) over the element centroids with H_ef = max(0, r - distance), r = `filter_radius` (0 = 1.5 x
+  the edge of a regular tetrahedron of the mean element volume) [2].
+- Optimality-criteria update with the move limit `move`, the Lagrange multiplier of the volume sum x_e V_e = f sum V_e by
+  bisection; stop when the largest change of x is below `tolerance` or after `iterations`.
+- Elements at loaded or supported nodes stay solid (`keep_boundary` 1); the start is uniform at the target volume.
+
+### Why this option
+- SIMP with OC and a sensitivity filter is the standard method of the literature (the 99-line code of Sigmund) and needs
+  only the static solver and the element energies, both from the own kernel.
+- The pattern of K and the symbolic factor are made once; every iteration refills the values (`Factorization.refactor`).
+
+### Internal procedure
+- `feab/analyses/topology.py`: K assembled by `assemble_K` with the scaled elasticity of every element (one table row per
+  element), the same supports and nodal loads as `static`; mechanical loads only (no temperature change, no constraint
+  equations: the analysis type has no constraints capability).
+- Results `TopologyResults` = `StaticResults` of the final design (analysed once more after the last update) + `density`
+  per node (mean of its elements, the viewer field 'density [-]'), `element_density`, `compliance` history.
+
+### Checks
+- volume_fraction outside (0, 1], no force, a temperature change, the kept elements alone above the volume: error.
+- The equilibrium check of `static` on the final design.
+
+### Validation
+- `tests/test_topology.py::test_cantilever_layout`: a cantilever block 60 x 10 x 20 under a tip load: the volume fraction
+  0.4 held to 1e-6, the compliance falls by more than 20 %, densities within x_min ... 1, the flanges (top and bottom)
+  denser than the web zone; with volume fraction 1 the displacements equal the static solution (1e-9).
+- `test_session_and_refusals`: the session runs it and the viewer has the density field; a volume fraction 1.5 is refused.
+
+### Sources
+1. M. P. Bendsoe, O. Sigmund: Topology Optimization - Theory, Methods and Applications. Springer, 2003.
+2. O. Sigmund: A 99 line topology optimization code written in Matlab. Struct. Multidisc. Optim. 21 (2001) 120-127.
+
+
+## arc_length
+
+### Purpose
+Geometrically nonlinear statics past limit points: the equilibrium path of a structure under a proportional load
+lambda F (snap-through of shallow shells and arches, softening, the load-carrying capacity of a slender part) on the own
+kernel, where load control (CalculiX `nonlinear_static`) stops at the limit point.
+
+### Method
+- Element: tet10, total Lagrangian, linear elastic between the 2nd Piola-Kirchhoff stress S and the Green-Lagrange
+  strain E (St. Venant-Kirchhoff, the CalculiX *ELASTIC law with NLGEOM): f_int = int B^T S dV, K_T = int B^T C B dV +
+  K_sigma with the nonlinear B of F = I + grad u (`feab/kernel/nonlinear.py`, the 4 Gauss points of the stiffness) [1].
+- Loads: the one load case of the analysis is the reference load F (dead load on the reference configuration: a face
+  force is a nominal traction); the supports hold at zero.
+- Arc length (Crisfield, cylindrical constraint ||du||^2 = dl^2) [2]: predictor K du_t = F, dlambda = +- dl / ||du_t||
+  with the sign of the previous increment (du_prev . du_t > 0); full Newton corrector with the two right-hand sides
+  [R, F], dlambda from the quadratic of the constraint (the root whose increment is closest to the previous one);
+  convergence ||R|| <= `tolerance` ||F||. The first arc = `initial_increment` x ||K^-1 F||; the arc adapts to the
+  iterations (sqrt(`desired_iterations` / used), 0.25 ... 2, at most 10 x the first); a failed step is repeated with half
+  the arc.
+- End: `load_factor_max` (the last step is corrected by Newton at the fixed load factor: the final state is exactly at
+  it), `max_steps`, or `max_displacement`.
+
+### Why this option
+- The arc-length method is the standard way to follow a path through limit points (Riks, Crisfield); the cylindrical
+  form needs no load scaling between forces and displacements.
+- St. Venant-Kirchhoff is the law of CalculiX with NLGEOM and elastic material, so the two programs can be compared on
+  the same model before the limit point.
+- The tangent is indefinite past a limit point: the factorization accepts negative pivots (`Factorization(indefinite=
+  True)`, float64) and their number is recorded per step: a change marks a limit or bifurcation point.
+
+### Internal procedure
+- `feab/analyses/arc_length.py`: the pattern of the free DOFs is made once, every iteration refills the tangent
+  (`Factorization.refactor`); the states of the converged steps are kept (at most `saved_states`, always the first, the
+  last and the limit points) and are the 'cases' of the results.
+- Results `ArcLengthResults`: per kept state U, the nodal mean of the element mean PK2 stress (S, von Mises of S;
+  reference axes), reactions and the equilibrium; `path` = load factor, the displacement of the monitor node (the
+  largest displacement of the first tangent solution), the number of negative pivots and the largest displacement of
+  every step; `info["arc_length"]["limit_points"]` = the local maxima and minima of the load factor.
+
+### Checks
+- More or fewer than one load case, a temperature change, a prescribed displacement, bolts, rigid faces, springs or
+  point masses: `ArcLengthError`. An arc below 1e-6 of the first one (no convergence): `ArcLengthError` with the load
+  factor reached.
+
+### Validation
+- `tests/test_arc_length.py::test_tangent_is_the_derivative_of_the_internal_forces`: at U = 0 the tangent = the linear
+  stiffness bit for bit; at a random large displacement the tangent = the central difference of f_int to 1e-8.
+- `test_bar_in_compression_passes_its_limit_point`: a bar with nu = 0 under compression, uniform stretch l: the path
+  lambda = -E A l (l^2 - 1) / (2 P) to 1e-10 at every step; the limit point (l = 1 / sqrt 3, P = E A / (3 sqrt 3))
+  within 1 %, the falling branch beyond it with negative pivots.
+- `test_cantilever_large_deflection_against_calculix`: a cantilever 200 x 10 x 4 with a tip force (deflection 14 mm, the
+  tip moves back 0.6 mm): the tip displacements equal CalculiX `nonlinear_static` NLGEOM to 1e-5 (measured 3e-7).
+
+### Sources
+1. K.-J. Bathe: Finite Element Procedures. Prentice Hall, 1996 (total Lagrangian formulation).
+2. M. A. Crisfield: A fast incremental/iterative solution procedure that handles snap-through. Computers & Structures 13
+   (1981) 55-62.

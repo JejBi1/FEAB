@@ -126,8 +126,12 @@ class Factorization:
     """Analyse + factor once, then solve any number of right-hand sides; `refactor` = new values on the same pattern."""
 
     def __init__(self, n, indptr, indices, data, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0,
-                 nrhs: int = 1):
+                 nrhs: int = 1, indefinite: bool = False):
         self.n, self.indptr, self.indices, self.data = n, indptr, indices, data
+        self.indefinite = indefinite                       # accept negative pivots (a tangent past a limit point), float64
+        self.negative = 0                                  # number of negative pivots of the last factor (rslab)
+        if indefinite and precision == "auto":
+            precision = "float64"
         own_budget = budget_gb is None
         budget_gb = default_budget_gb() if budget_gb is None else budget_gb   # 80 % of the free RAM
         self.times: dict[str, float] = {}
@@ -178,7 +182,8 @@ class Factorization:
             failure, singular = f"the factorization failed ({e})", True
         if f is not None:
             inertia = tuple(int(x) for x in f.inertia)
-            if inertia[1] or inertia[2] or int(f.n_perturbed):
+            self.negative = inertia[1]
+            if (inertia[1] and not self.indefinite) or inertia[2] or int(f.n_perturbed):
                 failure = f"the matrix is not positive definite (inertia {inertia}, perturbed pivots {int(f.n_perturbed)})"
         self.times["factor"] = self.times.get("factor", 0.0) + time.perf_counter() - t0
         self.factorizations += 1

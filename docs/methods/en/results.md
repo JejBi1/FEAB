@@ -340,3 +340,59 @@ notching of the input that keeps the response at that limit.
 1. ECSS-E-HB-32-26A: Spacecraft mechanical loads analysis handbook. ESA-ESTEC, 2013 (sine test, notching). (not verified)
 2. NASA-HDBK-7004C: Force limited vibration testing. NASA, 2012. (not verified)
 3. W. T. Thomson, M. D. Dahleh: Theory of Vibration with Applications. Prentice Hall, 1998 (half-power bandwidth).
+
+
+## steel_check
+
+### Purpose
+Member checks of a steel frame in the form of EN 1993-1-1 from a solved `frame_static` analysis: section class,
+cross-section resistance, flexural and lateral-torsional buckling and their interaction, per member and load case.
+
+### Method
+- Per member and case: N_Ed = the largest compression along the member, M_y,Ed and M_z,Ed = the largest |M|, V_Ed = the
+  largest |V|; psi = the ratio of the end moments (the smaller over the larger with its sign; none when the largest moment
+  lies in the span).
+- Class (Table 5.2, eps = sqrt(235 / fy)): I sections (flange outstand 9 / 10 / 14 eps, web 72 / 83 / 124 eps in bending,
+  33 / 38 / 42 eps under compression), RHS walls c = b - 3 t, CHS d / t <= 50 / 70 / 90 eps^2; other shapes class 3
+  assumed; class 4 flagged (effective sections not covered).
+- Resistances: N_Rk = A fy, M_Rk = W_pl fy (class 1, 2) or W_el fy (class 3), V_pl,Rd = A_v fy / (sqrt 3 gamma_M0); section
+  check N / N_Rd + M_y / M_y,Rd + M_z / M_z,Rd <= 1 (6.2.1(7)), V / V_pl,Rd <= 1.
+- Flexural buckling (6.3.1): chi of the curve of Table 6.2, L_cr = k L (k per member, default 1).
+- Lateral-torsional buckling of I sections (6.3.2.2): M_cr = C1 pi^2 E I_z / (k L)^2 sqrt(I_w / I_z + (k L)^2 G I_t /
+  (pi^2 E I_z)), C1 = 1.88 - 1.40 psi + 0.52 psi^2 <= 2.70 (1.0 with the largest moment in the span), curve of Table 6.4;
+  closed and solid sections and restrained members chi_LT = 1.
+- Interaction (6.3.3, Annex B): equations 6.61 and 6.62 with C_m = 0.6 + 0.4 psi >= 0.4 (1.0 with the largest moment in
+  the span), k by Table B.1 (not susceptible to torsional deformation) or Table B.2.
+
+### Why this option
+- The frame results hold the member forces, the sections hold Wpl, Wel, Iw, It and the dimensions: the checks follow
+  without another model, like the member design of the frame programs.
+- The section check 6.2.1(7) is the conservative linear sum (the plastic interaction 6.2.9 would give more for class 1, 2).
+- C1 by the end moments and C_m = 1 for span moments are the usual simplifications; they are on the safe side for loads in
+  the span.
+
+### Internal procedure
+- `feab/post/steel_check.py` (numerics, `chi_buckling` of the column calculator), the session command `steel_check` in
+  `feab/app/evaluate.py` (readonly): fy = Re of the material of the section, G = E / (2 (1 + nu)), gamma_M0 = gamma_M1 = 1.0
+  (settable); `buckling` {member: {ky, kz, k_LT}}, `restrained` members without LTB; curved members are not checked.
+- Not covered: class 4 sections, the fy reduction of thick parts (t > 40 mm), torsion, local load introduction,
+  mono-symmetric LTB (z_j), shear buckling of slender webs.
+
+### Checks
+- A material without Re: `CommandError`; not a frame result: `CommandError`.
+
+### Validation
+- `tests/test_steel_check.py::test_pinned_column_buckles_about_the_weak_axis`: IPE 200, L = 3 m, 100 kN: class 1, curves
+  a / b, chi_z equal to the column calculator (1e-9), 6.62 = N / N_b,Rd (1e-6).
+- `test_uniform_moment_beam_lateral_torsional_buckling`: IPE 200, L = 4 m, end moments 20 kNm: psi = 1, M_cr by hand
+  (1e-6), chi_LT of curve a (1e-9); a restrained beam has chi_LT = 1 and a smaller 6.61.
+- `test_section_classes_and_curves`: IPE 200 class 1, a slender welded I class 4 (web), a CHS 100 x 1.6 class 2 in S235 and
+  class 4 in S355, the class 4 member is not ok.
+
+### Sources
+1. EN 1993-1-1:2005 Eurocode 3: Design of steel structures - General rules and rules for buildings (Tables 5.2, 6.1, 6.2,
+   6.4, 6.3.1, 6.3.2.2, 6.3.3, Annex B). (not verified against the text: the Annex B factors are from the literature)
+2. ECCS: Rules for Member Stability in EN 1993-1-1, Background documentation and design guidelines. ECCS No. 119, 2006.
+   (not verified)
+3. C1 approximation 1.88 - 1.40 psi + 0.52 psi^2: e.g. SN003 (Access Steel), NCCI: Elastic critical moment for LTB.
+   (not verified)

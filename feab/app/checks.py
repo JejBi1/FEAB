@@ -94,7 +94,7 @@ class Faces:
             fid = f["id"]
             if not f["outer"] or (sel.faces and fid not in sel.faces) or (sel.parts and not set(sel.parts) & set(f["parts"])):
                 continue
-            if (sel.plane is None and sel.box is None) or point_rules(sel, pv.nodes[np.unique(pv.tris[pv.tri_face == fid])]).all():
+            if not sel.has_point_rules or point_rules(sel, pv.nodes[np.unique(pv.tris[pv.tri_face == fid])]).all():
                 out.add(fid)
         return out
 

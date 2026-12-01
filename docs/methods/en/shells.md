@@ -1,6 +1,7 @@
 # Shells
 
-Thin-walled parts (satellite panels, sheet metal brackets) as surface parts with a thickness, solved by CalculiX with
+Thin-walled parts (satellite panels, sheet metal brackets) as surface parts with a thickness, alone or with solids
+(`mixed_model`), solved by CalculiX with
 S6 shell elements. Code: `feab/analyses/_shell.py`, `shell_static.py`, `shell_modal.py`, the deck and readers
 `feab/backends/calculix/shell.py`, the features `feab_plugins/shell.py`, the surface mesh `feab/mesh/worker.py`
 (`shell_mesh`).
@@ -263,3 +264,53 @@ E2, E3, nu = nu12, nu13, nu23, G12, G13, G23) with the ply strengths `ply_Xt`, `
 1. R. M. Jones: Mechanics of Composite Materials, 2nd edition. Taylor & Francis, 1999 (CLT, Tsai-Hill, Tsai-Wu).
 2. S. W. Tsai, E. M. Wu: A general theory of strength for anisotropic materials. J. Compos. Mater. 5 (1971) 58-80.
 3. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (*SHELL SECTION, COMPOSITE; *ORIENTATION).
+
+
+## mixed_model
+
+### Purpose
+Solids and shells in one model (a satellite: panels and brackets): `shell_static` and `shell_modal` take a mesh of
+solid parts (tet10) and shell parts (faces without a solid) and solve it in CalculiX.
+
+### Method
+- Mesh (`feab/mesh/worker.py`, `fragment_mixed`): the volumes and the loose faces of the geometry are fragmented
+  together, so a shell edge that lies on a solid face is imprinted into the face and the two share its nodes. The solids
+  get tet10, the loose faces tri6; the shell parts follow the solid parts in `Mesh.part_names` and have no tet10
+  (`tri_parts` = (shell part, -1)).
+- Model (`_shell.build`): the shell elements are the faces of the shell parts (`_shell.shell_parts`); the faces of the
+  solids only carry loads and supports (a pressure, a force, a support on a solid face). The solid elements keep their
+  materials (`elasticity`, also orthotropic) and densities; `shell_acceleration` loads both (`ShellContext.nodal_mass`).
+- A node of the solids alone has no rotation (C3D10): its rotational DOFs are never held, and a moment on it is refused.
+- Deck (`calculix/shell.write_deck`): S6 elements 1 ... m, the solids C3D10 m + 1 ... with *SOLID SECTION per material
+  group. At a shared node CalculiX ties the expanded shell (C3D15) to the solid elements.
+- Results: the solid nodes take their stresses from the .frd (they keep their ids); top = bottom = the solid stress.
+
+### Why this option
+- Shared nodes are the simplest conforming joint and need no user input. The mesher fragments the geometry anyway for
+  touching solids.
+- One analysis type for shells with or without solids: the shell analyses already solve in CalculiX, a solid analysis
+  (`static`, `modal`) stays the own tet10 kernel and refuses a mixed mesh with a clear message.
+
+### Internal procedure
+- The joint is a line: a shell edge on a solid face is a HINGE about that line (the solid nodes have no rotation). A
+  model that relies on the joint for bending is a mechanism: the equilibrium check fails and the message says why; the
+  modal analysis shows a zero frequency.
+- CalculiX connects the expanded shell to the solid at the mid-surface node only: a local, mesh-dependent (weak,
+  logarithmic) compliance of the joint. Measured on the axial plate below: the plate end moves 5.5 % (size 2.5) and
+  9.7 % (size 1.25) more than F L / (E b t); the strain and stress away from the joint are exact.
+- At a node shared by a shell and a solid CalculiX reports the force of the expanded shell as RF (measured): the
+  residual check of the free DOFs leaves these nodes out; the global force and moment balance stay checks.
+
+### Checks
+- A static / modal (solid) analysis on a mixed mesh, a shell part without thickness, a moment on solid nodes:
+  `DiscretizationError`. A mechanism: `EquilibriumError` with the hinge explanation.
+
+### Validation
+- `tests/test_shell_mixed.py`: a plate 20 x 30 x 2 standing on a block 20 x 20 x 10 (1000 x stiffer): the joint shares
+  17 nodes (size 2.5); axial tip force: the membrane stress F / (b t) to 5e-3 and the strain away from the joint
+  F / (E b t) to 1e-3, the reaction = F, the end displacement within 8 % of F L / (E b t) (joint compliance); gravity:
+  the reaction = the weight of block and plate to 1e-6; modal: the hinge mode at zero frequency; a transverse tip force:
+  the equilibrium error explains the hinge; a static solid analysis on the mixed mesh is refused.
+
+### Sources
+1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (shell elements, expansion, connection to volume elements).

@@ -314,6 +314,20 @@ class Session:
             self.project.assignment[part] = material
 
     @command
+    def set_part_state(self, part: str, state: str = "shown") -> dict:
+        """Show, hide or ignore a part without editing the geometry: 'hidden' = not drawn in the viewer (still meshed and
+        solved), 'ignored' = left out of every mesh and analysis (a part that is not needed for the calculation),
+        'shown' = back to normal. Returns the hidden and the ignored parts."""
+        if state not in ("shown", "hidden", "ignored"):
+            raise CommandError("set_part_state: state must be shown, hidden or ignored")
+        if not part:
+            raise CommandError("set_part_state: give a part")
+        p = self.project
+        p.hidden_parts = [x for x in p.hidden_parts if x != part] + ([part] if state == "hidden" else [])
+        p.ignored_parts = [x for x in p.ignored_parts if x != part] + ([part] if state == "ignored" else [])
+        return {"hidden_parts": list(p.hidden_parts), "ignored_parts": list(p.ignored_parts)}
+
+    @command
     def set_shell_thickness(self, part: str, thickness: float, offset: float = 0.0) -> dict:
         """Thickness [mm] of a surface part for the shell analyses (shell_static, shell_modal); 0 removes it. `offset` = the
         position of the mesh surface in the wall, in units of the thickness (CalculiX OFFSET): 0 mid-surface, 0.5 the mesh is
@@ -564,6 +578,8 @@ class Session:
     def _mesh_job(self, name: str = DEFAULT_MESH) -> dict:
         """Settings of a named mesh for the mesher: the face refinements carry the rules of their selections."""
         ms = dump(self.project.mesh_settings(name))
+        if self.project.ignored_parts:                         # the parts left out of every mesh (set_part_state)
+            ms["ignore_parts"] = list(self.project.ignored_parts)
         if ms.get("face_sizes"):
             ms["face_sizes"] = [{**fs, "rule": dump(self.project.selection(fs["selection"]))} for fs in ms["face_sizes"]]
         return ms
@@ -764,16 +780,18 @@ class Session:
         self._results[analysis] = (key, res)
         self._failed.pop(analysis, None)
 
+    def _with_inherited_supports(self, a: Analysis, mod) -> Analysis:
+        """The analysis as it is discretized: a response uses the basis of its source, so it also uses the source's
+        supports (and its connections when it has none of its own: the model of the basis)."""
+        if getattr(mod, "INHERIT_SUPPORTS", None) and not a.supports and mod.INHERIT_SUPPORTS in a.links:
+            src = self.project.analysis(a.links[mod.INHERIT_SUPPORTS])
+            return dataclasses.replace(a, supports=list(src.supports), connections=list(a.connections or src.connections))
+        return a
+
     def _solve_discrete(self, a: Analysis, mod, settings: dict, inputs: dict, roles: dict) -> Any:
         from feab.discrete import build
         mesh = self._mesh_for(a.mesh)
-        target = a
-        if getattr(mod, "INHERIT_SUPPORTS", None) and not a.supports and mod.INHERIT_SUPPORTS in a.links:
-            # the response uses the basis of its source, so it also uses the source's supports (and its connections
-            # when it has none of its own: the model of the basis)
-            src = self.project.analysis(a.links[mod.INHERIT_SUPPORTS])
-            target = dataclasses.replace(a, supports=list(src.supports),
-                                         connections=list(a.connections or src.connections))
+        target = self._with_inherited_supports(a, mod)
         if not len(mesh.tets) and mod.PHYSICS not in ("shell", "twod"):
             raise CommandError(f"analysis {a.name!r} ({a.type}): the geometry has only surface parts (shells); use "
                                "shell_static or shell_modal (twod_static or twod_modal for a planar 2D section). Solids "
@@ -863,12 +881,18 @@ class Session:
         return self._failed[analysis][1] if self.state(analysis) == "failed" else None
 
     def _discrete(self, a: Analysis):
-        """The discrete model of a mesh analysis with its settings and the results of its sources (sources solved)."""
+        """The discrete model of a mesh analysis with its settings, the inherited supports and the attached results of its
+        sources (sources solved)."""
         from feab.analyses import TYPES
         from feab.discrete import build
         mod = TYPES[a.type]
-        return getattr(mod, "build", build)(self.project, self._mesh_for(a.mesh), a, mod.PHYSICS, self._inputs(a),
-                                            {**mod.SETTINGS, **a.settings}, getattr(mod, "REQUIRES_SUPPORT", True))
+        inputs = self._inputs(a)
+        dm = getattr(mod, "build", build)(self.project, self._mesh_for(a.mesh), self._with_inherited_supports(a, mod),
+                                          mod.PHYSICS, inputs, {**mod.SETTINGS, **a.settings}, getattr(mod, "REQUIRES_SUPPORT", True))
+        roles = getattr(mod, "INPUTS", {})
+        if roles:                                          # the linked inputs (a modal basis) as in the solution
+            mod.attach(dm, {r: inputs[a.links[r]] for r in roles if r in a.links})
+        return dm
 
     def _static_assessment(self, analysis: str, cmd: str, cases):
         """(analysis, mesh, discrete model, case names) of a solved static analysis for the bolt / weld assessments."""

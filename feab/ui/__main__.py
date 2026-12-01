@@ -21,6 +21,7 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     ap = argparse.ArgumentParser(prog="feab ui", description="Open the FEAB desktop window.")
     ap.add_argument("project", nargs="?", help="Project file (.feab.json) to open")
+    ap.add_argument("--lang", choices=("en", "cs"), help="language of the window (default: the setting, FEAB_LANG, English)")
     a = ap.parse_args(sys.argv[1:] if argv is None else list(argv))
 
     from PySide6.QtWidgets import QApplication
@@ -29,6 +30,9 @@ def main(argv: list[str] | None = None) -> int:
 
     app = QApplication.instance() or QApplication(["feab"])
     app.setApplicationName("FEAB")
+    from feab.ui import i18n
+    from feab.ui.projectfile import LANGUAGE_KEY, default_settings
+    i18n.install(app, a.lang or i18n.choose(default_settings().value(LANGUAGE_KEY, "")))
     sess = Session()
     win = MainWindow(sess)
     if a.project:

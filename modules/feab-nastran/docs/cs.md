@@ -70,6 +70,56 @@ stejné veličiny, karty se liší.
 Zápis skončí chybou pro: tepelné analýzy, vazbovou rovnici s posunem (předepsaná nenulová hodnota přes tuhou plochu),
 teplotní změnu s vazbovými rovnicemi, prvky jiné než tet10, analýzy s propojenými vstupy (předpětí).
 
+### Skořepiny (shell_static, shell_modal)
+
+`feab_nastran/shell.py` zapíše stejný model jako vstup S6 pro CalculiX:
+- `CTRIA6` e + 1 pro prvek FEAB e: pořadí tri6 ve FEAB (rohy, středy hran 1-2, 2-3, 3-1) je pořadí CTRIA6, normála prvku
+  je tedy stejná jako ve FEAB;
+- díl bez skladby: `MAT1` + `PSHELL` (stejný materiál pro membránu, ohyb s 12I/T^3 = 1 a příčný smyk s TS/T = 5/6);
+  skladba: `MAT8` pro každý materiál vrstvy (E1 E2 NU12 G12 G1Z = G13 G2Z = G23 RHO) a `PCOMP` s vrstvami odspodu;
+  osa materiálu je `CORD2R` pro každou skladbu (x = osa skladby, z = normála dílu) v poli MCID prvků, úhel vrstvy
+  THETA se otáčí kolem normály prvku;
+- posunutí dílu (plocha sítě ve vzdálenosti `offset` x t od střednice) je `ZOFFS` = -offset x t;
+- uzel s místními osami (šikmá podpora) dostane `CD` = `CORD2R` svých os: jeho složky SPC i výsledky jsou v těchto
+  osách (porovnání je otočí zpět do základních);
+- podpory na složkách 1-6, `PARAM AUTOSPC YES` (CTRIA6 nemá tuhost v natočení kolem normály); zatížení jako `FORCE` a
+  `MOMENT`.
+MYSTRAN nemá CTRIA6, proto `compare_op2` skořepiny potřebuje OP2 z NX nebo MSC Nastranu (`path`). Porovnání skořepin
+srovná posuvy, síly podpor (momenty podpor k počátku jsou informativní: FEAB bere moment kompozitní podpory z celkové
+rovnováhy) a tvary kmitů podle MAC posuvů.
+
+### Frekvenční odezva (harmonic: SOL 111 / SOL 108)
+
+`feab_nastran/response.py` zapíše harmonickou analýzu (objemový model) jako SOL 111 (metoda modal) nebo SOL 108 (metoda
+direct):
+- `FREQ` přesně s frekvencemi FEAB (mřížka nastavení a body kolem každého tvaru), oba programy tedy odpovídají na
+  stejných frekvencích;
+- každý sloupec zatížení stavu (jako `feab.analyses.harmonic`): konstrukční zatížení stavu (amplituda 1) a každé buzení
+  `sine_base` jako jeho setrvačné zatížení na 1 g; každý sloupec je statická sada zatížení (`FORCE` / `MOMENT`, `LSEQ`,
+  `LOADSET`) s `RLOAD1` a `TABLED1` své amplitudy na frekvencích FEAB; sloupce stavu tvoří jeden `DLOAD` jeho SUBCASE;
+- zatížení od základny je vektor FEAB -M r d volných stupňů volnosti (`feab.analyses.harmonic.base_load_vector`,
+  umístěný na stupně volnosti neznámých, takže redukce vazeb v Nastranu dá zatížení FEAB). Je to konvence pevné
+  základny činitelů účasti FEAB: vazba volných stupňů volnosti s uzly základny přes konzistentní hmotu v něm není. Model
+  postavený v NX s předepsaným pohybem základny tuto vazbu obsahuje; rozdíl pochází z prvků u základny a s jemnější
+  sítí klesá;
+- tlumení: poměrný útlum tvarů jako `TABDMP1` (CRIT, `SDAMPING`), strukturní eta jako `PARAM G`, Rayleigh jako
+  `PARAM ALPHA1 / ALPHA2`;
+- SOL 111: `EIGRL` s počtem pružných tvarů báze FEAB a `PARAM RESVEC YES` (reziduální vektory, obdoba statické
+  korekce FEAB);
+- výstup: komplexní `DISPLACEMENT` (relativní k základně).
+`compare_op2` harmonické analýzy (OP2 z NX / MSC; MYSTRAN frekvenční odezvu nemá) porovná na společných frekvencích
+křivky největší amplitudy posuvu a největšího absolutního zrychlení (-w^2 u + zrychlení základny) a jejich obálky v
+uzlech; amplituda = |u| největší přes fázi, jako ve FEAB. Meze: `harmonic_direct` 1e-4 (metoda direct), `harmonic` 2 %
+(metoda modal: statická korekce proti reziduálním vektorům).
+
+Náhodné kmitání (`random_vibration`) používá stejný vstup s jedním SUBCASE pro každý sloupec `random_base`: jednotkové
+zrychlení základny 1 g (přenosové funkce) na frekvencích FEAB (hustá mřížka kolem tvarů), jeho PSD jako `RANDPS`
+(J = K = subcase: sloupce jsou nekorelované jako ve FEAB) s `TABRND1` (LOG LOG jako FEAB) v sadě `RANDOM` jeho stavu,
+takže si lze ve vstupu vyžádat i vlastní náhodný výstup Nastranu. `compare_op2` ho nepotřebuje: RMS integruje z
+přenosových funkcí v OP2 přesně jako FEAB (rozptyl = součet přes sloupce stavu a frekvence w S |H|^2, lichoběžníkové
+váhy mřížky FEAB, vektorový součet složek) a porovná RMS (1 sigma) relativního posuvu a absolutního zrychlení v uzlech
+(`random` 2 %; jiná síť: RMS FEAB interpolované do uzlů Nastranu, `random_mapped` 5 %).
+
 ## Co čte čtečka OP2
 
 - Posuvy a síly SPC každého subcase SOL 101. Síla SPC je síla podpory na konstrukci. To je stejné jako reakce FEAB
@@ -77,7 +127,14 @@ teplotní změnu s vazbovými rovnicemi, prvky jiné než tet10, analýzy s prop
 - Napětí CTETRA. Nastran je zapíše pro každý prvek v těžišti a ve 4 rohových uzlech. Mezi prvky je nepřůměruje.
   Čtečka zprůměruje rohové hodnoty v každém uzlu.
 - SOL 103: vlastní čísla, frekvence a vlastní vektory.
+- SOL 108 / 111: komplexní posuvy každého subcase na jeho frekvencích.
 - Geometrii (`GRID`), když ji soubor OP2 má.
+- Tabulku hmotnostních vlastností (`PARAM GRDPNT 0`, zapisuje se do každého vstupu): matici hmotnosti tuhého tělesa
+  MO 6 x 6 k počátku.
+- Síly v uzlech od prvků (`GPFORCE(PLOT) = ALL`: `export_bdf grid_forces=true` nebo `compare_op2` se `sections`):
+  řádky prvků jako vnitřní síly prvků v uzlech. Znaménko řádků se určí ze souboru: v uzlu se zatížením nebo silou SPC
+  dají řádky prvků NX / MSC součet minus tato síla (síly prvků na uzel, každý uzel má součet nula), řádky MYSTRAN 19.0
+  plus tato síla (změřeno); čtečka obojí převede na vnitřní síly.
 - OP2 ukládá hodnoty float32. Každá hodnota má tedy přibližně 7 platných číslic.
 
 ## Jak porovnání pracuje
@@ -99,6 +156,17 @@ teplotní změnu s vazbovými rovnicemi, prvky jiné než tet10, analýzy s prop
 5. Napětí jsou jen informace. Nejsou ve verdiktu. Nastran dává rohová napětí prvků (čtečka je zprůměruje). FEAB dává
    uzlová napětí (hodnoty z Gaussových bodů extrapolované do rohů a zprůměrované, pravidlo CalculiX). Jsou to dvě různé
    rekonstrukce stejného pole. Porovnání použije jen rohové uzly.
+
+6. Hmotnostní vlastnosti (OP2 má tabulku hmotnostních vlastností): hmotnost, těžiště a setrvačnost k počátku z MO
+   proti matici hmotnosti tuhého tělesa R^T M R konzistentní hmoty FEAB (`feab.analyses.model_check.mass_properties`,
+   stejná matice 6 x 6). Ve verdiktu při stejné síti (`mass` 1e-5), informativně při jiné síti nebo u skořepin (jen
+   hmotnosti). MYSTRAN 19.0 v generátoru hmotnosti sčítá diagonálu sdružené hmoty SOL 103 (`PARAM COUPMASS`) (změřeno:
+   37 % hmotnosti, přičemž frekvence souhlasí), proto modální běh MYSTRAN ukáže hmotnosti jen informativně.
+7. Síly v řezech (`sections` = [{name, point, normal, parts}] jako u `section_force`; statika objemového modelu, stejná
+   síť, OP2 ze vstupu, který zapsal FEAB: číslo prvku = prvek FEAB + 1): síla a moment, kterými záporná strana působí na
+   kladnou, z vnitřních sil prvků FEAB a ze sil v uzlech Nastranu od stejných prvků ve stejných uzlech řezu. Verdikt
+   `sections` 1e-4 (síla / měřítko stavu, moment / měřítko x velikost modelu). Rozhraní mezi díly (parts bez normály)
+   je síla v rozhraní pro diplomovou práci.
 
 Výchozí meze (mění je `tol`): posuvy 1e-4, reakce 1e-4, frekvence 1e-3, MAC 0,99; jiná síť (jiná diskretizace):
 `U_mapped` 0,05, `frequency_mapped` 0,05, `mac_mapped` 0,9. Ověření:
@@ -132,9 +200,21 @@ Zkontrolujte jednotky v NX: FEAB používá mm, t, s, N, MPa. Model NX v jiných
 - Celý cyklus s MYSTRAN 19.0 (`tools/mystran`): SOL 101 a SOL 103 konzoly; tuhá bodová hmota na tuhé ploše s gravitací
   a pružným uložením: U na 4e-8, reakce na 6e-9, frekvence na 4e-5, MAC 1,0; tuhá vzdálená síla s momentem: U na 3e-8;
   dvě desky s předepnutým M10: zatěžovací stav U na 3e-8, tvary s hmotou šroubu na 5e-4 (`tests/test_nastran.py`).
+- Hmotnostní vlastnosti a síly v řezech s MYSTRAN 19.0 (`test_mystran_mass_properties_and_section_forces`):
+  hmotnost, těžiště a setrvačnost statického vstupu na 3e-8; dva rovinné řezy konzoly na 6e-8. Volné těleso v SOL 103
+  dává v MYSTRAN 19.0 chybné tvary (falešný tvar 689 Hz, chybějící pružné tvary; posun EIGRL nepomůže), proto
+  `compare_op2` volný modální model bez `path` odmítne.
+- Frekvenční odezva: pyNastran přečte zpět vstup (FREQ = body FEAB, tabulky = amplitudy FEAB, zatížení od základny
+  po redukci vazeb = zatížení FEAB, i s tuhou bodovou hmotou); porovnání s OP2 přímého komplexního řešení matic FEAB:
+  5e-8 pro obě metody; náhodné kmitání: karty RANDPS / TABRND1 přečtené zpět, RMS přímých přenosových funkcí proti
+  FEAB 1e-8 (`tests/test_nastran_response.py`).
 - NX / Simcenter Nastran: nespuštěno. Instalace NX na vývojovém počítači nemá spustitelný řešič.
 
-Zatím ne: skořepiny, prutové konstrukce, nativní karty RBE2 / CBAR / CONM2 (části mimo síť jsou přesné MPC a pružiny
+- Skořepiny: pyNastran přečte zpět vstup (uzly s místními osami, CTRIA6, smíšený model s CTETRA za skořepinami, PSHELL / PCOMP / MAT8 a osa materiálu,
+  posunutí, podpory, FORCE / MOMENT = zatížení FEAB); porovnání s OP2 v místních osách uzlů
+  (`tests/test_nastran_shell.py`). V Nastranu nespuštěno (zde žádný řešič, MYSTRAN nemá CTRIA6).
+
+Zatím ne: prutové konstrukce, nativní karty RBE2 / CBAR / CONM2 (části mimo síť jsou přesné MPC a pružiny
 a hmoty tvarů), SOL 105 (vzpěr), SOL 111 / 112 (odezva), SOL 200, volby výstupu napětí v PSOLID.
 
 ## Zdroje

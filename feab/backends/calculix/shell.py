@@ -12,6 +12,9 @@ CalculiX conventions (CalculiX 2.23 User's Manual, shell elements; checked by tr
   significant digits; the moments of the expanded-node forces come from the .frd (6 significant digits);
 - loads are consistent nodal forces and moments (*CLOAD DOF 1-6), never *DLOAD, so FEAB and CalculiX see the same load
   vector;
+- a mixed model: the solid elements follow the shells as C3D10 (element m + 1 ...; *SOLID SECTION per material group); a
+  node shared by a shell and a solid couples them (CalculiX ties the expanded shell nodes to it); the .frd element block
+  then has both types, the expansion is read from the C3D15 (type 5) elements;
 - *TRANSFORM, TYPE=R gives a node local axes: every *BOUNDARY and *CLOAD of the node is then read in them (the deck turns
   the global loads into the local axes); *NODE PRINT with GLOBAL=YES prints U and RF in global axes.
 """
@@ -23,6 +26,7 @@ import numpy as np
 
 from feab.backends.calculix import frd
 from feab.backends.calculix.frd import mode_table, read_dat, read_dat_all  # noqa: F401  (the readers are shared with twod)
+from feab.backends import groups as solid_groups, is_isotropic
 from feab.backends.calculix.deck import (DeckError, _f, _lines, boundary_card, cload_card, elastic_constants, material_card,
                                           node_card, text)
 
@@ -83,6 +87,18 @@ def write_deck(dm, path: str | Path, procedure: str, modes: int = 10, title: str
         E, nu = elastic_constants(dm.Ctab[mi])
         out.append(material_card(f"M{gi + 1}", names[mi] if mi < len(names) else mi, E, nu, rho)
                    + f"*SHELL SECTION, ELSET=EG{gi + 1}, MATERIAL=M{gi + 1}{f', OFFSET={_f(off)}' if off else ''}\n{_f(t)}\n")
+    solids = []
+    for gi, (mi, rho, els) in enumerate(solid_groups(dm) if len(dm.tets) else []):     # mixed: the solid elements
+        if procedure == "modal" and rho <= 0:
+            raise DeckError("every material needs a density for natural frequencies")
+        out.append(f"*ELEMENT, TYPE=C3D10, ELSET=ES{gi + 1}\n"
+                   + _lines("%d" + ", %d" * 10, np.column_stack([els + 1 + len(tris), dm.tets[els] + 1])))
+        iso = is_isotropic(dm.Ctab[mi])
+        E, nu = elastic_constants(dm.Ctab[mi]) if iso else (0.0, 0.0)
+        out.append(material_card(f"MS{gi + 1}", names[mi] if mi < len(names) else mi, E, nu, rho, None, "",
+                                 None if iso else dm.Ctab[mi])
+                   + f"*SOLID SECTION, ELSET=ES{gi + 1}, MATERIAL=MS{gi + 1}\n")
+        solids.append({"material": names[mi] if mi < len(names) else None, "elements": int(len(els))})
     T = dm.arrays.get("shell_frames")
     local = np.zeros(len(dm.nodes), bool) if T is None else ~np.isclose(T, np.eye(3), atol=1e-12).all(axis=(1, 2))
     if local.any():
@@ -112,7 +128,8 @@ def write_deck(dm, path: str | Path, procedure: str, modes: int = 10, title: str
             "boundary_dofs": int(len(fixed)), "transformed_nodes": int(local.sum()),
             "sections": [{"material": names[mi] if 0 <= mi < len(names) else None,
                           "layup": dm.info["layups"][li]["part"] if li >= 0 else None, "thickness": t, "offset": off,
-                          "elements": int(len(els))} for mi, t, _, off, li, els in grp]}
+                          "elements": int(len(els))} for mi, t, _, off, li, els in grp],
+            **({"solids": solids} if solids else {})}
 
 
 def _frd_nodes(body: str) -> tuple[np.ndarray, np.ndarray]:
@@ -144,9 +161,10 @@ def _frd_elements(body: str, m: int, label: str) -> np.ndarray:
                 and np.array_equal(a[:, 1], a[0, 1] + np.arange(len(a))):
             return np.concatenate([a[:, 6:16], a[:, 17:22]], axis=1).reshape(m, len(a) // m, 15)
     els, cur = {}, None
-    for ln in body.splitlines():
+    for ln in body.splitlines():                                     # C3D15 (frd type 5) only: a mixed model has C3D10 too
         if ln.startswith(" -1"):
-            cur = els.setdefault(int(ln.split()[1]), [])
+            f = ln.split()
+            cur = els.setdefault(int(f[1]), []) if len(f) < 3 or int(f[2]) == 5 else None
         elif ln.startswith(" -2") and cur is not None:
             cur.extend(int(v) for v in ln[3:].split())
     k0 = min(els) if els else 1
@@ -204,6 +222,8 @@ def read_expanded(path: str | Path, m: int, names) -> tuple[np.ndarray, dict[str
 
 def gather(block, ids: np.ndarray, ncomp: int) -> np.ndarray:
     """Values of a .frd block at the expanded node ids (any shape) -> ids.shape + (ncomp,)."""
+    if not ids.size:
+        return np.zeros((*ids.shape, ncomp))
     lut = np.full(int(max(block.node_ids.max(), ids.max())) + 1, -1, np.int64)
     lut[block.node_ids] = np.arange(len(block.node_ids))
     pos = lut[ids]

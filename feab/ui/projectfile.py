@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings
 
 RECENT_KEY = "recentProjects"
+LANGUAGE_KEY = "language"
 
 
 def project_signature(project) -> str:

@@ -16,3 +16,7 @@ dist/
 # Local agent / MCP configuration of this machine
 .codex/
 .claude/settings.local.json
+# Launchers written by installer/install.py
+/FEAB.bat
+/FEAB MCP.bat
+/FEAB shell.bat

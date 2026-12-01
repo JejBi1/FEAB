@@ -350,6 +350,15 @@ Nastavení:
 - Síť se 2 miliony uzlů a více se odmítne (klíče ploch by přetekly).
 - Klíč sítě je SHA-256 geometrie, nastavení a obsahu souboru STEP.
 
+- Otisky (`MeshSettings.imprints`: kruh {face, center, radius} kolem normály plochy ve středu, nebo obdélník
+  {face, lo, hi} na ploše kolmé k ose): křivky se vloží do plochy (`gmsh.model.mesh.embed`), síť je sleduje a plocha si
+  ponechá číslo; výběr s pravidlem `sphere` nebo `box` pak vezme oblast (oblast zatížení nebo podpory bez úpravy CAD).
+  Pravidla plane / box / sphere se vyhodnocují na jednom místě, `feab/mesh/rules.py`, pro síťovač i pro
+  `feab.discrete.point_rules`.
+- Výměna geometrie (`replace_geometry`): tabulky ploch starého a nového náhledu se spárují (`match_faces`:
+  nejbližší těžiště do 5 % velikosti modelu, normála do asi 25 st., plocha do dvojnásobku, plochu žádanou dvakrát
+  dostane bližší); čísla ploch ve výběrech a otiscích se přečíslují, plochy bez páru se odeberou a ohlásí. Čísla
+  křivek a bodů se nepřečíslují.
 ### Kontroly
 - Jiný typ prvku než tet10: návratový kód 3. Žádné těleso: návratový kód 2.
 - Povrchový trojúhelník, který nepatří žádnému čtyřstěnu: chyba.
@@ -360,6 +369,10 @@ Nastavení:
 `tests/test_session.py` (označený slow) vytvoří síť konzoly v Gmsh a kontroluje průhyb konce na 2 %.
 Rychlé testy používají `tests/helpers.box_mesh` (strukturovanou síť tet10 bez Gmsh).
 
+- `tests/test_imprint.py`: kruh r = 5 na stěně krychle: uzly sítě na kružnici, plocha oblasti pi r^2 na 1e-3 (bez otisku
+  odchylka > 5 %), číslo plochy beze změny; plocha obdélníkové oblasti přesně na 1e-9.
+- `tests/test_replace_geometry.py`: výběr a otisk sledují horní plochu kvádru, který se přečísloval a zvýšil; plocha,
+  která zmizela, vyprázdní svůj výběr; `match_faces` odmítne otočenou normálu a pětinásobnou plochu.
 ### Zdroje
 1. C. Geuzaine, J.-F. Remacle: Gmsh: A 3-D finite element mesh generator with built-in pre- and post-processing facilities. International Journal for Numerical Methods in Engineering 79 (11), 1309-1331, 2009.
 2. C. Marot, J. Pellerin, J.-F. Remacle: One machine, one minute, three billion tetrahedra. International Journal for Numerical Methods in Engineering, 2019, doi:10.1002/nme.5987. (ročník a strany neověřeny)

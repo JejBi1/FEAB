@@ -61,6 +61,10 @@ class Op2Data:
     eigenvalues: np.ndarray | None           # (k,) (rad/s)^2
     shapes: np.ndarray | None                # (g, 3, k)
     info: dict = dc.field(default_factory=dict)
+    spc_moment: np.ndarray | None = None     # (g, 3, nc) SPC moments (components 4-6); 0 where none
+    mass_matrix: np.ndarray | None = None    # (6, 6) MO of the grid point weight generator (PARAM GRDPNT)
+    grid_forces: list | None = None          # per static subcase {grid, eid, f (rows, 6)}: element forces (GPFORCE)
+    response: dict | None = None             # SOL 108 / 111: {subcases, labels, frequencies (nf,), U (g, 3, nf, nc) complex}
 
     def index(self, ids) -> np.ndarray:
         """Positions of GRID ids in the arrays (-1 when absent)."""
@@ -103,6 +107,29 @@ def _ctetra_stress(model) -> dict:
     return dict(st or {})
 
 
+NOT_ELEMENTS = ("F-OF-SPC", "F-OF-MPC", "APP-LOAD", "*TOTALS*", "")
+
+
+def _element_grid_forces(t) -> dict:
+    """The element rows of a grid point force table as the INTERNAL forces of the elements at the grids (K_e u_e): {grid
+    (rows,), eid (rows,), f (rows, 6), sign}. The sign of the element rows is read from the file itself: at the grids with
+    an applied load or an SPC / MPC force X, the element rows E sum to -X (NX / MSC: every grid sums to *TOTALS* = 0, the
+    rows are the forces of the elements ON the grid) or to +X (MYSTRAN 19.0 writes the internal forces); the internal
+    force at a grid balances X. Without such a grid the NX convention is taken."""
+    ne = np.asarray(t.node_element[0] if t.node_element.ndim == 3 else t.node_element, np.int64)
+    names = np.char.strip(np.asarray(t.element_names[0] if t.element_names.ndim == 2 else t.element_names).astype(str))
+    data = np.asarray(t.data[0], float)
+    el = ~np.isin(names, NOT_ELEMENTS) & (ne[:, 1] > 0)
+    ext = np.isin(names, ("F-OF-SPC", "F-OF-MPC", "APP-LOAD"))
+    grids, inv = np.unique(ne[:, 0], return_inverse=True)
+    E, X = np.zeros((len(grids), 6)), np.zeros((len(grids), 6))
+    np.add.at(E, inv[el], data[el])
+    np.add.at(X, inv[ext], data[ext])
+    corr = float(np.sum(E * X))
+    sign = 1.0 if corr > 0 else -1.0
+    return {"grid": ne[el, 0], "eid": ne[el, 1], "f": sign * data[el], "sign": sign, "sign_from_data": corr != 0.0}
+
+
 def read_op2(path: str | Path, mode: str = "nx") -> Op2Data:
     """Read displacements, SPC forces, CTETRA stresses, eigenvalues and eigenvectors (see the module text)."""
     path = Path(path)
@@ -114,9 +141,10 @@ def read_op2(path: str | Path, mode: str = "nx") -> Op2Data:
     eigv = dict(getattr(model, "eigenvectors", {}) or {})
     for k in [k for k, v in disp.items() if getattr(v, "analysis_code", 1) == 2]:
         eigv.setdefault(k, disp.pop(k))                 # real eigenvectors stored with the displacement table code
+    freq = {k: disp.pop(k) for k in [k for k, v in disp.items() if getattr(v, "analysis_code", 1) == 5]}
     stress = _ctetra_stress(model)
     ids: set[int] = set()
-    for tab in (*disp.values(), *spcf.values(), *eigv.values()):
+    for tab in (*disp.values(), *spcf.values(), *eigv.values(), *freq.values()):
         ids.update(int(x) for x in tab.node_gridtype[:, 0])
     nodes = dict(getattr(model, "nodes", {}) or {}) if has_geom else {}
     ids.update(int(x) for x in nodes)
@@ -148,6 +176,7 @@ def read_op2(path: str | Path, mode: str = "nx") -> Op2Data:
         nc = len(static)
         U = np.full((g, 3, nc), np.nan)
         R = np.zeros((g, 3, nc))
+        RM = np.zeros((g, 3, nc))
         for j, sc in enumerate(static):
             t = disp[sc]
             if t.data.shape[0] != 1:
@@ -156,7 +185,15 @@ def read_op2(path: str | Path, mode: str = "nx") -> Op2Data:
             if sc in spcf:
                 s = spcf[sc]
                 R[out.index(s.node_gridtype[:, 0]), :, j] = np.asarray(s.data[0, :, :3], float)
-        out.subcases, out.U, out.spc = static, U, R
+                if s.data.shape[2] >= 6:
+                    RM[out.index(s.node_gridtype[:, 0]), :, j] = np.asarray(s.data[0, :, 3:6], float)
+        out.subcases, out.U, out.spc, out.spc_moment = static, U, R, RM
+        gpf = dict(getattr(model, "grid_point_forces", {}) or {})
+        if all(sc in gpf for sc in static):
+            out.grid_forces = [_element_grid_forces(gpf[sc]) for sc in static]
+            out.info["grid_forces"] = {"element_rows": "internal forces of the elements at the grids",
+                                       "sign_of_the_file": [g["sign"] for g in out.grid_forces],
+                                       "sign_from_data": all(g["sign_from_data"] for g in out.grid_forces)}
         out.labels = [str(getattr(disp[sc], "label", "") or "").strip() for sc in static]
         out.info["spc_forces"] = all(sc in spcf for sc in static)
         if stress:
@@ -209,8 +246,26 @@ def read_op2(path: str | Path, mode: str = "nx") -> Op2Data:
         out.frequencies, out.eigenvalues, out.shapes = cyc, lam, shapes
         out.info["modal_subcase"] = int(sc)
         out.info["normalization"] = "as written by Nastran (EIGRL NORM = MASS by default: phi^T M phi = 1)"
-    if out.U is None and out.shapes is None:
-        raise Op2Error(f"{path} holds neither displacements (SOL 101) nor eigenvectors (SOL 103)")
+    gpw = list(dict(getattr(model, "grid_point_weight", {}) or {}).values())
+    if gpw:
+        w = gpw[0]
+        out.mass_matrix = np.asarray(w.MO, float)
+        out.info["grid_point_weight"] = {"reference_point": int(getattr(w, "reference_point", 0) or 0)}
+    # ------------------------------------------------------------------ frequency response (complex, SORT1)
+    if freq:
+        subs = sorted(freq)
+        fr = [np.asarray(getattr(freq[sc], "_times", []), float) for sc in subs]
+        if any(len(x) != len(fr[0]) or not np.allclose(x, fr[0], rtol=1e-6) for x in fr):
+            raise Op2Error("the frequency response subcases have different frequencies")
+        Uc = np.full((g, 3, len(fr[0]), len(subs)), np.nan + 0j)
+        for j, sc in enumerate(subs):
+            t = freq[sc]
+            Uc[out.index(t.node_gridtype[:, 0]), :, :, j] = np.moveaxis(np.asarray(t.data[:, :, :3], complex), 0, -1)
+        out.response = {"subcases": subs, "labels": [str(getattr(freq[sc], "label", "") or "").strip() for sc in subs],
+                        "frequencies": fr[0], "U": Uc}
+    if out.U is None and out.shapes is None and out.response is None:
+        raise Op2Error(f"{path} holds neither displacements (SOL 101), eigenvectors (SOL 103) nor a frequency response "
+                       "(SOL 108 / 111)")
     return out
 
 

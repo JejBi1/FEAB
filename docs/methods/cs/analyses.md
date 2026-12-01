@@ -1638,3 +1638,105 @@ Reference: řešení lineárního zpevnění pro malá přetvoření v uzavřen�
 3. J. Chakrabarty: Theory of Plasticity, 3rd edition. Elsevier, 2006 (pružně-plastický ohyb nosníků: M_p = 1.5 M_e pro obdélník; lineární zpevnění; izotropní a kinematické zpevnění, Bauschingerův jev). (neověřeno)
 4. G. Dhondt: The Finite Element Method for Three-Dimensional Thermomechanical Applications. Wiley, Chichester, 2004 (kapitola o nelineárním postupu řešení). (neověřeno)
 5. P. Wriggers: Computational Contact Mechanics, 2nd edition. Springer, Berlin, 2006 (penaltová metoda, Coulombovo tření se strmostí ulpění). (neověřeno)
+
+
+## topology
+
+### Účel
+Topologická optimalizace objemových dílů: nejtužší uspořádání daného objemového podílu pod podporami a zatěžovacími
+stavy analýzy (návrh konzoly, žebrování, odlehčení dílu), zobrazené jako pole hustoty.
+
+### Metoda
+- SIMP s upravenou interpolací E(x) = (x_min + (1 - x_min) x^p) E, hustoty prvků x v x_min ... 1, penalizace p
+  (nastavení `penalty`, 3) [1, 2].
+- Cíl: poddajnost c = součet přes stavy F^T u; citlivost dc/dx_e = -p x_e^(p-1) (1 - x_min) u_e^T K0_e u_e (K0_e = plný
+  prvek, `feab.kernel.assembly.element_energies`).
+- Filtr citlivostí (Sigmund) přes těžiště prvků s H_ef = max(0, r - vzdálenost), r = `filter_radius` (0 = 1,5 x hrana
+  pravidelného čtyřstěnu o středním objemu prvku) [2].
+- Aktualizace kritériem optimality s omezením kroku `move`, Lagrangeův multiplikátor objemu součet x_e V_e = f součet V_e
+  půlením intervalu; konec, když největší změna x klesne pod `tolerance`, nebo po `iterations`.
+- Prvky v zatížených nebo podepřených uzlech zůstanou plné (`keep_boundary` 1); začíná se rovnoměrně na cílovém objemu.
+
+### Proč tato volba
+- SIMP s OC a filtrem citlivostí je standardní metoda literatury (99řádkový kód Sigmunda) a potřebuje jen statický
+  řešič a energie prvků, obojí z vlastního jádra.
+- Vzor K a symbolický rozklad se udělají jednou; každá iterace jen doplní hodnoty (`Factorization.refactor`).
+
+### Vnitřní postup
+- `feab/analyses/topology.py`: K sestavená funkcí `assemble_K` se zmenšenou pružností každého prvku (jeden řádek tabulky
+  na prvek), stejné podpory a uzlová zatížení jako `static`; jen mechanická zatížení (žádná změna teploty, žádné vazbové
+  rovnice: typ analýzy nemá schopnost vazeb).
+- Výsledky `TopologyResults` = `StaticResults` konečného návrhu (po poslední aktualizaci znovu spočteného) + `density`
+  v uzlech (průměr jeho prvků, pole prohlížeče 'density [-]'), `element_density`, historie `compliance`.
+
+### Kontroly
+- volume_fraction mimo (0, 1], žádná síla, změna teploty, ponechané prvky samy nad objemem: chyba.
+- Kontrola rovnováhy `static` na konečném návrhu.
+
+### Ověření
+- `tests/test_topology.py::test_cantilever_layout`: konzolový kvádr 60 x 10 x 20 se silou na konci: objemový podíl 0,4
+  dodržen na 1e-6, poddajnost klesne o více než 20 %, hustoty v x_min ... 1, pásnice (nahoře a dole) hustší než oblast
+  stojiny; s objemovým podílem 1 jsou posuvy shodné se statikou (1e-9).
+- `test_session_and_refusals`: relace ji spustí a prohlížeč má pole hustoty; objemový podíl 1,5 se odmítne.
+
+### Zdroje
+1. M. P. Bendsoe, O. Sigmund: Topology Optimization - Theory, Methods and Applications. Springer, 2003.
+2. O. Sigmund: A 99 line topology optimization code written in Matlab. Struct. Multidisc. Optim. 21 (2001) 120-127.
+
+
+## arc_length
+
+### Účel
+Geometricky nelineární statika za mezními body: rovnovážná dráha konstrukce pod úměrným zatížením lambda F (přeskok
+mělkých skořepin a oblouků, změkčení, únosnost štíhlého dílu) na vlastním jádře tam, kde řízení zatížením (CalculiX
+`nonlinear_static`) v mezním bodě skončí.
+
+### Metoda
+- Prvek: tet10, totální Lagrangeova formulace, lineárně pružný vztah mezi 2. Piolovým-Kirchhoffovým napětím S a
+  Greenovou-Lagrangeovou deformací E (St. Venant-Kirchhoff, zákon CalculiX *ELASTIC s NLGEOM): f_int = int B^T S dV,
+  K_T = int B^T C B dV + K_sigma s nelineární B z F = I + grad u (`feab/kernel/nonlinear.py`, 4 Gaussovy body tuhosti)
+  [1].
+- Zatížení: jediný zatěžovací stav analýzy je referenční zatížení F (mrtvé zatížení na referenční konfiguraci: síla na
+  ploše je nominální trakce); podpory drží nulu.
+- Délka oblouku (Crisfield, válcová podmínka ||du||^2 = dl^2) [2]: prediktor K du_t = F, dlambda = +- dl / ||du_t|| se
+  znaménkem předchozího přírůstku (du_prev . du_t > 0); úplný Newtonův korektor se dvěma pravými stranami [R, F],
+  dlambda z kvadratické rovnice podmínky (kořen, jehož přírůstek je nejblíž předchozímu); konvergence ||R|| <=
+  `tolerance` ||F||. První oblouk = `initial_increment` x ||K^-1 F||; oblouk se přizpůsobuje počtu iterací
+  (sqrt(`desired_iterations` / použité), 0,25 ... 2, nejvýše 10x první); nezdařený krok se opakuje s polovičním obloukem.
+- Konec: `load_factor_max` (poslední krok se dorovná Newtonem při pevném součiniteli zatížení: konečný stav je přesně
+  na něm), `max_steps` nebo `max_displacement`.
+
+### Proč tato volba
+- Metoda délky oblouku je standardní způsob, jak sledovat dráhu přes mezní body (Riks, Crisfield); válcová podoba
+  nepotřebuje měřítko mezi silami a posuvy.
+- St. Venant-Kirchhoff je zákon CalculiX s NLGEOM a pružným materiálem, oba programy lze tedy porovnat na stejném
+  modelu před mezním bodem.
+- Za mezním bodem je tečná matice indefinitní: rozklad přijme záporné pivoty (`Factorization(indefinite=True)`, float64)
+  a jejich počet se zaznamená v každém kroku: změna značí mezní bod nebo bod bifurkace.
+
+### Vnitřní postup
+- `feab/analyses/arc_length.py`: vzor volných stupňů volnosti se vytvoří jednou, každá iterace doplní hodnoty tečné
+  matice (`Factorization.refactor`); stavy konvergovaných kroků se uchovají (nejvýše `saved_states`, vždy první,
+  poslední a mezní body) a jsou 'stavy' výsledků.
+- Výsledky `ArcLengthResults`: pro každý uchovaný stav U, uzlový průměr středního napětí PK2 prvků (S, von Mises z S;
+  referenční osy), reakce a rovnováha; `path` = součinitel zatížení, posuv sledovaného uzlu (největší posuv prvního
+  tečného řešení), počet záporných pivotů a největší posuv každého kroku; `info["arc_length"]["limit_points"]` = místní
+  maxima a minima součinitele zatížení.
+
+### Kontroly
+- Více nebo méně než jeden zatěžovací stav, změna teploty, předepsaný posuv, šrouby, tuhé plochy, pružiny nebo bodové
+  hmoty: `ArcLengthError`. Oblouk pod 1e-6 prvního (bez konvergence): `ArcLengthError` s dosaženým součinitelem.
+
+### Ověření
+- `tests/test_arc_length.py::test_tangent_is_the_derivative_of_the_internal_forces`: při U = 0 je tečná matice bitově
+  rovna lineární tuhosti; při náhodném velkém posuvu je rovna centrální diferenci f_int na 1e-8.
+- `test_bar_in_compression_passes_its_limit_point`: tyč s nu = 0 v tlaku, rovnoměrné protažení l: dráha
+  lambda = -E A l (l^2 - 1) / (2 P) na 1e-10 v každém kroku; mezní bod (l = 1 / sqrt 3, P = E A / (3 sqrt 3)) do 1 %,
+  klesající větev za ním se zápornými pivoty.
+- `test_cantilever_large_deflection_against_calculix`: konzola 200 x 10 x 4 se silou na konci (průhyb 14 mm, konec se
+  posune zpět o 0,6 mm): posuvy konce se shodují s CalculiX `nonlinear_static` NLGEOM na 1e-5 (změřeno 3e-7).
+
+### Zdroje
+1. K.-J. Bathe: Finite Element Procedures. Prentice Hall, 1996 (total Lagrangian formulation).
+2. M. A. Crisfield: A fast incremental/iterative solution procedure that handles snap-through. Computers & Structures 13
+   (1981) 55-62.

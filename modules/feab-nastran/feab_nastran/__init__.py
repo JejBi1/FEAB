@@ -4,7 +4,7 @@ Nastran or MYSTRAN, and Nastran results (.op2) -> a comparison with the FEAB res
 The BDF writer needs nothing but numpy. Reading an OP2 needs the package pyNastran (BSD-3); it is imported only inside
 `op2` when a file is read, and a clear message names the install command when it is missing.
 
-Modules: `bdf` (writer), `extras` (the parts outside the mesh), `op2` (reader, node matching), `comparison` (static and
+Modules: `bdf` (writer), `shell` (the shell deck), `response` (the frequency response deck), `extras` (the parts outside the mesh), `op2` (reader, node matching), `comparison` (static and
 modal comparison), `run` (MYSTRAN as a separate process), `commands` (the session commands, loaded by FEAB through the
 entry point group `feab.modules`). The names below are imported on first use (PEP 562), so loading the commands at the
 start of FEAB imports nothing heavy.
@@ -17,7 +17,7 @@ _WHERE = {"BdfError": "bdf", "real16": "bdf", "text": "bdf", "write_bdf": "bdf",
           "TOLERANCES": "comparison", "compare": "comparison", "compare_modal": "comparison", "compare_static": "comparison",
           "Op2Data": "op2", "Op2Error": "op2", "PyNastranMissing": "op2", "node_map": "op2", "read_op2": "op2",
           "MystranError": "run", "find_mystran": "run", "run_mystran": "run"}
-_MODULES = ("bdf", "extras", "comparison", "op2", "run", "commands")
+_MODULES = ("bdf", "shell", "response", "extras", "comparison", "op2", "run", "commands")
 __all__ = sorted(_WHERE)
 
 

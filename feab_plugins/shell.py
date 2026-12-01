@@ -118,10 +118,10 @@ class ShellPressure(Feature):
 
 @feature("shell_acceleration", "load", "Shell acceleration (gravity)", physics="shell")
 class ShellAcceleration(Feature):
-    """Inertia load rho t a of all shell parts; gravity = (0, 0, -9810) mm/s^2."""
+    """Inertia load rho t a of all shell parts (and rho a of the solids of a mixed model); gravity = (0, 0, -9810) mm/s^2."""
 
     a: Vec3 = field((0.0, 0.0, -9810.0), unit="mm/s^2", help="Acceleration field (the load acts in its direction)")
 
     def apply_shell(self, ctx) -> None:
-        m = integrate.face_scalar(ctx.mesh.nodes, ctx.mesh.tris, ctx.rho_t)
+        m = ctx.nodal_mass()
         ctx.add_load((m[:, None] * np.asarray(self.a, float)[None, :]).ravel())

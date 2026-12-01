@@ -203,7 +203,7 @@ def test_mesh_form_tables_for_spheres_face_sizes_and_part_sizes():
     sp = form.field_editor("spheres")
     assert [c.title for c in sp.cols][:2] == ["center.x", "center.y"] and sp.cols[2].title.startswith("center.z") and sp.table.rowCount() == 1
     assert form.values() == {"size": 5.0, "min_size": 0.0, "part_sizes": {"P": 2.0}, "algorithm": 10, "spheres": [sph],
-                             "face_sizes": [{"selection": "A", "size": 1.5, "transition": 0.0}], "parts": []}
+                             "face_sizes": [{"selection": "A", "size": 1.5, "transition": 0.0}], "parts": [], "imprints": []}
     sp.add_row()
     assert sp.table.rowCount() == 2 and form.values()["spheres"][1] == {"center": [0.0, 0.0, 0.0], "radius": 0.0, "size": 1e-06, "transition": 0.0}
     sp.table.item(1, 3).setText("abc")

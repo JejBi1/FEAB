@@ -254,3 +254,53 @@ G23) s pevnostmi vrstvy `ply_Xt`, `ply_Xc`, `ply_Yt`, `ply_Yc`, `ply_S`.
 1. R. M. Jones: Mechanics of Composite Materials, 2. vydání. Taylor & Francis, 1999 (CLT, Tsai-Hill, Tsai-Wu).
 2. S. W. Tsai, E. M. Wu: A general theory of strength for anisotropic materials. J. Compos. Mater. 5 (1971) 58-80.
 3. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (*SHELL SECTION, COMPOSITE; *ORIENTATION).
+
+
+## mixed_model
+
+### Účel
+Objemová tělesa a skořepiny v jednom modelu (satelit: panely a konzoly): `shell_static` a `shell_modal` přijmou síť
+objemových dílů (tet10) a skořepinových dílů (plochy bez tělesa) a vyřeší ji v CalculiX.
+
+### Metoda
+- Síť (`feab/mesh/worker.py`, `fragment_mixed`): objemy a volné plochy geometrie se fragmentují společně, takže hrana
+  skořepiny ležící na ploše tělesa se do plochy otiskne a obě sdílejí její uzly. Tělesa dostanou tet10, volné plochy
+  tri6; skořepinové díly následují v `Mesh.part_names` za objemovými a nemají tet10 (`tri_parts` = (díl skořepiny, -1)).
+- Model (`_shell.build`): prvky skořepiny jsou plochy skořepinových dílů (`_shell.shell_parts`); plochy těles nesou jen
+  zatížení a podpory (tlak, síla, podpora na ploše tělesa). Objemové prvky si ponechají materiály (`elasticity`, i
+  ortotropní) a hustoty; `shell_acceleration` zatíží obojí (`ShellContext.nodal_mass`).
+- Uzel jen objemových prvků nemá natočení (C3D10): jeho rotační stupně volnosti se nikdy nedrží a moment na něm se
+  odmítne.
+- Vstup (`calculix/shell.write_deck`): prvky S6 1 ... m, tělesa C3D10 m + 1 ... s *SOLID SECTION pro každou skupinu
+  materiálu. Ve sdíleném uzlu CalculiX spojí rozvinutou skořepinu (C3D15) s objemovými prvky.
+- Výsledky: uzly těles berou napětí z .frd (ponechávají si čísla); horní = dolní = napětí tělesa.
+
+### Proč tato volba
+- Sdílené uzly jsou nejjednodušší konformní spoj a nepotřebují vstup uživatele. Síťovač geometrii fragmentuje stejně
+  jako u dotýkajících se těles.
+- Jeden typ analýzy pro skořepiny s tělesy i bez nich: skořepinové analýzy už řeší CalculiX, objemová analýza
+  (`static`, `modal`) zůstává vlastním jádrem tet10 a smíšenou síť odmítne se srozumitelnou zprávou.
+
+### Vnitřní postup
+- Spoj je čára: hrana skořepiny na ploše tělesa je KLOUB kolem této čáry (uzly tělesa nemají natočení). Model, který
+  na spoji potřebuje ohyb, je mechanismus: kontrola rovnováhy selže a zpráva řekne proč; modální analýza ukáže nulovou
+  frekvenci.
+- CalculiX připojí rozvinutou skořepinu k tělesu jen v uzlu střednice: místní, na síti závislá (slabá, logaritmická)
+  poddajnost spoje. Změřeno na osově tažené desce níže: konec desky se posune o 5,5 % (velikost 2,5) a o 9,7 %
+  (velikost 1,25) více než F L / (E b t); poměrná deformace a napětí dál od spoje jsou přesné.
+- V uzlu sdíleném skořepinou a tělesem CalculiX hlásí jako RF sílu rozvinuté skořepiny (změřeno): kontrola reziduí
+  volných stupňů volnosti tyto uzly vynechá; celková silová a momentová rovnováha zůstává kontrolou.
+
+### Kontroly
+- Objemová analýza static / modal na smíšené síti, skořepinový díl bez tloušťky, moment na uzlech těles:
+  `DiscretizationError`. Mechanismus: `EquilibriumError` s vysvětlením kloubu.
+
+### Ověření
+- `tests/test_shell_mixed.py`: deska 20 x 30 x 2 stojící na kvádru 20 x 20 x 10 (1000krát tužším): spoj sdílí 17 uzlů
+  (velikost 2,5); osová síla na konci: membránové napětí F / (b t) na 5e-3 a poměrná deformace dál od spoje
+  F / (E b t) na 1e-3, reakce = F, posuv konce do 8 % nad F L / (E b t) (poddajnost spoje); tíha: reakce = tíha kvádru a
+  desky na 1e-6; modální analýza: kloubový tvar s nulovou frekvencí; příčná síla na konci: chyba rovnováhy vysvětlí
+  kloub; objemová statika na smíšené síti se odmítne.
+
+### Zdroje
+1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (shell elements, expansion, connection to volume elements).

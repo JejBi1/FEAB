@@ -37,8 +37,8 @@ def positive_side(mesh, point=None, normal=None, parts: list[int] | None = None)
     return keep
 
 
-def section_forces(mesh, dm, results, kc: list[int], point, normal=None, parts: list[int] | None = None) -> dict:
-    """{"cases": {case: {...}}, "cut_nodes", "elements_positive"} of the cut."""
+def cut(mesh, point=None, normal=None, parts: list[int] | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """(positive side (m,) bool, the cut nodes = the nodes that the positive side shares with the other elements)."""
     plus = positive_side(mesh, point, normal, parts)
     if not plus.any() or plus.all():
         raise SectionError("the cut leaves no element on one side (check the point, the normal and the parts)")
@@ -46,24 +46,33 @@ def section_forces(mesh, dm, results, kc: list[int], point, normal=None, parts: 
     nm = np.zeros(len(mesh.nodes), bool)
     np_[np.unique(mesh.tets[plus])] = True
     nm[np.unique(mesh.tets[~plus])] = True
-    cut = np.nonzero(np_ & nm)[0]
-    if not len(cut):
+    nodes = np.nonzero(np_ & nm)[0]
+    if not len(nodes):
         raise SectionError("the two sides of the cut share no node (separate bodies)")
+    return plus, nodes
+
+
+def resultant(nodes: np.ndarray, F: np.ndarray, point, normal=None) -> dict:
+    """Force and moment about `point` of the forces F (k, 3) at the nodes (k, 3) on the positive side, with the normal
+    force, shear, torsion and bending moment for a plane with `normal`."""
+    T = F.sum(axis=0)
+    M = np.cross(nodes - np.asarray(point, float), F).sum(axis=0)
+    row = {"force_N": [float(x) for x in T], "moment_Nmm": [float(x) for x in M]}
+    if normal is not None:
+        n = np.asarray(normal, float) / np.linalg.norm(normal)
+        tn, mn = float(T @ n), float(M @ n)
+        row.update({"normal_force_N": -tn, "shear_force_N": float(np.linalg.norm(T - tn * n)),
+                    "torsion_Nmm": mn, "bending_moment_Nmm": float(np.linalg.norm(M - mn * n))})
+    return row
+
+
+def section_forces(mesh, dm, results, kc: list[int], point, normal=None, parts: list[int] | None = None) -> dict:
+    """{"cases": {case: {...}}, "cut_nodes", "elements_positive"} of the cut."""
+    plus, at = cut(mesh, point, normal, parts)
     st = CaseState(mesh, dm, results, kc)
-    near = np.intersect1d(incident_elements(mesh, cut), np.nonzero(plus)[0])      # the elements of E+ at the cut
+    near = np.intersect1d(incident_elements(mesh, at), np.nonzero(plus)[0])      # the elements of E+ at the cut
     F = element_forces(mesh.nodes, mesh.tets, dm.mat_of, dm.Ctab, near, st.U, st.alpha, st.dT)
-    F = F.reshape(len(mesh.nodes), 3, -1)[cut]                # (k, 3, nc) internal forces of E+ at the cut nodes
+    F = F.reshape(len(mesh.nodes), 3, -1)[at]                # (k, 3, nc) internal forces of E+ at the cut nodes
     p = np.asarray(point, float)
-    r = mesh.nodes[cut] - p
-    T = F.sum(axis=0)                                         # (3, nc)
-    M = np.cross(r[:, :, None], F, axis=1).sum(axis=0)
-    out = {}
-    n = None if normal is None else np.asarray(normal, float) / np.linalg.norm(normal)
-    for i, k in enumerate(kc):
-        row = {"force_N": [float(x) for x in T[:, i]], "moment_Nmm": [float(x) for x in M[:, i]]}
-        if n is not None:
-            tn, mn = float(T[:, i] @ n), float(M[:, i] @ n)
-            row.update({"normal_force_N": -tn, "shear_force_N": float(np.linalg.norm(T[:, i] - tn * n)),
-                        "torsion_Nmm": mn, "bending_moment_Nmm": float(np.linalg.norm(M[:, i] - mn * n))})
-        out[results.case_names[k]] = row
-    return {"cases": out, "cut_nodes": int(len(cut)), "elements_positive": int(plus.sum()), "about": [float(x) for x in p]}
+    out = {results.case_names[k]: resultant(mesh.nodes[at], F[:, :, i], p, normal) for i, k in enumerate(kc)}
+    return {"cases": out, "cut_nodes": int(len(at)), "elements_positive": int(plus.sum()), "about": [float(x) for x in p]}

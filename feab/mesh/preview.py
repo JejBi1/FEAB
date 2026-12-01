@@ -66,6 +66,33 @@ class Preview:
                        meta.get("key", ""))
 
 
+MATCH_REL = 0.05        # replace_geometry: a face moves by at most 5 % of the model size (centroid)
+MATCH_DOT = 0.9         # ... and turns by at most about 25 deg (normal)
+MATCH_AREA = 2.0        # ... and changes its area by at most a factor 2
+
+
+def match_faces(old: list[dict], new: list[dict], size: float) -> tuple[dict[int, int], list[int]]:
+    """Old face id -> new face id by the face tables of two previews: the new face of the same outer / interface kind
+    whose centroid is nearest (within MATCH_REL x size), with a normal within MATCH_DOT and an area within a factor
+    MATCH_AREA; a new face claimed by two old ones goes to the nearer. Returns (mapping, the old ids without a match)."""
+    cand = []
+    for f in old:
+        c0, n0, a0 = np.asarray(f["centroid"], float), np.asarray(f["normal"], float), float(f["area"])
+        for g in new:
+            if bool(g.get("outer", True)) != bool(f.get("outer", True)):
+                continue
+            d = float(np.linalg.norm(np.asarray(g["centroid"], float) - c0))
+            ratio = float(g["area"]) / a0 if a0 > 0 else np.inf
+            if d <= MATCH_REL * size and float(np.asarray(g["normal"], float) @ n0) >= MATCH_DOT                     and 1 / MATCH_AREA <= ratio <= MATCH_AREA:
+                cand.append((d + size * abs(np.log(ratio)) * 1e-3, int(f["id"]), int(g["id"])))
+    mapping, used = {}, set()
+    for _, a, b in sorted(cand):
+        if a not in mapping and b not in used:
+            mapping[a] = b
+            used.add(b)
+    return mapping, [int(f["id"]) for f in old if int(f["id"]) not in mapping]
+
+
 def preview_key(geometry: dict, base: Path) -> str:
     """Hash of the geometry (the content of a STEP file included): the preview is made again when it changes."""
     return mesh_key(geometry, {"preview": VERSION}, base)
