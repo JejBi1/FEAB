@@ -11,8 +11,8 @@ import pytest
 
 from feab.analyses import modal, static
 from feab.app import CommandError, Session
-from feab.backends import nastran
-from feab.backends.nastran import bdf as bdfmod
+import feab_nastran as nastran
+from feab_nastran import bdf as bdfmod
 from feab.discrete import build
 from feab.kernel.elements import tet10_N
 from feab.kernel.recovery import recover
@@ -216,13 +216,16 @@ def test_bdf_refuses_what_it_cannot_express(tmp_path):
     dm = cantilever((1, 1, 2))
     dm.Ctab = dm.Ctab.copy()
     dm.Ctab[0, 0, 0] *= 1.1
-    with pytest.raises(nastran.BdfError, match="isotropic"):
-        nastran.write_bdf(dm, tmp_path / "x.bdf")
+    nastran.write_bdf(dm, tmp_path / "x.bdf")               # an anisotropic matrix: MAT9 (test_orthotropic.py)
+    assert "MAT9*" in (tmp_path / "x.bdf").read_text()
     with pytest.raises(nastran.BdfError, match="unknown solution"):
         nastran.write_bdf(cantilever((1, 1, 2)), tmp_path / "x.bdf", "buckling")
-    dm = cantilever((1, 1, 2))
-    dm.arrays["con_dep"] = np.zeros(1)
-    with pytest.raises(nastran.BdfError, match="bolts"):
+    p = project([{"kind": "fixed", "selection": "F5"}],
+                {"T": [{"kind": "remote_force", "selection": "F6", "F": [1.0, 0, 0], "behavior": "rigid"}]})
+    dm = static_dm(p, box_mesh((10, 10, 100), (1, 1, 2)))
+    dm.arrays["con_c"] = dm.arrays["con_c"].copy()
+    dm.arrays["con_c"][0] = 0.1                              # an equation with an offset
+    with pytest.raises(nastran.BdfError, match="offset"):
         nastran.write_bdf(dm, tmp_path / "x.bdf")
 
 
@@ -349,6 +352,9 @@ def test_reader_errors(tmp_path):
     with pytest.raises(nastran.Op2Error, match="eigenvectors"):
         nastran.compare(dm, own, "modal", op)
     own.case_names = own.case_names[:2]
+    with pytest.raises(nastran.Op2Error, match="no case 'Gravity'"):
+        nastran.compare(dm, own, "static", op)
+    dm.case_names = dm.case_names[:2]                          # a deck of two cases, an OP2 of three subcases
     with pytest.raises(nastran.Op2Error, match="subcase"):
         nastran.compare(dm, own, "static", op)
 
@@ -420,3 +426,99 @@ def test_mystran_sol103_round_trip(tmp_path):
     r = nastran.compare(dm, own, "modal", nastran.read_op2(run["op2"]))
     print("MYSTRAN SOL 103:", [(m["frequency_rel"], m.get("mac")) for m in r["modes"]])
     assert r["compared"] == 6 and r["worst"]["frequency"] < 1e-3 and r["worst"]["mac"] > 0.99
+
+
+# ------------------------------------------------------------------------------------------------ outside the mesh
+def _extras_model(kind="static"):
+    """Cantilever with a rigid point mass on the tip face (RBE2-like: extra GRID, MPC, mass modes), an elastic support on
+    a side face (18 x 18 face springs as mode springs) and gravity (inertia of the point mass on its GRID)."""
+    cases = {"T": [{"kind": "force", "selection": "F6", "F": [100.0, 0, 50.0]}], "G": [{"kind": "acceleration", "a": [0, 0, -9810.0]}]}
+    p = project([{"kind": "fixed", "selection": "F5"}, {"kind": "elastic_support", "selection": "F2", "k_normal": 50.0,
+                                                         "k_tangential": 5.0}], cases if kind == "static" else None, kind)
+    p.analyses[0].connections = [load_feature({"kind": "point_mass", "selection": "F6", "mass": 2e-3, "point": [5, 5, 120],
+                                               "behavior": "rigid"}, "A", "connection")]
+    mesh = box_mesh((10, 10, 100), (2, 2, 10))
+    return static_dm(p, mesh) if kind == "static" else modal_dm(p, mesh)
+
+
+@needs_pynastran
+def test_parts_outside_the_mesh_are_written_as_mpc_springs_and_masses(tmp_path):
+    from pyNastran.bdf.bdf import read_bdf
+    dm = _extras_model()
+    info = nastran.write_bdf(dm, tmp_path / "x.bdf", "static")["outside_mesh"]
+    n = len(dm.nodes)
+    assert info["extra_grids"] == 1 and info["mode_springs"] > 0 and info["inertia_cards"] == 1
+    model = read_bdf(str(tmp_path / "x.bdf"), xref=False, debug=None)
+    assert len(model.mpcs[2]) == info["mpc"] and len(model.masses) == 0       # statics: no mass cards
+    assert sum(1 for e in model.elements.values() if e.type == "CELAS2") == info["mode_springs"]
+    g = model.nodes[n + 1]                                                    # the reference point of the point mass
+    assert np.allclose(g.xyz, [5, 5, 120]) and model.nodes[n + 2].ps == "123456"
+    m = _extras_model("modal")
+    mi = nastran.write_bdf(m, tmp_path / "m.bdf", "modal", modes=4)["outside_mesh"]
+    assert mi["mode_masses"] > 0 and mi["inertia_cards"] == 0
+
+
+@needs_mystran
+@needs_pynastran
+def test_mystran_round_trip_of_the_parts_outside_the_mesh(tmp_path):
+    dm = _extras_model()
+    own = static.solve(dm)
+    nastran.write_bdf(dm, tmp_path / "s.bdf", "static")
+    r = nastran.compare(dm, own, "static", nastran.read_op2(nastran.run_mystran(tmp_path / "s.bdf")["op2"]))
+    assert r["worst"]["U"] < 1e-6 and r["worst"]["reactions"] < 1e-6         # measured 4e-8 and 6e-9
+    dm = _extras_model("modal")
+    own = modal.solve(dm)
+    nastran.write_bdf(dm, tmp_path / "m.bdf", "modal", modes=6)
+    r = nastran.compare(dm, own, "modal", nastran.read_op2(nastran.run_mystran(tmp_path / "m.bdf")["op2"]))
+    assert r["compared"] == 6 and r["worst"]["frequency"] < 1e-3 and r["worst"]["mac"] > 0.9999
+    p = project([{"kind": "fixed", "selection": "F5"}], {"T": [{"kind": "remote_force", "selection": "F6", "F": [100.0, 0, 50.0],
+                                                               "M": [0, 2000.0, 300.0], "behavior": "rigid"}]})
+    dm = static_dm(p, box_mesh((10, 10, 100), (2, 2, 10)))
+    own = static.solve(dm)
+    nastran.write_bdf(dm, tmp_path / "r.bdf", "static")
+    r = nastran.compare(dm, own, "static", nastran.read_op2(nastran.run_mystran(tmp_path / "r.bdf")["op2"]))
+    assert r["worst"]["U"] < 1e-6
+
+
+@needs_mystran
+@needs_pynastran
+def test_mystran_round_trip_of_a_bolted_joint(tmp_path):
+    """Two plates with a preloaded M10: the load case (the change of the state, without the preload case) and the modes
+    with the bolt mass agree with FEAB."""
+    from tests.test_fe_bolt import bolted_project, two_plates
+    m = two_plates(n=(8, 8, 2))
+    p = bolted_project(4000.0, 10000.0, 500.0)
+    dm = build(p, m, p.analyses[0])
+    own = static.solve(dm)
+    nastran.write_bdf(dm, tmp_path / "b.bdf", "static")
+    r = nastran.compare(dm, own, "static", nastran.read_op2(nastran.run_mystran(tmp_path / "b.bdf")["op2"]))
+    assert r["worst"]["U"] < 1e-6 and r["not_compared"] == ["Bolt preload"]
+    a = Analysis("M", type="modal", supports=list(p.analyses[0].supports), connections=list(p.analyses[0].connections))
+    p.analyses = [a]
+    dmm = build(p, m, a, "structural", None, {**modal.SETTINGS, "modes": 6.0}, False)
+    own = modal.solve(dmm)
+    nastran.write_bdf(dmm, tmp_path / "bm.bdf", "modal", modes=6)
+    r = nastran.compare(dmm, own, "modal", nastran.read_op2(nastran.run_mystran(tmp_path / "bm.bdf")["op2"]))
+    assert r["worst"]["frequency"] < 1e-3 and r["worst"]["mac"] > 0.9999
+
+
+# ------------------------------------------------------------------------------------------------ another mesh (S6)
+@needs_pynastran
+def test_another_mesh_compares_mapped_displacements_and_mac(tmp_path):
+    """The FEAB results of one mesh against an OP2 of another mesh of the same cantilever (written from the FEAB results
+    of that mesh): the displacements interpolated to the other grids agree to the discretization (< 2 %), the modes are
+    paired by the MAC at the mapped grids (MAC > 0.99, frequencies < 2 %)."""
+    dm = cantilever((2, 2, 10))
+    own = static.solve(dm)
+    dm2 = cantilever((3, 3, 14))
+    own2 = static.solve(dm2)
+    r = nastran.compare(dm, own, "static", nastran.read_op2(write_op2(tmp_path / "s.op2", dm2.nodes, static_res=own2, dm=dm2)))
+    assert "differ" in r["node_match"] and r["mapped_grids"] == len(dm2.nodes)
+    assert r["worst"]["U_mapped"] < 0.02 and r["agrees"]
+    p = project([{"kind": "fixed", "selection": "F5"}], kind="modal", modes=6)
+    m1 = modal_dm(p, box_mesh((10, 12, 100), (2, 2, 10)))
+    m2 = modal_dm(p, box_mesh((10, 12, 100), (3, 3, 14)))
+    o1, o2 = modal.solve(m1), modal.solve(m2)
+    r = nastran.compare(m1, o1, "modal", nastran.read_op2(write_op2(tmp_path / "m.op2", m2.nodes, modal_res=o2)))
+    assert r["compared"] == 6 and r["worst"]["mac"] > 0.99 and r["worst"]["frequency"] < 0.02 and r["agrees"]
+    assert "mapped_grids" in r and r["tolerances"]["mac"] == 0.9

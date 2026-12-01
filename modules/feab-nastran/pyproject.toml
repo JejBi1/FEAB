@@ -1,0 +1,16 @@
+[project]
+name = "feab-nastran"
+version = "0.1.0.dev0"
+description = "Optional FEAB module: Nastran cross-check (bulk data export, OP2 reader and comparison, MYSTRAN runs)"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = ["feab", "pyNastran"]
+
+[project.entry-points."feab.modules"]
+nastran = "feab_nastran.commands"
+
+[tool.setuptools.packages.find]
+include = ["feab_nastran*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

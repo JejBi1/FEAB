@@ -13,6 +13,13 @@ Every check gives a value, a limit, a status (pass | fail | warning | not_applic
 5. modal basis (optional link "basis"): cumulative effective mass per direction against the 90 % goal, and the highest
    mode against 1.5 x the cutoff frequency of the load analysis (setting `cutoff_Hz`).
 6. grid point singularities: DOFs of the unconstrained K with a zero diagonal (no element stiffness).
+7. unit temperature (thermo-elastic check of ECSS-E-ST-32-03): the model on an isostatic 3-2-1 support (three nodes that
+   are not tied by constraint equations; supports, springs ignored) under a uniform temperature change dT = 1 K with the
+   alpha of every material. A model of one alpha expands freely: the largest von Mises stress must be below 1e-6 x
+   E alpha dT. A stress there comes from an element that does not expand (a rigid face of a point mass or a remote
+   load, a RBE2-like connection) or a constraint inside the model; the bearing faces of FE bolts expand with their part
+   and the bolt beams elongate by alpha L as in `static` (`con_th1_*`, `con_beam_gth1`: per 1 K); parts of different alpha are stressed by design (a warning with
+   the location).
 
 Extra stiffness blocks of the discrete model (springs, connectors) in `arrays["stiffness_conn"]` (k, d) DOFs and
 `arrays["stiffness_blocks"]` (k, d, d) are added to K; that is how a grounding element shows in checks 2 and 3.
@@ -42,6 +49,7 @@ SETTINGS: dict[str, float | None] = {"free_modes": 4.0, "target_mass": 0.0, "mas
                                      "target_cg_y": 0.0, "target_cg_z": 0.0, "cg_tol": 0.0, "cutoff_Hz": 0.0}
 Results = ModelCheckResults
 REQUIRES_SUPPORT = False
+MATERIAL_DATA = True                        # the alpha of the materials for the unit temperature check
 CONSTRAINTS = True                          # bolts: the checks run on the reduced unknowns
 INPUTS = {"basis": "modal"}
 OPTIONAL_INPUTS = ("basis",)
@@ -56,6 +64,7 @@ CUTOFF_FACTOR = 1.5        # NASA-STD-5002B 4.4.2.2 [LAR 26]
 SINGULAR_REL = 1e-12       # K_ii below SINGULAR_REL x max K_ii = no stiffness
 DENSE_LIMIT = 600
 SHIFT_REL = 1e-6           # shift of the free body, as `modal`
+THERMAL_TOL = 1e-6         # unit temperature: max von Mises <= THERMAL_TOL x E alpha dT (one alpha)
 DIRS = ("x", "y", "z")
 
 REF = {
@@ -74,6 +83,8 @@ REF = {
               "modeled up to a model upper bound frequency of at least 1.5 times the cutoff frequency of the load analysis, "
               "assuming fixed boundary condition at its mounting interface.\"",
     "singular": "NASA-STD-5002B 4.9.3.1 [LAR 69] d: \"Grid Point Singularities Check: Explain all grid point singularities.\"",
+    "thermal": "ECSS-E-ST-32-03C, mathematical model checks: thermo-elastic check with a uniform temperature change on an "
+               "isostatic support (a model of one material is stress free). (not verified)",
 }
 
 
@@ -105,9 +116,10 @@ def _row(cid, name, status, value, limit, ref, explanation, **extra) -> dict:
             "explanation": explanation, **extra}
 
 
-def stiffness(dm: DiscreteModel, fixed: np.ndarray) -> Space:
-    """K with the given constrained DOFs: the tet10 elements (+ the bolts, reduced) + the extra blocks."""
-    st = Space.homogeneous(dm, fixed)
+def stiffness(dm: DiscreteModel, fixed: np.ndarray, springs: bool = True) -> Space:
+    """K with the given constrained DOFs: the tet10 elements (+ the bolts, reduced) + the extra blocks (`springs` False:
+    without the surface springs of elastic supports, which ground the model)."""
+    st = Space.homogeneous(dm, fixed, springs)
     conn, blocks = dm.arrays.get("stiffness_conn"), dm.arrays.get("stiffness_blocks")
     if conn is not None and len(conn):
         conn = np.asarray(conn, np.int64)
@@ -145,7 +157,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
 
     # unconstrained K and the consistent mass of all DOFs, on one pattern
     t0 = time.perf_counter()
-    st0 = stiffness(dm, np.zeros(nd, bool))
+    st0 = stiffness(dm, np.zeros(nd, bool), springs=False)
     nr, ip, ix, dK = st0.n, st0.indptr, st0.indices, st0.dK
     dM = st0.consistent_mass()
     K, M = Upper(nr, ip, ix, dK), Upper(nr, ip, ix, dM)
@@ -163,9 +175,17 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     x_b = np.array([b.get("cg_mm") or 0.5 * (np.asarray(b["head_point"]) + np.asarray(b["nut_point"]))
                     for b in bolts], float).reshape(-1, 3)        # CG of shank + head + nut + washers
     mass_int = float(nodal.sum() + m_b.sum())
+    moment_int = nodal @ dm.nodes + m_b @ x_b
+    m_blk = 0.0
+    if st0.mblocks is not None:                            # point and surface masses: R^T M_b R on the unreduced DOFs
+        Rx = st0.extended_rigid()
+        MB = Rx.T @ (st0.block_matrix("M") @ Rx)
+        m_blk = float(MB[0, 0])
+        mass_int += m_blk
+        moment_int = moment_int + np.array([MB[1, 5], MB[2, 3], MB[0, 4]])
     mass_ok = mass > 0
     cg = np.array([MR[1, 5], MR[2, 3], MR[0, 4]]) / mass if mass_ok else np.zeros(3)
-    cg_int = (nodal @ dm.nodes + m_b @ x_b) / mass_int if mass_int > 0 else np.zeros(3)
+    cg_int = moment_int / mass_int if mass_int > 0 else np.zeros(3)
     J_o = MR[3:, 3:].copy()
     J_cg = J_o - mass * (float(cg @ cg) * np.eye(3) - np.outer(cg, cg))
     principal = np.linalg.eigvalsh(J_cg)
@@ -178,6 +198,8 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
               "rigid_mass_matrix_origin": MR.tolist()}
     if st0.constrained:
         mprops["bolt_mass_t"] = float(m_b.sum())
+    if m_blk:
+        mprops["point_surface_mass_t"] = m_blk
     if not mass_ok:
         rows.append(_row("mass", "Mass properties", "fail", mass, "> 0", "mass", "The model has no mass: every material needs a density."))
     elif consist > 1e-9:
@@ -266,7 +288,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     t0 = time.perf_counter()
     U1g = np.zeros((n, 3, 0))
     gwarn: list[str] = []                                  # solver warnings of the 1 g factorization
-    if not dm.fixed.any():
+    if not dm.supported:
         rows.append(_row("gravity", "Unit 1 g reactions", "not_applicable", None, GRAVITY_TOL, "gravity",
                          "The analysis has no supports: the unit gravity check needs the supported model."))
     else:
@@ -280,6 +302,12 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
 
     # 5. modal basis
     rows += _basis_rows(dm.info.get("check_basis"), float(s["cutoff_Hz"]))
+
+    # 7. unit temperature on an isostatic support
+    t0 = time.perf_counter()
+    rows.append(_unit_temperature(dm, budget_gb, threads))
+    t["unit_temperature"] = time.perf_counter() - t0
+    info.pop("material_data", None)
 
     info["times_s"] = {k: round(v, 3) for k, v in t.items()}
     info["warnings"] = [*(dm.info.get("warnings") or []),
@@ -311,9 +339,19 @@ def _gravity(dm: DiscreteModel, mass: float, budget_gb, threads, warns: list[str
     n = len(dm.nodes)
     st = stiffness(dm, dm.fixed)
     F = np.stack([integrate.body_force(dm.nodes, dm.tets, dm.density, G * np.eye(3)[d]) for d in range(3)], axis=1)
+    fx = None
+    if st.mblocks is not None:                               # 1 g on the point and surface masses: M_b times the translation
+        fb = st.block_matrix("M") @ (G * st.extended_rigid()[:, :3])
+        F = F + fb[:3 * n]
+        fx = fb.copy()
+        fx[:3 * n] = 0.0
     applied = F.reshape(n, 3, 3).sum(axis=0)                 # (component, direction)
+    if fx is not None:                                       # the translational part on the reference points
+        applied += st.extended_rigid()[:, :3].T @ fx
     if st.constrained:
         B = st.sysm.rhs(F, homogeneous=True)
+        if fx is not None:
+            B += st.block_map()[0].T @ fx
         con = st.sysm.con
         for dofs, Mb in zip(con.beam_dofs, con.beam_m):      # 1 g on the bolt shank mass: M_b times the translation
             tr = np.zeros((12, 3))
@@ -331,12 +369,18 @@ def _gravity(dm: DiscreteModel, mass: float, budget_gb, threads, warns: list[str
     U = st.expand(X, offsets=False)
     _, Fint = recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, U)
     Fint += _extra_forces(dm, U)
+    spring = np.zeros((3, 3))                                # (component, direction) reactions of the elastic supports
+    if st.springs:
+        Fs = st.block_forces(st.block_map()[0] @ X)[:3 * n]
+        Fint += Fs
+        spring = -Fs.reshape(-1, 3, 3).sum(axis=0)
     R = Fint - F
     W = mass * G
     sums, devs, umax = [], [], []
     for d in range(3):
         r = np.zeros(3)
         np.add.at(r, np.flatnonzero(dm.fixed) % 3, R[dm.fixed, d])
+        r += spring[:, d]
         sums.append(r)
         devs.append(float(np.linalg.norm(r + applied[:, d]) / max(W, 1e-300)))
         umax.append(float(np.linalg.norm(U[:, d].reshape(n, 3), axis=1).max()))
@@ -348,6 +392,87 @@ def _gravity(dm: DiscreteModel, mass: float, budget_gb, threads, warns: list[str
             f"{umax[0]:.3g} / {umax[1]:.3g} / {umax[2]:.3g} mm." if ok else
             f"The reactions under 1 g do not balance the weight {W:.6g} N (deviation {worst:.1e}).")
     return U.reshape(n, 3, 3), _row("gravity", "Unit 1 g reactions", "pass" if ok else "fail", value, GRAVITY_TOL, "gravity", expl)
+
+
+def isostatic_nodes(nodes: np.ndarray, allowed: np.ndarray) -> np.ndarray:
+    """(6,) DOFs of a 3-2-1 support on three of the `allowed` nodes: a (x, y, z), b far from a (the two components
+    across a-b), c far from the line a-b (the component along the normal of the plane a-b-c)."""
+    idx = np.flatnonzero(allowed)
+    if len(idx) < 3:
+        raise ModelCheckError("fewer than three nodes outside the constraint equations")
+    x = nodes[idx]
+    a = idx[int(np.argmin(x.sum(axis=1)))]
+    b = idx[int(np.argmax(np.linalg.norm(x - nodes[a], axis=1)))]
+    d = nodes[b] - nodes[a]
+    e = d / max(float(np.linalg.norm(d)), 1e-300)
+    off = x - nodes[a]
+    c = idx[int(np.argmax(np.linalg.norm(off - np.outer(off @ e, e), axis=1)))]
+    nrm = np.cross(d, nodes[c] - nodes[a])
+    if not np.linalg.norm(nrm) > 1e-9 * float(np.linalg.norm(d)) ** 2:
+        raise ModelCheckError("the nodes lie on a line: no isostatic support")
+    along = int(np.argmax(np.abs(d)))
+    return np.array([3 * a, 3 * a + 1, 3 * a + 2, *(3 * b + j for j in range(3) if j != along),
+                     3 * c + int(np.argmax(np.abs(nrm)))], np.int64)
+
+
+def _unit_temperature(dm: DiscreteModel, budget_gb, threads) -> dict:
+    from feab.kernel.assembly import thermal_forces
+    from feab.kernel.recovery import von_mises
+    data = dm.info.get("material_data") or {}
+    names = dm.info.get("materials", [])
+    alpha = np.array([float((data.get(nm) or {}).get("alpha", 0.0) or 0.0) for nm in names])
+    title = "Unit temperature (thermo-elastic)"
+    if not len(alpha) or not np.any(alpha > 0):
+        return _row("unit_temperature", title, "not_applicable", None, THERMAL_TOL, "thermal",
+                    "No material has a thermal expansion coefficient (alpha).")
+    n, nd = len(dm.nodes), dm.ndof
+    allowed = np.ones(n, bool)
+    if "con_dep" in dm.arrays:
+        dep = np.asarray(dm.arrays["con_dep"], np.int64)
+        allowed[dep[dep < nd] // 3] = False
+    try:
+        fixed = np.zeros(nd, bool)
+        fixed[isostatic_nodes(dm.nodes, allowed)] = True
+        st = stiffness(dm, fixed, springs=False)
+        dT = np.ones((n, 1))
+        F = thermal_forces(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, alpha, dT)
+        B = st.sysm.rhs(F, homogeneous=True) if st.constrained else F[st.free >= 0]
+        Cth = np.zeros((nd, 1))                            # the rigid faces that expand with their part (bolts), as `static`
+        if st.constrained and "con_th1_dof" in dm.arrays:
+            Cth[np.asarray(dm.arrays["con_th1_dof"], np.int64), 0] = dm.arrays["con_th1_off"]
+            B = B - st.sysm.M.T @ recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, Cth)[1]
+        if st.constrained and "con_beam_gth1" in dm.arrays:  # the bolts elongate freely by alpha L (their class)
+            gth = np.asarray(dm.arrays["con_beam_gth1"], float)
+            B = B + st.sysm.elongation_loads(range(len(gth))) @ gth[:, None]
+        fac = Factorization(st.n, st.indptr, st.indices, st.dK, budget_gb=budget_gb, precision="float64", threads=threads, nrhs=1)
+        X, _ = fac.solve(B)
+        fac.release()
+    except (ModelCheckError, SolverError) as e:
+        return _row("unit_temperature", title, "fail", None, THERMAL_TOL, "thermal", f"The isostatic model cannot be solved: {e}")
+    U = st.expand(X, offsets=False) + Cth
+    S, _ = recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, U, alpha, dT)
+    vm = von_mises(S)[:, 0]
+    E = float(max(np.abs(C[:3, :3]).max() for C in dm.Ctab))
+    ref = E * float(alpha.max()) * 1.0
+    j = int(np.argmax(vm))
+    rel = float(vm[j]) / ref
+    used = np.unique(dm.mat_of)
+    one = np.ptp(alpha[used]) <= 1e-12 * float(alpha[used].max())
+    where = f"node {j} at ({dm.nodes[j, 0]:.4g}, {dm.nodes[j, 1]:.4g}, {dm.nodes[j, 2]:.4g}) mm"
+    value = {"max_von_mises_MPa": float(vm[j]), "reference_E_alpha_dT_MPa": ref, "relative": rel, "node": j,
+             "max_displacement_mm": float(np.linalg.norm(U.reshape(n, 3), axis=1).max())}
+    if rel <= THERMAL_TOL:
+        return _row("unit_temperature", title, "pass", value, THERMAL_TOL, "thermal",
+                    f"Under a uniform +1 K on a 3-2-1 support the model expands freely: max von Mises {vm[j]:.2e} MPa = "
+                    f"{rel:.1e} x E alpha dT.")
+    if not one:
+        return _row("unit_temperature", title, "warning", value, THERMAL_TOL, "thermal",
+                    f"The materials have different alpha: the uniform +1 K stresses the model by design (max {vm[j]:.3g} MPa = "
+                    f"{rel:.2g} x E alpha dT at {where}); check that the stresses sit at the material interfaces.")
+    return _row("unit_temperature", title, "fail", value, THERMAL_TOL, "thermal",
+                f"A model of one alpha is stressed by a uniform +1 K on a 3-2-1 support: max {vm[j]:.3g} MPa = {rel:.2g} x "
+                f"E alpha dT at {where}. Something does not expand with the part there: a rigid face or connection, a "
+                "bolt, a constraint equation.")
 
 
 def _basis_rows(b: dict | None, cutoff: float) -> list[dict]:

@@ -28,7 +28,7 @@ from feab.discrete import DiscreteModel
 from feab.kernel.recovery import von_mises
 from feab.kernel.solver import add_warnings, merge_info
 from feab.post import ResponseResults
-from feab.post.probes import Probes, von_mises6
+from feab.post.probes import Probes
 
 # the other declarations (inputs, FE bolts, probes, supports of the basis) come from `_response`
 EXCITATIONS = frozenset({'shock_base'})   # base excitation features this analysis uses (the session refuses the others)
@@ -107,7 +107,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     if pr is not None:
         PS = np.sqrt(PS2)
         probes = pr.collect({"u_mm": np.sqrt(Pu2)[:, None], "acc_g": np.sqrt(Pa2)[:, None], "S_MPa": PS[:, None],
-                             "von_mises_MPa": von_mises6(PS, axis=1)[:, None]})
+                             "von_mises_MPa": von_mises(PS, axis=1)[:, None]})
         info["probe_kind"] = "spectrum"
     bolts = rsp.bolt_results(info, "spectrum", space, np.sqrt(B2)[:, None] if nb else None, np.zeros(0), dm.case_names)
     return ResponseResults(dm.case_names, np.zeros(0), fields, {}, info, probes=probes, bolts=bolts)

@@ -62,7 +62,7 @@ def blocks(boxes: dict) -> tuple:
                 face[f] = 10 * (i + 1) + j
                 sel.append(Selection(name=f"{nm}.{pl}", faces=[10 * (i + 1) + j]))
     out = dc.replace(m, nodes=X, tets=tets, tet_part=tp, part_names=names, tris=tris, tri_face=face, tri_parts=tri_parts,
-                     key=f"blocks{boxes}")
+                     key=f"blocks{boxes}", edges=None, edge_id=None, vertex_node=None, vertex_id=None)
     out.check()
     return out, sel
 

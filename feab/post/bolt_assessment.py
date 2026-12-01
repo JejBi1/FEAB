@@ -48,6 +48,7 @@ from feab.analytic.joint_calculators import BoltJointCalc
 from feab.analytic.registry import jsonable
 from feab.discrete import Context
 from feab.kernel import integrate
+from feab.kernel.constraints import axes
 from feab.kernel.recovery import recover
 from feab.mesh.transfer import Locator
 from feab.model.schema import SchemaError, load
@@ -184,9 +185,9 @@ def worst_case(per_case: dict) -> tuple:
 
 # ------------------------------------------------------------------------------------------------ geometry
 def _axes(e: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    t = np.cross(e, [1.0, 0, 0] if abs(e[0]) < 0.9 else [0, 1.0, 0])
-    t /= np.linalg.norm(t)
-    return t, np.cross(e, t)
+    """Two unit axes normal to the bolt axis e (the y, z of `constraints.axes`)."""
+    _, t, s = axes(e)
+    return t, s
 
 
 def _perp(v: np.ndarray, e: np.ndarray) -> np.ndarray:

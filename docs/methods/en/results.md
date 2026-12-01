@@ -1,0 +1,342 @@
+# Result post-processing
+
+Results derived from solved analyses: load combinations and envelopes, results along a path and stress linearization,
+section forces, the error estimate, submodels and the plasticity assessment. Code: `feab/post/combinations.py`,
+`feab/post/path.py`, `feab/post/section.py`, `feab/post/error_estimate.py`, `feab/post/plasticity.py`,
+`feab_plugins/submodel.py`, `feab/app/combine.py`, `feab/app/evaluate.py`.
+
+## combinations
+
+### Purpose
+Combinations of the load cases of a linear static analysis: user combinations (a factor per case) and the combinations of
+EN 1990 generated from the action category of every case.
+
+### Method
+Superposition: for a combination with factors w_c, U = sum w_c U_c, S = sum w_c S_c (the stress tensor), dT = sum w_c dT_c,
+the reactions sum the same way; von Mises from the combined tensor. The combinations are appended to the cases of the
+result, so every tool that reads cases (fields, overview, hot spots, report, fatigue) takes them.
+
+EN 1990 (`en1990_combinations`), the actions of a case: permanent G, variable Q (psi0, psi1, psi2 of Table A1.1 by its
+class, or three numbers), accidental A; variable cases of one exclusive group never act together.
+- ULS 6.10: gamma_G G + gamma_Q Q_1 + gamma_Q psi0,i Q_i, one combination per leading Q_1, all G with gamma_G,sup = 1.35 or all
+  with gamma_G,inf = 1.0, and G alone; 6.10a: gamma_G G + gamma_Q psi0 sum Q; 6.10b: xi gamma_G,sup G + gamma_Q Q_1 + gamma_Q psi0 Q_i.
+- Accidental 6.11b: G + A_d + psi1,1 (or psi2,1) Q_1 + psi2,i Q_i.
+- SLS characteristic 6.14b: G + Q_1 + psi0 Q_i; frequent 6.15b: G + psi1 Q_1 + psi2 Q_i; quasi-permanent 6.16b: G + psi2 sum Q.
+
+### Why this option
+- The results of a linear analysis superpose exactly; solving a combination would cost a solution and give the same field.
+- Every variable action is taken as unfavourable (present with its factor); the combinations without it exist too, because
+  every variable action leads once and the set G alone is generated. Favourable permanent parts of one action (gamma_G,inf on
+  some G, gamma_G,sup on others) are not generated: split such a case into two cases or add the combination yourself.
+
+### Internal procedure
+- Combinations belong to `Analysis.combinations` (name, factors, kind); generated ones carry their kind (ULS, ULS
+  accidental, SLS characteristic, SLS frequent, SLS quasi-permanent) and `replace` drops only those.
+- Factors equal to 0 are left out; equal combinations are generated once; at most 2000.
+- Bolt forces and the clamp report of the cases are not combined (info keeps the cases).
+
+### Checks
+- A combination outside `static`, with an unknown case, without a factor, or named like a case or another combination:
+  `DiscretizationError` / `CommandError`.
+- A psi class that is not in the table and not three numbers in 0 ... 1: `CombinationError`.
+
+### Validation
+- `tests/test_combinations.py::test_a_combination_is_the_superposition_of_its_cases`: U, S, von Mises and reactions.
+- `test_en1990_uls_and_sls_factors`, `test_en1990_610ab_accidental_and_exclusive_groups`: the factors of the expressions.
+- `test_session_generates_combinations_and_the_envelope_names_the_governing_case`.
+
+### Sources
+1. EN 1990:2002 + A1:2005 Eurocode - Basis of structural design, 6.4.3, 6.5.3, Table A1.1, A1.2(B). (not verified)
+
+## envelope
+
+### Purpose
+The largest (or smallest) value of a nodal field over cases or combinations, and which case governs where.
+
+### Method
+Per node e = max_c v_c (or min); the governing case = argmax. Over: the combinations, the cases or all, optionally the
+combinations of one kind.
+
+### Why this option
+- Per node envelopes of the field asked (von Mises, a component, |U|) are what a design check reads; an envelope of the
+  tensor components would mix cases and is not a stress state.
+
+### Internal procedure
+- Returns the extreme, its node and point, the governing case and the cases that govern most nodes.
+
+### Checks
+- Not a static result, an unknown field, no case to envelope: `CommandError`.
+
+### Validation
+- `tests/test_combinations.py::test_session_generates_combinations_and_the_envelope_names_the_governing_case`.
+
+### Sources
+1. EN 1990:2002, 6.4.3 (the design value from the critical combination). (not verified)
+
+## path_results
+
+### Purpose
+The nodal fields on a straight line through the model (a plot along a wall, a ligament) and, for a static stress result,
+the linearization over the line: membrane, bending and peak stresses of a stress classification line (pressure vessels,
+ASME VIII-2 Annex 5-A, EN 13445-3 Annex C).
+
+### Method
+n equally spaced points from A to B; each is located in its tet10 element and the nodal fields are interpolated with the
+shape functions. Linearization of every tensor component sigma(s), s in [0, t]:
+sigma_m = 1/t int sigma ds, sigma_b = 6/t^2 int sigma (t/2 - s) ds (at s = 0, - sigma_b at s = t),
+sigma_p(s) = sigma(s) - sigma_m - sigma_b (1 - 2 s/t). Integrals by the composite Simpson rule (exact for a quadratic
+stress). Equivalent stresses (von Mises and Tresca) of the membrane tensor, of membrane + bending, of the total and of the
+peak part at both ends.
+
+### Why this option
+- Linearizing the components and taking the equivalent of the linearized tensor is the procedure of the codes; linearizing
+  the equivalent stress would not be a tensor.
+- The nodal stresses are the averaged recovery of FEAB; a line through few elements gives a coarse profile: use 3 or more
+  elements over the thickness.
+
+### Internal procedure
+- Bending is computed for all six components; the codes leave out the through-thickness shear terms in some versions
+  (read the component values when it matters).
+- The stress components are in the FEAB order xx, yy, zz, xy, xz, yz (the field names Sxz and Syz follow it).
+
+### Checks
+- A point farther outside the mesh than the tolerance (5 % of the element size): `CommandError` with the point.
+- Start equal to end, fewer than 3 points: `CommandError`.
+
+### Validation
+- `tests/test_path.py::test_simpson_and_the_linearization_of_known_fields`: a linear field has no peak, a quadratic one its
+  exact mean and peak.
+- `test_thick_tube_linearization_matches_lame`: the hoop membrane p a / (b - a) to 0.5 %, the bending of the Lame field to 2 %.
+- `test_the_shear_fields_carry_the_kernel_order`.
+
+### Sources
+1. ASME Boiler and Pressure Vessel Code, Section VIII Division 2, Annex 5-A (Linearization of stress results). (not verified)
+2. EN 13445-3:2021, Annex C (stress categorization). (not verified)
+
+## section_force
+
+### Purpose
+The force and the moment transmitted through a cut of the model (a plane, or the interface of parts): the internal
+forces of a shaft, a lug, a bolted flange, the load path of a structure; the check of a submodel cut.
+
+### Method
+Positive side E+ = the elements whose centroid lies on the normal side of the plane (within the given parts), or the
+elements of the given parts. Cut nodes = the nodes E+ shares with the rest. The internal nodal forces of E+ alone
+(thermal strain included) at the cut nodes are the force of the negative side on the positive one: T = sum f+,
+M = sum (x - p) x f+. Normal force N = - T . n (tension positive), shear, torsion M . n, bending moment.
+
+### Why this option
+- The element nodal forces satisfy the equilibrium of the free body E+ exactly, whatever the mesh (a plane between element
+  faces gives a jagged cut, still exact).
+- Integrating the nodal stresses over the cut would carry the error of the stress recovery.
+
+### Internal procedure
+- Surface springs, rigid faces and FE bolts that cross the cut are not element forces and are not counted.
+- A load or support on cut nodes is split between the sides as the element forces split it.
+
+### Checks
+- A cut with no element on one side or with no shared node: `CommandError`.
+
+### Validation
+- `tests/test_section.py`: a cantilever cut gives the shear P and the moment P (L - z) to 1e-9, the interface of two
+  parts equals the plane cut, a heated bar between rollers carries - E alpha dT A to 1e-9.
+
+### Sources
+1. K. J. Bathe: Finite Element Procedures, 2nd edition, 2014 (element nodal point forces). (not verified)
+
+## error_estimate
+
+### Purpose
+An estimate of the discretization error of a linear static result in the energy norm, globally and per element: where to
+refine, and a number for the report next to the GCI of the mesh convergence.
+
+### Method
+Zienkiewicz-Zhu: sigma_h = C (B u - alpha dT) at the 4 Gauss points, sigma* = the recovered nodal stresses interpolated
+with the shape functions; ||e||_e^2 = int (sigma* - sigma_h)^T C^-1 (sigma* - sigma_h) dV, ||u||_e^2 = int sigma_h^T C^-1
+sigma_h dV (the 4-point rule). eta = sqrt(sum ||e||^2 / (sum ||u||^2 + sum ||e||^2)); the indicator eta_e = ||e||_e /
+sqrt(total / m) (1 = an even share).
+
+### Why this option
+- The recovery by extrapolation and nodal averaging is the original ZZ estimator; superconvergent patch recovery (SPR)
+  would be sharper but needs patches per node.
+- The energy norm is the norm the FE solution minimizes; local stress errors at singularities show as large eta_e that do
+  not decrease with refinement.
+
+### Internal procedure
+- Elements in chunks of 20000 (vectorized, no matrix).
+- Output: eta per case, the elements with the largest eta_e (centroid, part), the count above 2.
+
+### Checks
+- Not a static analysis, an unknown case: `CommandError`.
+
+### Validation
+- `tests/test_error_estimate.py`: the Gauss stresses equal the kernel recovery; uniform tension has eta < 1e-9; eta of a
+  cantilever falls monotonically with three refinements; the command ranks the clamped end first.
+
+### Sources
+1. O. C. Zienkiewicz, J. Z. Zhu: A simple error estimator and adaptive procedure for practical engineering analysis.
+   Int. J. Numer. Methods Eng. 24 (1987) 337-357. (not verified)
+
+## submodel_boundary
+
+### Purpose
+A detailed model of a region (a fillet, a weld toe, a hole) driven by the displacements of a coarse global model on its
+cut faces.
+
+### Method
+The submodel is an analysis on a named mesh: a finer mesh, a mesh of some parts (`MeshSettings.parts`) or of its own
+geometry (`MeshSettings.geometry`). The session moves the global static result onto the submodel nodes with the tet10
+shape functions of the global mesh (`feab.mesh.transfer`); the cut faces get those displacements (one value per node,
+`Context.fix`). One submodel analysis follows one case or combination of the global analysis.
+
+### Why this option
+- Displacement-driven cut boundaries are the classical submodelling (cut-boundary interpolation); force-driven boundaries
+  need an extra support against rigid motion.
+- The prescribed values of FEAB are one set for all load cases, so a case per analysis keeps the solver unchanged.
+
+### Internal procedure
+- `parts`: the mesher meshes all parts and keeps the elements of the given ones; the former interfaces become outer faces.
+- The loads inside the submodel (pressure, gravity, temperature) are given in its own load case.
+- St. Venant: the cut must lie far from the detail; compare the reaction of the cut with `section_force` of the global model.
+
+### Checks
+- A source that is not a static result, an unknown case, results that do not match the nodes: `DiscretizationError`.
+- A source with FE bolts or opened contacts on another mesh: refused by the transfer.
+
+### Validation
+- `tests/test_submodel.py::test_a_submodel_on_the_same_nodes_reproduces_the_global_solution`: U and S equal to the global
+  solution, the cut reaction equals the global section force.
+- `test_mesh_of_some_parts_only` (slow, Gmsh).
+
+### Sources
+1. A. K. Cormier, B. R. Smallwood, G. B. Sinclair, G. Meda: Aggressive submodelling of stress concentrations.
+   Int. J. Numer. Methods Eng. 46 (1999) 889-909. (not verified)
+
+## plasticity_assessment
+
+### Purpose
+The local elastic-plastic stress and strain at stress peaks of a linear result that exceed the yield (notches, fillets):
+a quick check before a nonlinear analysis, and the strain for a strain limit.
+
+### Method
+Monotonic curve eps(s) = s / E + eps_p(s), eps_p piecewise linear: bilinear from Re and plastic_Et (H = E Et / (E - Et)),
+or the table plastic_curve (the last slope continued). Elastic von Mises stress e:
+Neuber s eps(s) = e^2 / E; Glinka s^2 / (2E) + int s d eps_p = e^2 / (2E). Solved by bisection (s <= e); on a perfectly
+plastic plateau s = the plateau stress and the strain from the rule.
+
+### Why this option
+- The two rules bracket the local strain (Neuber above, Glinka below) for a local plastic zone; the uniaxial curve with
+  the equivalent stress is the simplest multiaxial use (Hoffmann-Seeger without the stress ratio).
+- The same material data as the nonlinear static analysis, so the two can be compared.
+
+### Internal procedure
+- The peaks above Re per case, at least `radius` apart (`pick_hotspots`); the material of the part of each node.
+- A part whose share of nodes above Re exceeds `plastic_zone_limit` (5 %) gets a warning: not a local zone.
+- `strain_limit` > 0 judges the Neuber strain; a local stress above Rm is flagged.
+
+### Checks
+- A material without Re and without plastic_curve, a curve that does not rise, Et >= E: reported per node.
+- Not a static result: `CommandError`.
+
+### Validation
+- `tests/test_plasticity_assessment.py`: the bilinear closed forms of both rules to 1e-9, the perfectly plastic strains,
+  a table equal to the bilinear curve, the command on a yielding cantilever.
+
+### Sources
+1. H. Neuber: Theory of stress concentration for shear-strained prismatical bodies with arbitrary nonlinear stress-strain
+   law. J. Appl. Mech. 28 (1961) 544-550. (not verified)
+2. K. Molski, G. Glinka: A method of elastic-plastic stress and strain calculation at a notch root. Mater. Sci. Eng. 50
+   (1981) 93-100. (not verified)
+
+
+## margins
+
+### Purpose
+The margin-of-safety table of a spacecraft structure in the form of ECSS-E-ST-32-10: per part and limit load case the
+yield and ultimate margins with the factors of safety, the model, project and qualification factors, the governing case
+of every part and the smallest margin; the quasi-static launch loads (axial and lateral g acting together) from three unit
+cases.
+
+### Method
+- Design stress sigma_d = KM KP KQ sigma_vM(limit load); MoS_yield = Re / (FOSY sigma_d) - 1,
+  MoS_ultimate = Rm / (FOSU sigma_d) - 1 at the largest von Mises stress of each part (Re, Rm of the material of the part).
+  A margin >= 0 passes.
+- Quasi-static loads: static cases of 1 g along +x, +y, +z (`unit_cases`); an acceleration (gx, gy, gz) [g] has the stress
+  tensor gx S_x + gy S_y + gz S_z (superposition) and its von Mises stress. Generated vectors (`qsl_vectors`): axial +-a
+  with the lateral l in `directions` directions of the lateral plane, axial +-a alone and lateral l alone.
+
+### Why this option
+- The factors of the project depend on the verification approach (qualification or protoflight model, test or analysis
+  only) of ECSS-E-ST-32-10; they are inputs. The defaults FOSY 1.1 and FOSU 1.25 are the usual values of metallic
+  structures verified by a qualification test.
+- von Mises is the yield criterion of ductile metals; the ultimate margin with the same stress is the usual elastic
+  analysis form. Composites, inserts, bolts and buckling need their own criteria (not here).
+- Three unit cases and superposition give every direction of the lateral load without one static case per combination.
+
+### Internal procedure
+- `feab/post/margins.py` (numerics), session command `margins` in `feab/app/evaluate.py` (readonly).
+- `exclude` = selections whose nodes, and the nodes within `exclude_radius` mm, do not count (stress singularities at
+  supports and at point loads); `parts` limits the table.
+- A part whose material has no Re or Rm gets no margin and a note.
+
+### Checks
+- A factor below 1: `CommandError`. `unit_cases` without x, y and z, or without axial_g / lateral_g: `CommandError`.
+- Not a static result with stresses: `CommandError`.
+
+### Validation
+- `tests/test_margins.py`: a bar on rollers in uniform tension (sigma = F / A exact): both margins to 1e-9 with
+  FOSY 1.25, FOSU 1.4, KM 1.1; the same with KQ 1.25 fails; QSL 7.5 g axial with 3 g lateral from unit cases: the
+  governing stress 7.5 sigma_1 and its margin to 1e-9, 26 load vectors; the exclusion of a loaded face; the QSL vectors
+  and the governing row.
+
+### Sources
+1. ECSS-E-ST-32-10C Rev.2: Space engineering - Structural factors of safety for spaceflight hardware. ESA-ESTEC, 2019.
+   (not verified)
+2. ECSS-E-HB-32-26A: Spacecraft mechanical loads analysis handbook. ESA-ESTEC, 2013. (not verified)
+
+
+## sine_assessment
+
+### Purpose
+The sine vibration evaluation of a spacecraft or unit at a probe (where a unit sits, an interface): the resonance search
+of a low-level sine run, the response against the qualification level of the unit or an allowable, and the primary
+notching of the input that keeps the response at that limit.
+
+### Method
+- Response per unit input H(f) = |response(f)| / input(f) from the probe curves of a harmonic analysis with a sine base
+  input (`input_g`); a vector quantity as one component or the magnitude of the resultant sqrt(sum |a_c|^2).
+- Resonances: local maxima of H above `min_amplification`; Q = f0 / (f2 - f1) from the half-power points
+  H = H(f0) / sqrt 2 on both sides (linear interpolation between the frequency points).
+- Limit (a number or a table log-log interpolated): margin 20 log10(limit / response) dB; notching factor
+  min(1, limit / response), notched input = input x factor (the response is linear in the input, so the notched response
+  is min(response, limit)); the notch bands with their depth and the notched input level.
+
+### Why this option
+- The probe curves already hold the complex response at every frequency, so the evaluation needs no new solve.
+- Primary notching on a response limit is the usual practice of sine tests (ECSS-E-HB-32-26): the notched input profile
+  can be compared with the one of the test house and with the commercial solver.
+- The magnitude of the resultant is an upper bound of every direction; a component gives the test-axis value.
+
+### Internal procedure
+- `feab/post/sine.py` (numerics, also the log-log table interpolation `loglog` of the excitations), session command
+  `sine_assessment` in `feab/app/evaluate.py` (readonly).
+- One case of the analysis (default the first); without `input_g` (a force excitation) the response itself is H.
+- A peak at the end of the frequency range is flagged (`at_range_end`): the resonance is not resolved.
+
+### Checks
+- Not a harmonic result with probes, an unknown probe, quantity, component or case: `CommandError`; a negative limit:
+  `CommandError`.
+
+### Validation
+- `tests/test_sine.py::test_resonance_search_on_the_single_dof_transmissibility`: the peak of the single-DOF
+  transmissibility at its closed-form frequency (1e-3), amplification 1 / (2 zeta) (2e-3), Q = 1 / (2 zeta) (2 %).
+- `test_notching_keeps_the_response_at_the_limit`: the notched response <= the limit, the depth = 20 log10(limit / peak),
+  the input unchanged outside the band.
+- `test_command_on_the_cantilever`: harmonic 0.5 g sine base of the cantilever of `test_response`: the first bending
+  resonance (2e-3), Q = 1 / (2 zeta) (5 %), a limit of 1/4 of the peak gives the margin -12.04 dB, a band around the
+  resonance with the factor 0.25 and the notched input 0.125 g at the peak; a stress limit table without a notch.
+
+### Sources
+1. ECSS-E-HB-32-26A: Spacecraft mechanical loads analysis handbook. ESA-ESTEC, 2013 (sine test, notching). (not verified)
+2. NASA-HDBK-7004C: Force limited vibration testing. NASA, 2012. (not verified)
+3. W. T. Thomson, M. D. Dahleh: Theory of Vibration with Applications. Prentice Hall, 1998 (half-power bandwidth).

@@ -280,3 +280,25 @@ def test_forces_at_are_the_nodal_forces_of_the_whole_recovery_bit_for_bit(sessio
     assert np.array_equal(st.forces_at(nodes), st.recover()[1].reshape(n, 3, -1)[nodes])
     for p in range(len(mesh.part_names)):
         assert np.array_equal(st.forces_at(nodes, p), st.part(p)[1].reshape(n, 3, -1)[nodes])
+
+
+# ------------------------------------------------------------------------------------------------ ECSS-E-HB-32-23 margins
+def test_ecss_bolt_margins_by_hand(session, result):
+    from feab.post.bolt_ecss import BoltFactors, BoltMarginError, case_margins
+    out = session.run("bolt_margins", analysis="S", scatter=0.2, F_Z=500.0, dF_th=300.0, mu=0.2, KM=1.1)
+    b = out["bolts"]["M10"]
+    fe = result["bolts"]["M10"]["cases"]["Tension"]["fe"]
+    c = b["cases"]["Tension"]
+    lo, hi = 0.8 * F_V - 500.0 - 300.0, 1.2 * F_V
+    As = fs.thread(10.0).As
+    assert c["F_V_min_N"] == pytest.approx(lo) and c["F_V_max_N"] == pytest.approx(hi)
+    assert c["MoS_separation"] == pytest.approx(lo / (1.2 * 1.1 * fe["F_PA"]) - 1, rel=1e-12)
+    assert c["MoS_yield"] == pytest.approx(640.0 * As / (hi + 1.1 * 1.1 * fe["F_SA"]) - 1, rel=1e-12)
+    assert c["MoS_ultimate"] == pytest.approx(800.0 * As / (hi + 1.25 * 1.1 * fe["F_SA"]) - 1, rel=1e-12)
+    assert c["MoS_slip"] == pytest.approx(0.2 * (lo - 1.1 * fe["F_PA"]) / (1.1 * 1.1 * fe["F_Q"]) - 1, rel=1e-12)
+    assert c["MoS_min"] == min(c["MoS_separation"], c["MoS_yield"], c["MoS_ultimate"], c["MoS_slip"])
+    pre = b["cases"]["Bolt preload"]
+    assert pre["MoS_separation"] is None and pre["MoS_slip"] is None     # no external load in the preload case
+    assert out["minimum"]["bolt"] == "M10" and out["pass"] == (b["MoS_min"] >= 0)
+    with pytest.raises(BoltMarginError, match="not positive"):
+        case_margins(1000.0, 0.0, 0.0, 0.0, As, 640.0, 800.0, BoltFactors(scatter=0.5), F_Z=600.0)

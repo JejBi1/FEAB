@@ -17,6 +17,9 @@ Deck (in addition to the linear deck of `deck.py`, the same nodes, elements and 
 - contact pairs (dm.info["contacts"], faces `ct{i}_s` / `ct{i}_m` = element + C3D10 face number): `*SURFACE, TYPE=ELEMENT`,
   `*SURFACE INTERACTION` + `*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR` (K) [+ `*FRICTION` mu, lambda], `*CONTACT PAIR,
   TYPE=SURFACE TO SURFACE`; per step `*CONTACT FILE` CDIS, CSTR and `*CONTACT PRINT` CF;
+- a compression-only support (a pair with "ground"): the master is a generated rigid ground, one C3D10 per slave face
+  (`ground_elements`: its face S1 = a copy of the slave face, the apex outside the part), nodes in the set NG{i} (not in
+  NALL: not printed), held in every step by `*BOUNDARY` after the loads of the step (OP=NEW of the step would drop it);
 - outputs only at the end of a step (`FREQUENCY=99999`; ccx always writes the last increment of a step): `*NODE PRINT`
   U, RF (.dat, 7 significant digits) and `*EL FILE` S, PEEQ (.frd, nodal values extrapolated and averaged by ccx).
 
@@ -30,6 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
+from feab.backends.calculix import constraints as ccxcon
 from feab.backends.calculix import deck, frd
 from feab.backends.calculix.check import CCX_TO_FEAB_S, prepare
 from feab.backends.calculix.deck import DeckError, _f, _lines
@@ -140,10 +144,14 @@ def step_names(seq, case_names) -> list[str]:
 
 def write_nonlinear_deck(dm: DiscreteModel, path: str | Path, seq: list[tuple[int, float]], tables: list, *,
                          nlgeom: bool = False, dt0: float = 0.1, dt_min: float = 1e-5, dt_max: float = 1.0,
-                         max_inc: int = 100, residual_tol: float = 1e-5, title: str = "", rules: list | None = None) -> dict:
+                         max_inc: int = 100, residual_tol: float = 1e-5, title: str = "", rules: list | None = None,
+                         every_increment: bool = False, anchors: np.ndarray | None = None) -> dict:
     """Write the deck; `tables[m]` = hardening table of material m (None = elastic), `rules[m]` = `hardening_cards` of
-    material m (None or missing = isotropic with `tables[m]`). Returns what was written."""
-    deck.check_model(dm)
+    material m (None or missing = isotropic with `tables[m]`); `every_increment` = output after every increment (the load
+    path of a limit load analysis), else at the end of a step. A step (-1, 0) of `seq` = the bolt preload step (no load
+    of a case; `feab.backends.calculix.constraints`), `anchors` = the bolt anchors held at these displacements (a linear
+    job, from its preload job). Returns what was written."""
+    deck.check_model(dm, constraints=True)
     rules = list(rules or [])
     if needs_nlgeom(rules) and not nlgeom:
         raise DeckError("kinematic and combined hardening need NLGEOM in CalculiX 2.23")
@@ -167,26 +175,50 @@ def write_nonlinear_deck(dm: DiscreteModel, path: str | Path, seq: list[tuple[in
         return cards, {"plastic": tab, "hardening": rule["rule"] if rule else None}
 
     out, mats, _ = deck.model_cards(dm, title, "FEAB nonlinear model", dT, plastic)
+    cp = ccxcon.plan(dm, len(dm.tets) + 1)
+    if any(k < 0 for k, _ in seq) and not (cp and cp.preloaded):
+        raise DeckError("a preload step without a preloaded bolt")
+    nn, ne = len(dm.nodes), len(dm.tets)                  # the ground: node and element numbers after the model
+    if cp is not None:
+        out.append(ccxcon.model_cards(cp))
+        nn, ne = nn + cp.n_nodes, ne + sum(len(r) + 1 for r in cp.modes)
     pairs = contact_pairs(dm)
+    grounds = []
     for i, c in enumerate(pairs, 1):
         out.append(f"** contact {i}: {deck.text(c['name'])}\n")
         for side, tag in (("s", "CS"), ("m", "CM")):
+            if side == "m" and c["ground"]:
+                gx, gt = ground_elements(dm.nodes, dm.tets, dm.arrays[f"ct{i - 1}_s"])
+                ids = np.arange(ne + 1, ne + 1 + len(gt))
+                out.append(f"*NODE, NSET=NG{i}\n" + _lines("%d, %s, %s, %s", ((nn + j + 1, *map(_f, x)) for j, x in enumerate(gx))))
+                out.append(f"*ELEMENT, TYPE=C3D10, ELSET=EGR{i}\n" + _lines("%d" + ", %d" * 10, np.column_stack([ids, gt + nn + 1])))
+                out.append(f"*SOLID SECTION, ELSET=EGR{i}, MATERIAL=M1\n*SURFACE, NAME=CM{i}, TYPE=ELEMENT\n"
+                           + _lines("%d, S1", ids[:, None]))
+                grounds.append(f"NG{i}, 1, 3\n")
+                nn, ne = nn + len(gx), ne + len(gt)
+                continue
             ef = dm.arrays[f"ct{i - 1}_{side}"]
             out.append(f"*SURFACE, NAME={tag}{i}, TYPE=ELEMENT\n" + _lines("%d, S%d", ((e + 1, f) for e, f in ef)))
         out.append(f"*SURFACE INTERACTION, NAME=SI{i}\n*SURFACE BEHAVIOR, PRESSURE-OVERCLOSURE=LINEAR\n{_f(c['K'])}\n")
         if c["mu"] > 0:
             out.append(f"*FRICTION\n{_f(c['mu'])}, {_f(c['lambda'])}\n")
         out.append(f"*CONTACT PAIR, INTERACTION=SI{i}, TYPE=SURFACE TO SURFACE\nCS{i}, CM{i}\n")
+        if c["interference"]:                             # the gap of the pair = - interference (a press fit)
+            out.append(f"*CLEARANCE, MASTER=CM{i}, SLAVE=CS{i}, VALUE={_f(-c['interference'])}\n")
     fixed = np.nonzero(dm.fixed)[0]
     nl = ", NLGEOM" if nlgeom else ""
     el_vars = "S, PEEQ" if any(tables) else "S"          # PEEQ without a plastic material is a ccx warning
     for j, (k, fac) in enumerate(seq):
         op = "" if j == 0 else ", OP=NEW"
-        out.append(f"** step {j + 1}: load case {deck.text(dm.case_names[k])} x {fac:g}\n"
+        what = "the bolt preload" if k < 0 else f"load case {deck.text(dm.case_names[k])} x {fac:g}"
+        out.append(f"** step {j + 1}: {what}\n"
                    f"*STEP, INC={int(max_inc)}{nl}\n*STATIC\n{_f(dt0)}, {_f(1.0)}, {_f(dt_min)}, {_f(dt_max)}\n"
                    f"*CONTROLS, PARAMETERS=FIELD\n{_f(residual_tol)}, {_f(100 * residual_tol)}\n"
-                   + deck.load_cards(dm, k, op, dT, fac))
-        out.append(f"*NODE PRINT, NSET=NALL, FREQUENCY=99999\nU, RF\n*EL FILE, FREQUENCY=99999\n{el_vars}\n")
+                   + deck.load_cards(dm, max(k, 0), op, dT, fac if k >= 0 else 0.0)
+                   + ("*BOUNDARY\n" + "".join(grounds) if grounds else "")
+                   + (ccxcon.step_cards(cp, fac if k >= 0 else 0.0, k < 0, j == 0, anchors) if cp is not None else ""))
+        fq = 1 if every_increment else 99999
+        out.append(f"*NODE PRINT, NSET=NALL, FREQUENCY={fq}\nU, RF\n*EL FILE, FREQUENCY={fq}\n{el_vars}\n")
         if pairs:
             out.append("*CONTACT FILE, FREQUENCY=99999\nCDIS, CSTR\n")
             out.extend(f"*CONTACT PRINT, SLAVE=CS{i}, MASTER=CM{i}, FREQUENCY=99999\nCF\n" for i in range(1, len(pairs) + 1))
@@ -194,11 +226,36 @@ def write_nonlinear_deck(dm: DiscreteModel, path: str | Path, seq: list[tuple[in
     Path(path).write_text("".join(out), encoding="ascii", newline="\n")
     return {"procedure": "nonlinear_static", "nodes": len(dm.nodes), "elements": int(len(dm.tets)), "materials": mats,
             "boundary_dofs": int(len(fixed)), "steps": len(seq), "nlgeom": bool(nlgeom), "thermal": dT is not None,
-            "contacts": pairs}
+            "contacts": pairs, "constraints": None if cp is None else
+            {"extra_nodes": int(cp.con.n_extra), "equations": int(len(cp.con.dep)), "bolts": len(cp.axial),
+             "added_nodes": int(cp.n_nodes)}, "_plan": cp}
 
 
 K_FACTOR = 10.0                             # penalty stiffness K = 10 x the smallest E per mm (FEA Studio default)
 LAMBDA_FACTOR = 0.01                        # stick slope of the friction lambda = K / 100
+
+
+def ground_elements(nodes: np.ndarray, tets: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The rigid ground of a compression-only support: per face (element e, C3D10 face number f) one tet10 whose face
+    1-2-3 (S1) is the face (its nodes copied once, shared by neighbouring faces), the apex at the height of the mean edge
+    length outside the part (away from the corner of e opposite the face). Returns (node coordinates, tets into them)."""
+    from feab.mesh.transfer import FACES6, TET_OPPOSITE
+    e, f = faces[:, 0], faces[:, 1] - 1
+    fn = tets[e[:, None], FACES6[f]]                                   # (m, 6) a, b, c, ab, bc, ca
+    x = nodes[fn[:, :3]]
+    c = x.mean(axis=1)
+    nrm = np.cross(x[:, 1] - x[:, 0], x[:, 2] - x[:, 0])
+    inward = np.einsum("ij,ij->i", nrm, c - nodes[tets[e, TET_OPPOSITE[f]]]) < 0
+    nrm[inward] *= -1                                                  # away from the part
+    nrm /= np.linalg.norm(nrm, axis=1)[:, None]
+    apex = c + np.linalg.norm(x - np.roll(x, 1, axis=1), axis=2).mean(axis=1)[:, None] * nrm
+    fn[inward] = fn[inward][:, [0, 2, 1, 5, 4, 3]]    # C3D10: the apex on the right-hand side of a, b, c (positive volume)
+    uniq, base = np.unique(fn, return_inverse=True)
+    base = base.reshape(-1, 6)
+    m, nu = len(fn), len(uniq)
+    gx = np.vstack([nodes[uniq], apex, ((nodes[fn[:, :3]] + apex[:, None]) / 2).reshape(-1, 3)])
+    mid = nu + m + 3 * np.arange(m)[:, None] + np.arange(3)            # a-apex, b-apex, c-apex
+    return gx, np.column_stack([base[:, :3], nu + np.arange(m), base[:, 3:], mid])
 
 
 def contact_pairs(dm: DiscreteModel) -> list[dict]:
@@ -210,7 +267,8 @@ def contact_pairs(dm: DiscreteModel) -> list[dict]:
     for c in dm.info["contacts"]:
         K = float(c.get("stiffness") or 0.0) or K_FACTOR * Emin
         out.append({"name": c["name"], "slave": c["slave"], "master": c["master"], "mu": float(c.get("mu", 0.0)),
-                    "K": K, "lambda": LAMBDA_FACTOR * K})
+                    "K": K, "lambda": LAMBDA_FACTOR * K, "interference": float(c.get("interference", 0.0)),
+                    "ground": bool(c.get("ground", False))})
     return out
 
 
@@ -238,7 +296,7 @@ SLIP_REL = 1e-3                             # |shear| >= (1 - SLIP_REL) mu p cou
 
 def contact_results(wd: Path, blocks, pairs: list[dict], n: int, ns: int, slave_nodes: list | None = None) -> dict:
     """Nodal contact fields of the slave nodes per step (frd block CONTACT: COPEN, CSLIP1, CSLIP2, CPRESS, CSHEAR1,
-    CSHEAR2; 0 at the other nodes) and the force of every pair from *CONTACT PRINT CF (on the slave face).
+    CSHEAR2; 0 at the other nodes) and the force of every pair from *CONTACT PRINT CF (on the slave face; no row = open: 0).
     `slave_nodes[i]` = node indices of the slave face of pair i: stick / slip of a node uses the mu of its own pair."""
     cblk = _by_step([b for b in blocks if b.name == "CONTACT"], ns, lambda b: b.time)
     fields = {k: np.zeros((n, ns)) for k in ("contact_pressure", "contact_opening", "contact_slip", "contact_shear",
@@ -271,8 +329,8 @@ def contact_results(wd: Path, blocks, pairs: list[dict], n: int, ns: int, slave_
         rows = _by_step([x for x in cf if x["slave"] == f"CS{i}" and x["master"] == f"CM{i}"], ns, lambda x: x["time"])
         per = []
         for r in rows:
-            if r is None:
-                per.append(None)
+            if r is None:                     # no *CONTACT PRINT row: no contact element active, the pair is open
+                per.append({"force_N": [0.0, 0.0, 0.0], "normal_N": 0.0, "tangential_N": 0.0, "normal": None})
                 continue
             nrm = r["normal"] / max(float(np.linalg.norm(r["normal"])), 1e-300)
             fn = float(r["force"] @ nrm)
@@ -298,13 +356,29 @@ def _slave_nodes(dm: DiscreteModel) -> list[np.ndarray]:
 
 
 def _by_step(items, nsteps: int, time_of):
-    """The last item of every step (total time of step j ends at j + 1)."""
+    """The last item of every step (step j runs over the total time (j, j + 1]; a step that stopped early: its last
+    converged increment)."""
     out = [None] * nsteps
+    last = [-1.0] * nsteps
     for it in items:
-        j = int(round(time_of(it))) - 1
-        if 0 <= j < nsteps and abs(time_of(it) - (j + 1)) < 1e-6:
-            out[j] = it
+        t = time_of(it)
+        j = int(np.ceil(t - 1e-6)) - 1
+        if 0 <= j < nsteps and t >= last[j]:
+            out[j], last[j] = it, t
     return out
+
+
+def load_path(disp: list, seq) -> dict:
+    """The load path of the increments: total time, load factor (within step j the loads ramp from the step before: the
+    factor of the step before when it has the same load case, else 0, to the factor of step j) and the largest nodal |u|
+    (of all the *NODE PRINT displacement blocks, in file order)."""
+    t = np.array([b[0] for b in disp])
+    j = np.clip(np.ceil(t - 1e-6).astype(int) - 1, 0, len(seq) - 1)
+    frac = t - j
+    start = np.array([seq[k - 1][1] if k > 0 and seq[k - 1][0] == seq[k][0] else 0.0 for k in j])
+    lf = start + frac * (np.array([seq[k][1] for k in j]) - start)
+    um = np.array([float(np.linalg.norm(b[2], axis=1).max()) for b in disp])
+    return {"time": t.tolist(), "load_factor": lf.tolist(), "max_displacement_mm": um.tolist()}
 
 
 def log_stats(log_text: str, sta_text: str = "") -> dict:
@@ -322,33 +396,62 @@ def log_stats(log_text: str, sta_text: str = "") -> dict:
     return {"steps": [steps[k] for k in sorted(steps)], "warnings": warns}
 
 
+def _preload_anchors(dm, wd: Path, tables, cp, title, opts, run) -> np.ndarray:
+    """The anchor displacements of the preload step alone (job `feab_pre`)."""
+    write_nonlinear_deck(dm, wd / "feab_pre.inp", [(-1, 0.0)], tables, title=title,
+                         **{k: v for k, v in opts.items() if k != "every_increment"})
+    run_ccx(wd, "feab_pre", **run)
+    blk = frd.read_dat_nodes(wd / "feab_pre.dat", "displacements")
+    if not blk:
+        raise DeckError(f"CalculiX output in {wd}: no displacements of the preload job")
+    return ccxcon.anchor_displacements(cp, frd.nodal(blk[-1], len(dm.nodes) + cp.n_nodes).ravel())
+
+
 def solve_nonlinear(dm: DiscreteModel, workdir: str | Path, seq, tables, *, title: str = "", keep_files: bool = False,
                     deck_options: dict | None = None, **run) -> dict:
     """Write, run and read. Returns {'U' (n,3,s), 'RF' (n,3,s), 'S' (n,6,s), 'PEEQ' (n,s), 'deck', 'run', 'log'}."""
     wd = prepare(workdir)
     try:
-        winfo = write_nonlinear_deck(dm, wd / f"{JOB}.inp", seq, tables, title=title, **(deck_options or {}))
-        rinfo = run_ccx(wd, JOB, **run)
+        opts = dict(deck_options or {})
+        cp = ccxcon.plan(dm, len(dm.tets) + 1)
+        anchors = None
+        if cp is not None and cp.preloaded and seq[0][0] < 0 and not (any(tables) or opts.get("nlgeom") or contact_pairs(dm)):
+            anchors = _preload_anchors(dm, wd, tables, cp, title, opts, run)      # a linear job: hold the anchors at g
+        winfo = write_nonlinear_deck(dm, wd / f"{JOB}.inp", seq, tables, title=title, anchors=anchors, **opts)
+        rinfo = run_ccx(wd, JOB, accept_incomplete=bool(opts.get("every_increment")), **run)
         sta = wd / f"{JOB}.sta"
         log = log_stats(Path(rinfo["log"]).read_text(encoding="latin-1", errors="replace"),
                         sta.read_text(encoding="latin-1", errors="replace") if sta.is_file() else "")
         n, ns = len(dm.nodes), len(seq)
-        disp = _by_step(frd.read_dat_nodes(wd / f"{JOB}.dat", "displacements"), ns, lambda b: b[0])
+        all_disp = frd.read_dat_nodes(wd / f"{JOB}.dat", "displacements")
+        disp = _by_step(all_disp, ns, lambda b: b[0])
         forc = _by_step(frd.read_dat_nodes(wd / f"{JOB}.dat", "forces"), ns, lambda b: b[0])
         blocks = frd.read_frd(wd / f"{JOB}.frd")
         stress = _by_step([b for b in blocks if b.name == "STRESS"], ns, lambda b: b.time)
         pe = _by_step([b for b in blocks if b.name == "PE"], ns, lambda b: b.time)
         missing = [j + 1 for j in range(ns) if disp[j] is None or forc[j] is None or stress[j] is None]
-        if missing:
+        if missing and rinfo["incomplete"] and missing == list(range(missing[0], ns + 1)) and missing[0] > 1:
+            ns = missing[0] - 1                               # the steps after the stop: none
+            disp, forc, stress, pe = disp[:ns], forc[:ns], stress[:ns], pe[:ns]
+        elif missing:
             raise DeckError(f"CalculiX output in {wd}: no results at the end of step(s) {missing}")
         U, RF, S, PE = np.zeros((n, 3, ns)), np.zeros((n, 3, ns)), np.zeros((n, 6, ns)), np.zeros((n, ns))
+        cp = winfo.pop("_plan")
+        N = n if cp is None else n + cp.n_nodes                       # with constraints: also the extra and aux nodes
+        U_all, RF_all = np.zeros((3 * N, ns)), np.zeros((3 * N, ns))
         for j in range(ns):
-            U[:, :, j], RF[:, :, j] = frd.nodal(disp[j], n), frd.nodal(forc[j], n)
+            U_all[:, j], RF_all[:, j] = frd.nodal(disp[j], N).ravel(), frd.nodal(forc[j], N).ravel()
+            U[:, :, j], RF[:, :, j] = U_all[:3 * n, j].reshape(n, 3), RF_all[:3 * n, j].reshape(n, 3)
             S[:, :, j] = frd.nodal(stress[j], n, 6)[:, CCX_TO_FEAB_S]
             if pe[j] is not None:
                 PE[:, j] = frd.nodal(pe[j], n, 1)[:, 0]
         out = {"U": U, "RF": RF, "S": S, "PEEQ": PE, "deck": winfo, "run": rinfo, "log": log,
-               "peeq_read": all(p is not None for p in pe)}
+               "peeq_read": all(p is not None for p in pe), "steps_done": ns}
+        if cp is not None:
+            out.update(plan=cp, U_all=U_all, RF_all=RF_all, anchors=anchors)
+        if opts.get("every_increment"):
+            out["load_path"] = load_path(all_disp, seq)
+            out["stopped_at_time"] = float(disp[-1][0]) if rinfo["incomplete"] else None
         if winfo["contacts"]:
             out.update(contact_results(wd, blocks, winfo["contacts"], n, ns,
                                        slave_nodes=_slave_nodes(dm)))

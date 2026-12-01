@@ -26,6 +26,12 @@ Lumped mass (`lumped_mass`, explicit dynamics): the HRZ nodal masses of the mesh
 DOFs keep their diagonal masses. The face nodes of every rigid body give a 6 x 6 rigid-body block on its pair of extra
 nodes (T^T diag(m) T, exact for the rigid face), and the bolt beam mass block (shank, head, nut, washers; consistent)
 couples the two bodies of a bolt: one 12 x 12 block per bolt. The mass is block diagonal and its inverse is exact.
+
+Blocks outside the mesh (`feab.kernel.blocks`: surface springs, point masses, non-structural mass): A = the sparse sum of
+the blocks on the extended DOFs, added as T^T A T (`springs` False leaves the stiffness blocks out: the free-free check of
+`model_check`), - T^T A c into the right-hand side; their mass also into the consistent mass, and into the lumped mass:
+a block on extra nodes (a point mass on a rigid face) exact, a block on mesh DOFs by the HRZ rule per component (the
+diagonal scaled to the translational mass of the block; the rotary inertia of a distributed point mass is lost there).
 """
 from __future__ import annotations
 
@@ -35,6 +41,7 @@ import scipy.sparse.csgraph  # noqa: F401  (sp.csgraph)
 import scipy.sparse.linalg  # noqa: F401  (sp.linalg)
 
 from feab.discrete import DiscreteModel
+from feab.kernel import blocks as bk
 from feab.kernel import constraints as cs
 from feab.kernel import mass as mk
 from feab.kernel.assembly import assemble
@@ -52,26 +59,41 @@ class SpaceError(ValueError):
 class Space:
     """K (upper CSR of the unknowns), the maps mesh <-> unknowns, the masses, the geometric stiffness, the bolt operators.
 
-    `g` = the prescribed values of the supports (default: those of the model; `Space.homogeneous` takes 0), `fixed` = the
-    constrained DOFs (default: the supports of the model)."""
+    `g` = the prescribed values of the supports (default: those of the model), `fixed` = the constrained DOFs (default: the
+    supports of the model); `homogeneous` = every prescribed value at 0: g, the held reference points of remote supports and
+    the offsets of the equations (`Space.homogeneous`)."""
 
-    def __init__(self, dm: DiscreteModel, g: np.ndarray | None = None, fixed: np.ndarray | None = None):
+    def __init__(self, dm: DiscreteModel, g: np.ndarray | None = None, fixed: np.ndarray | None = None, springs: bool = True,
+                 homogeneous: bool = False):
         self.dm = dm
-        g = dm.g if g is None else np.asarray(g, float)
+        self.kblocks = bk.BlockSet.from_arrays(dm.arrays, "blk_K_")      # surface springs
+        self.mblocks = bk.BlockSet.from_arrays(dm.arrays, "blk_M_")      # point and surface masses
+        groups = [g_ for b in (self.kblocks, self.mblocks) if b is not None for g_ in b.node_groups()] or None
+        g = np.zeros(dm.ndof) if homogeneous else dm.g if g is None else np.asarray(g, float)
         fixed = dm.fixed if fixed is None else fixed
         self.g = g
         con = cs.Constraints.from_arrays(dm.arrays, len(dm.nodes))
+        if con is not None and homogeneous:
+            con = con.homogeneous()                            # held reference points and equation offsets at 0 too
         if con is None:
-            free, indptr, indices, dK, rhs_g = assemble(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, fixed, g)
+            free, indptr, indices, dK, rhs_g = assemble(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, fixed, g, groups)
             self.sysm = None
         else:
-            self.sysm = cs.assemble(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, fixed, g, con)
+            self.sysm = cs.assemble(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, fixed, g, con, groups)
             free, indptr, indices, dK, rhs_g = (self.sysm.free, self.sysm.indptr, self.sysm.indices, self.sysm.data,
                                                 self.sysm.rhs_g)
         self.free, self.indptr, self.indices, self.dK, self.rhs_g = free, indptr, indices, dK, rhs_g
         self.n = int(len(rhs_g))
         self.n3 = 3 * len(dm.nodes)
         self.mask = free[:self.n3] >= 0                      # free mesh DOFs
+        self._T = None
+        self._A: dict = {}
+        self.springs = bool(springs and self.kblocks is not None)
+        if self.springs:
+            A = self.block_matrix("K")
+            T, c = self.block_map()
+            self.dK = self.dK + bk.insert_upper(indptr, indices, (T.T @ A @ T).tocsr(), "stiffness")
+            self.rhs_g = self.rhs_g - np.asarray(T.T @ (A @ c)).ravel()
         beams = dm.info.get("constraints", {}).get("beams", [])
         nb = 0 if con is None else len(con.beam_dofs)
         self.bolt_names = [str(m.get("name") or f"Bolt {i + 1}") for i, m in enumerate(beams)][:nb] or             [f"Bolt {i + 1}" for i in range(nb)]
@@ -80,9 +102,55 @@ class Space:
         self._pattern = None
 
     @classmethod
-    def homogeneous(cls, dm: DiscreteModel, fixed: np.ndarray | None = None) -> "Space":
-        """The space of the eigen analyses and checks: the DOFs `fixed` (default: the supports of the model) held at 0."""
-        return cls(dm, np.zeros(dm.ndof), fixed)
+    def homogeneous(cls, dm: DiscreteModel, fixed: np.ndarray | None = None, springs: bool = True) -> "Space":
+        """The space of the eigen analyses, responses and checks: the DOFs `fixed` (default: the supports of the model) at 0."""
+        return cls(dm, None, fixed, springs, homogeneous=True)
+
+    def block_matrix(self, kind: str, labels=None) -> sp.csr_matrix:
+        """The sparse matrix (n_dof, n_dof) of the stiffness ('K') or mass ('M') blocks (of the label indices `labels`), once."""
+        key = (kind, None if labels is None else tuple(sorted(labels)))
+        if key not in self._A:
+            b = self.kblocks if kind == "K" else self.mblocks
+            n = len(self.free)
+            self._A[key] = sp.csr_matrix((n, n)) if b is None else b.matrix(n, labels)
+        return self._A[key]
+
+    def block_map(self) -> tuple[sp.csr_matrix, np.ndarray]:
+        """(T (n_dof, n) sparse, c (n_dof,)): every extended DOF (mesh, then extra nodes) from the unknowns, u = T w + c."""
+        if self._T is None:
+            n_dof = len(self.free)
+            if self.sysm is None:
+                own = np.nonzero(self.free >= 0)[0]
+                T = sp.csr_matrix((np.ones(len(own)), (own, self.free[own])), shape=(n_dof, self.n))
+                c = np.where(self.free >= 0, 0.0, self.g)
+            else:
+                s = self.sysm
+                ex = s.free[self.n3:]
+                own = np.nonzero(ex >= 0)[0]
+                E = sp.csr_matrix((np.ones(len(own)), (own, ex[own])), shape=(len(ex), self.n))
+                T = sp.vstack([s.M, E]).tocsr()
+                c = np.concatenate([s.off, np.where(ex >= 0, 0.0, np.where(s.con.extra_fixed, s.con.extra_g, 0.0))])
+            self._T = (T, c)
+        return self._T
+
+    def extended_rigid(self, origin=(0.0, 0.0, 0.0)) -> np.ndarray:
+        """(n_dof, 6) unit translations and rotations about `origin` of every extended DOF (not reduced): the mesh nodes and
+        the displacement node of every pair move rigidly, the rotation node of a pair carries the rotation."""
+        X = self.dm.nodes if self.sysm is None else np.vstack([self.dm.nodes, self.sysm.con.extra_xyz])
+        R = cs.rigid_motions(X - np.asarray(origin, float)).reshape(-1, 3, 6)
+        if self.sysm is not None:
+            rot = len(self.dm.nodes) + 1 + 2 * np.arange(self.sysm.con.n_extra // 2)
+            R[rot] = 0.0
+            R[rot, :, 3:] = np.eye(3)
+        return R.reshape(-1, 6)
+
+    def block_forces(self, U: np.ndarray, labels=None) -> np.ndarray:
+        """Forces A u (n_dof, m) of the stiffness blocks (of the label indices `labels`, None = all) for the displacements
+        U (3 n_mesh or n_dof, m)."""
+        A = self.block_matrix("K", labels)
+        Ue = np.zeros((len(self.free), U.shape[1]))
+        Ue[:len(U)] = U
+        return np.asarray(A @ Ue)
 
     def release_matrix(self) -> None:
         """Drop K (after the factorization): its memory is free for the recovery. `rhs_g` and the maps stay."""
@@ -160,12 +228,38 @@ class Space:
         """Data of the consistent mass on the pattern of K (constrained: T^T M T + the bolt beam masses)."""
         dm = self.dm
         if self.sysm is None:
-            return mk.consistent(dm.nodes, dm.tets, dm.density, 3, self.free, self.indptr, self.indices)
-        d = self.sysm.mass(dm.nodes, dm.tets, dm.density)
-        if len(self.sysm.con.beam_dofs):
-            d = d.copy()                                           # the shared matrix is read-only
-            self.sysm.add_beams(self.sysm.con.beam_m, d)
+            d = mk.consistent(dm.nodes, dm.tets, dm.density, 3, self.free, self.indptr, self.indices)
+        else:
+            d = self.sysm.mass(dm.nodes, dm.tets, dm.density)
+            if len(self.sysm.con.beam_dofs):
+                d = d.copy()                                           # the shared matrix is read-only
+                self.sysm.add_beams(self.sysm.con.beam_m, d)
+        if self.mblocks is not None:
+            T, _ = self.block_map()
+            P = (T.T @ self.block_matrix("M") @ T).tocsr()
+            d = d + bk.insert_upper(self.indptr, self.indices, P, "mass")
         return d
+
+    def _block_lumped(self) -> sp.csr_matrix | None:
+        """The lumped mass of the blocks on the extended DOFs: blocks on mesh DOFs by HRZ per component, the rest exact."""
+        if self.mblocks is None:
+            return None
+        n_dof, n3 = len(self.free), self.n3
+        A = self.block_matrix("M")
+        if A[:n3, n3:].nnz:
+            raise SpaceError("a mass block couples mesh DOFs with the reference points (it cannot be lumped)")
+        mesh = A[:n3, :n3].tocsr()
+        d = mesh.diagonal()
+        diag = np.zeros(n3)
+        for c in range(3):
+            r = np.zeros(n3)
+            r[c::3] = 1.0
+            total = float(r @ (mesh @ r))
+            s = d[c::3].sum()
+            if total > 0 and s > 0:
+                diag[c::3] = d[c::3] * (total / s)
+        return (sp.diags(np.concatenate([diag, np.zeros(n_dof - n3)])) + sp.bmat(
+            [[sp.csr_matrix((n3, n3)), None], [None, A[n3:, n3:]]])).tocsr()
 
     def geometric(self, U: np.ndarray, alpha=None, dT=None, beam_N: np.ndarray | None = None) -> tuple[np.ndarray, dict]:
         """K_G data of the static state U (3n,) on the pattern of K (constrained: T^T K_G T + sum N_b K_G,b of the bolt beams)."""
@@ -203,10 +297,16 @@ class Space:
         diagonal (M_L^-1/2 symmetric, for the stability estimate)."""
         dm = self.dm
         m = np.repeat(mk.lumped(dm.nodes, dm.tets, dm.density), 3)
+        Bl = self._block_lumped()
         if self.sysm is None:
+            if Bl is not None:
+                m = m + Bl.diagonal()[:self.n3]
             return m[self.mask]
         s = self.sysm
         ML = (s.M.T @ sp.diags(m) @ s.M).tocsr()
+        if Bl is not None:
+            T, _ = self.block_map()
+            ML = (ML + T.T @ Bl @ T).tocsr()
         con = s.con
         if len(con.beam_dofs):
             r, c, v = [], [], []
@@ -253,9 +353,16 @@ class Space:
         """(n, nc) loads M_b (a, 0, a, 0) of the bolt beam masses (shank + head, nut, washers) under the acceleration fields
         `accel` (3, nc) of the cases (zero without bolts or without acceleration)."""
         out = np.zeros((self.n, nc))
-        if self.sysm is None or accel is None or not len(self.sysm.con.beam_dofs):
+        if self.sysm is None or accel is None:
             return out
         a = np.asarray(accel, float).reshape(3, nc)
+        if self.mblocks is not None:                          # mass blocks on the reference points (point masses)
+            f = self.block_matrix("M") @ (self.extended_rigid()[:, :3] @ a)
+            f[:self.n3] = 0.0                                      # the mesh part is a nodal load of the case (`Context.add_acceleration`)
+            T, _ = self.block_map()
+            out += np.asarray(T.T @ f)
+        if not len(self.sysm.con.beam_dofs):
+            return out
         tr = np.zeros((12, nc))
         tr[0:3] = tr[6:9] = a
         for dofs, Mb in zip(self.sysm.con.beam_dofs, self.sysm.con.beam_m):

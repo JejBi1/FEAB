@@ -24,7 +24,6 @@ from __future__ import annotations
 import math
 
 import numba as nb
-import numpy as np
 
 from feab.kernel import rainflow as rf
 
@@ -182,21 +181,7 @@ def strain_life_nodes(F, S, node, eq_method, mean_method, notch, E, K, n, sf, b,
                       out_D, out_sf, out_amp):
     """Equivalent elastic stress history per (node, material) pair (as `rainflow.history_nodes`), rainflow, local
     strain by the notch rule, Coffin-Manson-Basquin life with the mean-stress correction, Miner."""
-    T = F.shape[0]
     for p in nb.prange(node.shape[0]):
-        j = node[p]
-        x = np.empty(T)
-        for t in range(T):
-            s0 = s1 = s2 = s3 = s4 = s5 = 0.0
-            for q in range(F.shape[1]):
-                f = F[t, q]
-                s0 += f * S[j, 0, q]
-                s1 += f * S[j, 1, q]
-                s2 += f * S[j, 2, q]
-                s3 += f * S[j, 3, q]
-                s4 += f * S[j, 4, q]
-                s5 += f * S[j, 5, q]
-            x[t] = rf.equivalent(s0, s1, s2, s3, s4, s5, eq_method)
-        rng, mean, cnt, nc = rf.cycles(x, closed)
+        rng, mean, cnt, nc = rf.cycles(rf.equivalent_history(F, S, node[p], eq_method), closed)
         out_D[p], out_sf[p], out_amp[p] = en_result(rng, mean, cnt, nc, E[p], K[p], n[p], sf[p], b[p], ef[p], c[p],
                                                     notch, mean_method, blocks)

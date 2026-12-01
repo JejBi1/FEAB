@@ -19,7 +19,7 @@ import numpy as np
 from feab.analyses import _shell
 from feab.backends.calculix import frd, twod as cct
 from feab.backends.calculix.deck import elastic_constants
-from feab.discrete import DiscreteModel, DiscretizationError
+from feab.discrete import DiscreteModel, DiscretizationError, part_materials
 from feab.kernel.elements import iso_C
 from feab.kernel.recovery import von_mises
 from feab.post import EQUILIBRIUM_TOL, EquilibriumError, StaticResults, support_reactions
@@ -153,14 +153,7 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
     cases = analysis.cases or []
     tris = _oriented(mesh.nodes, mesh.tris)
     ctx = TwodContext(project, mesh, len(cases), kind, t, tris)
-    mats, mat_of_part = [], []
-    for p in mesh.part_names:
-        m = project.material_of(p)
-        if m.E <= 0:
-            raise DiscretizationError(f"material {m.name!r} has no Young's modulus")
-        if m.name not in [x.name for x in mats]:
-            mats.append(m)
-        mat_of_part.append([x.name for x in mats].index(m.name))
+    mats, mat_of_part = part_materials(project, mesh.part_names, isotropic_elastic=True)
     mat = np.asarray(mat_of_part, np.int32)[mesh.tri_parts[:, 0]]
     mrho, malpha = np.array([m.rho for m in mats]), np.array([m.alpha for m in mats])
     ctx.rho = mrho[mat]

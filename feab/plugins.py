@@ -1,10 +1,12 @@
-"""Loading of the plugins: every module of the package `feab_plugins` registers its features when imported."""
+"""Loading of the plugins: every module of the package `feab_plugins` registers its features when imported. The basic ones
+(`FIRST`) come first, so their kinds lead the lists of the window (a new support starts as a fixed one)."""
 from __future__ import annotations
 
 import importlib
 import pkgutil
 
 _loaded = False
+FIRST = ("structural", "thermal")
 
 
 def load() -> None:
@@ -13,5 +15,6 @@ def load() -> None:
         return
     _loaded = True
     import feab_plugins
-    for m in pkgutil.iter_modules(feab_plugins.__path__):
-        importlib.import_module(f"feab_plugins.{m.name}")
+    names = [m.name for m in pkgutil.iter_modules(feab_plugins.__path__)]
+    for name in [*(n for n in FIRST if n in names), *(n for n in names if n not in FIRST)]:
+        importlib.import_module(f"feab_plugins.{name}")

@@ -81,8 +81,8 @@ def test_deck_refuses_what_it_cannot_express(tmp_path):
     dm = static_dm(p, box_mesh((1, 1, 1), (1, 1, 1)))
     dm.Ctab = dm.Ctab.copy()
     dm.Ctab[0, 0, 0] *= 1.1
-    with pytest.raises(deck.DeckError, match="isotropic"):
-        deck.write_deck(dm, tmp_path / "x.inp")
+    deck.write_deck(dm, tmp_path / "x.inp")                 # an anisotropic matrix: *ELASTIC, TYPE=ANISO (test_orthotropic.py)
+    assert "TYPE=ANISO" in (tmp_path / "x.inp").read_text()
     with pytest.raises(deck.DeckError, match="procedure"):
         deck.write_deck(static_dm(p, box_mesh((1, 1, 1), (1, 1, 1))), tmp_path / "x.inp", "buckle")
 

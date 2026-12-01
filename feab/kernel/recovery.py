@@ -99,7 +99,7 @@ def recover(nodes, tets, mat_of, Ctab, U: np.ndarray, alpha=None, dT=None):
     return S, F
 
 
-def von_mises(S: np.ndarray) -> np.ndarray:
-    """S (..., 6, ...) with Voigt xx yy zz xy xz yz on axis 1."""
-    sx, sy, sz, txy, txz, tyz = (S[:, i] for i in range(6))
+def von_mises(S: np.ndarray, axis: int = 1) -> np.ndarray:
+    """von Mises of Voigt stresses xx yy zz xy xz yz with the 6 components on `axis` (default 1: S (n, 6, ...))."""
+    sx, sy, sz, txy, txz, tyz = np.moveaxis(np.asarray(S), axis, 0)
     return np.sqrt(0.5 * ((sx - sy) ** 2 + (sy - sz) ** 2 + (sz - sx) ** 2) + 3 * (txy ** 2 + txz ** 2 + tyz ** 2))

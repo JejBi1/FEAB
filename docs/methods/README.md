@@ -17,9 +17,11 @@ Hesla uvádějí čísla z kódu (tolerance, výchozí hodnoty, meze).
 | Analysis types (one entry per type key) | [en/analyses.md](en/analyses.md) | [cs/analyses.md](cs/analyses.md) |
 | Analytic calculators (one entry per calculator kind) | [en/analytic.md](en/analytic.md) | [cs/analytic.md](cs/analytic.md) |
 | Links between analyses | [en/links.md](en/links.md) | [cs/links.md](cs/links.md) |
-| Connections (FE bolt) | [en/connections.md](en/connections.md) | [cs/connections.md](cs/connections.md) |
-| Shells (CalculiX S6: shell_static, shell_modal) | [en/shells.md](en/shells.md) | [cs/shells.md](cs/shells.md) |
+| Connections (FE bolt, VDI 2230 and ECSS-E-HB-32-23 bolt margins, tied non-matching meshes) | [en/connections.md](en/connections.md) | [cs/connections.md](cs/connections.md) |
+| Shells (CalculiX S6: shell_static, shell_modal, layered shells PCOMP) | [en/shells.md](en/shells.md) | [cs/shells.md](cs/shells.md) |
 | 2D sections (CalculiX CAX6 / CPS6 / CPE6: twod_static, twod_modal) | [en/twod.md](en/twod.md) | [cs/twod.md](cs/twod.md) |
+| Supports and loads (remote loads and supports, supports in local axes, elastic and compression-only support, point and surface mass, rotation, hydrostatic and bearing loads) | [en/loads.md](en/loads.md) | [cs/loads.md](cs/loads.md) |
+| Result post-processing (load combinations, envelopes, paths and linearization, section forces, ZZ error, submodel, Neuber / Glinka, ECSS margins of safety, sine resonances and notching) | [en/results.md](en/results.md) | [cs/results.md](cs/results.md) |
 
 The two languages have the same files, the same entries and the same facts.
 An entry heading is the key that the program uses, for example `## static` or `## beam`.

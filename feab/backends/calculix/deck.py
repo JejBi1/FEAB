@@ -4,7 +4,7 @@ What is written (all from the one DiscreteModel, so both solvers see the same mo
 - *NODE (set NALL) and *ELEMENT TYPE=C3D10 - the FEAB tet10 node order IS the C3D10 order, nodes and elements are
   numbered from 1 in the FEAB order (node i -> i + 1, element e -> e + 1);
 - one ELSET and one *MATERIAL per (material, density) group: isotropic *ELASTIC (E, nu recovered from the 6 x 6 of
-  `Ctab`; an anisotropic matrix is refused), *DENSITY, *EXPANSION when the model has a temperature change;
+  `Ctab`, or *ELASTIC TYPE=ANISO with the 21 constants of an anisotropic one), *DENSITY, *EXPANSION when the model has a temperature change;
 - the constrained DOFs as *BOUNDARY with their prescribed values (zero for *FREQUENCY);
 - the external loads as *CLOAD from the FEAB consistent nodal forces `F` (not as *DLOAD: CalculiX would integrate the
   pressure itself and the load vectors would differ);
@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from feab.backends import elastic_constants as _elastic_constants, groups
+from feab.backends import elastic_constants as _elastic_constants, groups, is_isotropic, upper_21
 from feab.discrete import DiscreteModel
 
 _CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
@@ -58,9 +58,23 @@ def node_card(nodes: np.ndarray, dim: int = 3) -> str:
     return "*NODE, NSET=NALL\n" + _lines("%d, %s, %s, %s", ((i + 1, _f(x), _f(y), _f(z)) for i, (x, y, z) in enumerate(nodes)))
 
 
-def material_card(label: str, name, E: float, nu: float, rho: float = 0.0, alpha: float | None = None, cards: str = "") -> str:
-    """Comment, *MATERIAL `label`, *ELASTIC, `cards` (e.g. *PLASTIC), *DENSITY (rho > 0) and *EXPANSION (alpha is not None)."""
-    return (f"** material: {text(name)}\n*MATERIAL, NAME={label}\n*ELASTIC\n{_f(E)}, {_f(nu)}\n{cards}"
+ENGINEERING = ("E1", "E2", "E3", "nu12", "nu13", "nu23", "G12", "G13", "G23")
+
+
+def material_card(label: str, name, E: float, nu: float, rho: float = 0.0, alpha: float | None = None, cards: str = "",
+                  C: np.ndarray | None = None, eng: dict | None = None) -> str:
+    """Comment, *MATERIAL `label`, *ELASTIC (isotropic E, nu; TYPE=ANISO with the 21 constants of the global 6 x 6 `C`; or
+    TYPE=ENGINEERING CONSTANTS of `eng` {E1 ... G23} in the axes of an *ORIENTATION), `cards` (e.g. *PLASTIC), *DENSITY
+    (rho > 0) and *EXPANSION (alpha is not None)."""
+    if eng is not None:
+        v = [_f(eng[k]) for k in ENGINEERING]
+        el = "*ELASTIC, TYPE=ENGINEERING CONSTANTS\n" + ", ".join(v[:8]) + "\n" + v[8] + "\n"
+    elif C is not None:
+        d = [_f(v) for v in upper_21(C)]                # D1111 D1122 D2222 D1133 D2233 D3333 D1112 ... D2323 (= the Voigt order)
+        el = "*ELASTIC, TYPE=ANISO\n" + ", ".join(d[:8]) + "\n" + ", ".join(d[8:16]) + "\n" + ", ".join(d[16:]) + "\n"
+    else:
+        el = f"*ELASTIC\n{_f(E)}, {_f(nu)}\n"
+    return (f"** material: {text(name)}\n*MATERIAL, NAME={label}\n{el}{cards}"
             + (f"*DENSITY\n{_f(rho)}\n" if rho > 0 else "")
             + (f"*EXPANSION, ZERO={_f(0.0)}\n{_f(alpha)}\n" if alpha is not None else ""))
 
@@ -80,11 +94,15 @@ def cload_card(f: np.ndarray, op: str = "", ncomp: int = 3) -> str:
                               else f"1, 1, {_f(0.0)}\n")
 
 
-def check_model(dm: DiscreteModel) -> None:
+def check_model(dm: DiscreteModel, constraints: bool = False) -> None:
+    """Refuse what the deck cannot hold; `constraints` = the writer handles the constraint equations (nonlinear_static,
+    `feab.backends.calculix.constraints`)."""
     if dm.ncomp != 3:
         raise DeckError("the CalculiX backend writes structural models only (3 DOFs per node)")
-    if any(k.startswith("con_") for k in dm.arrays):
-        raise DeckError("constraint equations between nodes (bolts) are not written to the CalculiX deck yet")
+    if not constraints and any(k.startswith("con_") for k in dm.arrays):
+        raise DeckError("constraint equations between nodes (FE bolts, rigid faces, supports in local axes) are not written to the CalculiX deck yet")
+    if any(k.startswith("blk_") for k in dm.arrays):
+        raise DeckError("surface springs (elastic support) and point or surface masses are not written yet")
     if dm.tets.ndim != 2 or dm.tets.shape[1] != 10:
         raise DeckError("only tet10 (C3D10) meshes are written to the CalculiX deck")
 
@@ -105,13 +123,15 @@ def model_cards(dm: DiscreteModel, title: str, default_title: str, dT, extra) ->
         out.append(_lines("%d" + ", %d" * 10, np.column_stack([els + 1, dm.tets[els] + 1])))
     mats = []
     for gi, (mi, rho, els) in enumerate(grp):
-        E, nu = elastic_constants(dm.Ctab[mi])
+        iso = is_isotropic(dm.Ctab[mi])
+        E, nu = elastic_constants(dm.Ctab[mi]) if iso else (float("nan"), float("nan"))
         mname = names[mi] if mi < len(names) else f"material {mi + 1}"
         a = float(alpha[mi]) if dT is not None else None
         cards, info = extra(mi, rho, a)
-        out.append(material_card(f"M{gi + 1}", mname, E, nu, rho, a, cards))
+        out.append(material_card(f"M{gi + 1}", mname, E, nu, rho, a, cards, None if iso else dm.Ctab[mi]))
         out.append(f"*SOLID SECTION, ELSET=EG{gi + 1}, MATERIAL=M{gi + 1}\n")
-        mats.append({"elset": f"EG{gi + 1}", "material": mname, "E": E, "nu": nu, **info, "elements": int(len(els))})
+        mats.append({"elset": f"EG{gi + 1}", "material": mname, **({"E": E, "nu": nu} if iso else {"anisotropic": True}), **info,
+                     "elements": int(len(els))})
     if dT is not None:
         out.append(f"*INITIAL CONDITIONS, TYPE=TEMPERATURE\nNALL, {_f(0.0)}\n")
     return out, mats, grp

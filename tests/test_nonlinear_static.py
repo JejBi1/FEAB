@@ -18,7 +18,7 @@ from feab.backends.calculix.deck import DeckError
 from feab.discrete import build
 from feab.model import Analysis, LoadCase, Project, Selection, load_feature
 from feab.model.schema import dump
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, two_blocks
 
 E, NU, RE, ET = 210000.0, 0.3, 250.0, 2100.0
 CCX = calculix.find_ccx()
@@ -198,25 +198,13 @@ def test_three_point_bending_collapses_at_the_plastic_moment(tmp_path):
 
 
 # ------------------------------------------------------------------------------------------------ contact
-def two_blocks(lower=(2, 2, 2), upper=(3, 3, 2)):
-    """Two cubes 10 mm, meshed apart (no shared node): Lower z 0..10 (faces 1-6), Upper z 10..20 (faces 7-12, finer)."""
-    from feab.mesh import Mesh
-    a, b = box_mesh((10, 10, 10), lower, "Lower"), box_mesh((10, 10, 10), upper, "Upper")
-    off = len(a.nodes)
-    m = Mesh(np.vstack([a.nodes, b.nodes + [0, 0, 10]]), np.vstack([a.tets, b.tets + off]),
-             np.concatenate([a.tet_part, b.tet_part + 1]), ["Lower", "Upper"], np.vstack([a.tris, b.tris + off]),
-             np.concatenate([a.tri_face, b.tri_face + 6]), np.vstack([a.tri_parts, np.where(b.tri_parts >= 0, b.tri_parts + 1, -1)]),
-             key="two blocks")
-    m.check()
-    return m
-
-
-def contact_model(supports, mu=0.0, kind="nonlinear_static", mesh=None, slave="F11", master="F6", parts=None, extra=()):
+def contact_model(supports, mu=0.0, kind="nonlinear_static", mesh=None, slave="F11", master="F6", parts=None, extra=(),
+                  interference=0.0):
     p = Project.from_json('{"materials": [{"name": "Steel", "E": %r, "nu": %r}]}' % (E, NU))
     p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 13)]
     a = Analysis(name="A", type=kind, supports=[load_feature(s) for s in supports], cases=[LoadCase(name="Go", loads=[])])
     pair = {"parts": list(parts)} if parts else {"slave": slave, "master": master}
-    a.connections = [load_feature({"kind": "contact", **pair, "mu": mu}, "A", "connection"),
+    a.connections = [load_feature({"kind": "contact", **pair, "mu": mu, "interference": interference}, "A", "connection"),
                      *(load_feature(x, "A", "connection") for x in extra)]
     a.settings = {"initial_increment": 0.1, "max_increment": 0.25}
     p.analyses = [a]
@@ -454,3 +442,248 @@ def test_contact_status_uses_the_mu_of_each_pair(tmp_path):
     pairs = [{"name": "free", "mu": 0.0}, {"name": "rough", "mu": 0.3}]
     st = nl.contact_results(tmp_path, [blk], pairs, 5, 1, slave_nodes=[[0, 1], [2, 3]])["contact_fields"]["contact_status"]
     assert list(st[:, 0]) == [nl.STATUS_SLIP] * 2 + [nl.STATUS_STICK] * 2 + [nl.STATUS_OPEN]
+
+
+@needs_ccx
+@pytest.mark.parametrize("delta", [D, -0.005])
+def test_interference_fit_of_two_blocks_carries_the_same_pressure_as_the_closure(delta):
+    """The upper block held at its top (no closure) and the pair given an interference D: the same uniaxial state as
+    pressing the blocks together by D, p = D / (2 h / E + 1 / K). A clearance (< 0) leaves the faces open."""
+    held = [s if s["selection"] != "F12" else {**s, "uz": 0.0} for s in PRESS]
+    dm = contact_model(held, interference=delta)
+    r = nls.solve(dm)
+    name = r.case_names[0]
+    K = 10 * E
+    p_ref = max(delta, 0.0) / (2 * 10.0 / E + 1.0 / K)
+    pair = r.info["contacts"][0]["forces"][name]
+    if delta > 0:
+        assert pair["normal_N"] / 100.0 == pytest.approx(p_ref, rel=1e-4)
+        assert r.reactions[name]["F5"][2] == pytest.approx(p_ref * 100.0, rel=1e-4)
+    else:
+        assert pair is None or pair["normal_N"] < 1e-6
+        assert np.abs(r.U).max() < 1e-12
+
+
+@needs_ccx
+def test_limit_load_mode_returns_the_collapse_load_factor_and_the_load_path():
+    """The three-point bending beam above: with limit_load = 1 the analysis returns the last converged state and its load
+    factor (the collapse load, 1.50 ... 1.62 x the elastic limit as measured from the .sta), and the load path."""
+    B, H, L = 4.0, 12.0, 120.0
+    Qe = RE * B * H ** 2 / 6 / L
+    sup = [{"kind": "displacement", "selection": "F5", "uz": 0.0}, {"kind": "displacement", "selection": "F6", "ux": 0.0, "uy": 0.0}]
+    p, dm = model({"Re": RE}, sup, {"Q": [{"kind": "force", "selection": "F5", "F": [0, -Qe, 0]}]},
+                  box_mesh((B, H, L), (1, 4, 20)), sequence="Q*1.45, Q*2", min_increment=1e-4, max_increment=0.2, limit_load=1.0)
+    r = nls.solve(dm)
+    lam = r.info["limit_load_factor"]
+    assert 1.50 <= lam <= 1.62, lam
+    path = r.info["load_path"]
+    assert path["load_factor"][-1] == pytest.approx(lam, rel=1e-9) and len(path["time"]) > 5
+    assert np.all(np.diff(path["load_factor"]) >= -1e-12) and path["max_displacement_mm"][-1] > path["max_displacement_mm"][0]
+    assert r.case_names[-1].startswith("Step 2") and max(r.equilibrium.values()) < 1e-4
+
+
+@needs_ccx
+def test_imperfection_from_the_buckling_mode_is_amplified_by_one_over_one_minus_p_over_pcr(tmp_path):
+    """Cantilever column 10 x 10 x 200 under an axial load P = Pcr / 2 with the imperfection e0 x its first buckling mode:
+    the lateral tip deflection grows by e0 (P / Pcr) / (1 - P / Pcr) = e0 (NLGEOM, elastic)."""
+    from tests.helpers import box_mesh as bm
+    s = Session(workdir=tmp_path, in_process=True)
+    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 200]])
+    s.run("add_material", name="Steel", E=E, nu=NU, rho=7.85e-9)
+    for i in (5, 6):
+        s.run("add_selection", name=f"F{i}", faces=[i])
+    m = bm((10, 10, 200), (2, 2, 20))
+    m.key = s._mesh_key("default")
+    s._meshes["default"] = m
+    s.run("add_analysis", name="Pre", type="static")
+    s.run("add_support", analysis="Pre", kind="fixed", selection="F5")
+    s.run("add_load", analysis="Pre", case="P", kind="force", selection="F6", F=[0, 0, -1000.0])
+    s.run("add_analysis", name="Buck", type="buckling", modes=1)
+    s.run("link_analysis", analysis="Buck", role="base_state", source="Pre")
+    s.run("solve", analysis="Buck")
+    lam = float(s.results("Buck").load_factors[0])
+    e0 = 0.5
+    s.run("add_analysis", name="NL", type="nonlinear_static", nlgeom=1.0, imperfection_amplitude=e0, imperfection_mode=1.0,
+          limit_load=1.0, max_increment=0.1)
+    s.run("add_support", analysis="NL", kind="fixed", selection="F5")
+    s.run("add_load", analysis="NL", case="P", kind="force", selection="F6", F=[0, 0, -500.0 * lam])
+    s.run("link_analysis", analysis="NL", role="imperfection", source="Buck")
+    s.run("solve", analysis="NL")
+    r = s.results("NL")
+    tip = np.isclose(m.nodes[:, 2], 200.0)
+    lateral = np.linalg.norm(r.U[tip, :2, -1], axis=1).mean()
+    assert lateral == pytest.approx(e0, rel=0.08)
+    assert r.info["imperfection"]["amplitude_mm"] == pytest.approx(e0) and "limit_load_factor" not in r.info
+
+
+# ------------------------------------------------------------------------------------------------ compression-only support
+ROLLERS = [{"kind": "displacement", "selection": "F1", "ux": 0.0}, {"kind": "displacement", "selection": "F3", "uy": 0.0}]
+
+
+def test_compression_only_support_writes_a_fixed_ground_under_the_faces(tmp_path):
+    support = {"kind": "compression_only_support", "selection": "F5"}
+    _, dm = model({}, [*ROLLERS, support], {"Press": [{"kind": "pressure", "selection": "F6", "value": 10.0}]},
+                  box_mesh((10, 10, 10), (2, 2, 2)))
+    info = ccxnl.write_nonlinear_deck(dm, tmp_path / "g.inp", [(0, 1.0), (0, 0.5)], [None])
+    txt = (tmp_path / "g.inp").read_text(encoding="ascii")
+    assert info["contacts"][0]["ground"] and "*SURFACE, NAME=CM1, TYPE=ELEMENT" in txt
+    assert txt.count("*BOUNDARY\nNG1, 1, 3\n") == 2                # held in every step (after the OP=NEW of step 2)
+    gx, gt = ccxnl.ground_elements(dm.nodes, dm.tets, dm.arrays["ct0_s"])
+    assert len(gt) == 8 and np.allclose(gx[gt[:, :3], 2], 0.0) and np.all(gx[gt[:, 3], 2] < 0)   # base z = 0, apex below
+    x = gx[gt[:, :4]]
+    vol = np.einsum("ij,ij->i", np.cross(x[:, 1] - x[:, 0], x[:, 2] - x[:, 0]), x[:, 3] - x[:, 0])
+    assert np.all(vol > 0)                                         # C3D10 orientation as the mesh elements
+    mids = gx[gt[:, 4:]]
+    ref = (x[:, [0, 1, 2, 0, 1, 2]] + x[:, [1, 2, 0, 3, 3, 3]]) / 2
+    assert np.allclose(mids, ref)
+
+
+@needs_ccx
+@pytest.mark.parametrize("K", [0.0, 100.0])
+def test_compression_only_support_carries_pressure(K):
+    """A cube on the support, pressure p on the top: the support force = p A, the top moves down by p h / E + p / K
+    (uniaxial with rollers; K = the penalty or the foundation modulus)."""
+    p, gap = 10.0, 0.0
+    support = {"kind": "compression_only_support", "selection": "F5", "stiffness": K}
+    _, dm = model({}, [*ROLLERS, support], {"Press": [{"kind": "pressure", "selection": "F6", "value": p}]},
+                  box_mesh((10, 10, 10), (2, 2, 2)), initial_increment=0.1, max_increment=0.25)
+    r = nls.solve(dm)
+    name = r.case_names[0]
+    Keff = K or 10 * E
+    top = np.isclose(dm.nodes[:, 2], 10.0)
+    assert r.U[top, 2, 0] == pytest.approx(np.full(top.sum(), -(gap + p * 10 / E + p / Keff)), rel=1e-4)
+    pair = r.info["contacts"][0]["forces"][name]
+    assert pair["normal_N"] == pytest.approx(p * 100.0, rel=1e-5)
+    assert max(r.equilibrium.values()) < 1e-6
+
+
+@needs_ccx
+def test_compression_only_support_closes_its_gap_first():
+    """Gap 0.05 mm, foundation modulus K = 100 MPa/mm, the top pushed down by 0.1 mm: the support pressure
+    p = (0.1 - gap) / (h / E + 1 / K)."""
+    gap, K, d = 0.05, 100.0, 0.1
+    support = {"kind": "compression_only_support", "selection": "F5", "stiffness": K, "gap": gap}
+    push = {"kind": "displacement", "selection": "F6", "uz": -d}
+    _, dm = model({}, [*ROLLERS, support, push], {"Go": []}, box_mesh((10, 10, 10), (2, 2, 2)),
+                  initial_increment=0.1, max_increment=0.25)
+    r = nls.solve(dm)
+    name = r.case_names[0]
+    p_ref = (d - gap) / (10 / E + 1 / K)
+    assert r.info["contacts"][0]["forces"][name]["normal_N"] == pytest.approx(p_ref * 100.0, rel=1e-5)
+    assert r.reactions[name]["F6"][2] == pytest.approx(-p_ref * 100.0, rel=1e-5)
+
+
+@needs_ccx
+def test_compression_only_support_lets_the_part_lift_off():
+    """The cube hangs on its top face lifted by 0.1 mm under its weight (a large acceleration): the bottom lifts off the
+    support with it (no tension in the support): support force 0, the top carries the weight."""
+    support = {"kind": "compression_only_support", "selection": "F5"}
+    lift = {"kind": "displacement", "selection": "F6", "uz": 0.1}
+    a = -9.81e6
+    _, dm = model({}, [*ROLLERS, support, lift], {"Go": [{"kind": "acceleration", "a": [0, 0, a]}]},
+                  box_mesh((10, 10, 10), (2, 2, 2)), initial_increment=0.1, max_increment=0.25)
+    r = nls.solve(dm)
+    name = r.case_names[0]
+    bottom = np.isclose(dm.nodes[:, 2], 0.0)
+    assert r.U[bottom, 2, 0] == pytest.approx(np.full(bottom.sum(), 0.1), abs=1e-4)
+    assert r.info["contacts"][0]["forces"][name]["normal_N"] < 1e-6
+    assert r.reactions[name]["F6"][2] == pytest.approx(-7.85e-9 * 1000.0 * a, rel=1e-5)
+    assert max(r.equilibrium.values()) < 1e-6
+
+
+# ------------------------------------------------------------------------------------------------ constraint equations, bolts
+def _as_nonlinear(p, **settings):
+    a = p.analyses[0]
+    a.type = "nonlinear_static"
+    a.settings = dict(settings)
+    return a
+
+
+@needs_ccx
+def test_rigid_remote_force_and_remote_support_in_calculix_equal_the_own_static():
+    """Equations of rigid faces, held reference DOFs (prescribed rotation) and a load on dependent DOFs: a linear job of
+    ccx gives the FEAB static solution (7 significant digits of the .dat)."""
+    sup = [{"kind": "remote_support", "selection": "F5", "point": [5.0, 5.0, -10.0], "rx": 0.0, "ry": 0.0, "rz": 1e-4}]
+    loads = {"T": [{"kind": "remote_force", "selection": "F6", "F": [200.0, -100.0, 500.0], "M": [0.0, 3000.0, 1000.0],
+                    "behavior": "rigid"}]}
+    mesh = box_mesh((10, 10, 20), (2, 2, 4))
+    p, dm = model({}, sup, loads, mesh)
+    r0 = static.solve(dm)
+    a = _as_nonlinear(p)
+    dmn = build(p, mesh, a, "structural", None, dict(nls.SETTINGS))
+    r = nls.solve(dmn)
+    assert r.U[:, :, 0] == pytest.approx(r0.U[:, :, 0], abs=2e-6 * np.abs(r0.U).max())
+    assert max(r.equilibrium.values()) < 1e-6
+    assert r.info["deck"]["constraints"]["equations"] == len(dmn.arrays["con_dep"])
+
+
+def _bolted(contact: bool, sequence: str, n=(8, 8, 2)):
+    from feab.model import Box
+    F_V, F_A = 10000.0, 4000.0
+    if contact:                     # two plates 40 x 40 x 10 meshed apart, contact between them
+        m = two_blocks((n[0], n[1], n[2] // 2 or 1), (n[0], n[1], n[2] // 2 or 1), (40.0, 40.0, 10.0), ("P2", "P1"))
+        top, under, over = 12, 11, 6
+    else:
+        from tests.test_fe_bolt import two_plates
+        m, top = two_plates(n=n), 6
+    p = Project.from_json('{"materials": [{"name": "Steel", "E": 210000.0, "nu": 0.3}]}')
+    p.selections = [Selection("Head", faces=[top], box=Box((10, 10, 19.9), (30, 30, 20.1))),
+                    Selection("Nut", faces=[5], box=Box((10, 10, -0.1), (30, 30, 0.1))),
+                    Selection("Base1", faces=[5], box=Box((-0.1, -0.1, -0.1), (5.1, 40.1, 0.1))),
+                    Selection("Base2", faces=[5], box=Box((34.9, -0.1, -0.1), (40.1, 40.1, 0.1))),
+                    Selection("Top", faces=[top])]
+    conn = [load_feature({"kind": "bolt", "head": "Head", "nut": "Nut", "d": 10.0, "preload": F_V, "name": "M10"},
+                         "A", "connection")]
+    if contact:
+        p.selections += [Selection("Under", faces=[under]), Selection("Over", faces=[over])]
+        conn.append(load_feature({"kind": "contact", "slave": "Under", "master": "Over"}, "A", "connection"))
+    a = Analysis(name="A", type="static", supports=[load_feature({"kind": "fixed", "selection": s}) for s in ("Base1", "Base2")],
+                 connections=conn, cases=[LoadCase("Tension", [load_feature({"kind": "force", "selection": "Top", "F": [0, 0, F_A]})])])
+    p.analyses = [a]
+    return p, m, F_V, F_A
+
+
+@needs_ccx
+def test_preloaded_bolt_in_calculix_equals_the_own_static_of_a_bonded_joint():
+    """Bonded plates (one conforming mesh), M10 with F_V: the preload step and the step preload + tension of the linear
+    ccx job (anchors from a preload job, the load k g) equal the superposition of the FEAB static cases."""
+    p, m, F_V, F_A = _bolted(False, "")
+    r0 = static.solve(build(p, m, p.analyses[0]))
+    a = _as_nonlinear(p)
+    r = nls.solve(build(p, m, a, "structural", None, dict(nls.SETTINGS)))
+    assert r.case_names == ["Bolt preload", "Step 1: Tension x1"]
+    bf, b0 = r.info["bolts"]["forces"]["M10"], r0.info["bolts"]["forces"]["M10"]
+    assert bf["Bolt preload"]["F_axial"] == pytest.approx(F_V, rel=1e-6)
+    assert bf["Step 1: Tension x1"]["F_axial"] == pytest.approx(F_V + b0["Tension"]["F_axial"], rel=1e-6)
+    U0 = r0.U[:, :, 1] + r0.U[:, :, 0]                              # preload + tension
+    assert r.U[:, :, 1] == pytest.approx(U0, abs=2e-6 * np.abs(U0).max())
+    assert r.info["bolts"]["gaps_mm"]["M10"] == pytest.approx(r0.info["bolts"]["gaps_mm"]["M10"], rel=1e-5)
+    assert max(r.equilibrium.values()) < 1e-5
+
+
+@needs_ccx
+def test_preloaded_bolted_joint_with_contact_separates():
+    """Plates meshed apart with contact, M10 preloaded to F_V, the top pulled by F_A, then 3 F_A: equilibrium of the top
+    plate F_bolt = F_A + F_contact in every step; closed: F_V < F_bolt << F_V + F_A; after the separation the contact
+    force is 0 and the bolt carries 3 F_A alone (the elongation stays locked after the preload step: *BOUNDARY, FIXED)."""
+    p, m, F_V, F_A = _bolted(True, "")
+    a = _as_nonlinear(p, sequence="Tension*1, Tension*3", initial_increment=0.1, max_increment=0.25)
+    r = nls.solve(build(p, m, a, "structural", None, {**nls.SETTINGS, **a.settings}))
+    bolt = {k: v["F_axial"] for k, v in r.info["bolts"]["forces"]["M10"].items()}
+    cont = {k: v["normal_N"] for k, v in r.info["contacts"][0]["forces"].items()}
+    pre, s1, s2 = r.case_names
+    assert bolt[pre] == pytest.approx(F_V, rel=1e-5) and cont[pre] == pytest.approx(F_V, rel=1e-5)
+    assert bolt[s1] - cont[s1] == pytest.approx(F_A, rel=1e-5)
+    assert F_V < bolt[s1] < F_V + 0.1 * F_A
+    assert cont[s2] == 0.0 and bolt[s2] == pytest.approx(3 * F_A, rel=1e-5)
+    assert max(r.equilibrium.values()) < 1e-5
+
+
+def test_bolts_with_a_temperature_change_are_refused_in_the_deck(tmp_path):
+    p, m, _, _ = _bolted(False, "")
+    p.analyses[0].cases[0].loads.append(load_feature({"kind": "uniform_temperature", "T": 70.0}))
+    p.materials[0].alpha = 12e-6
+    a = _as_nonlinear(p)
+    dm = build(p, m, a, "structural", None, dict(nls.SETTINGS))
+    with pytest.raises(DeckError, match="thermal expansion of FE bolts"):
+        ccxnl.write_nonlinear_deck(dm, tmp_path / "b.inp", [(-1, 0.0), (0, 1.0)], [None])

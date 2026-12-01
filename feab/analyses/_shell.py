@@ -23,7 +23,7 @@ import numpy as np
 
 from feab.backends.calculix import frd, shell as ccs
 from feab.backends.calculix.run import run_ccx
-from feab.discrete import DiscreteModel, DiscretizationError, resolve_selection
+from feab.discrete import DiscreteModel, DiscretizationError, part_materials, point_rules, resolve_selection, selection_tris
 from feab.kernel import integrate
 from feab.kernel.elements import iso_C
 from feab.kernel.recovery import von_mises
@@ -63,19 +63,8 @@ class SurfaceContext:
     def nodes(self, selection: str) -> np.ndarray:
         """Nodes of a selection, rule by rule on every node (see the module text)."""
         sel, m = self._sel(selection), self.mesh
-        ok = np.ones(len(m.tris), bool)
-        if sel.faces:
-            ok &= np.isin(m.tri_face, np.asarray(sel.faces, np.int32))
-        if sel.parts:
-            ok &= np.isin(m.tri_parts[:, 0], [m.part_index(p) for p in sel.parts])
-        v = np.unique(m.tris[ok])
-        X = m.nodes[v]
-        keep = np.ones(len(v), bool)
-        if sel.plane is not None:
-            nrm = np.asarray(sel.plane.normal, float)
-            keep &= np.abs((X - np.asarray(sel.plane.point, float)) @ (nrm / np.linalg.norm(nrm))) <= sel.plane.tol
-        if sel.box is not None:
-            keep &= ((X >= np.asarray(sel.box.lo, float)) & (X <= np.asarray(sel.box.hi, float))).all(axis=1)
+        v = np.unique(m.tris[selection_tris(sel, m, outer=False, rules=False)])
+        keep = point_rules(sel, m.nodes[v])
         if not keep.any():
             raise DiscretizationError(f"selection {selection!r} has no node of the shell mesh")
         return v[keep]
@@ -184,6 +173,51 @@ def node_normals(nodes: np.ndarray, tris: np.ndarray) -> np.ndarray:
     return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-300)
 
 
+FLAT_TOL = 1e-6           # a layup part is flat: every element normal within 1e-6 of the mean normal
+
+
+def ply_material(m) -> dict:
+    """Engineering constants of a ply material (isotropic: E1 = E2 = E3 = E, nu, G = E / 2 (1 + nu)), its density and
+    strengths (None when not given)."""
+    if m.E <= 0:
+        raise DiscretizationError(f"material {m.name!r} has no Young's modulus")
+    if m.model == "orthotropic":
+        c = {"E1": m.E, "E2": m.E2, "E3": m.E3, "nu12": m.nu, "nu13": m.nu13, "nu23": m.nu23, "G12": m.G12, "G13": m.G13,
+             "G23": m.G23}
+    else:
+        G = m.E / (2 * (1 + m.nu))
+        c = {"E1": m.E, "E2": m.E, "E3": m.E, "nu12": m.nu, "nu13": m.nu, "nu23": m.nu, "G12": G, "G13": G, "G23": G}
+    return {"material": m.name, **{k: float(v) for k, v in c.items()}, "rho": float(m.rho), "strengths": m.ply_strengths}
+
+
+def layup_info(project, mesh, ip: int, name: str, lay) -> dict:
+    """The layup of a flat part as JSON: its axes (e1 = the reference projected onto the plane, e2 = n x e1, n = the
+    common element normal), thickness, areal mass and the plies with their material constants."""
+    tris = mesh.tris[mesh.tri_parts[:, 0] == ip]
+    x = mesh.nodes[tris[:, :3]]
+    nrm = np.cross(x[:, 1] - x[:, 0], x[:, 2] - x[:, 0])
+    nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
+    n = nrm.mean(axis=0)
+    n /= np.linalg.norm(n)
+    if (nrm @ n < 1 - FLAT_TOL).any():
+        flip = bool((nrm @ n < 0).any())
+        raise DiscretizationError(f"part {name!r}: a layup needs a flat part with one element normal "
+                                  + ("(the element normals point to both sides)" if flip else "(the part is curved)"))
+    r = np.asarray(lay.reference, float)
+    e1 = r - (r @ n) * n
+    if not np.linalg.norm(e1) > 1e-6 * np.linalg.norm(r):
+        raise DiscretizationError(f"part {name!r}: the layup reference direction is normal to the part")
+    e1 /= np.linalg.norm(e1)
+    try:
+        plies = [{**ply_material(project.material(p.material)), "thickness": float(p.thickness), "angle": float(p.angle)}
+                 for p in lay.plies]
+    except SchemaError as e:
+        raise DiscretizationError(f"part {name!r}: {e}") from None
+    return {"part": name, "part_index": ip, "e1": e1.tolist(), "e2": np.cross(n, e1).tolist(), "normal": n.tolist(),
+            "thickness": lay.thickness, "areal_mass_t_mm2": float(sum(p["rho"] * p["thickness"] for p in plies)),
+            "plies": plies}
+
+
 def build(project, mesh, analysis, physics: str, inputs=None, settings=None, require_support: bool = True) -> DiscreteModel:
     """Shell DiscreteModel of an analysis (the signature of `feab.discrete.build`)."""
     from feab import plugins
@@ -199,22 +233,25 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
                                       "(shell_support, shell_displacement, shell_force, shell_moment, shell_pressure, shell_acceleration)")
     cases = analysis.cases or []
     ctx = ShellContext(project, mesh, len(cases))
-    th, offs = project.shell_thickness, project.shell_offset
-    mats, mat_of_part, t_part = [], [], []
-    for p in mesh.part_names:
-        if not th.get(p, 0.0) > 0:
-            raise DiscretizationError(f"part {p!r} has no shell thickness (command set_shell_thickness)")
-        m = project.material_of(p)
-        if m.E <= 0:
-            raise DiscretizationError(f"material {m.name!r} has no Young's modulus")
-        if m.name not in [x.name for x in mats]:
-            mats.append(m)
-        mat_of_part.append([x.name for x in mats].index(m.name))
-        t_part.append(float(th[p]))
+    th, offs, lays = project.shell_thickness, project.shell_offset, project.shell_layups
+    missing = [p for p in mesh.part_names if p not in lays and not th.get(p, 0.0) > 0]
+    if missing:
+        raise DiscretizationError(f"part {missing[0]!r} has no shell thickness (command set_shell_thickness or set_shell_layup)")
+    plain = [p for p in mesh.part_names if p not in lays]
+    mats, of_plain = part_materials(project, plain, isotropic_elastic=True)
     part = mesh.tri_parts[:, 0]
+    layups = [layup_info(project, mesh, i, p, lays[p]) for i, p in enumerate(mesh.part_names) if p in lays]
+    lay_of_part = np.full(len(mesh.part_names), -1, np.int32)
+    for k, li in enumerate(layups):
+        lay_of_part[li["part_index"]] = k
+    mat_of_part = np.full(len(mesh.part_names), -1, np.int32)
+    mat_of_part[[mesh.part_names.index(p) for p in plain]] = of_plain
+    t_part = [lays[p].thickness if p in lays else float(th[p]) for p in mesh.part_names]
+    rho_t_part = [layups[lay_of_part[i]]["areal_mass_t_mm2"] if lay_of_part[i] >= 0 else mats[mat_of_part[i]].rho * t_part[i]
+                  for i in range(len(mesh.part_names))]
     t_el = np.asarray(t_part)[part]
     o_el = np.array([float(offs.get(p, 0.0)) for p in mesh.part_names])[part]
-    rho_el = np.array([mats[i].rho for i in mat_of_part])[part]
+    rho_el = np.asarray(rho_t_part)[part] / t_el
     ctx.rho_t = rho_el * t_el
     for s in analysis.supports:
         s.apply_shell(ctx)
@@ -227,12 +264,14 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
     names = [c.name for c in cases] or ["(no load)"]
     area = integrate.face_scalar(mesh.nodes, mesh.tris, 1.0)
     info = {"physics": "shell", "type": analysis.type, "settings": dict(settings or {}), "mesh": mesh.summary(),
-            "materials": [m.name for m in mats], "thickness": {p: float(th[p]) for p in mesh.part_names},
+            "materials": [m.name for m in mats], "thickness": {p: t_part[i] for i, p in enumerate(mesh.part_names)},
             "area": float(area.sum()), "mass_t": float(integrate.face_scalar(mesh.nodes, mesh.tris, ctx.rho_t).sum()),
             "element": "S6 (CalculiX: expanded to C3D15)",
             "offset": {p: float(offs.get(p, 0.0)) for p in mesh.part_names}}
     if ctx.dropped_drilling:
         info["drilling_rotations_left_free"] = ctx.dropped_drilling
+    if layups:
+        info["layups"] = layups
     local = ~np.isclose(ctx.T, np.eye(3), atol=1e-12).all(axis=(1, 2))
     held_t = ctx.fixed.reshape(-1, 6)[:, :3]
     inplane = held_t & (np.abs(np.einsum("nij,ni->nj", ctx.T, ctx.normals)) < 1 - 1e-6)
@@ -242,10 +281,11 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
                             "leaves its mid-surface node free, so the membrane response near those supports is too soft "
                             "(bending is not affected; see docs/methods shells)"]
     sup = {lab: np.nonzero(ctx.owner == i)[0] for i, lab in enumerate(ctx.labels)}
-    arrays = {"shell_tris": mesh.tris.astype(np.int64), "shell_mat": np.asarray(mat_of_part, np.int32)[part],
+    arrays = {"shell_tris": mesh.tris.astype(np.int64), "shell_mat": mat_of_part[part], "shell_layup": lay_of_part[part],
               "shell_t": t_el, "shell_rho": rho_el, "shell_part": part.astype(np.int32), "shell_offset": o_el,
               "shell_frames": ctx.T}
-    return DiscreteModel(mesh.nodes, np.zeros((0, 10), np.int64), np.zeros(0, np.int32), np.stack([iso_C(m.E, m.nu) for m in mats]),
+    Ctab = np.stack([iso_C(m.E, m.nu) for m in mats]) if mats else np.zeros((0, 6, 6))
+    return DiscreteModel(mesh.nodes, np.zeros((0, 10), np.int64), np.zeros(0, np.int32), Ctab,
                          np.zeros(0), ctx.fixed, ctx.g, ctx.F, names, sup, info, 6, arrays)
 
 
@@ -290,7 +330,8 @@ def solve_static(dm, threads: int = 0):
     try:
         n, nc, tris = len(dm.nodes), len(dm.case_names), dm.arrays["shell_tris"]
         U, RF = ccs.read_dat_all(wd / f"{ccs.JOB}.dat", n, nc)
-        conn, got = ccs.read_expanded(wd / f"{ccs.JOB}.frd", len(tris), ("DISP", "STRESS", "FORC"))
+        layers, got, expanded = ccs.read_expanded(wd / f"{ccs.JOB}.frd", len(tris), ("DISP", "STRESS", "FORC"))
+        conn = ccs.faces(layers)
         disp, stress, forc = got["DISP"], got["STRESS"], got["FORC"]
         if not (len(disp) == len(stress) == len(forc) == nc):
             raise ccs.DeckError(f"the .frd output has not {nc} DISP, STRESS and FORC blocks")
@@ -299,6 +340,7 @@ def solve_static(dm, threads: int = 0):
         per = np.stack([t_el, dm.arrays.get("shell_offset", 0 * t_el) * t_el], axis=1)
         t_node, ot_node = ccs.node_mean(tris, np.repeat(per[:, None, :], 6, axis=1), n).T
         St, Sb, rot = np.zeros((n, 6, nc)), np.zeros((n, 6, nc)), np.zeros((n, 3, nc))
+        lam = laminate_results(dm, conn, disp) if "layups" in dm.info else None
         reactions, balance, moments = {}, {}, {}
         for k, name in enumerate(dm.case_names):
             St[:, :, k] = ccs.node_mean(tris, ccs.gather(stress[k], conn[:, TOP_], 6), n)[:, [0, 1, 2, 3, 5, 4]]
@@ -306,17 +348,17 @@ def solve_static(dm, threads: int = 0):
             du = ccs.node_mean(tris, ccs.gather(disp[k], conn[:, TOP_], 3) - ccs.gather(disp[k], conn[:, BOT_], 3), n)
             rot[:, :, k] = np.cross(nrm, du) / t_node[:, None]
             reactions[name], balance[name], moments[name] = _balance(dm, RF[:, :, k], dm.F[:, k].reshape(n, 6), forc[k],
-                                                                     conn, nrm, -ot_node[:, None] * nrm)
+                                                                     layers, expanded, -ot_node[:, None] * nrm)
     finally:
         if not dm.info.get("settings", {}).get("keep_files"):
             shutil.rmtree(wd, ignore_errors=True)
     worst = max(balance.values())
     if worst > EQUILIBRIUM_TOL:
         raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {EQUILIBRIUM_TOL:.0e})")
-    worst_m = max(m["moment_imbalance"] for m in moments.values())
+    worst_m = max((m["moment_imbalance"] for m in moments.values() if m["moment_imbalance"] is not None), default=0.0)
     if worst_m > MOMENT_TOL:
         raise EquilibriumError(f"moment balance check failed: imbalance {worst_m:.2e} (limit {MOMENT_TOL:.0e})")
-    info = {**ccx_info(winfo, rinfo, t0), "balance": moments, **dm.info,
+    info = {**ccx_info(winfo, rinfo, t0), "balance": moments, **dm.info, **({"laminate": lam} if lam else {}),
             "note": "U (of the mid-surface point of a node) and RF from the .dat (7 significant digits); stresses, rotations and reaction "
                     "moments from the expanded C3D15 nodes in the .frd (6 significant digits); rotations about the shell "
                     "normal not given"}
@@ -328,37 +370,93 @@ def solve_static(dm, threads: int = 0):
 TOP_, BOT_ = np.array(ccs.TOP), np.array(ccs.BOT)
 
 
-def _balance(dm, RF: np.ndarray, F: np.ndarray, forc, conn: np.ndarray, nrm: np.ndarray, arm_load: np.ndarray):
+def laminate_results(dm, conn: np.ndarray, disp: list) -> dict:
+    """Ply stresses and the first-ply failure of the layup parts per case (`feab.kernel.laminate`): the in-plane strains of
+    the bottom and top faces at the centroid of every element (tri6 gradient of the displacements of the expanded
+    nodes in the layup axes e1, e2), linear through the thickness, the ply stresses (sigma1, sigma2, tau12) at the bottom
+    and top face of every ply, the reserve factor R of the criterion (setting `failure_criterion`) where the ply
+    material has strengths. Per case and part: the smallest R with its element, ply and face, and per ply the smallest R
+    and the largest stresses."""
+    from feab.kernel import laminate as lm
+    crit = str(dm.info.get("settings", {}).get("failure_criterion") or "tsai_wu")
+    tris, lay_el = dm.arrays["shell_tris"], dm.arrays["shell_layup"]
+    out = {"criterion": crit, "note": "classical lamination theory at the element centroids (no transverse shear stress); "
+                                      "R = the load factor to the first-ply failure", "cases": {}}
+    for k, name in enumerate(dm.case_names):
+        parts = {}
+        for li, lay in enumerate(dm.info["layups"]):
+            els = np.nonzero(lay_el == li)[0]
+            e1, e2 = np.asarray(lay["e1"]), np.asarray(lay["e2"])
+            X = dm.nodes[tris[els]]
+            eb = lm.tri6_surface_strain(X, ccs.gather(disp[k], conn[els][:, BOT_], 3), e1, e2)
+            et = lm.tri6_surface_strain(X, ccs.gather(disp[k], conn[els][:, TOP_], 3), e1, e2)
+            plies = lay["plies"]
+            Qs = [lm.reduced_stiffness(p["E1"], p["E2"], p["nu12"], p["G12"]) for p in plies]
+            sig = lm.ply_stresses(eb, et, Qs, [p["thickness"] for p in plies], [p["angle"] for p in plies])   # (m, np, 2, 3)
+            R = np.full(sig.shape[:3], np.inf)
+            for j, p in enumerate(plies):
+                if p["strengths"]:
+                    R[:, j] = lm.reserve_factor(sig[:, j], p["strengths"], crit)
+            per_ply = []
+            for j, p in enumerate(plies):
+                r = R[:, j]
+                per_ply.append({"ply": j + 1, "material": p["material"], "angle": p["angle"],
+                                "min_reserve_factor": float(r.min()) if p["strengths"] else None,
+                                "max_abs_stress_MPa": [float(v) for v in np.abs(sig[:, j]).max(axis=(0, 1))]})
+            rec = {"elements": int(len(els)), "plies": per_ply}
+            if np.isfinite(R).any():
+                e, j, f = np.unravel_index(int(np.argmin(R)), R.shape)
+                rec.update({"min_reserve_factor": float(R[e, j, f]), "element": int(els[e]), "ply": int(j) + 1,
+                            "face": ("bottom", "top")[f], "centroid": [float(v) for v in X[e, :3].mean(axis=0)],
+                            "stress_ply_MPa": [float(v) for v in sig[e, j, f]]})
+            parts[lay["part"]] = rec
+        rs = [p["min_reserve_factor"] for p in parts.values() if "min_reserve_factor" in p]
+        out["cases"][name] = {"parts": parts, "min_reserve_factor": min(rs) if rs else None}
+    return out
+
+
+SLOT_NODE = np.array([0, 1, 2, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5])   # C3D15 slot -> its tri6 node
+
+
+def _balance(dm, RF: np.ndarray, F: np.ndarray, forc, layers: np.ndarray, expanded, arm_load: np.ndarray):
     """Reactions {support: [Fx Fy Fz Mx My Mz]} (moments about the origin; a node held by two supports counts for the first),
     the equilibrium measure (the residual of the free translations, as the other analyses, or the global force balance,
     the larger one) and the global moment balance of one case. F (n, 6) = nodal forces and moments; a nodal force acts on
-    the mid-surface, at x + arm_load."""
+    the mid-surface, at x + arm_load. A model with composite sections: CalculiX 2.23 writes no forces of the expanded
+    nodes of a composite element (measured: zero), so the reaction moment is the one that balances the loads and the
+    reaction forces (given for a single support only; the moment balance is then not a check: None)."""
     n = len(dm.nodes)
     fixed = dm.fixed.reshape(n, 6)
     held = fixed.any(axis=1)
     R = RF - F[:, :3]
-    # moment of the forces of the expanded nodes about their shell node: arm = (side t/2 - offset t) n, side -1 0 +1
+    # moment of the forces of the expanded nodes (every layer) about their shell node: arm = the expanded node - the node
     tris, t_el = dm.arrays["shell_tris"], dm.arrays["shell_t"]
-    o_el = dm.arrays.get("shell_offset", 0 * t_el)
-    slots = np.array([[0, 3, 9], [1, 4, 10], [2, 5, 11], [6, 12, 12], [7, 13, 13], [8, 14, 14]])
-    side = np.tile(np.array([[-0.5, 0.5, 0.0]] * 3 + [[-0.5, 0.5, 0.5]] * 3).ravel(), len(tris))
-    v = np.repeat(tris.ravel(), 3)
-    xid = conn[:, slots].reshape(-1)
-    arm = ((side - np.repeat(o_el, 18)) * np.repeat(t_el, 18))[:, None] * nrm[v]
+    v = np.broadcast_to(tris[:, None, SLOT_NODE], layers.shape).reshape(-1)
+    xid = layers.reshape(-1)
     keep = held[v]
     _, u = np.unique(np.stack([v[keep], xid[keep]], axis=1), axis=0, return_index=True)
-    v, xid, arm = v[keep][u], xid[keep][u], arm[keep][u]
+    v, xid = v[keep][u], xid[keep][u]
+    eids, exyz = expanded
+    lut = np.full(int(max(eids.max(initial=0), xid.max(initial=0))) + 1, -1, np.int64)
+    lut[eids] = np.arange(len(eids))
+    arm = exyz[lut[xid]] - dm.nodes[v]
     Mn = np.zeros((n, 3))
     np.add.at(Mn, v, np.cross(arm, ccs.gather(forc, xid, 3)))
     Mr = Mn - np.cross(arm_load, F[:, :3]) - F[:, 3:]                    # reaction moment about the node
+    composite = "layups" in dm.info
+    if composite:                                                         # no expanded-node forces: global balance
+        Mr[:] = 0.0
+        m_total = -(np.cross(dm.nodes + arm_load, F[:, :3]) + F[:, 3:]).sum(axis=0) - np.cross(dm.nodes[held], R[held]).sum(axis=0)
     owner = np.full(n, -1)
     out = {}
     for i, (lab, dofs) in enumerate(dm.support_dofs.items()):
         nodes = np.unique(dofs // 6)
         nodes = nodes[owner[nodes] < 0]
         owner[nodes] = i
-        r = np.concatenate([R[nodes].sum(axis=0), (np.cross(dm.nodes[nodes], R[nodes]) + Mr[nodes]).sum(axis=0)])
-        out[lab] = [float(x) for x in r]
+        m = (np.cross(dm.nodes[nodes], R[nodes]) + Mr[nodes]).sum(axis=0)
+        if composite:
+            m = m + m_total if len(dm.support_dofs) == 1 else np.full(3, np.nan)
+        out[lab] = [float(x) for x in np.concatenate([R[nodes].sum(axis=0), m])]
     # force scale: the forces and reactions, and the couples (moment / thickness) of the nodal moments and reaction moments
     scale = float(np.abs(F[:, :3]).sum() + np.abs(R[held]).sum()
                   + (np.abs(F[:, 3:]).sum() + np.abs(Mr[held]).sum()) / t_el.mean()) + 1e-300
@@ -371,8 +469,8 @@ def _balance(dm, RF: np.ndarray, F: np.ndarray, forc, conn: np.ndarray, nrm: np.
     size = float(np.linalg.norm(x.max(axis=0) - x.min(axis=0))) or 1.0
     mscale = float(np.linalg.norm(mF, axis=1).sum() + np.linalg.norm(mR, axis=1).sum()) + 1e-6 * size * scale
     return out, max(resid, float(np.linalg.norm(fsum)) / scale), {
-        "force_residual_N": [float(c) for c in fsum], "moment_residual_Nmm": [float(c) for c in msum],
-        "moment_imbalance": float(np.linalg.norm(msum) / mscale)}
+        "force_residual_N": [float(c) for c in fsum], "moment_residual_Nmm": None if composite else [float(c) for c in msum],
+        "moment_imbalance": None if composite else float(np.linalg.norm(msum) / mscale)}
 
 
 def solve_modal_ccx(dm, threads: int, backend, n_rigid: int, note: str, head: dict | None = None, segment: float | None = None):

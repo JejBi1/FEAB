@@ -54,6 +54,55 @@ Smallest det J <= 0 at a Gauss point: `ElementError` "inverted or degenerate ele
 5. A. H. Stroud: Approximate Calculation of Multiple Integrals. Prentice-Hall, Englewood Cliffs NJ, 1971 (conical product rules).
 6. D. A. Dunavant: High degree efficient symmetrical Gaussian quadrature rules for the triangle. International Journal for Numerical Methods in Engineering 21, 1129-1148, 1985.
 
+## orthotropic_material
+
+### Purpose
+Elasticity of fibre composites, wood, rolled or printed materials: different moduli along three normal material axes,
+and the coordinate systems that orient them (also used by supports and loads in local axes).
+
+### Method
+Coordinate system (`Project.coordinate_systems`, `feab/kernel/csys.py`): origin, z axis, x axis made normal to z,
+y = z x x. Rectangular: the same axes everywhere. Cylindrical: at a point, e_r from the axis to the point, e_theta = e_z x e_r,
+e_z; a point on the axis takes the x axis as e_r.
+
+Orthotropic material (`Material.model = "orthotropic"`): E1 = `E`, E2, E3, nu12 = `nu`, nu13, nu23, G12, G13, G23 in the
+axes 1 2 3 = x y z of a rectangular coordinate system `orientation` ('' = global). The compliance in material axes is
+S11 = 1/E1, S22 = 1/E2, S33 = 1/E3, S12 = -nu12/E1, S13 = -nu13/E1, S23 = -nu23/E2, S44 = 1/G12, S55 = 1/G13, S66 = 1/G23
+(Voigt 11 22 33 12 13 23, engineering shear), C = S^-1 [1]. With the rows of R = the material axes in global coordinates
+and T the strain transformation eps_local = T eps_global (engineering shear), C_global = T^T C T, so the strain energy
+eps^T C eps is the same in both axes [2]. Conductivity: K_global = R^T diag(k, k2, k3) R (0 = k).
+
+### Why this option
+- The element code takes a full 6 x 6 C per material already (`Ctab`): an oriented orthotropic material is one more entry
+  of that table and every structural analysis (statics, eigen analyses, dynamics, buckling, fatigue) takes it unchanged.
+- One orientation per material keeps the data small. A material along a cylindrical system (wound tubes) would need a C per
+  element; it is refused for now.
+- The thermal expansion stays isotropic (alpha): the thermal force kernel takes one alpha per material.
+
+### Internal procedure
+- `feab.discrete.elasticity(project, material)` builds C_global; `conductivity` the 3 x 3 for the heat analyses.
+- The CalculiX deck writes an anisotropic C as `*ELASTIC, TYPE=ANISO` (the 21 constants D1111 ... D2323, the order of the
+  FEAB Voigt vector); the Nastran bulk data file as MAT9 (G11 ... G66 in the Nastran order x y z xy yz zx). The cross-check
+  then compares the same matrix.
+- Shell and 2D analyses take isotropic materials only (an error names the material).
+
+### Checks
+- S not positive definite (for example nu12^2 >= E1 / E2): `DiscretizationError` with the conditions.
+- An orthotropic material without E, E2, E3, G12, G13, G23 > 0; an orientation that is not a rectangular coordinate
+  system or does not exist; x parallel to z: `SchemaError`.
+
+### Validation
+- `tests/test_orthotropic.py`: equal constants give `iso_C` to 1e-12; the compliance terms; the strain energy is invariant
+  under a random rotation; the axis 1 along global y gives E1 along y; uniform tension of a block along x and y with and
+  without rotation is exact (patch test, rtol 1e-9); conductivity in material axes; the cards of CalculiX and Nastran.
+- `tests/test_orthotropic.py::test_orthotropic_static_and_modal_agree_with_calculix`: a skew-oriented material, statics and
+  the first two natural frequencies equal to CalculiX `*ELASTIC, TYPE=ANISO` on the same mesh.
+
+### Sources
+1. R. M. Jones: Mechanics of Composite Materials, 2nd edition. Taylor & Francis, 1999, chapter 2. (not verified)
+2. T. C. T. Ting: Anisotropic Elasticity. Oxford University Press, 1996, chapter 2 (transformation of the elasticity). (not verified)
+3. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.22, *ELASTIC (TYPE=ANISO). https://www.dhondt.de/ccx_2.22.pdf
+
 ## constraint_elimination
 
 ### Purpose
@@ -289,6 +338,49 @@ The film heat enters the heat balance (see `equilibrium_checks`).
 ### Sources
 1. T. J. R. Hughes: The Finite Element Method: Linear Static and Dynamic Finite Element Analysis. Dover, 2000.
 
+## contact_conductance
+
+### Purpose
+Heat flow across the interface of two parts that are not bonded: a bolted or pressed joint, a thermal pad, a satellite
+unit on its panel. The contact conductance h [W/(m^2 K)] is the inverse of the contact resistance per area; the heat flow
+per area is h (T_slave - T_master).
+
+### Method
+For every point x of the rule of a slave face the master point is its projection onto the master faces (nearest point,
+`feab/kernel/surface.py`); with v = [N_s(x), -N_m(y)] on the 12 nodes of the slave face and the hit master face the
+conductance matrix is C = sum h dA v v^T (`feab.kernel.heat.gap_conductance`). C is symmetric positive semi-definite, it
+transfers no heat when the two sides have the same temperature (sum N = 1) and it adds the pairs of slave and master
+nodes to the matrix pattern. The heat from the master into the slave faces = - sum h dA v . T.
+
+### Why this option
+- The meshes of the two parts need not match: one-sided (slave) integration with the projection is the classical
+  node-to-surface coupling for heat; a mortar method would need the clipped face overlaps.
+- The master faces cut a slave face, so the master shape functions are only piecewise smooth on it: the slave face rule
+  is the 6-point rule on 4 x 4 sub-triangles (`GAP_DIVISIONS`), the quadrature error falls quickly with it.
+- A linear h is what joint data give (VDI 2230, ECSS-E-HB-31-01 contact conductances); a pressure-dependent h would need
+  the structural contact pressure.
+
+### Internal procedure
+- `Context.add_conductance` refuses faces that share mesh nodes (bonded parts: the same temperature already).
+- The points become `tc_conn` (p, 12), `tc_v` (p, 12), `tc_w` (p,) in the discrete model; `heat.assemble` adds w v v^T
+  to K in the steady and the transient heat analyses (also in the right-hand side of the prescribed temperatures).
+- The conductance heat is internal: it enters the heat balance at the free nodes, not the heat of a condition; the
+  heat across each pair is in info["contact_conductance_W"].
+
+### Checks
+- The slave and the master selection the same, or h <= 0: `SchemaError`.
+- A structural analysis: refused (a thermal boundary condition).
+
+### Validation
+- `tests/test_heat.py::test_contact_conductance_in_series_on_non_matching_meshes`: two cubes with 2 x 2 and 3 x 3 faces at
+  the interface: the temperature of both blocks and the jump q / h exact to 1e-8 degC, the heat across rel. 1e-9.
+- `test_contact_conductance_in_a_transient_reaches_the_steady_state`: the transient ends in the same steady state.
+- `test_contact_conductance_refusals`.
+
+### Sources
+1. F. P. Incropera, D. P. DeWitt: Fundamentals of Heat and Mass Transfer. Wiley (thermal contact resistance).
+2. ECSS-E-HB-31-01 Part 3A: Thermal design handbook, thermal contact conductance. (not verified)
+
 ## radiation_film
 
 ### Purpose
@@ -508,6 +600,42 @@ The used limit is 0.9 times the critical step.
 ### Sources
 1. E. Hinton, T. Rock, O. C. Zienkiewicz: A note on mass lumping and related processes in the finite element method. Earthquake Engineering and Structural Dynamics 4 (3), 245-249, 1976.
 2. G. H. Golub, C. F. Van Loan: Matrix Computations, 4th edition. Johns Hopkins University Press, 2013 (Gershgorin theorem, power method). (not verified)
+
+## element_blocks
+
+### Purpose
+Stiffness and mass outside the tet10 elements: surface springs, point masses on reference points or on faces, surface
+masses. One mechanism for every structural analysis that eliminates constraint equations.
+
+### Method
+A block is a symmetric dense matrix K_b and / or M_b on a list of DOFs d_b (extended numbering: mesh DOFs, then the DOFs of
+the extra nodes). A = the sparse sum of the blocks. With u = T w + c (no constraint equations: T selects the free DOFs,
+c = the prescribed values) the reduced system gets T^T A_K T in K, - T^T A_K c on the right-hand side and T^T A_M T in the
+consistent mass (`Space.block_map`, `blocks.insert_upper`). The sparsity pattern gets every pair of nodes of a block and
+the masters of its dependent nodes before the assembly (`assembly.assemble(..., groups)`, `constraints.assemble`).
+
+### Why this option
+- Assembling the blocks into the pattern keeps one factorization and the symmetric positive definite system.
+- Sparse products T^T A T reuse the map of the constraint elimination, so a spring on a rigid face or a mass on a pair needs
+  no special case.
+
+### Internal procedure
+- Statics: the forces of the stiffness blocks A_K u join the internal forces in the equilibrium check; the reaction of an
+  elastic support = - its spring forces.
+- Lumped mass: blocks on extra nodes exactly; blocks on mesh DOFs by HRZ per component.
+- Uniform acceleration: the mesh part of M_b a is a nodal load of the case (`Context.add_acceleration`), the part on extra
+  nodes enters through `Space.inertia`.
+- Analysis types without the capability "constraints" refuse blocks.
+
+### Checks
+- A block larger than 6000 DOFs, a DOF twice in a block, a non-symmetric block: `DiscretizationError`.
+- An entry of T^T A T outside the pattern: `BlockError` (an internal error).
+
+### Validation
+- `tests/test_masses.py` (all tests) and `tests/test_loads.py::test_rotation_loads_a_point_and_a_surface_mass`.
+
+### Sources
+1. K. J. Bathe: Finite Element Procedures, 2nd edition, 2014, assembly of element matrices. (not verified)
 
 ## memory_plan_precision
 

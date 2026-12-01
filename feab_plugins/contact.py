@@ -22,6 +22,10 @@ part pairs compose: their copied nodes are disjoint (the open weld root never co
 Normal behaviour: linear penalty pressure p = K x overclosure, K = `stiffness` (0 = 10 x the smallest E of the model per
 mm, the FEA Studio default); friction: Coulomb with the coefficient `mu` (0 = frictionless) and the stick slope
 lambda = K / 100 (CalculiX *FRICTION).
+
+Interference fit (`interference` > 0, a press or shrink fit; < 0 = a clearance): CalculiX *CLEARANCE replaces the
+geometric gap of the pair by - interference, so the faces may coincide in the mesh (nominal diameters) and the
+overlap is resolved in the first step (ramped with the step time).
 """
 from __future__ import annotations
 
@@ -44,6 +48,8 @@ class Contact(Feature):
                              help="(A, B) of a conforming mesh: the interface is opened, slave = B side, master = A side")
     mu: float = field(0.0, min=0.0, help="Coulomb friction coefficient (0 = frictionless)")
     stiffness: float = field(0.0, unit="MPa/mm", min=0.0, help="Penalty stiffness K (0 = 10 x the smallest E per mm)")
+    interference: float = field(0.0, unit="mm", help="Interference (press fit) > 0 or clearance < 0 of the faces as they "
+                                                      "are in the mesh (0 = the mesh gap)")
     name: str = field("", help="Name of the pair (empty = 'Contact i')")
 
     def validate(self) -> None:
@@ -128,7 +134,8 @@ class Contact(Feature):
                 raise DiscretizationError(f"contact {self.slave!r} - {self.master!r}: the faces share mesh nodes (a bonded "
                                           "joint); mesh the two parts apart, or give the contact by parts")
         ctx.contacts.append({"name": name, "slave": slave, "master": master, "mu": float(self.mu),
-                             "stiffness": float(self.stiffness), "slave_tris": s, "master_tris": m,
+                             "stiffness": float(self.stiffness), "interference": float(self.interference),
+                             "slave_tris": s, "master_tris": m,
                              **({"parts": list(self.parts)} if self.parts else {})})
 
     def _interface(self, ctx: Context) -> tuple[np.ndarray, np.ndarray]:
@@ -145,6 +152,28 @@ class Contact(Feature):
         if (slave == master).any():
             raise DiscretizationError(f"contact {self.parts[0]!r} - {self.parts[1]!r}: an interface node has no copy")
         return slave, master
+
+
+@feature("compression_only_support", "support", "Compression-only support (CalculiX, nonlinear_static)")
+class CompressionOnlySupport(Feature):
+    """The faces may lift off but not move into the support: a contact pair with a rigid ground (CalculiX,
+    nonlinear_static). The deck writer generates the ground: one fixed tet10 on every face (its base = a copy of the face,
+    the apex outside the part), the master surface of the pair; the reaction = the force of the pair."""
+
+    selection: str = field(help="Selection of the supported faces")
+    stiffness: float = field(0.0, unit="MPa/mm", min=0.0, help="Foundation modulus = penalty stiffness K (0 = rigid: 10 x "
+                                                                 "the smallest E per mm)")
+    mu: float = field(0.0, min=0.0, help="Coulomb friction coefficient (0 = frictionless: the faces slide freely)")
+    gap: float = field(0.0, unit="mm", min=0.0, help="Initial gap between the faces and the support")
+    name: str = field("", help="Name (empty = the selection)")
+
+    def discretize(self, ctx: Context) -> None:
+        s = ctx.faces(self.selection)
+        if not len(s):
+            raise DiscretizationError(f"compression-only support {self.selection!r}: the selection has no mesh faces")
+        ctx.contacts.append({"name": self.name or self.selection, "slave": self.selection, "master": "", "ground": True,
+                             "mu": float(self.mu), "stiffness": float(self.stiffness), "interference": -float(self.gap),
+                             "slave_tris": s, "master_tris": None})
 
 
 def node_sides(mesh, cut: np.ndarray) -> dict[int, dict[int, int]]:

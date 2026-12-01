@@ -123,6 +123,35 @@ def radiation_tangent(rf, Tfull: np.ndarray, fm: np.ndarray, x: np.ndarray, base
     return (data, rf.coupling(H, free)) if getattr(rf, "coupled", False) else data
 
 
+def couple(dm: DiscreteModel):
+    """The contact conductance points of the model for `hk.assemble` (None without)."""
+    a = dm.arrays
+    return (a["tc_conn"], a["tc_v"], a["tc_w"]) if "tc_conn" in a else None
+
+
+def conductance_heat(dm: DiscreteModel, T: np.ndarray):
+    """Contact conductance for nodal temperatures T (n, nc): (C T (n, nc), heat from the master into the slave faces per
+    label [mW] (nc lists))."""
+    nn, nc = T.shape
+    CT = np.zeros((nn, nc))
+    per = [dict() for _ in range(nc)]
+    if "tc_conn" not in dm.arrays:
+        return CT, per
+    conn, v, w, lab = (dm.arrays[k] for k in ("tc_conn", "tc_v", "tc_w", "tc_label"))
+    for k in range(nc):
+        q = w * np.einsum("pi,pi->p", v, T[conn, k])                       # h dA (T_s - T_m) per point
+        CT[:, k] = np.bincount(conn.ravel(), (q[:, None] * v).ravel(), minlength=nn)
+        for i, name in enumerate(dm.info.get("conductance_labels", [])):
+            per[k][name] = -float(q[lab == i].sum())
+    return CT, per
+
+
+def conductance_info(dm: DiscreteModel, T: np.ndarray) -> dict:
+    """{case: {conductance label: heat from the master into the slave faces [W]}} (T (n, nc) of the cases)."""
+    per = conductance_heat(dm, T)[1]
+    return {name: {k: v / W for k, v in per[i].items()} for i, name in enumerate(dm.case_names)}
+
+
 def film_heat(dm: DiscreteModel, T: np.ndarray):
     """Film contributions for nodal temperatures T (n, nc): (H T (n, nc), heat into the body per film label [mW] (nc lists))."""
     a = dm.arrays
@@ -172,6 +201,7 @@ def heat_flows(dm: DiscreteModel, T: np.ndarray, free: np.ndarray, Qc: np.ndarra
     `floor` = a size of the conduction terms (1e-6 * sum |K| |T|) so that a body without any heat flow is judged by round-off.
     """
     HT, films = film_heat(dm, T)
+    HT = HT + conductance_heat(dm, T)[0]                  # inside the model: in the balance, not a heat of a condition
     Fr, rads = radiation_heat(dm, T, rf)
     a = dm.arrays
     film_rhs = np.zeros(len(dm.nodes))
@@ -304,7 +334,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     t0 = time.perf_counter()
     a = dm.arrays
     free, indptr, indices, dK, _, rhs_g = hk.assemble(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, a["capacity"], dm.fixed, dm.g,
-                                                      a.get("film_tris"), a.get("film_h"), capacity=False)
+                                                      a.get("film_tris"), a.get("film_h"), capacity=False, couple=couple(dm))
     t["assembly"] = time.perf_counter() - t0
     nf = len(rhs_g)
     B = dm.F[free >= 0] + rhs_g[:, None]
@@ -338,6 +368,8 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
             **dm.info}
     if nonlinear is not None:
         info["nonlinear"] = nonlinear
+    if "tc_conn" in a:
+        info["contact_conductance_W"] = conductance_info(dm, T)
     if cavity_info(rf):
         info["cavity_radiation"] = cavity_info(rf)
     if warnings:

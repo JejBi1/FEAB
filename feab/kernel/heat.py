@@ -15,7 +15,8 @@ import numpy as np
 
 from feab.kernel.assembly import (ElementError, _find, add_blocks, det_jacobian, dof_pattern, element_G, free_numbering,
                                   node_pattern, straight_det)
-from feab.kernel.elements import (TET_DN4, TET_DN64, TET_EDGES, TET_EXTRAP, TET_MREF, TET_N64, TET_W4, TET_W64, TRI_N6)
+from feab.kernel.elements import (TET_DN4, TET_DN64, TET_EDGES, TET_EXTRAP, TET_MREF, TET_N64, TET_W4, TET_W64, TRI_GAUSS6, TRI_N6,
+                                  TRI_W6, tri6_dN, tri6_N)
 
 
 @nb.njit(cache=True)
@@ -132,11 +133,56 @@ class RadiationFaces:
         add_blocks(self.tris, H, free, np.zeros(self.nn), indptr, indices, data, np.zeros(int((free >= 0).sum())))
 
 
-def assemble(nodes, tets, mat_of, Ktab, cap, fixed, g, film_tris=None, film_h=None, capacity=True):
-    """-> (free, indptr, indices, dK, dM | None, rhs_g). Film faces (convection) are added to K (h * int N N)."""
+GAP_DIVISIONS = 4                    # the slave face rule: n x n sub-triangles of the 6-point rule (non-matching meshes)
+
+
+def sub_rule(n: int) -> tuple[np.ndarray, np.ndarray]:
+    """Points (p, 2) and weights (p,) of the 6-point rule on each of the n^2 sub-triangles of the reference triangle."""
+    pts, wts = [], []
+    for i in range(n):
+        for j in range(n - i):
+            for a, b, c in (((i, j), (i + 1, j), (i, j + 1)),) + ((((i + 1, j), (i + 1, j + 1), (i, j + 1)),) if i + j < n - 1 else ()):
+                A, B, C = (np.array(v, float) / n for v in (a, b, c))
+                pts.append(A + np.outer(TRI_GAUSS6[:, 0], B - A) + np.outer(TRI_GAUSS6[:, 1], C - A))
+                wts.append(TRI_W6 / n ** 2)
+    return np.concatenate(pts), np.concatenate(wts)
+
+
+def gap_conductance(nodes: np.ndarray, slave: np.ndarray, master: np.ndarray, h: float, divisions: int = GAP_DIVISIONS):
+    """Contact conductance h (T_s - T_m) between the tri6 faces `slave` (k, 6) and `master` (m, 6): every point of the
+    rule of a slave face (`sub_rule`: the master faces cut a slave face, so N_m is only piecewise smooth on it) is
+    projected onto the master faces (nearest point, `feab.kernel.surface.project`); per point v = [N_s, -N_m] on its 12
+    nodes (the slave face, the master face it hits) and w = h dA. The block of a point is w v v^T
+    (`conductance_blocks`). Returns (conn (pk, 12), v (pk, 12), w (pk,))."""
+    from feab.kernel.surface import project
+    rs, wq = sub_rule(divisions)
+    N = np.stack([tri6_N(r, t) for r, t in rs])                       # (q, 6)
+    dN = np.stack([tri6_dN(r, t) for r, t in rs])                     # (q, 2, 6)
+    X = nodes[slave]
+    x = np.einsum("qi,kic->kqc", N, X)
+    da = np.linalg.norm(np.cross(np.einsum("qi,kic->kqc", dN[:, 0], X), np.einsum("qi,kic->kqc", dN[:, 1], X)), axis=2) * wq
+    face, Nm, _ = project(nodes, master, x.reshape(-1, 3))
+    v = np.concatenate([np.tile(N, (len(slave), 1)), -Nm], axis=1)
+    conn = np.concatenate([np.repeat(slave, len(N), axis=0), master[face]], axis=1)
+    return conn.astype(np.int64), v, float(h) * da.ravel()
+
+
+def conductance_blocks(v: np.ndarray, w: np.ndarray) -> np.ndarray:
+    """(p, 12, 12) = w v v^T of the conductance points."""
+    return w[:, None, None] * v[:, :, None] * v[:, None, :]
+
+
+def assemble(nodes, tets, mat_of, Ktab, cap, fixed, g, film_tris=None, film_h=None, capacity=True, couple=None):
+    """-> (free, indptr, indices, dK, dM | None, rhs_g). Film faces (convection) are added to K (h * int N N), `couple` =
+    (conn, v, w) of `gap_conductance` (contact conductance between faces that share no element) too."""
     nn = len(nodes)
     free = free_numbering(fixed)
-    nptr, ncol = node_pattern(nn, tets)
+    pairs = None
+    if couple is not None and len(couple[0]):
+        a, b = np.triu_indices(couple[0].shape[1])
+        ca, cb = couple[0][:, a], couple[0][:, b]
+        pairs = (np.minimum(ca, cb), np.maximum(ca, cb))
+    nptr, ncol = node_pattern(nn, tets, pairs)
     indptr, indices = dof_pattern(nn, nptr, ncol, free, 1)
     del nptr, ncol
     nf = int((free >= 0).sum())
@@ -150,6 +196,8 @@ def assemble(nodes, tets, mat_of, Ktab, cap, fixed, g, film_tris=None, film_h=No
     if film_tris is not None and len(film_tris):
         H = face_mass(nodes, film_tris) * np.asarray(film_h, float)[:, None, None]
         add_blocks(film_tris.astype(np.int64), H, free, g, indptr, indices, dK, rhs_g)
+    if pairs is not None:
+        add_blocks(couple[0], conductance_blocks(couple[1], couple[2]), free, g, indptr, indices, dK, rhs_g)
     return free, indptr, indices, dK, (dM if capacity else None), rhs_g
 
 

@@ -37,7 +37,8 @@ INT_MAX = 2_000_000_000
 RED = "#d9534f"
 INVALID_QSS = "QLineEdit, QAbstractSpinBox, QComboBox, QTableWidget, QPlainTextEdit, QListWidget, QGroupBox {border: 1px solid #d9534f;}"
 ROLE_CONTEXT = {"selection": "selections", "selections": "selections", "material": "materials", "case": "cases",
-                "analysis": "analyses", "part": "parts", "parts": "parts", "node": "nodes", "member": "members", "members": "members"}
+                "analysis": "analyses", "part": "parts", "parts": "parts", "node": "nodes", "member": "members", "members": "members",
+                "csys": "csys"}
 TABLE_ROLES = {"edges": "selection", "part_sizes": "part", "face_sizes.selection": "selection"}       # a column of a table by field name
 AXES = ("x", "y", "z")
 MAX_TABLE_ROWS_SHOWN = 6
@@ -53,6 +54,7 @@ class FormContext:
     parts: list[str] = dc_field(default_factory=list)
     nodes: list[str] = dc_field(default_factory=list)
     members: list[str] = dc_field(default_factory=list)
+    csys: list[str] = dc_field(default_factory=list)
 
     def choices(self, role: str) -> list[str]:
         return list(getattr(self, ROLE_CONTEXT.get(role, ""), []) or [])

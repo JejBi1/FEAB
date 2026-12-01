@@ -29,7 +29,7 @@ from feab.kernel.assembly import thermal_forces
 from feab.kernel.recovery import recover, von_mises
 from feab.post import TransientResults
 from feab.post.bolt_dynamics import COMPONENTS
-from feab.post.probes import Probes, StressPatch, von_mises6
+from feab.post.probes import Probes, StressPatch
 
 PROBE_CHUNK = 4096               # columns (steps x cases) per stress recovery of the probe patches
 
@@ -362,7 +362,7 @@ class Recorder:
                 S[:, :, sl] = self.patch.stresses(cols[:, sl], None if dTc is None else np.ascontiguousarray(dTc[:, sl]))
             S = np.moveaxis(S.reshape(len(pr), 6, ns, nc), 2, 1)                 # (np, ns, 6, nc)
             arrays["S_MPa"] = S
-            arrays["von_mises_MPa"] = von_mises6(S, axis=2)
+            arrays["von_mises_MPa"] = von_mises(S, axis=2)
         return pr.collect(arrays)
 
     def results(self, info: dict) -> TransientResults:

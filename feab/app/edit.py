@@ -108,6 +108,21 @@ def _material_refs(project: Project, name: str) -> list[_Ref]:
     return refs
 
 
+def _csys_refs(project: Project, name: str) -> list[_Ref]:
+    refs = []
+    for m in project.materials:
+        if m.orientation == name:
+            refs.append(_Ref(f"material {m.name!r}: orientation", lambda new, m=m: setattr(m, "orientation", new),
+                             lambda m=m: setattr(m, "orientation", "")))
+    for a in project.analyses:
+        for domain, case, lst, f in a.feature_slots():
+            for fld in dataclasses.fields(f):
+                if field_role(fld.name) == "csys" and getattr(f, fld.name) == name:
+                    refs.append(_Ref(f"{_where(a, domain, case, f)} (field {fld.name})",
+                                     lambda new, f=f, k=fld.name: setattr(f, k, new), lambda lst=lst, f=f: _drop_from(lst, f)))
+    return refs
+
+
 def _analysis_refs(project: Project, name: str) -> list[_Ref]:
     refs = []
     for a in project.analyses:
@@ -222,6 +237,19 @@ def remove_material(self: Session, name: str, force: bool = False) -> dict:
 
 
 @command
+def remove_coordinate_system(self: Session, name: str, force: bool = False) -> dict:
+    """Remove a coordinate system. One that a material (orientation) or a feature (field csys) uses is refused with the list of
+    the users; `force` sets those materials to the global axes and removes those features. Returns what was cleared."""
+    cs = next((x for x in self.project.coordinate_systems if x.name == name), None)
+    if cs is None:
+        raise CommandError(f"remove_coordinate_system: unknown coordinate system {name!r} "
+                           f"(coordinate systems: {', '.join(x.name for x in self.project.coordinate_systems) or 'none'})")
+    dropped = _use_refs("remove_coordinate_system", "coordinate system", name, _csys_refs(self.project, name), force)
+    self.project.coordinate_systems = [x for x in self.project.coordinate_systems if x is not cs]
+    return {"removed": name, "removed_users": dropped}
+
+
+@command
 def remove_analysis(self: Session, name: str, force: bool = False) -> dict:
     """Remove an analysis with its supports, loads, connections and probes, and its results. An analysis that another
     one takes its results from (a link, a temperature_field) is refused with the list of the users; `force` removes
@@ -284,7 +312,7 @@ def update_feature(self: Session, analysis: str, domain: str, index: int | None 
 
 @command
 def rename(self: Session, kind: str, name: str, new_name: str, analysis: str = "") -> dict:
-    """Rename a selection, material, analysis, mesh, load case (`analysis` = its analysis) or a connection / probe
+    """Rename a selection, material, analysis, coordinate system (kind csys), mesh, load case (`analysis` = its analysis) or a connection / probe
     (kind connection | probe | feature, `analysis` = its analysis) and point every reference at the new name: features and
     face refinements (selection), part assignments, the default material and frame sections (material), links and
     sources (analysis), analyses (mesh), the features, the setting sequence and base_case (load case). Results that
@@ -305,6 +333,9 @@ def rename(self: Session, kind: str, name: str, new_name: str, analysis: str = "
     elif kind == "analysis":
         _require("analysis", name, [x.name for x in p.analyses], new)
         refs, hold = _analysis_refs(self.project, name), p.analysis(name)
+    elif kind == "csys":
+        _require("coordinate system", name, [x.name for x in p.coordinate_systems], new)
+        refs, hold = _csys_refs(self.project, name), p.csys(name)
     elif kind == "mesh":
         if name == DEFAULT_MESH:
             raise CommandError("rename: the default mesh cannot be renamed")
@@ -325,7 +356,7 @@ def rename(self: Session, kind: str, name: str, new_name: str, analysis: str = "
         hits[0].name = new
         return {"renamed": name, "to": new, "kind": kind, "references": []}
     else:
-        raise CommandError(f"rename: unknown kind {kind!r} (selection, material, analysis, mesh, case, connection, probe)")
+        raise CommandError(f"rename: unknown kind {kind!r} (selection, material, analysis, csys, mesh, case, connection, probe)")
     stuck = [r.text for r in refs if r.rename is None]
     if stuck:
         raise CommandError(f"rename: cannot rewrite: {'; '.join(stuck)}")

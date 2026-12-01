@@ -343,16 +343,30 @@ class ElementError(RuntimeError):
     pass
 
 
-def assemble(nodes, tets, mat_of, Ctab, fixed: np.ndarray, g: np.ndarray):
-    """-> (free numbering, indptr, indices, data, rhs_g). `fixed` (3n,) bool, `g` (3n,) prescribed values. The same
-    inputs in one compute worker return the same (shared) arrays: `feab.kernel.cache`."""
-    return memo("K", (nodes, tets, mat_of, Ctab, fixed, g), lambda: _assemble(nodes, tets, mat_of, Ctab, fixed, g))
+def group_pairs(groups) -> tuple[np.ndarray, np.ndarray] | None:
+    """Upper node pairs (i <= j) of every group of nodes (blocks outside the mesh: `feab.kernel.blocks`)."""
+    lo, hi = [], []
+    for s in groups or ():
+        s = np.unique(np.asarray(s, np.int64))
+        a, b = np.triu_indices(len(s))
+        lo.append(s[a])
+        hi.append(s[b])
+    return (np.concatenate(lo), np.concatenate(hi)) if lo else None
 
 
-def _assemble(nodes, tets, mat_of, Ctab, fixed, g):
+def assemble(nodes, tets, mat_of, Ctab, fixed: np.ndarray, g: np.ndarray, groups=None):
+    """-> (free numbering, indptr, indices, data, rhs_g). `fixed` (3n,) bool, `g` (3n,) prescribed values, `groups` = node
+    sets that the pattern couples too (blocks outside the mesh). The same inputs in one compute worker return the same
+    (shared) arrays: `feab.kernel.cache`."""
+    pairs = group_pairs(groups)
+    key = (nodes, tets, mat_of, Ctab, fixed, g) + (() if pairs is None else pairs)
+    return memo("K", key, lambda: _assemble(nodes, tets, mat_of, Ctab, fixed, g, pairs))
+
+
+def _assemble(nodes, tets, mat_of, Ctab, fixed, g, pairs=None):
     nn = len(nodes)
     free = free_numbering(fixed)
-    nptr, ncol = node_pattern(nn, tets)
+    nptr, ncol = node_pattern(nn, tets, pairs)
     indptr, indices = dof_pattern(nn, nptr, ncol, free, 3)
     del nptr, ncol
     data = np.zeros(len(indices))

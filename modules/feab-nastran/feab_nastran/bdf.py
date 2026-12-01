@@ -6,8 +6,8 @@ What is written (all from the one DiscreteModel, so FEAB and Nastran see the sam
 - GRID i + 1 for FEAB node i, CTETRA e + 1 for FEAB element e. The FEAB tet10 order (= CalculiX C3D10: corners 1-4,
   mid-sides 1-2, 2-3, 3-1, 1-4, 2-4, 3-4) IS the Nastran CTETRA order G1 ... G10, so the connectivity is copied
   (`CTETRA_ORDER` is the identity; the test checks it with the shape functions);
-- one PSOLID + MAT1 per (material, density) group: E and NU recovered from the 6 x 6 of `Ctab` (an anisotropic matrix is
-  refused), RHO, A = alpha and TREF = 0 when the model has a temperature change (FEAB dT = T - T_ref, so the deck
+- one PSOLID + MAT1 per (material, density) group: E and NU recovered from the 6 x 6 of `Ctab` (an anisotropic one:
+  MAT9 with the 21 G_ij, A1 = A2 = A3 = alpha), RHO, A = alpha and TREF = 0 when the model has a temperature change (FEAB dT = T - T_ref, so the deck
   temperatures are dT and the stress-free temperature is 0);
 - the constrained DOFs: SPC1 for the zero values, SPC with the value D for a prescribed displacement (FEAB has one
   vector g for all load cases, so one SPC set holds it; in SOL 103 every value is zero);
@@ -15,7 +15,9 @@ What is written (all from the one DiscreteModel, so FEAB and Nastran see the sam
   are identical (no PLOAD4 / GRAV that Nastran would integrate itself);
 - the temperature change of every case as TEMP + TEMPD 0 with TEMPERATURE(LOAD) in its subcase;
 - SOL 101: one SUBCASE per load case; SOL 103: one EIGRL (ND modes, mass normalization), PARAM COUPMASS 1 = the
-  consistent mass that FEAB uses; PARAM POST -1 = an OP2 file with the geometry tables.
+  consistent mass that FEAB uses; PARAM POST -1 = an OP2 file with the geometry tables;
+- the parts outside the mesh (constraint equations as MPC, FE bolt beams, surface springs and point / surface masses as
+  exact mode springs and masses, extra GRIDs with 6 DOFs): `feab_nastran/extras.py`.
 
 Format: fixed small field (8 characters) for the cards with integers only (CTETRA, PSOLID, SPC1) and fixed large field
 (16 characters) for the cards with reals (GRID*, MAT1*, FORCE*, SPC*, TEMP*), so a real keeps 10 significant digits.
@@ -30,10 +32,12 @@ from pathlib import Path
 
 import numpy as np
 
-from feab.backends import elastic_constants, groups
+from feab.backends import elastic_constants, groups, is_isotropic
+from feab_nastran import extras
 from feab.discrete import DiscreteModel
 
 CTETRA_ORDER = list(range(10))      # FEAB (C3D10) local node j -> Nastran CTETRA G(j + 1)
+MAT9_ORDER = [0, 1, 2, 3, 5, 4]      # FEAB Voigt xx yy zz xy xz yz -> the MAT9 order x y z xy yz zx
 SPC_SID, METHOD_SID = 1, 1
 LOAD_SID0 = 100                     # LOAD set of case k = 100 + k; TEMP set = 100 + n_cases + k (all set ids unique)
 _CTRL = re.compile(r"[^\x20-\x7e]")
@@ -113,9 +117,6 @@ class _Cards:
 def check_model(dm: DiscreteModel) -> None:
     if dm.ncomp != 3:
         raise BdfError("the Nastran export writes structural models only (3 DOFs per node)")
-    if any(k.startswith("con_") for k in dm.arrays):
-        raise BdfError("constraint equations between nodes (FE bolts) are not written to the bulk data file yet "
-                       "(they would need RBE2 / CBEAM and the preload)")
     if dm.tets.ndim != 2 or dm.tets.shape[1] != 10:
         raise BdfError("only tet10 (CTETRA with 10 nodes) meshes are written")
     if len(dm.nodes) >= 10 ** 8 or len(dm.tets) >= 10 ** 8:
@@ -139,14 +140,21 @@ def write_bdf(dm: DiscreteModel, path: str | Path, sol: str = "static", modes: i
     if sol == "modal" and any(rho <= 0 for _, rho, _ in grp):
         raise BdfError("every material needs a density for natural frequencies")
     names = dm.info.get("materials", [])
+    try:
+        lo = extras.layout(dm)
+    except extras.ExtrasError as e:
+        raise BdfError(str(e)) from None
     # ------------------------------------------------------------------ executive and case control
     head = [f"SOL {101 if sol == 'static' else 103}", "CEND", f"TITLE = {text(title) or 'FEAB model'}", "ECHO = NONE",
             "DISPLACEMENT(PLOT) = ALL"]
     if sol == "static":
         head += ["SPCFORCES(PLOT) = ALL", "STRESS(PLOT) = ALL"]
     fixed = np.nonzero(dm.fixed)[0]
-    if len(fixed):
+    held_extra = lo is not None and lo.con is not None and bool(lo.con.extra_fixed.any())
+    if len(fixed) or held_extra:
         head.append(f"SPC = {SPC_SID}")
+    if lo is not None and extras.has_mpc(lo, sol):
+        head.append(f"MPC = {extras.MPC_SID}")
     load_sid, temp_sid = {}, {}
     if sol == "static":
         for k, case in enumerate(dm.case_names):
@@ -170,11 +178,17 @@ def write_bdf(dm: DiscreteModel, path: str | Path, sol: str = "static", modes: i
         c.large("GRID", [i + 1, None, float(x), float(y), float(z)])
     mats_info = []
     for gi, (mi, rho, els) in enumerate(grp):
-        E, nu = elastic_constants(dm.Ctab[mi], BdfError, "the bulk data file (MAT1)")
         mname = names[mi] if mi < len(names) else f"material {mi + 1}"
         a = float(alpha[mi]) if (dT is not None and alpha is not None) else None
         c.comment(f"material {gi + 1}: {mname}")
-        c.large("MAT1", [gi + 1, float(E), None, float(nu), float(rho), *([float(a), 0.0] if a is not None else [])])
+        if is_isotropic(dm.Ctab[mi]):
+            E, nu = elastic_constants(dm.Ctab[mi], BdfError, "the bulk data file (MAT1)")
+            c.large("MAT1", [gi + 1, float(E), None, float(nu), float(rho), *([float(a), 0.0] if a is not None else [])])
+        else:                                              # MAT9: G11 G12 ... G66 row by row, strains x y z xy yz zx
+            E = nu = float("nan")
+            G = dm.Ctab[mi][np.ix_(MAT9_ORDER, MAT9_ORDER)]
+            c.large("MAT9", [gi + 1, *(float(G[i, j]) for i in range(6) for j in range(i, 6)), float(rho),
+                             *([a, a, a, 0.0, 0.0, 0.0, 0.0] if a is not None else [])])
         c.small("PSOLID", [gi + 1, gi + 1])
         for e in els:
             c.small("CTETRA", [int(e) + 1, gi + 1, *(int(v) + 1 for v in dm.tets[e][CTETRA_ORDER])])
@@ -195,6 +209,15 @@ def write_bdf(dm: DiscreteModel, path: str | Path, sol: str = "static", modes: i
     nonzero = [(int(d), float(v)) for d, v in zip(fixed, gvals) if v != 0.0]
     for d, v in nonzero:
         c.large("SPC", [SPC_SID, d // 3 + 1, str(d % 3 + 1), v])
+    # ------------------------------------------------------------------ outside the mesh
+    xinfo = None
+    if lo is not None:
+        try:
+            xinfo = extras.write(c, dm, lo, sol, len(dm.tets), list(dm.case_names), load_sid)
+        except extras.ExtrasError as e:
+            raise BdfError(str(e)) from None
+        if dT is not None and lo.con is not None:
+            raise BdfError("a temperature change with constraint equations (bolts, rigid faces) is not written")
     # ------------------------------------------------------------------ loads and temperatures
     n_force = 0
     if sol == "static":
@@ -219,5 +242,6 @@ def write_bdf(dm: DiscreteModel, path: str | Path, sol: str = "static", modes: i
             "cases": [{"subcase": k + 1, "name": n, "load_sid": load_sid.get(k), "temp_sid": temp_sid.get(k)}
                       for k, n in enumerate(dm.case_names)] if sol == "static" else [],
             "modes": int(modes) if sol == "modal" else 0, "thermal": dT is not None,
-            "ids": "GRID = FEAB node + 1, CTETRA = FEAB element + 1",
-            "units": "mm, t, s, N, MPa"}
+            "ids": "GRID = FEAB node + 1, CTETRA = FEAB element + 1" + (
+                f"; extra GRID = mesh nodes + pair + 1 (6 DOFs), auxiliary GRIDs from {lo.n + lo.pairs + 1}" if lo else ""),
+            "outside_mesh": xinfo, "units": "mm, t, s, N, MPa"}

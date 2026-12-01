@@ -5,8 +5,8 @@ deletes through the session commands.
 `ModelTree(session)` is a widget (it holds a `QTreeWidget` as `.view`). Every item is addressed by `(kind, key)`:
 
     kind            key
-    geometry        ""                    parts / materials / selections / meshes / analyses (the groups)   ""
-    part            part name             material, selection, mesh, analysis                                name
+    geometry        ""                    parts / materials / selections / coordinate_systems / meshes / analyses (groups) ""
+    part            part name             material, selection, csys, mesh, analysis                          name
     supports / loads / connections / probes / links / results (groups of an analysis)                       analysis name
     support, connection, probe              (analysis, index)         load     (analysis, case, index)
     case                                    (analysis, case)          link     (analysis, role)
@@ -35,13 +35,14 @@ ROLE = Qt.ItemDataRole.UserRole
 STATE_TEXT = {"up_to_date": "solved", "needs_update": "stale", "failed": "error", "input_missing": "incomplete"}
 STATE_COLOR = {"solved": "#4caf50", "meshed": "#4caf50", "ok": "", "stale": "#e0a030", "not meshed": "#e0a030", "incomplete": "#e0a030",
                "error": "#e05555"}
-EDITABLE = {"material", "selection", "mesh", "analysis", "support", "load", "connection", "probe", "part", "case"}
-RENAMABLE = {"material", "selection", "mesh", "analysis", "case", "connection", "probe"}
+EDITABLE = {"material", "selection", "csys", "mesh", "analysis", "support", "load", "connection", "probe", "part", "case"}
+RENAMABLE = {"material", "selection", "csys", "mesh", "analysis", "case", "connection", "probe"}
 DUPLICABLE = {"material", "selection", "mesh", "analysis"}
-DELETABLE = {"material", "selection", "mesh", "analysis", "support", "load", "connection", "probe", "case"}
-ADD_KIND = {"materials": "material", "selections": "selection", "meshes": "mesh", "analyses": "analysis", "supports": "support",
+DELETABLE = {"material", "selection", "csys", "mesh", "analysis", "support", "load", "connection", "probe", "case"}
+ADD_KIND = {"materials": "material", "selections": "selection", "coordinate_systems": "csys", "meshes": "mesh", "analyses": "analysis",
+            "supports": "support",
             "loads": "load", "connections": "connection", "probes": "probe"}
-LABEL = {"material": "material", "selection": "selection", "mesh": "mesh", "analysis": "analysis", "support": "support",
+LABEL = {"material": "material", "selection": "selection", "csys": "coordinate system", "mesh": "mesh", "analysis": "analysis", "support": "support",
          "load": "load", "connection": "connection", "probe": "probe", "case": "load case"}
 
 
@@ -145,6 +146,11 @@ class ModelTree(QWidget):
             self._add(sels, "selection", s.name, s.name, f"{len(s.faces)} face(s)" if s.faces else "rule", "")
         sels.setText(1, str(len(p.selections)))
 
+        css = self._group(v, "coordinate_systems", "Coordinate systems")
+        for c in p.coordinate_systems:
+            self._add(css, "csys", c.name, c.name, c.kind, "", detail=f"origin {tuple(c.origin)}, z {tuple(c.z)}, x {tuple(c.x)}")
+        css.setText(1, str(len(p.coordinate_systems)))
+
         meshes = self._group(v, "meshes", "Meshes")
         for mn in p.mesh_names():
             cm = self.session.cached_mesh(mn)
@@ -231,7 +237,8 @@ class ModelTree(QWidget):
             it.setForeground(2, QBrush(QColor(col)))
         if state == "error":
             it.setForeground(0, QBrush(QColor(STATE_COLOR["error"])))
-        if kind in ("parts", "materials", "selections", "meshes", "analyses", "supports", "loads", "connections", "probes", "links",
+        if kind in ("parts", "materials", "selections", "coordinate_systems", "meshes", "analyses", "supports", "loads", "connections",
+                    "probes", "links",
                     "results"):
             f = it.font(0)
             f.setBold(True)
@@ -332,7 +339,7 @@ class ModelTree(QWidget):
 
     def _title(self, kind: str, key: Any) -> str:
         """The name of an item as a person reads it ("load force of case Down")."""
-        if kind in ("material", "selection", "mesh", "analysis"):
+        if kind in ("material", "selection", "csys", "mesh", "analysis"):
             return f"{LABEL[kind]} {key!r}"
         a = self.session.project_data().analysis(key[0]) if isinstance(key, tuple) and key else None
         if kind == "case":
@@ -379,6 +386,8 @@ class ModelTree(QWidget):
     def _delete_command(kind: str, key: Any) -> tuple[str, dict]:
         if kind in ("material", "selection", "analysis"):
             return f"remove_{kind}", {"name": key}
+        if kind == "csys":
+            return "remove_coordinate_system", {"name": key}
         if kind == "mesh":
             return "remove_mesh", {"name": key}
         if kind == "case":

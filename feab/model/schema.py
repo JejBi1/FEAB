@@ -71,7 +71,11 @@ def feature(kind: str, domain: str, title: str = "", physics: str = "structural"
 def features(domain: str | None = None, physics: str | None = None) -> dict[str, type]:
     from feab import plugins
     plugins.load()
-    return {k: c for k, c in REGISTRY.items() if (domain is None or c.DOMAIN == domain) and (physics is None or c.PHYSICS == physics)}
+    mod = [c.__module__.rsplit(".", 1)[-1] for c in REGISTRY.values()]
+    rank = {k: (m not in plugins.FIRST, plugins.FIRST.index(m) if m in plugins.FIRST else 0, m, i)   # basic modules first,
+            for i, (k, m) in enumerate(zip(REGISTRY, mod))}                                        # then by module, as registered
+    return {k: REGISTRY[k] for k in sorted(REGISTRY, key=rank.__getitem__)
+            if (domain is None or REGISTRY[k].DOMAIN == domain) and (physics is None or REGISTRY[k].PHYSICS == physics)}
 
 
 # ------------------------------------------------------------------------------------------------ conversion

@@ -52,7 +52,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         ML, Minv, Mih = space.lumped_mass()
         mass_times, inv_times = (lambda x: ML @ x), (lambda x: Minv @ x)          # noqa: E731
     else:
-        m = np.repeat(mk.lumped(dm.nodes, dm.tets, dm.density), 3)[free >= 0]
+        m = space.lumped_mass()                                    # HRZ of the mesh (+ the surface and point masses)
         inv = (1.0 / m)[:, None]
         Mv = m[:, None]
         mass_times, inv_times = (lambda x: m * x if x.ndim == 1 else Mv * x), (lambda x: inv * x)   # noqa: E731

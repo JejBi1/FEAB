@@ -16,13 +16,15 @@ called once per feature class of the analysis at the end of `build` (like `split
 from __future__ import annotations
 
 import dataclasses as dc
+import itertools
 import json
 from pathlib import Path
 
 import numpy as np
 
+from feab.kernel import heat as hk
 from feab.kernel import integrate
-from feab.kernel.elements import iso_C
+from feab.kernel.elements import iso_C, ortho_C, rotate_C
 from feab.mesh import Mesh
 from feab.model import Analysis, Project, SchemaError, Selection
 
@@ -63,6 +65,14 @@ class DiscreteModel:
     def ndof(self) -> int:
         return self.ncomp * len(self.nodes)
 
+    @property
+    def supported(self) -> bool:
+        """Held against rigid motion by something: fixed DOFs, supports by equations (local axes, rigid faces), held reference
+        points of remote supports or surface springs (a free body has none of them)."""
+        a = self.arrays
+        return bool(self.fixed.any() or any(len(d) for d in self.support_dofs.values())
+                    or np.any(a.get("con_extra_fixed", False)) or "blk_K_ptr" in a)
+
     def save(self, path: str | Path) -> None:
         names = list(self.support_dofs)
         np.savez(path, nodes=self.nodes, tets=self.tets, mat_of=self.mat_of, Ctab=self.Ctab, density=self.density, fixed=self.fixed,
@@ -80,28 +90,111 @@ class DiscreteModel:
                        meta["info"], int(meta.get("ncomp", 3)), arrays)
 
 
-def resolve_selection(sel: Selection, mesh: Mesh) -> np.ndarray:
-    """Indices of the mesh faces (tris) of a selection."""
-    k = len(mesh.tris)
-    ok = mesh.tri_parts[:, 1] < 0                              # outer faces only (not the interfaces between parts)
+def elasticity(project: Project, m) -> np.ndarray:
+    """6 x 6 elasticity of a material in global axes: isotropic from E, nu; orthotropic from its constants in the axes of its
+    `orientation` (a rectangular coordinate system, '' = global)."""
+    if m.model != "orthotropic":
+        return iso_C(m.E, m.nu)
+    try:
+        C = ortho_C(m.E, m.E2, m.E3, m.nu, m.nu13, m.nu23, m.G12, m.G13, m.G23)
+    except ValueError as e:
+        raise DiscretizationError(f"material {m.name!r}: {e}") from None
+    return rotate_C(C, _material_axes(project, m))
+
+
+def conductivity(project: Project, m) -> np.ndarray:
+    """3 x 3 conductivity [mW/(mm K)] of a material in global axes (orthotropic: k, k2, k3 along its axes; 0 = k)."""
+    if m.model != "orthotropic" or (m.k2 in (0.0, m.k) and m.k3 in (0.0, m.k)):
+        return m.k * W_MK * np.eye(3)
+    R = _material_axes(project, m)
+    return W_MK * R.T @ np.diag([m.k, m.k2 or m.k, m.k3 or m.k]) @ R
+
+
+def _material_axes(project: Project, m) -> np.ndarray:
+    if not m.orientation:
+        return np.eye(3)
+    from feab.kernel.csys import axes
+    try:
+        cs = project.csys(m.orientation)
+    except SchemaError as e:
+        raise DiscretizationError(f"material {m.name!r}: {e}") from None
+    if cs.kind != "rectangular":
+        raise DiscretizationError(f"material {m.name!r}: the orientation must be a rectangular coordinate system")
+    return axes(cs)
+
+
+def point_rules(sel: Selection, X: np.ndarray) -> np.ndarray:
+    """The geometric rules of a selection (`plane`, `box`) at points X (..., 3): True where a point satisfies both (no rule = True).
+
+    The one evaluation of these rules. Its callers differ only in what must hold at all points (see `selection_tris`):
+    a mesh triangle (all its 6 nodes), a geometry face of the preview (all its nodes) or a single node (shell supports)."""
+    ok = np.ones(X.shape[:-1], bool)
+    if sel.plane is not None:
+        n = np.asarray(sel.plane.normal, float)
+        n = n / np.linalg.norm(n)
+        ok &= np.abs((X - np.asarray(sel.plane.point, float)) @ n) <= sel.plane.tol
+    if sel.box is not None:
+        ok &= ((X >= np.asarray(sel.box.lo, float)) & (X <= np.asarray(sel.box.hi, float))).all(axis=-1)
+    return ok
+
+
+def selection_tris(sel: Selection, mesh: Mesh, *, outer: bool = True, rules: bool = True) -> np.ndarray:
+    """Mask of the mesh triangles that a selection takes: its `faces` and `parts` rules, the outer faces only (`outer`; not the
+    interfaces between parts) and, with `rules`, the `plane` / `box` rule at all 6 nodes of the triangle. `rules=False` leaves
+    the geometric rules to the caller (the shell supports apply them node by node)."""
+    ok = mesh.tri_parts[:, 1] < 0 if outer else np.ones(len(mesh.tris), bool)
+    if (sel.edges or sel.points) and not sel.faces:            # an edge or point selection: no faces
+        return np.zeros(len(mesh.tris), bool)
     if sel.faces:
         ok &= np.isin(mesh.tri_face, np.asarray(sel.faces, np.int32))
     if sel.parts:
-        idx = [mesh.part_index(p) for p in sel.parts]
-        ok &= np.isin(mesh.tri_parts[:, 0], idx)
-    X = mesh.nodes[mesh.tris] if k else np.zeros((0, 6, 3))
-    if sel.plane is not None:
-        n = np.asarray(sel.plane.normal, float)
-        n /= np.linalg.norm(n)
-        dist = np.abs((X - np.asarray(sel.plane.point, float)) @ n)
-        ok &= (dist <= sel.plane.tol).all(axis=1)
-    if sel.box is not None:
-        lo, hi = np.asarray(sel.box.lo, float), np.asarray(sel.box.hi, float)
-        ok &= ((X >= lo) & (X <= hi)).all(axis=(1, 2))
-    out = np.nonzero(ok)[0]
+        ok &= np.isin(mesh.tri_parts[:, 0], [mesh.part_index(p) for p in sel.parts])
+    if rules and (sel.plane is not None or sel.box is not None) and len(mesh.tris):
+        ok &= point_rules(sel, mesh.nodes[mesh.tris]).all(axis=1)
+    return ok
+
+
+def selection_edges(sel: Selection, mesh: Mesh) -> np.ndarray:
+    """Indices of the line3 elements of the curves of a selection (`edges`, filtered by `plane` / `box` at all 3 nodes)."""
+    if not sel.edges or not len(mesh.edges):
+        return np.zeros(0, np.int64)
+    ok = np.isin(mesh.edge_id, np.asarray(sel.edges, np.int32))
+    if sel.plane is not None or sel.box is not None:
+        ok &= point_rules(sel, mesh.nodes[mesh.edges]).all(axis=1)
+    return np.nonzero(ok)[0]
+
+
+def selection_points(sel: Selection, mesh: Mesh) -> np.ndarray:
+    """Nodes of the geometry points of a selection (`points`, filtered by `plane` / `box`)."""
+    if not sel.points or not len(mesh.vertex_node):
+        return np.zeros(0, np.int64)
+    ok = np.isin(mesh.vertex_id, np.asarray(sel.points, np.int32))
+    if sel.plane is not None or sel.box is not None:
+        ok &= point_rules(sel, mesh.nodes[mesh.vertex_node])
+    return np.unique(mesh.vertex_node[ok])
+
+
+def resolve_selection(sel: Selection, mesh: Mesh) -> np.ndarray:
+    """Indices of the mesh faces (tris) of a selection; an error when it takes none."""
+    out = np.nonzero(selection_tris(sel, mesh))[0]
     if not len(out):
         raise DiscretizationError(f"selection {sel.name!r} has no face in the mesh")
     return out
+
+
+def selection_face_ids(sel: Selection, mesh: Mesh) -> list[int]:
+    """The geometry face numbers of a selection on a mesh, sorted ([] when it takes none)."""
+    return sorted({int(f) for f in mesh.tri_face[selection_tris(sel, mesh)]}) if len(mesh.tris) else []
+
+
+@dc.dataclass
+class PointMass:
+    """A point mass for the loads of a rotation: its faces (tri6), the point, the mass [t] and the inertia (3, 3) [t mm^2]."""
+    label: str
+    tris: np.ndarray
+    point: np.ndarray
+    mass: float
+    J: np.ndarray
 
 
 class Context:
@@ -121,6 +214,7 @@ class Context:
         self.inputs = inputs or {}
         self.totals: dict[int, dict[str, float]] = {}
         self.films: list[tuple[str, np.ndarray, float, float, dict | None]] = []        # (label, tris, h, ambient, curve)
+        self.conductances: list[tuple[str, np.ndarray, np.ndarray, float]] = []         # (label, slave, master tris, h)
         self.radiations: list[tuple[str, np.ndarray, float, float, dict | None]] = []   # (label, tris, eps, ambient, curve)
         self.cavities: list[dict] = []          # cavity radiation: settings + (selection, tris, emissivity) per surface
         self.dT: np.ndarray | None = None
@@ -142,6 +236,11 @@ class Context:
         self.split_alias: np.ndarray | None = None   # open weld roots, contacts: original node of every extra node (feab.mesh.split)
         self.split_part: np.ndarray | None = None    # part whose elements use every extra node
         self.split_share: np.ndarray | None = None   # rows (extra node i, part q): part q uses that copy too
+        self.reaction_dofs: dict[str, set[int]] = {}  # support label -> DOFs tied by its equations (their reaction is summed)
+        self.rigid_faces: dict[tuple, int] = {}      # (selection, reference point) -> pair of a rigid face
+        self.notes: dict[str, set] = {}              # "tied:<label>" / "skipped:<label>" -> what `warnings` reports
+        self.blocks = None                   # feab.kernel.blocks.Collector (springs, point and surface masses), on first use
+        self.point_masses: list[PointMass] = []     # the point masses (their loads under a rotation)
 
     def on_mesh(self, values: np.ndarray) -> np.ndarray:
         """Nodal values (first axis = nodes) of the unsplit mesh, for example the temperatures of a heat analysis without
@@ -165,15 +264,48 @@ class Context:
     def faces(self, selection: str) -> np.ndarray:
         """Mesh faces (tri6 connectivity) of a selection."""
         if selection not in self._sel:
-            try:
-                sel = self.project.selection(selection)
-            except SchemaError as e:
-                raise DiscretizationError(str(e)) from None
+            sel = self.selection_of(selection)
+            if (sel.edges or sel.points) and not sel.faces:
+                raise DiscretizationError(f"selection {selection!r} holds curves or points; this feature needs faces")
             self._sel[selection] = resolve_selection(sel, self.mesh)
         return self.mesh.tris[self._sel[selection]]
 
+    def selection_of(self, selection: str):
+        """The Selection of a name (a DiscretizationError when it does not exist)."""
+        try:
+            return self.project.selection(selection)
+        except SchemaError as e:
+            raise DiscretizationError(str(e)) from None
+
+    def edges(self, selection: str) -> np.ndarray:
+        """Line3 elements (end, end, middle) of the curves of a selection."""
+        sel = self.selection_of(selection)
+        idx = selection_edges(sel, self.mesh)
+        if not len(idx):
+            raise DiscretizationError(f"selection {selection!r} has no curve in the mesh"
+                                      + ("" if len(self.mesh.edges) else " (the mesh has no curves: mesh the geometry again)"))
+        return self.mesh.edges[idx]
+
+    def points(self, selection: str) -> np.ndarray:
+        """Nodes of the geometry points of a selection."""
+        sel = self.selection_of(selection)
+        out = selection_points(sel, self.mesh)
+        if not len(out):
+            raise DiscretizationError(f"selection {selection!r} has no point in the mesh"
+                                      + ("" if len(self.mesh.vertex_node) else " (the mesh has no points: mesh the geometry again)"))
+        return out
+
     def nodes_of(self, selection: str) -> np.ndarray:
-        return np.unique(self.faces(selection))
+        """All nodes of a selection: of its faces, of its curves and its points."""
+        sel = self.selection_of(selection)
+        parts = []
+        if sel.faces or not (sel.edges or sel.points):
+            parts.append(self.faces(selection).ravel())
+        if sel.edges:
+            parts.append(self.edges(selection).ravel())
+        if sel.points:
+            parts.append(self.points(selection))
+        return np.unique(np.concatenate(parts))
 
     def elements_of(self, parts: list[str]) -> np.ndarray:
         """Element indices of parts (all elements for an empty list)."""
@@ -200,7 +332,8 @@ class Context:
 
     # contributions
     def fix(self, label: str, nodes: np.ndarray, comps=None, values=None, curve: dict | None = None) -> None:
-        """Constrain components of nodes; a DOF already held by another support keeps its first owner and its first value.
+        """Constrain components of nodes (`values`: one value per component, or an array with one value per node); a DOF
+        already held by another support keeps its first owner and its first value.
         When the later support prescribes another value (faces that share an edge), the first value stays and one warning
         per pair of supports is made (`warnings`). `curve` (thermal time integration): the value is value * a(t); the last
         support written to a DOF sets its curve (a DOF that kept the first value also keeps the first curve)."""
@@ -213,32 +346,134 @@ class Context:
         if curve is not None:
             self.g_curves.append(dict(curve))
             ci = len(self.g_curves) - 1
+        tied = self._tied_dofs()
+        nodes = np.asarray(nodes, np.int64)
         for c, v in zip(comps, values):
             d = self.ncomp * nodes + c
+            v = np.broadcast_to(np.asarray(v, float), d.shape).copy()      # one value, or one per node
+            if tied is not None and tied[d].any():             # a DOF that an equation ties already stays tied
+                self.notes.setdefault(f"tied:{label}", set()).update((d[tied[d]] // self.ncomp).tolist())
+                v = v[~tied[d]]
+                d = d[~tied[d]]
             held = self.fixed[d]
             keep_first = np.zeros(len(d), bool)
             if held.any():
                 old = self.g[d[held]]
-                clash = np.abs(old - v) > 1e-12 * np.maximum(np.abs(old), abs(v))
+                vh = v[held]
+                clash = np.abs(old - vh) > 1e-12 * np.maximum(np.abs(old), np.abs(vh))
                 if clash.any():
                     keep_first[np.nonzero(held)[0][clash]] = True
                     dk = d[held][clash]
                     for o in np.unique(self.owner[dk]):
                         sel = self.owner[dk] == o
-                        rec = self._clashes.setdefault((int(o), li), {"nodes": set(), "first": float(self.g[dk[sel][0]]), "later": float(v)})
+                        rec = self._clashes.setdefault((int(o), li), {"nodes": set(), "first": float(self.g[dk[sel][0]]),
+                                                                      "later": float(vh[clash][sel][0])})
                         rec["nodes"].update((dk[sel] // self.ncomp).tolist())
             new = ~held
             self.owner[d[new]] = li
             self.fixed[d] = True
-            self.g[d[new]] = v                                   # a held DOF keeps its first value
+            self.g[d[new]] = v[new]                              # a held DOF keeps its first value
             self.g_curve[d[~keep_first]] = ci
+
+    def _tied_dofs(self) -> np.ndarray | None:
+        """(ndof,) bool: the DOFs that a constraint equation makes dependent (None without equations)."""
+        b = self.constraints
+        if b is None or not b.dep_owner:
+            return None
+        out = np.zeros(len(self.fixed), bool)
+        out[np.fromiter(b.dep_owner, np.int64)] = True
+        return out
+
+    def fix_local(self, label: str, nodes: np.ndarray, axes: np.ndarray, comps, values) -> None:
+        """Hold components of nodes in local axes: `axes` (k, 3, 3) rows = the local directions at each node, `comps` = the
+        local indices held, `values` = their prescribed values [mm]. A local direction along a global axis is a plain `fix`.
+        Otherwise the node gets constraint equations among its own DOFs, Q u = v: u_S = Q_S^-1 (v - Q_h g_h - Q_I u_I), the
+        dependent global components S = the best pivots among its free ones, h = components another support holds, I = the
+        rest (structural analyses with the capability "constraints"). A node that another feature has tied already, or whose
+        free components cannot carry the condition, is skipped (a warning names how many)."""
+        comps, values = list(comps), np.asarray(values, float)
+        nodes = np.asarray(nodes, np.int64)
+        if not len(comps):
+            return
+        Q = np.asarray(axes, float)[:, comps]                 # (n, k, 3) the held local directions
+        if len(comps) == 3:                                   # every direction held: u = Q^T v in global axes
+            u = np.einsum("nkj,k->nj", Q, values)
+            self.fix(label, nodes, (0, 1, 2), [u[:, 0], u[:, 1], u[:, 2]])
+            return
+        j = np.argmax(np.abs(Q), axis=2)                      # (n, k) the global axis of every held direction
+        sgn = np.sign(np.take_along_axis(Q, j[..., None], axis=2)[..., 0])
+        plain = (np.abs(np.abs(np.take_along_axis(Q, j[..., None], axis=2)[..., 0]) - 1.0) < 1e-12).all(axis=1)
+        for key in {tuple(r) for r in np.concatenate([j, sgn], axis=1)[plain].tolist()}:   # one fix per (axes, signs)
+            js, ss = key[:len(comps)], key[len(comps):]
+            grp = nodes[plain & (np.concatenate([j, sgn], axis=1) == key).all(axis=1)]
+            self.fix(label, grp, [int(x) for x in js], [s_ * v for s_, v in zip(ss, values)])
+        skipped = 0
+        for i in np.nonzero(~plain)[0]:
+            n, Q_ = nodes[i], Q[i]
+            dofs = 3 * int(n) + np.arange(3)
+            b = self.constraint_builder()
+            if any(b.is_dependent(d) for d in dofs) or int(n) in b.owner:
+                skipped += 1
+                continue
+            held = self.fixed[dofs]
+            free = [c for c in range(3) if not held[c]]
+            rhs = values - Q_[:, held] @ self.g[dofs][held]
+            best, S = 0.0, None
+            for S_ in itertools.combinations(free, len(comps)):
+                det = abs(np.linalg.det(Q_[:, list(S_)]))
+                if det > best + 1e-12:
+                    best, S = det, list(S_)
+            if S is None or best < 1e-6:
+                skipped += 1
+                continue
+            inv = np.linalg.inv(Q_[:, S])
+            I = [c for c in free if c not in S]
+            C = inv @ Q_[:, I] if I else np.zeros((len(S), 0))
+            off = inv @ rhs
+            for r, s_ in enumerate(S):
+                b.equation(dofs[s_], [(dofs[c], -C[r, q]) for q, c in enumerate(I) if abs(C[r, q]) > 1e-14], off[r], label)
+            self.add_reaction_dofs(label, dofs)
+        if label not in self.labels:
+            self.labels.append(label)
+        if skipped:
+            self.notes.setdefault(f"skipped:{label}", set()).add(skipped)
+
+    def rigid_face(self, selection: str, point, label: str) -> int:
+        """The faces of a selection made rigid about a reference point (a pair of extra nodes, `Builder.rigid_body`); the same
+        selection and point give the same pair (a rigid remote load in several load cases). Components that a support
+        holds already stay held. -> the pair."""
+        key = (selection, tuple(np.round(np.asarray(point, float), 9)))
+        if key not in self.rigid_faces:
+            nodes = self.nodes_of(selection)
+            from feab.kernel.constraints import ConstraintError
+            try:
+                self.rigid_faces[key] = self.constraint_builder().rigid_body(nodes, point, label, fixed=self.fixed)
+            except ConstraintError as e:
+                raise DiscretizationError(f"{label}: {e}") from None
+        return self.rigid_faces[key]
 
     @property
     def warnings(self) -> list[str]:
-        """One text per pair of supports that prescribed different values at the same degrees of freedom."""
-        return [f"supports {self.labels[o]!r} and {self.labels[li]!r} prescribe different values ({r['first']:.6g} and "
-                f"{r['later']:.6g}) at {len(r['nodes'])} shared node(s) (faces that share an edge): the value of "
-                f"{self.labels[o]!r} (the first) is kept; give the shared edge to one support to decide it" for (o, li), r in self._clashes.items()]
+        """One text per pair of supports that prescribed different values at the same degrees of freedom, and per support
+        that left nodes to an equation of another feature."""
+        out = [f"supports {self.labels[o]!r} and {self.labels[li]!r} prescribe different values ({r['first']:.6g} and "
+               f"{r['later']:.6g}) at {len(r['nodes'])} shared node(s) (faces that share an edge): the value of "
+               f"{self.labels[o]!r} (the first) is kept; give the shared edge to one support to decide it" for (o, li), r in self._clashes.items()]
+        for k, v in self.notes.items():
+            kind, label = k.split(":", 1)
+            if kind == "tied":
+                out.append(f"support {label!r}: {len(v)} node(s) are tied by a constraint equation of another feature (a rigid "
+                           "face, a support in local axes) and keep it")
+            elif kind == "skipped":
+                out.append(f"support {label!r}: {sum(v)} node(s) skipped: another feature ties them already, or their free "
+                           "components cannot carry the condition (held by other supports)")
+            elif kind == "note":                                 # a text of a feature (`Context.note`)
+                out.append(label)
+        return out
+
+    def note(self, text: str) -> None:
+        """A warning of a feature for the results (once per text)."""
+        self.notes.setdefault(f"note:{text}", set())
 
     def add_load(self, f: np.ndarray, label: str = "", curve: dict | None = None) -> None:
         """A nodal load of the current case. `curve` (JSON of a load-time curve) = the time integrations multiply this load
@@ -268,6 +503,15 @@ class Context:
         `curve`: the ambient temperature of a transient heat analysis is ambient * a(t)."""
         self._thermal_boundary("a film condition")
         self.films.append((label, tris, float(h), float(ambient), None if curve is None else dict(curve)))
+
+    def add_conductance(self, label: str, slave: np.ndarray, master: np.ndarray, h: float) -> None:
+        """Thermal: contact conductance h (T_slave - T_master) between two face sets that share no node [h in mW/(mm^2 K)];
+        it changes the matrix, so boundary conditions only."""
+        self._thermal_boundary("a contact conductance")
+        if np.intersect1d(slave, master).size:
+            raise DiscretizationError(f"contact conductance {label!r}: the faces share mesh nodes (the parts are bonded); "
+                                      "mesh the two parts apart")
+        self.conductances.append((label, slave, master, float(h)))
 
     def add_radiation(self, label: str, tris: np.ndarray, emissivity: float, ambient: float, curve: dict | None = None) -> None:
         """Thermal: radiation eps sigma (T^4 - T_ambient^4) to the ambient on faces [ambient in degC]; nonlinear in T, so it
@@ -311,6 +555,51 @@ class Context:
         self.cavities.append({"label": label, "surfaces": [(s, np.asarray(t, np.int64), float(e)) for s, t, e in surfaces],
                               **settings})
 
+    def add_reaction_dofs(self, label: str, dofs) -> None:
+        """A support held by constraint equations (local axes, rigid faces, cyclic symmetry): its reaction is the sum over
+        these DOFs."""
+        self.reaction_dofs.setdefault(label, set()).update(int(d) for d in np.asarray(dofs).ravel())
+        if label not in self.labels:
+            self.labels.append(label)
+
+    def add_point_mass(self, pm: "PointMass") -> None:
+        """Record a point mass (its blocks are added by the feature), for the loads of a rotation."""
+        self.point_masses.append(pm)
+
+    def add_block(self, label: str, dofs, K=None, M=None, local: bool = False) -> None:
+        """Dense stiffness and / or mass blocks on DOFs (extended numbering: mesh DOFs, then the extra nodes of the constraint
+        equations), outside the tet10 elements (`feab.kernel.blocks`): `dofs` (d,) or (k, d), K / M (d, d) or (k, d, d);
+        `local` = every block lies on one mesh face (the pattern couples its nodes already). Structural, before the loads
+        (supports, connections)."""
+        if self.physics != "structural":
+            raise DiscretizationError(f"{label}: stiffness and mass blocks belong to a structural analysis")
+        if self.case >= 0:
+            raise DiscretizationError(f"{label}: stiffness and mass blocks belong to the supports or connections, not to a load case")
+        from feab.kernel.blocks import BlockError, Collector
+        if self.blocks is None:
+            self.blocks = Collector()
+        try:
+            self.blocks.add(label, dofs, K, M, local)
+        except BlockError as e:
+            raise DiscretizationError(str(e)) from None
+
+    def block_inertia(self, a, skip=()) -> np.ndarray:
+        """Mesh nodal loads M_b r of the mass blocks on mesh DOFs under the acceleration `a`: a vector (3,) (uniform) or a
+        field a(x (k, 3)) -> (k, 3); `skip` = labels left out (point masses, whose rotation loads are their own)."""
+        n3 = 3 * len(self.mesh.nodes)
+        f = np.zeros(n3)
+        if self.blocks is None:
+            return f
+        acc = (a(self.mesh.nodes) if callable(a) else np.broadcast_to(np.asarray(a, float), self.mesh.nodes.shape)).ravel()
+        skip = {self.blocks.labels.index(x) for x in skip if x in self.blocks.labels}
+        for d, M, li, _ in self.blocks.batches["M"]:
+            m = d < n3
+            if li in skip or not m.any():
+                continue
+            f_b = np.einsum("kij,kj->ki", M, np.where(m, acc[np.minimum(d, n3 - 1)], 0.0))
+            np.add.at(f, d[m], f_b[m])
+        return f
+
     def add_excitation(self, kind: str, data: dict) -> None:
         """Response analyses: a base excitation of the current load case (kind sine | psd | srs, JSON data)."""
         if self.case < 0:
@@ -328,6 +617,10 @@ class Context:
         self.accel[:, self.case] += np.asarray(a, float)
         if curve is not None:
             self.accel_curved.append((self.case, np.asarray(a, float).copy(), dict(curve)))
+        if self.blocks is not None:                            # the mass blocks on mesh DOFs (surface mass, distributed point mass)
+            f = self.block_inertia(a)
+            if np.any(f):
+                self.add_load(f, curve=curve)
 
     def add_probe(self, name: str, nodes: np.ndarray, weights: np.ndarray, meta: dict) -> None:
         """A probe (`feab.post.probes`): the response = sum of weights times the nodal values; structural only."""
@@ -355,6 +648,24 @@ class Context:
         elif self.dT_step is not None:
             self.dT_step[:, self.case] += dT
         self.dT[:, self.case] += dT
+
+
+def part_materials(project: Project, part_names: list[str], isotropic_elastic: bool = False) -> tuple[list, list[int]]:
+    """(the distinct materials of the parts, the index of each part's material); `isotropic_elastic` (shells, 2D sections):
+    every material needs E > 0 and the isotropic model."""
+    mats, of_part = [], []
+    for p in part_names:
+        m = project.material_of(p)
+        if isotropic_elastic and m.E <= 0:
+            raise DiscretizationError(f"material {m.name!r} has no Young's modulus")
+        if isotropic_elastic and m.model != "isotropic":
+            raise DiscretizationError(f"material {m.name!r}: shell and 2D analyses take isotropic materials only")
+        names = [x.name for x in mats]
+        if m.name not in names:
+            mats.append(m)
+            names.append(m.name)
+        of_part.append(names.index(m.name))
+    return mats, of_part
 
 
 def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "structural", inputs: dict | None = None,
@@ -386,30 +697,39 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
     for pr in getattr(analysis, "probes", []):          # probes of the response / time-integration analyses
         _check_physics(pr, physics, analysis)
         pr.discretize(ctx)
-    mats, mat_of_part = [], []
-    for p in mesh.part_names:
-        m = project.material_of(p)
-        if m.name not in [x.name for x in mats]:
-            mats.append(m)
-        mat_of_part.append([x.name for x in mats].index(m.name))
+    mats, mat_of_part = part_materials(project, mesh.part_names)
     mat_of = np.asarray(mat_of_part, np.int32)[mesh.tet_part]
     sup = {lab: np.nonzero(ctx.owner == i)[0] for i, lab in enumerate(ctx.labels)}
+    for lab, dofs in ctx.reaction_dofs.items():             # supports by equations (local axes, rigid faces): their tied DOFs
+        sup[lab] = np.union1d(sup.get(lab, np.zeros(0, np.int64)), np.fromiter(dofs, np.int64)).astype(np.int64)
     names = [c.name for c in cases] or ["(no load)"]
     info = {"physics": physics, "type": analysis.type, "settings": dict(settings or {}), "mesh": mesh.summary(),
             "materials": [m.name for m in mats], "volume": float(integrate.tet_volumes(mesh.nodes, mesh.tets).sum()),
             "load_totals": {names[k]: v for k, v in ctx.totals.items()},
             "excitation": {names[k]: v for k, v in ctx.excitation.items()}}
+    if getattr(analysis, "combinations", None):          # superposed after the solution (`feab.post.combinations`)
+        if analysis.type != "static":
+            raise DiscretizationError(f"analysis {analysis.name!r} ({analysis.type}): load combinations superpose the cases of a "
+                                      "linear static analysis only")
+        from feab.model.project import check_combinations
+        try:
+            check_combinations(analysis.combinations, names)
+        except SchemaError as e:
+            raise DiscretizationError(f"analysis {analysis.name!r}: {e}") from None
+        info["combinations"] = [{"name": c.name, "factors": dict(c.factors), "kind": c.kind} for c in analysis.combinations]
     if ctx.warnings:                                       # reaches the result info (`session.summarize`: "warnings")
         info["warnings"] = ctx.warnings
     arrays: dict[str, np.ndarray] = {}
     F = ctx.F
     if physics == "structural":
-        if require_support and not ctx.fixed.any():
+        held = ctx.constraints is not None and (bool(ctx.constraints.held) or bool(ctx.reaction_dofs))
+        springs = ctx.blocks is not None and ctx.blocks.has("K")
+        if require_support and not ctx.fixed.any() and not held and not springs:
             raise DiscretizationError(f"analysis {analysis.name!r} has no support")
         for m in mats:
             if m.E <= 0:
                 raise DiscretizationError(f"material {m.name!r} has no Young's modulus")
-        Ctab = np.stack([iso_C(m.E, m.nu) for m in mats])
+        Ctab = np.stack([elasticity(project, m) for m in mats])
         if ctx.curved:                                         # load-time curves (transient, explicit_dynamics)
             arrays.update(F_step=ctx.F_step, curve_F=np.stack([c[1] for c in ctx.curved], axis=1),
                           curve_case=np.array([c[0] for c in ctx.curved], np.int32))
@@ -423,6 +743,8 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
                 _temperature_histories(ctx, arrays, info)
         if ctx.constraints is not None:
             _add_constraints(ctx, analysis, caps, names, arrays, info)
+        if ctx.blocks is not None:
+            _add_blocks(ctx, analysis, caps, arrays, info)
         if ctx.probes:
             _add_probes(ctx, analysis, caps, arrays, info)
         if ctx.contacts:
@@ -434,7 +756,7 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
                 raise DiscretizationError(f"material {m.name!r} has no thermal conductivity (k)")
             if transient and (m.cp <= 0 or m.rho <= 0):
                 raise DiscretizationError(f"material {m.name!r} needs a density and a specific heat (cp) for a transient analysis")
-        Ctab = np.stack([m.k * W_MK * np.eye(3) for m in mats])
+        Ctab = np.stack([conductivity(project, m) for m in mats])
         arrays["capacity"] = np.array([m.rho * m.cp * J_KGK for m in mats])[mat_of]
         if ctx.films:
             arrays["film_tris"] = np.concatenate([f[1] for f in ctx.films]).astype(np.int64)
@@ -446,6 +768,11 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
                 info["film_curves"] = [f[4] for f in ctx.films]
             else:
                 F = F + integrate.face_scalar(mesh.nodes, arrays["film_tris"], arrays["film_h"] * arrays["film_T"])[:, None]
+        if ctx.conductances:
+            pts = [hk.gap_conductance(mesh.nodes, s, m, h) for _, s, m, h in ctx.conductances]
+            arrays["tc_conn"], arrays["tc_v"], arrays["tc_w"] = (np.concatenate([p[i] for p in pts]) for i in range(3))
+            arrays["tc_label"] = np.concatenate([np.full(len(p[2]), i) for i, p in enumerate(pts)]).astype(np.int32)
+            info["conductance_labels"] = [c[0] for c in ctx.conductances]
         rad = [r for r in ctx.radiations if r[2] > 0.0]
         if rad:
             arrays["rad_tris"] = np.concatenate([r[1] for r in rad]).astype(np.int64)
@@ -609,6 +936,8 @@ def _add_contacts(ctx: Context, analysis: Analysis, arrays: dict, info: dict) ->
     out = []
     for i, c in enumerate(ctx.contacts):
         for side in ("slave", "master"):
+            if c[f"{side}_tris"] is None:                     # a compression-only support: the deck writes the ground
+                continue
             rows = []
             for t in np.sort(c[f"{side}_tris"][:, :3], axis=1).tolist():
                 j = index.get(tuple(t))
@@ -634,12 +963,13 @@ def _add_probes(ctx: Context, analysis: Analysis, caps: frozenset[str], arrays: 
 
 
 def _add_constraints(ctx: Context, analysis: Analysis, caps: frozenset[str], names: list[str], arrays: dict, info: dict) -> None:
-    """Constraint equations of the features (bolts) -> `arrays` (prefix con_) and `info["constraints"]`; only analysis types
+    """Constraint equations of the features (bolts, rigid faces, supports in local axes) -> `arrays` (prefix con_) and `info["constraints"]`; only analysis types
     with the capability "constraints" (CONSTRAINTS = True) eliminate them."""
     from feab.kernel.constraints import ConstraintError
     if "constraints" not in caps:
         raise DiscretizationError(f"analysis {analysis.name!r} ({analysis.type}) cannot take constraint equations between "
-                                  "nodes (bolts); static, modal, buckling, model_check, the response analyses and the "
+                                  "nodes (FE bolts, rigid faces of remote loads and supports, supports in local axes); static, modal, buckling, "
+                                  "model_check, the response analyses and the "
                                   "time integrations can")
     b = ctx.constraints
     try:
@@ -654,6 +984,11 @@ def _add_constraints(ctx: Context, analysis: Analysis, caps: frozenset[str], nam
     if pcase in names:
         raise DiscretizationError(f"analysis {analysis.name!r}: the bolt preload case {pcase!r} has the name of a load case")
     arrays.update(con.to_arrays())
+    th1_dof, th1_off = b.thermal_offsets(np.ones((len(ctx.mesh.nodes), 1)))    # per 1 K (model_check: unit temperature)
+    if len(th1_dof):
+        arrays["con_th1_dof"], arrays["con_th1_off"] = th1_dof, th1_off[:, 0]
+    if any(bm.get("thermal") for bm in b.beams):                    # free elongation of every beam per 1 K
+        arrays["con_beam_gth1"] = np.array([(bm.get("thermal") or {}).get("alpha_L", 0.0) for bm in b.beams], float)
     info["constraints"] = {"rigid_bodies": con.n_extra // 2, "dependent_dofs": int(len(con.dep)), "beams": beams,
                            "preload_case": pcase}
     if ctx.dT is not None:
@@ -677,6 +1012,20 @@ def _add_constraints(ctx: Context, analysis: Analysis, caps: frozenset[str], nam
             arrays["con_accel_curve"] = np.stack([c[1] for c in ctx.accel_curved], axis=1)
             arrays["con_accel_curve_case"] = np.array([c[0] for c in ctx.accel_curved], np.int32)
             info["constraints"]["accel_curves"] = [c[2] for c in ctx.accel_curved]
+
+
+def _add_blocks(ctx: Context, analysis: Analysis, caps: frozenset[str], arrays: dict, info: dict) -> None:
+    """Stiffness and mass blocks outside the mesh (`feab.kernel.blocks`) -> `arrays` (prefix blk_) and `info["blocks"]`; the
+    analysis types that eliminate constraint equations (`_space.Space`) take them."""
+    if "constraints" not in caps:
+        raise DiscretizationError(f"analysis {analysis.name!r} ({analysis.type}) cannot take surface springs or point / "
+                                  f"surface masses ({', '.join(ctx.blocks.labels)}); static, modal, buckling, model_check, the "
+                                  "response analyses and the time integrations can")
+    for kind in ("K", "M"):
+        blk = ctx.blocks.finish(kind)
+        if blk is not None:
+            arrays.update(blk.to_arrays(f"blk_{kind}_"))
+    info["blocks"] = {"labels": list(ctx.blocks.labels)}
 
 
 def _check_physics(f, physics: str, analysis: Analysis) -> None:

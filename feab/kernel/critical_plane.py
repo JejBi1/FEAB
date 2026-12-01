@@ -92,48 +92,12 @@ def _count(x, closed, rng, mean, cnt, wk):
     n = x.shape[0]
     y = wk[0]
     if closed and n > 1:
-        j = 0
-        best = -1.0
-        for i in range(n):
-            if abs(x[i]) > best:
-                best = abs(x[i])
-                j = i
-        for i in range(n):
-            y[i] = x[(j + i) % n]
-        y[n] = x[j]
-        n += 1
+        n = rf.close_into(x, y)
     else:
         for i in range(n):
             y[i] = x[i]
-    rev, st = wk[1], wk[2]
-    m = rf.reversals(y[:n], rev)
-    top = 0
-    bot = 0
-    nc = 0
-    for i in range(m):
-        st[top] = rev[i]
-        top += 1
-        while top - bot >= 3:
-            X = abs(st[top - 1] - st[top - 2])
-            Y = abs(st[top - 2] - st[top - 3])
-            if X < Y:
-                break
-            rng[nc] = Y
-            mean[nc] = 0.5 * (st[top - 2] + st[top - 3])
-            if top - bot == 3:
-                cnt[nc] = 0.5
-                bot += 1
-            else:
-                cnt[nc] = 1.0
-                st[top - 3] = st[top - 1]
-                top -= 2
-            nc += 1
-    for j in range(bot, top - 1):
-        rng[nc] = abs(st[j + 1] - st[j])
-        mean[nc] = 0.5 * (st[j + 1] + st[j])
-        cnt[nc] = 0.5
-        nc += 1
-    return nc
+    m = rf.reversals(y[:n], wk[1])
+    return rf.stack_count(wk[1], m, wk[2], rng, mean, cnt)
 
 
 @nb.njit(cache=True)

@@ -54,6 +54,53 @@ Nejmenší det J <= 0 v Gaussově bodě: `ElementError` „inverted or degenerat
 5. A. H. Stroud: Approximate Calculation of Multiple Integrals. Prentice-Hall, Englewood Cliffs NJ, 1971 (kónická součinová pravidla).
 6. D. A. Dunavant: High degree efficient symmetrical Gaussian quadrature rules for the triangle. International Journal for Numerical Methods in Engineering 21, 1129-1148, 1985.
 
+## orthotropic_material
+
+### Účel
+Pružnost vláknových kompozitů, dřeva, válcovaných a tištěných materiálů: různé moduly ve třech navzájem kolmých osách
+materiálu a souřadné systémy, které je natáčejí (používají je i podpory a zatížení v místních osách).
+
+### Metoda
+Souřadný systém (`Project.coordinate_systems`, `feab/kernel/csys.py`): počátek, osa z, osa x kolmá na z, y = z x x.
+Pravoúhlý: stejné osy všude. Válcový: v bodě e_r od osy k bodu, e_theta = e_z x e_r, e_z; bod na ose bere za e_r osu x.
+
+Ortotropní materiál (`Material.model = "orthotropic"`): E1 = `E`, E2, E3, nu12 = `nu`, nu13, nu23, G12, G13, G23 v osách
+1 2 3 = x y z pravoúhlého souřadného systému `orientation` ('' = globální). Poddajnost v osách materiálu je
+S11 = 1/E1, S22 = 1/E2, S33 = 1/E3, S12 = -nu12/E1, S13 = -nu13/E1, S23 = -nu23/E2, S44 = 1/G12, S55 = 1/G13, S66 = 1/G23
+(Voigt 11 22 33 12 13 23, inženýrské smykové přetvoření), C = S^-1 [1]. S řádky R = osy materiálu v globálních souřadnicích
+a T = transformací přetvoření eps_místní = T eps_globální je C_globální = T^T C T, takže energie eps^T C eps je v obou
+osách stejná [2]. Vodivost: K_globální = R^T diag(k, k2, k3) R (0 = k).
+
+### Proč tato volba
+- Kód prvku už bere plnou matici 6 x 6 na materiál (`Ctab`): natočený ortotropní materiál je jen další položka tabulky
+  a každá konstrukční analýza (statika, vlastní čísla, dynamika, vzpěr, únava) ho převezme beze změny.
+- Jedna orientace na materiál drží data malá. Materiál podle válcového systému (navíjené trubky) by potřeboval C pro každý
+  prvek; zatím se odmítne.
+- Teplotní roztažnost zůstává izotropní (alpha): jádro teplotních sil bere jedno alpha na materiál.
+
+### Vnitřní postup
+- `feab.discrete.elasticity(project, material)` sestaví C_globální, `conductivity` matici 3 x 3 pro tepelné analýzy.
+- Vstup CalculiXu zapíše anizotropní C jako `*ELASTIC, TYPE=ANISO` (21 konstant D1111 ... D2323 v pořadí Voigtova vektoru
+  FEAB), soubor Nastranu jako MAT9 (G11 ... G66 v pořadí Nastranu x y z xy yz zx). Křížová kontrola tak porovnává stejnou matici.
+- Skořepinové a 2D analýzy berou jen izotropní materiály (chyba jmenuje materiál).
+
+### Kontroly
+- S není pozitivně definitní (např. nu12^2 >= E1 / E2): `DiscretizationError` s podmínkami.
+- Ortotropní materiál bez E, E2, E3, G12, G13, G23 > 0; orientace, která není pravoúhlý souřadný systém nebo neexistuje;
+  x rovnoběžné se z: `SchemaError`.
+
+### Ověření
+- `tests/test_orthotropic.py`: stejné konstanty dají `iso_C` na 1e-12; členy poddajnosti; energie přetvoření se při
+  náhodném natočení nemění; osa 1 podél globální y dá E1 podél y; rovnoměrný tah kvádru podél x a y s natočením i bez je
+  přesný (patch test, rtol 1e-9); vodivost v osách materiálu; karty CalculiXu a Nastranu.
+- `tests/test_orthotropic.py::test_orthotropic_static_and_modal_agree_with_calculix`: šikmo natočený materiál, statika
+  a první dvě vlastní frekvence shodné s CalculiXem `*ELASTIC, TYPE=ANISO` na stejné síti.
+
+### Zdroje
+1. R. M. Jones: Mechanics of Composite Materials, 2. vydání. Taylor & Francis, 1999, kapitola 2. (neověřeno)
+2. T. C. T. Ting: Anisotropic Elasticity. Oxford University Press, 1996, kapitola 2 (transformace matice pružnosti). (neověřeno)
+3. G. Dhondt: CalculiX CrunchiX User's Manual, verze 2.22, *ELASTIC (TYPE=ANISO). https://www.dhondt.de/ccx_2.22.pdf
+
 ## constraint_elimination
 
 ### Účel
@@ -289,6 +336,50 @@ Teplo filmů vstupuje do tepelné bilance (viz `equilibrium_checks`).
 ### Zdroje
 1. T. J. R. Hughes: The Finite Element Method: Linear Static and Dynamic Finite Element Analysis. Dover, 2000.
 
+## contact_conductance
+
+### Účel
+Tok tepla přes rozhraní dvou dílů, které nejsou spojené: šroubový nebo nalisovaný spoj, teplovodivá podložka, jednotka
+satelitu na panelu. Tepelná vodivost kontaktu h [W/(m^2 K)] je převrácená hodnota kontaktního odporu na plochu; tok tepla
+na plochu je h (T_slave - T_master).
+
+### Metoda
+Pro každý bod x pravidla podřízené plochy je bod hlavní strany jeho průmět na hlavní plochy (nejbližší bod,
+`feab/kernel/surface.py`); s v = [N_s(x), -N_m(y)] na 12 uzlech podřízené plochy a zasažené hlavní plochy je matice
+vodivosti C = součet h dA v v^T (`feab.kernel.heat.gap_conductance`). C je symetrická pozitivně semidefinitní, při stejné
+teplotě obou stran nepřenáší teplo (součet N = 1) a přidá do vzoru matice dvojice podřízených a hlavních uzlů. Teplo
+z hlavních do podřízených ploch = - součet h dA v . T.
+
+### Proč tato volba
+- Sítě obou dílů nemusí souhlasit: jednostranná (podřízená) integrace s průmětem je klasická vazba uzel-plocha pro teplo;
+  metoda mortar by potřebovala oříznuté překryvy ploch.
+- Hlavní plochy protínají podřízenou plochu, takže hlavní tvarové funkce jsou na ní jen po částech hladké: pravidlo
+  podřízené plochy je šestibodové pravidlo na 4 x 4 dílčích trojúhelnících (`GAP_DIVISIONS`), chyba kvadratury s nimi
+  rychle klesá.
+- Lineární h odpovídá údajům o spojích (VDI 2230, vodivosti kontaktů ECSS-E-HB-31-01); h závislé na tlaku by
+  potřebovalo kontaktní tlak z pevnostní úlohy.
+
+### Vnitřní postup
+- `Context.add_conductance` odmítne plochy se společnými uzly sítě (spojené díly už mají stejnou teplotu).
+- Body se uloží jako `tc_conn` (p, 12), `tc_v` (p, 12), `tc_w` (p,) v diskrétním modelu; `heat.assemble` přičte w v v^T
+  k K v ustálené i nestacionární tepelné analýze (i na pravou stranu předepsaných teplot).
+- Teplo vodivosti kontaktu je vnitřní: vstupuje do tepelné bilance volných uzlů, ne do tepla okrajové podmínky; teplo
+  přes každou dvojici je v info["contact_conductance_W"].
+
+### Kontroly
+- Stejný podřízený a hlavní výběr nebo h <= 0: `SchemaError`.
+- Pevnostní analýza: odmítnuto (tepelná okrajová podmínka).
+
+### Ověření
+- `tests/test_heat.py::test_contact_conductance_in_series_on_non_matching_meshes`: dvě kostky s plochami 2 x 2 a 3 x 3 na
+  rozhraní: teplota obou bloků a skok q / h přesně na 1e-8 degC, teplo přes rozhraní rel. 1e-9.
+- `test_contact_conductance_in_a_transient_reaches_the_steady_state`: nestacionární úloha skončí ve stejném ustáleném stavu.
+- `test_contact_conductance_refusals`.
+
+### Zdroje
+1. F. P. Incropera, D. P. DeWitt: Fundamentals of Heat and Mass Transfer. Wiley (tepelný kontaktní odpor).
+2. ECSS-E-HB-31-01 Part 3A: Thermal design handbook, thermal contact conductance. (neověřeno)
+
 ## radiation_film
 
 ### Účel
@@ -507,6 +598,42 @@ Použitá mez je 0,9 krát kritický krok.
 ### Zdroje
 1. E. Hinton, T. Rock, O. C. Zienkiewicz: A note on mass lumping and related processes in the finite element method. Earthquake Engineering and Structural Dynamics 4 (3), 245-249, 1976.
 2. G. H. Golub, C. F. Van Loan: Matrix Computations, 4. vydání. Johns Hopkins University Press, 2013 (Geršgorinova věta, mocninná metoda). (neověřeno)
+
+## element_blocks
+
+### Účel
+Tuhost a hmota mimo prvky tet10: plošné pružiny, bodové hmoty v referenčních bodech nebo na plochách, plošné hmoty.
+Jeden mechanismus pro každou strukturní analýzu, která eliminuje vazební rovnice.
+
+### Metoda
+Blok je symetrická plná matice K_b nebo M_b na seznamu stupňů volnosti d_b (rozšířené číslování: stupně volnosti sítě,
+potom přídavných uzlů). A = řídký součet bloků. S u = T w + c (bez vazebních rovnic: T vybere volné stupně volnosti,
+c = předepsané hodnoty) dostane redukovaná soustava T^T A_K T do K, - T^T A_K c do pravé strany a T^T A_M T do
+konzistentní hmoty (`Space.block_map`, `blocks.insert_upper`). Vzor řídké matice dostane před sestavením každou dvojici
+uzlů bloku a řídicí uzly jeho závislých uzlů (`assembly.assemble(..., groups)`, `constraints.assemble`).
+
+### Proč tato volba
+- Sestavení bloků do vzoru zachová jednu faktorizaci a symetrickou pozitivně definitní soustavu.
+- Řídké součiny T^T A T používají zobrazení eliminace vazeb, pružina na tuhé ploše nebo hmota na dvojici tedy nepotřebuje
+  zvláštní případ.
+
+### Vnitřní postup
+- Statika: síly bloků tuhosti A_K u se přičtou k vnitřním silám v kontrole rovnováhy; reakce pružného uložení =
+  - síly jeho pružin.
+- Soustředěná hmota: bloky na přídavných uzlech přesně, bloky na stupních volnosti sítě pravidlem HRZ po složkách.
+- Rovnoměrné zrychlení: část M_b a na síti je uzlové zatížení stavu (`Context.add_acceleration`), část na přídavných
+  uzlech jde přes `Space.inertia`.
+- Typy analýz bez schopnosti „constraints“ bloky odmítnou.
+
+### Kontroly
+- Blok větší než 6000 stupňů volnosti, stupeň volnosti v bloku dvakrát, nesymetrický blok: `DiscretizationError`.
+- Prvek T^T A T mimo vzor: `BlockError` (vnitřní chyba).
+
+### Ověření
+- `tests/test_masses.py` (všechny testy) a `tests/test_loads.py::test_rotation_loads_a_point_and_a_surface_mass`.
+
+### Zdroje
+1. K. J. Bathe: Finite Element Procedures, 2. vydání, 2014, sestavení matic prvků. (neověřeno)
 
 ## memory_plan_precision
 

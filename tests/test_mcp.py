@@ -177,7 +177,7 @@ def test_one_command_at_a_time(tmp_path):
 
 READONLY = {"cancel", "check_setup", "status", "state", "project_graph", "summary", "analysis_types", "feature_kinds", "calculator_kinds",
             "calculate", "probe_curves", "bolt_curves", "list_meshes", "result_fields", "result_overview", "probe_point", "hotspots",
-            "list_materials"}
+            "list_materials", "envelope", "path_results", "section_force", "error_estimate", "plasticity_assessment", "margins", "sine_assessment"}
 
 
 def test_read_only_commands_are_marked_in_the_registry():

@@ -15,8 +15,10 @@ EXCITATION_ONLY = frozenset({"harmonic", "random_vibration", "response_spectrum"
 FREE_BODY_OK = frozenset({"frame_modal"})                      # solved without supports (REQUIRES_SUPPORT is not set there)
 NEEDS_DENSITY = frozenset({"modal", "harmonic", "random_vibration", "response_spectrum", "transient", "explicit_dynamics",
                            "model_check", "shell_modal", "twod_modal", "transient_heat"})
-SUPPORT_HOLDS = ("fixed", "displacement", "temperature", "shell_support", "twod_support")      # supports that hold a face
-LOAD_ON_FACES = ("force", "pressure", "shell_force", "shell_moment", "shell_pressure", "twod_pressure", "twod_force", "heat_flux",
+SUPPORT_HOLDS = ("fixed", "displacement", "temperature", "shell_support", "twod_support", "remote_support",
+                 "cylindrical_support", "elastic_support", "compression_only_support")                                                       # supports that hold a face
+LOCAL_SUPPORTS = ("remote_support", "cylindrical_support", "elastic_support", "compression_only_support")      # their directions are not global: no mechanism guess
+LOAD_ON_FACES = ("force", "pressure", "remote_force", "hydrostatic_pressure", "bearing_load", "shell_force", "shell_moment", "shell_pressure", "twod_pressure", "twod_force", "heat_flux",
                  "heat_flow")
 THERMAL_STRAIN_LOADS = ("uniform_temperature", "temperature_field", "twod_temperature", "member_temperature")
 
@@ -58,6 +60,13 @@ class Faces:
     def has_solids(self) -> bool | None:
         return bool(len(self.mesh.tets)) if self.mesh is not None else None
 
+    def curves_points(self, sel: Selection) -> tuple[int, int] | None:
+        """(line elements, points) that a selection takes on the mesh; None without a mesh."""
+        if self.mesh is None:
+            return None
+        from feab.discrete import selection_edges, selection_points
+        return len(selection_edges(sel, self.mesh)), len(selection_points(sel, self.mesh))
+
     def faces(self, sel: Selection) -> set[int] | None:
         """The geometry faces of a selection (empty set = it selects nothing); None when no mesh and no preview exist."""
         if sel.name not in self._memo:
@@ -65,34 +74,28 @@ class Faces:
         return self._memo[sel.name]
 
     def _resolve(self, sel: Selection) -> set[int] | None:
+        from feab.discrete import point_rules, selection_face_ids
+        if (sel.edges or sel.points) and not sel.faces:
+            return None                                       # a selection of curves or points: no faces (`curves_points`)
         if self.mesh is not None:
-            from feab.discrete import DiscretizationError, resolve_selection
             from feab.mesh import MeshError
             try:
-                idx = resolve_selection(sel, self.mesh)
-            except (DiscretizationError, MeshError):
+                return set(selection_face_ids(sel, self.mesh))
+            except MeshError:                                   # a part the mesh does not know
                 return set()
-            return {int(f) for f in self.mesh.tri_face[idx]}
         pv = self.preview
         if pv is None:
             return None
+        # The preview has no tet10 triangles, only the display triangles of each geometry face: a face is taken when the
+        # plane / box rule holds at all its nodes (on the mesh: at all nodes of each triangle, so a face that the rule cuts
+        # may be taken in part there and not at all here).
         out = set()
-        outer = {f["id"]: f for f in pv.faces if f["outer"]}
-        for fid, f in outer.items():
-            if sel.faces and fid not in sel.faces:
+        for f in pv.faces:
+            fid = f["id"]
+            if not f["outer"] or (sel.faces and fid not in sel.faces) or (sel.parts and not set(sel.parts) & set(f["parts"])):
                 continue
-            if sel.parts and not set(sel.parts) & set(f["parts"]):
-                continue
-            if sel.plane is not None or sel.box is not None:
-                X = pv.nodes[np.unique(pv.tris[pv.tri_face == fid])]
-                if sel.plane is not None:
-                    n = np.asarray(sel.plane.normal, float)
-                    n = n / np.linalg.norm(n)
-                    if not (np.abs((X - np.asarray(sel.plane.point, float)) @ n) <= sel.plane.tol).all():
-                        continue
-                if sel.box is not None and not ((X >= np.asarray(sel.box.lo, float)) & (X <= np.asarray(sel.box.hi, float))).all():
-                    continue
-            out.add(fid)
+            if (sel.plane is None and sel.box is None) or point_rules(sel, pv.nodes[np.unique(pv.tris[pv.tri_face == fid])]).all():
+                out.add(fid)
         return out
 
 
@@ -215,7 +218,12 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
         if s in reported or faces is None:
             continue
         reported.add(s)
-        fs = faces.faces(sel_by_name[s])
+        sel = sel_by_name[s]
+        cp = faces.curves_points(sel) if (sel.edges or sel.points) else None
+        if cp is not None and ((sel.edges and not cp[0]) or (sel.points and not cp[1])):
+            out.error("selection_empty", f"selection '{s}'", f"the selection {s!r} has no curve or point on the mesh "
+                                                             f"(used by {_label(role, f, case)}; an older mesh: mesh again)")
+        fs = faces.faces(sel)
         if fs is not None and not fs:
             out.error("selection_empty", f"selection '{s}'", f"the selection {s!r} has no face on the {faces.source} "
                                                              f"(used by {_label(role, f, case)})")
@@ -250,7 +258,8 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
             out.info("free_free", where, "no supports: a free-free modal analysis (the 6 rigid-body modes come out at 0 Hz)")
         elif a.type == "model_check":
             out.info("free_free", where, "no supports: the checks run on the unconstrained model (as the NASA checks want)")
-    if requires and physics == "structural" and a.supports and not any(f.KIND == "fixed" for f in a.supports):
+    local = any(f.KIND in LOCAL_SUPPORTS or getattr(f, "csys", "") for f in a.supports)
+    if requires and physics == "structural" and a.supports and not local and not any(f.KIND == "fixed" for f in a.supports):
         comp = {c for f in a.supports if f.KIND == "displacement" for c in "xyz" if getattr(f, f"u{c}", None) is not None}
         if len(comp) < 3:
             out.warn("mechanism", where, f"the supports prescribe displacements in {', '.join(sorted(comp)) or 'no direction'} only: "

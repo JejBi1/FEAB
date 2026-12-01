@@ -2,7 +2,7 @@
 
 A command is a function marked with `@command`: a method of `Session` (the core: project file, geometry, materials, analyses,
 features, the cache of meshes and results, the solve) or a free function whose first parameter is the session, named `self` like a
-method, in a module of `feab/app` that this package imports (`edit`, `meshes`, `refine`, `catalog`, `checks`, `preview`, `runctl`,
+method, in a module of `feab/app` that this package imports (`edit`, `meshes`, `refine`, `catalog`, `checks`, `combine`, `evaluate`, `preview`, `runctl`,
 `results_api`) or, above the application, in a module listed in `feab.app.extensions` (`feab.report.command`).
 `Session.run(name, **args)` validates the arguments by the signature, and `Session.commands()` describes them (for MCP tools and
 the CLI help). Artefacts (mesh, results) are kept in a cache keyed by a hash of their inputs, so the state of an analysis follows
@@ -38,7 +38,7 @@ class CommandError(RuntimeError):
 
 
 # links between analyses on different meshes (docs/methods/en/links.md#mesh_transfer): what is interpolated
-CROSS_MESH_FEATURES = ("temperature_field",)          # nodal temperatures of a heat analysis
+CROSS_MESH_FEATURES = ("temperature_field", "submodel_boundary")   # nodal temperatures, displacements of a global model
 CROSS_MESH_BASE_STATE = ("modal", "buckling")         # the displacements of the static state; K_G on the target elements
 CROSS_MESH_REFUSED = {
     "basis": "a modal basis is the set of eigenvectors of one discrete model; interpolated shapes are not eigenvectors "
@@ -102,6 +102,9 @@ def _on_snapshot(fn: Callable) -> Callable:
         with self._frozen():
             return fn(self, *a, **kw)
     return run
+
+
+on_snapshot = _on_snapshot                 # public: the command modules of optional packages (feab.app.extensions)
 
 
 def _hash(obj: Any) -> str:
@@ -295,7 +298,8 @@ class Session:
     def add_material(self, name: str, **props) -> dict:
         """Add or replace a material (E, nu, rho, alpha, k, cp, Re, Rm; S-N curve fatigue_SD, fatigue_ND, fatigue_k, fatigue_k2;
         strain-life en_sigma_f, en_b, en_eps_f, en_c, en_K, en_n; strain-based critical plane en_tau_f, en_b0, en_gamma_f,
-        en_c0, en_k_fs, en_sigma_y, en_bm_s)."""
+        en_c0, en_k_fs, en_sigma_y, en_bm_s; orthotropic: model "orthotropic", E = E1, nu = nu12, E2, E3, nu13, nu23, G12, G13,
+        G23, k2, k3, orientation = a rectangular coordinate system)."""
         m = load(Material, {"name": name, **props}, f"material {name}")
         self.project.put_material(m)
         return dump(m)
@@ -327,11 +331,40 @@ class Session:
         return dict(self.project.shell_thickness)
 
     @command
+    def set_shell_layup(self, part: str, plies: list | None = None, reference=(1.0, 0.0, 0.0)) -> dict:
+        """Layered section (PCOMP) of a flat surface part for the shell analyses: `plies` = [{material, thickness, angle}]
+        from the bottom (opposite to the surface normal) to the top, `angle` [deg] about the normal from the `reference`
+        direction (projected onto the part); [] or None removes it. The thickness of the part is the sum of the plies."""
+        from feab.model.project import ShellLayup
+        if not plies:
+            self.project.shell_layups.pop(part, None)
+            return {"part": part, "layup": None}
+        try:
+            lay = load(ShellLayup, {"plies": list(plies), "reference": list(reference)}, f"layup of {part}")
+            for p in lay.plies:
+                self.project.material(p.material)
+        except SchemaError as e:
+            raise CommandError(f"set_shell_layup: {e}") from None
+        self.project.shell_layups[part] = lay
+        return {"part": part, "layup": dump(lay), "thickness_mm": lay.thickness}
+
+    @command
     def add_selection(self, name: str, **rules) -> dict:
-        """Add or replace a face selection (faces, parts, plane {point, normal, tol}, box {lo, hi})."""
+        """Add or replace a selection: faces, or geometry curves (edges) and points (points); the rules parts, plane {point,
+        normal, tol} and box {lo, hi} filter them."""
         s = load(Selection, {"name": name, **rules}, f"selection {name}")
         self.project.selections = [x for x in self.project.selections if x.name != name] + [s]
         return dump(s)
+
+    @command
+    def add_coordinate_system(self, name: str, kind: str = "rectangular", origin=(0.0, 0.0, 0.0), z=(0.0, 0.0, 1.0),
+                              x=(1.0, 0.0, 0.0)) -> dict:
+        """Add or replace a named coordinate system: rectangular (x y z) or cylindrical (r theta z about z through the origin);
+        `x` is made normal to `z`. Supports, loads (field `csys`) and orthotropic materials (`orientation`) name it."""
+        from feab.model import CoordinateSystem
+        cs = load(CoordinateSystem, {"name": name, "kind": kind, "origin": origin, "z": z, "x": x}, f"coordinate system {name}")
+        self.project.coordinate_systems = [c for c in self.project.coordinate_systems if c.name != name] + [cs]
+        return dump(cs)
 
     @command
     def set_frame(self, **fields) -> dict:
@@ -535,8 +568,13 @@ class Session:
             ms["face_sizes"] = [{**fs, "rule": dump(self.project.selection(fs["selection"]))} for fs in ms["face_sizes"]]
         return ms
 
+    def _mesh_geometry(self, name: str = DEFAULT_MESH) -> dict:
+        """The geometry a named mesh is made of: its own (a submodel) or the project geometry."""
+        own = self.project.mesh_settings(name).geometry
+        return dump(own if own is not None else self.project.geometry)
+
     def _mesh_key(self, name: str = DEFAULT_MESH) -> str:
-        return mesh_key(dump(self.project.geometry), self._mesh_job(name), self.base)
+        return mesh_key(self._mesh_geometry(name), self._mesh_job(name), self.base)
 
     def _mesh_for(self, name: str = DEFAULT_MESH) -> Mesh:
         """The generated mesh of a name (meshed again when its key changed)."""
@@ -547,7 +585,7 @@ class Session:
             if not self.in_process:
                 with self._worker_lock:
                     self._start_worker()
-            m = generate(dump(self.project.geometry), self._mesh_job(name), self.base, wd)
+            m = generate(self._mesh_geometry(name), self._mesh_job(name), self.base, wd)
             self._meshes[name] = m
         return m
 
@@ -864,73 +902,6 @@ class Session:
         except (calculix.CcxError, calculix.DeckError) as e:
             raise CommandError(f"cross_check: {e}") from None
 
-    def _nastran_model(self, analysis: str, cmd: str, solve: bool):
-        """(analysis, discrete model, own results or None) of a static / modal analysis for the Nastran commands."""
-        a = self.project.analysis(analysis)
-        if a.type not in ("static", "modal"):
-            raise CommandError(f"{cmd}: no Nastran export / comparison for {a.type!r} yet (static, modal)")
-        if a.links:
-            raise CommandError(f"{cmd}: an analysis with linked inputs (prestress) is not exported yet")
-        if solve:
-            self.solve(analysis)
-        else:
-            for name in self.solve_order(analysis)[:-1]:            # the sources (a heat analysis of a temperature field)
-                self._solve_one(name)
-        return a, self._discrete(a), (self._results[analysis][1] if solve else None)
-
-    @command
-    @_on_snapshot
-    def export_bdf(self, analysis: str, path: str, modes: int = 0) -> dict:
-        """Write the discrete model of a static (SOL 101) or modal (SOL 103) analysis as a Nastran bulk data file for NX /
-        Simcenter Nastran, MSC Nastran or MYSTRAN: the same nodes, tet10 elements, materials, supports, consistent nodal
-        forces and temperatures as the own solution (GRID = node + 1, CTETRA = element + 1, units mm t s N MPa). `modes`
-        of a modal analysis: 0 = its setting, plus 6 for a free body (rigid-body modes). Returns what was written."""
-        from feab.backends import nastran
-        a, dm, _ = self._nastran_model(analysis, "export_bdf", solve=False)
-        if a.type == "modal" and modes <= 0:
-            modes = int(float(a.settings.get("modes", 10))) + (0 if dm.fixed.any() else 6)
-        p = Path(path)
-        p = (p if p.is_absolute() else self.base / p).resolve()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            return nastran.write_bdf(dm, p, a.type, modes=max(int(modes), 1), title=a.name)
-        except nastran.BdfError as e:
-            raise CommandError(f"export_bdf: {e}") from None
-
-    @command
-    @_on_snapshot
-    def compare_op2(self, analysis: str, path: str = "", mode: str = "nx", tol: dict | None = None,
-                    keep_files: bool = False) -> dict:
-        """Compare the own results of a static or modal analysis with Nastran results in an OP2 file (NX / Simcenter
-        Nastran, MSC, MYSTRAN; needs the optional package pyNastran): displacements, support reactions, frequencies, MAC
-        matrix with mode pairing; stresses informative only. The same mesh (an exported BDF) is matched by GRID id or by
-        coordinates, another mesh gives global quantities only. `path` '' = export the BDF, run MYSTRAN (FEAB_MYSTRAN,
-        tools/mystran, PATH) and compare its OP2. `mode` 'nx' | 'msc' (pyNastran reader), `tol` = limits of the verdict."""
-        from feab.backends import nastran
-        a, dm, own = self._nastran_model(analysis, "compare_op2", solve=True)
-        try:
-            if path:
-                p = Path(path)
-                op = nastran.read_op2(p if p.is_absolute() else self.base / p, mode=mode)
-                return nastran.compare(dm, own, a.type, op, tol)
-            wd = self.workdir / f"mystran_{_hash(a.name)[:8]}"
-            shutil.rmtree(wd, ignore_errors=True)
-            wd.mkdir(parents=True)
-            try:
-                modes = len(own.frequencies) if a.type == "modal" else 0
-                nastran.write_bdf(dm, wd / "feab.bdf", a.type, modes=max(modes, 1), title=a.name)
-                run = nastran.run_mystran(wd / "feab.bdf")
-                out = nastran.compare(dm, own, a.type, nastran.read_op2(run["op2"], mode=mode), tol)
-                out["mystran"] = {"exe": run["exe"], "seconds": run["seconds"]}
-                if keep_files:
-                    out["workdir"] = str(wd)
-                return out
-            finally:
-                if not keep_files:
-                    shutil.rmtree(wd, ignore_errors=True)
-        except (nastran.BdfError, nastran.Op2Error, nastran.MystranError) as e:
-            raise CommandError(f"compare_op2: {e}") from None
-
     @command
     @_on_snapshot
     def assess_bolts(self, analysis: str, cases: str = "", per_bolt: dict | None = None,
@@ -953,6 +924,55 @@ class Session:
                           preload_meaning, pairs)
         except BoltAssessmentError as e:
             raise CommandError(f"assess_bolts: {e}") from None
+
+    @command
+    @_on_snapshot
+    def bolt_margins(self, analysis: str, cases: str = "", scatter: float = 0.25, F_Z: float | None = None,
+                     dF_th: float = 0.0, FOSY: float = 1.1, FOSU: float = 1.25, FOS_sep: float = 1.2, FOS_slip: float = 1.1,
+                     KM: float = 1.0, KP: float = 1.0, KQ: float = 1.0, mu: float = 0.0, q_F: float = 1.0,
+                     preload_meaning: str = "after_settlement") -> dict:
+        """Margins of safety of every FE bolt of a static analysis in the form of ECSS-E-HB-32-23 (feab/post/bolt_ecss.py):
+        separation (gapping), bolt yield and ultimate, slip (with `mu` > 0), per case from the FE force split of
+        assess_bolts (F_SA, F_PA, F_Q through the joint plane). The FE preload is the nominal one: F_V,min = (1 - scatter)
+        F_V - F_Z - dF_th, F_V,max = (1 + scatter) F_V (F_Z: the VDI 2230 embedding loss unless given). Returns per bolt
+        and case the margins and the governing one, the smallest margin of every bolt and pass / fail."""
+        from feab.analytic import fasteners as fs
+        from feab.post.bolt_assessment import BoltAssessmentError, assess
+        from feab.post.bolt_ecss import BoltFactors, BoltMarginError, case_margins
+        a, mesh, dm, names = self._static_assessment(analysis, "bolt_margins", cases)
+        f = BoltFactors(scatter, FOSY, FOSU, FOS_sep, FOS_slip, KM, KP, KQ)
+        try:
+            from feab.mesh.split import model_mesh
+            ar = assess(self.project, model_mesh(mesh, dm), a, dm, self._results[analysis][1], names, {}, None, preload_meaning)
+        except BoltAssessmentError as e:
+            raise CommandError(f"bolt_margins: {e}") from None
+        meta = {(m.get("name") or f"Bolt {i + 1}"): m for i, m in enumerate(dm.info.get("constraints", {}).get("beams", []))}
+        out, worst = {}, None
+        try:
+            for name, b in ar["bolts"].items():
+                m = meta[name]
+                mat = fs.strength_class(m["bolt_class"], m["d"])
+                F_V = float(m.get("preload_N") or 0.0)
+                if not F_V > 0:
+                    raise BoltMarginError(f"bolt {name!r} has no preload")
+                rows = {}
+                for cn, c in b["cases"].items():
+                    fe = c.get("fe") or {}
+                    fz = float(F_Z) if F_Z is not None else float(c.get("result", {}).get("results", {}).get("F_Z", 0.0) or 0.0)
+                    rows[cn] = case_margins(F_V, float(fe.get("F_SA", 0.0) or 0.0), float(fe.get("F_PA", 0.0) or 0.0),
+                                            float(fe.get("F_Q", 0.0) or 0.0), float(m["A_s_mm2"]), mat.Rp02, mat.Rm, f, fz,
+                                            dF_th, mu, q_F)
+                gc = min(rows, key=lambda k: rows[k]["MoS_min"])
+                out[name] = {"F_V_N": F_V, "class": m["bolt_class"], "d_mm": m["d"], "A_s_mm2": m["A_s_mm2"], "cases": rows,
+                             "governing_case": gc, "MoS_min": rows[gc]["MoS_min"], "governing": rows[gc]["governing"]}
+                if worst is None or rows[gc]["MoS_min"] < worst[1]:
+                    worst = (name, rows[gc]["MoS_min"])
+        except BoltMarginError as e:
+            raise CommandError(f"bolt_margins: {e}") from None
+        import dataclasses
+        return {"analysis": analysis, "factors": dataclasses.asdict(f), "design_load_factor": f.load, "bolts": out,
+                "minimum": {"bolt": worst[0], "MoS_min": worst[1]} if worst else None,
+                "pass": worst is None or worst[1] >= 0.0}
 
     @command
     @_on_snapshot

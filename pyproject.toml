@@ -14,7 +14,6 @@ dependencies = [
 [project.optional-dependencies]
 direct = ["rslab"]
 mcp = ["mcp>=2.3", "uvicorn"]
-nastran = ["pyNastran"]                 # optional: OP2 reader of the Nastran cross-check (BSD-3)
 ui = ["PySide6", "vtk"]
 dev = ["pytest", "psutil", "rainflow", "vulture"]
 

@@ -160,13 +160,6 @@ class StressPatch:
         return np.asarray(self.W @ S.reshape(len(self.sub), 6 * m)).reshape(-1, 6, m)
 
 
-def von_mises6(S: np.ndarray, axis: int = -2) -> np.ndarray:
-    """von Mises of Voigt stresses with the 6 components on `axis`."""
-    s = np.moveaxis(S, axis, 0)
-    return np.sqrt(np.maximum(0.5 * ((s[0] - s[1]) ** 2 + (s[1] - s[2]) ** 2 + (s[2] - s[0]) ** 2)
-                              + 3 * (s[3] ** 2 + s[4] ** 2 + s[5] ** 2), 0.0))
-
-
 # ----------------------------------------------------------------------------------------------------- results side
 
 def save_arrays(items: dict, prefix: str = "pr") -> tuple[dict, list]:

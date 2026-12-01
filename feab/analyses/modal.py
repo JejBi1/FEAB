@@ -73,7 +73,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     K, M = Upper(nf, indptr, indices, dK), Upper(nf, indptr, indices, dM)
     if not (M.d > 0).all():
         raise ModalError("every material needs a density for natural frequencies")
-    free_body = not dm.fixed.any()
+    free_body = not dm.supported
     info: dict = {"requested_modes": want, "free_body": free_body}
     if pre is not None:
         info["prestress"] = {**dm.info.get("base_state", {}), **pre[1]}

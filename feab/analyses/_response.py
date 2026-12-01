@@ -29,6 +29,7 @@ from feab.discrete import DiscreteModel
 from feab.kernel.recovery import recover
 from feab.kernel.solver import Factorization, Upper
 from feab.post import bolt_dynamics as bd
+from feab.post.sine import loglog  # noqa: F401  (the table interpolation of the excitations: rsp.loglog)
 
 G = 9810.0
 DAMPING = {"damping": 0.01, "eta": 0.0, "rayleigh_a": 0.0, "rayleigh_b": 0.0}
@@ -106,17 +107,6 @@ def bolt_preload(dm: DiscreteModel, names: list[str], base) -> dict:
     return {"source": f"static analysis ({src})", "bolts": out}
 
 
-def loglog(table, f: np.ndarray) -> np.ndarray:
-    """Log-log interpolation of a (frequency, value) table; zero outside it."""
-    t = np.asarray(table, float)
-    out = np.zeros_like(f, dtype=float)
-    ok = (f >= t[0, 0]) & (f <= t[-1, 0])
-    v = np.maximum(t[:, 1], 1e-300)
-    out[ok] = np.exp(np.interp(np.log(f[ok]), np.log(t[:, 0]), np.log(v)))
-    out[ok & (np.interp(f, t[:, 0], t[:, 1]) == 0)] = 0.0
-    return out
-
-
 def damping_terms(s: dict, lam: np.ndarray):
     zeta, eta, a, b = (float(s[k]) for k in ("damping", "eta", "rayleigh_a", "rayleigh_b"))
     if min(zeta, eta, a, b) < 0:
@@ -154,7 +144,7 @@ class System:
 
     def __init__(self, dm: DiscreteModel, mass: bool = False):
         self.dm = dm
-        self.space = Space(dm, np.zeros_like(dm.g))
+        self.space = Space.homogeneous(dm)
         sp_ = self.space
         self.free, self.indptr, self.indices, self.dK = sp_.free, sp_.indptr, sp_.indices, sp_.dK
         self.mask = sp_.mask

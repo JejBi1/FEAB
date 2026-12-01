@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from feab.mesh import MeshError, mesh_key, run_child
+from feab.mesh import child_failed, mesh_key, resolved_geometry, run_child
 
 VERSION = 1             # part of the cache key: a change of the tessellation or of the face table makes a new preview
 
@@ -104,12 +104,7 @@ def make_preview(geometry: dict, base: Path, workdir: Path, cancel=None) -> Prev
     if pv is None:
         key = preview_key(geometry, base)
         folder = workdir / f"preview_{key}"
-        g = dict(geometry)
-        if g.get("kind") == "step":
-            p = (base / g["path"]).resolve()
-            if not p.is_file():
-                raise MeshError(f"STEP file not found: {p}")
-            g["path"] = str(p)
+        g = resolved_geometry(geometry, base)
         folder.mkdir(parents=True, exist_ok=True)
         out = folder / "preview.npz"
         out.unlink(missing_ok=True)
@@ -117,8 +112,7 @@ def make_preview(geometry: dict, base: Path, workdir: Path, cancel=None) -> Prev
         job.write_text(json.dumps({"geometry": g, "out": str(out), "faces": str(folder / "faces.json")}), encoding="utf-8")
         rc = run_child("feab.mesh.preview", job, folder, folder / "preview.log", cancel, "preview cancelled")
         if rc != 0 or not out.is_file():
-            tail = (folder / "preview.log").read_text(encoding="utf-8", errors="replace").strip().splitlines()[-5:]
-            raise MeshError("geometry preview failed: " + (" | ".join(tail) or f"exit code {rc}"))
+            raise child_failed(folder / "preview.log", rc, "geometry preview")
         pv = _remember(key, Preview.load(folder))
         pv.save(folder)
     return pv

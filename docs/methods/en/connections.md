@@ -424,6 +424,97 @@ response spectrum, transient, explicit dynamics). It checks separation (F_K belo
 2. FEA Studio (local reference implementation): `fea_core/joints/evaluate.py` (`step_forces`: force through the joint plane, bolt cell by the nearest axis); not a publication.
 3. NASA-STD-5020B (2021) Requirements for Threaded Fastening Systems in Spaceflight Hardware: separation (gapping) of preloaded joints under the limit loads as a design check. (not verified)
 
+## bolt_ecss
+
+### Purpose
+Margins of safety of the bolted joints of a spacecraft in the form of ECSS-E-HB-32-23: separation (gapping) of the
+clamped parts, bolt yield and ultimate, and slip, per FE bolt and load case (session command `bolt_margins`).
+
+### Method
+- Forces per case from the FE split of [bolt_assessment](#bolt_assessment): F_SA (bolt force increment), F_PA = F_A - F_SA
+  (unloading of the clamped parts), F_Q (transverse force through the joint plane).
+- Preload: the FE preload F_V is nominal; F_V,max = (1 + Gamma) F_V, F_V,min = (1 - Gamma) F_V - F_Z - dF_th (Gamma the
+  scatter of the tightening method, F_Z the embedding loss of VDI 2230 unless given, dF_th a thermal loss).
+- Kd = KM KP KQ. MoS_sep = F_V,min / (FOS_sep Kd F_PA) - 1 (F_PA > 0); MoS_y = Rp0.2 A_s / (F_V,max + FOSY Kd F_SA+) - 1;
+  MoS_u = Rm A_s / (F_V,max + FOSU Kd F_SA+) - 1; MoS_slip = mu q_F (F_V,min - Kd F_PA+) / (FOS_slip Kd F_Q) - 1 (mu > 0).
+  The preload is not multiplied by the factors (it is not an external load).
+
+### Why this option
+- The linear FE gives the force split of the joint (the load factor Phi from the stiffness of the real parts); the margins
+  of the handbook then need only the preload range and the factors, which are project data (inputs).
+- The separation itself (the nonlinear opening) is modelled by `nonlinear_static` with contact and preloaded bolts
+  ([analyses: nonlinear_static](analyses.md#nonlinear_static)); the margin here is the design check of the linear
+  analysis.
+
+### Internal procedure
+- `feab/post/bolt_ecss.py` (numerics), the session command `bolt_margins` runs `bolt_assessment.assess` for the forces and
+  takes d, class and A_s of every bolt from its beam (`info["constraints"]["beams"]`), Rp0.2 and Rm of ISO 898-1 / 3506-1.
+- Forces below 1e-6 F_V count as zero (round-off of the preload case).
+- Defaults (to be replaced by the values of the project): scatter 0.25, FOSY 1.1, FOSU 1.25, FOS_sep 1.2, FOS_slip 1.1.
+
+### Checks
+- A bolt without preload, F_V,min <= 0, a factor below 1, scatter outside 0 ... 1: `CommandError`.
+
+### Validation
+- `tests/test_bolt_assessment.py::test_ecss_bolt_margins_by_hand`: two plates with M10 8.8, F_V 10 kN, F_A 4 kN, F_Q 500 N:
+  the four margins by hand from the FE forces to 1e-12; the preload case has no separation and no slip margin.
+
+### Sources
+1. ECSS-E-HB-32-23A: Space engineering - Threaded fasteners handbook. ESA-ESTEC, 2010. (not verified)
+2. VDI 2230 Part 1: Systematic calculation of highly stressed bolted joints. VDI, 2015 (embedding loss F_Z).
+3. NASA-STD-5020B: Requirements for threaded fastening systems in spaceflight hardware. NASA, 2021. (not verified)
+
+## tied
+
+### Purpose
+Glue two parts that are meshed apart, with meshes that do not match on the interface (connection `tied`): a unit on a
+panel, an insert in a sandwich, a bracket on a frame, parts meshed one by one. The counterpart of the Nastran glue
+(BSURF / BGSET) and the Abaqus *TIE.
+
+### Method
+Every node of the slave faces is projected onto the master tri6 faces (`feab/kernel/surface.py`: nearest point by
+Gauss-Newton on the curved face); within the search distance `tolerance` (0 = half of the mean master edge) its
+displacement follows the master face there: u_s = sum N_i(r, s) u_i, one constraint equation per component, eliminated
+like the rigid faces (u = T w + c, `feab/kernel/constraints.py`). A gap within the tolerance is bridged rigidly (no
+initial stress); nodes of both faces are skipped (already joined), as are slave DOFs held by a support or tied by another
+feature (a note in the warnings).
+
+### Why this option
+- Node-to-surface equations need no new unknowns and keep K symmetric positive definite (the same elimination as the
+  rigid faces and the FE bolts); every structural analysis with constraint equations takes them, and the CalculiX deck of
+  nonlinear_static writes them as *EQUATION.
+- The tie holds a linear displacement field exactly, but its force transfer is not variationally consistent (it is not
+  a mortar method), so on non-matching meshes the patch test is passed only in the limit: the stiffness error of a
+  uniaxial bar falls like 1 / n with the mesh, the stress disturbance stays at the interface nodes (measured below).
+  A mortar tie with tri6 faces needs dual shape functions (the corner integrals of tri6 vanish); not done.
+- The finer mesh belongs on the slave side: the coarse master face then carries the fine one (the error is about 4 x
+  smaller than the other way round).
+
+### Internal procedure
+- `feab_plugins/tied.py`; the warnings of skipped nodes through `Context.note`.
+- A master node that is itself tied (a chain of ties) is refused by the elimination (a dependent master).
+
+### Checks
+- The same selection twice: `SchemaError`; no slave node within the tolerance, or every slave node shared with the
+  master: `DiscretizationError`.
+
+### Validation
+- `tests/test_tied.py::test_matching_meshes_tied_are_exact`: matching meshes tied, uniform stress to 1e-9.
+- `test_non_matching_interface_converges_and_stays_local`: interface 2 x 2 against 3 x 3 elements, refined together: the
+  stiffness error of the bar 0.24 %, 0.12 %, 0.08 %; with the coarse slave about 4 x larger; the stress 2.5 mm away from
+  the interface uniform to 1.5 % (locally at the interface +-10 %).
+- `test_glued_cantilever_bends_like_one_piece`: tip deflection and the first frequency within 2 % of the one-piece
+  cantilever.
+- `test_far_nodes_are_not_tied_and_refusals`: a 4 mm gap beyond the search distance refused, bridged with a larger one.
+- `test_tied_interface_in_calculix_equals_the_own_static`: the same model in the CalculiX deck (*EQUATION) to 2e-6.
+
+### Sources
+1. MSC Nastran Quick Reference Guide: BSURF, BGSET, BCTABLE (glued contact). (not verified)
+2. T. A. Laursen: Computational Contact and Impact Mechanics. Springer, 2002 (node-to-segment and mortar coupling, the
+   patch test).
+3. B. I. Wohlmuth: A mortar finite element method using dual spaces for the Lagrange multiplier. SIAM J. Numer. Anal. 38
+   (2000) 989-1012.
+
 ## weld
 
 ### Purpose

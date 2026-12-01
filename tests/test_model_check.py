@@ -180,3 +180,44 @@ def test_session_without_and_with_a_modal_basis(tmp_path):
     graph = s.run("project_graph")
     card = next(c for c in graph["analyses"] if c["name"] == "Check")
     assert card["state"] == "up_to_date" and any("Effective mass" in w for w in card["checks"]["warnings"])
+
+
+# ------------------------------------------------------------------------------------------------ unit temperature (ECSS-E-ST-32-03)
+def _thermal(p, mesh, alphas):
+    from feab.model.schema import dump
+    dm = discrete(p, mesh)
+    for m, a in zip(p.materials, alphas):
+        m.alpha = a
+    dm.info["material_data"] = {m.name: dump(m) for m in p.materials}      # what the session adds (MATERIAL_DATA)
+    return model_check.solve(dm)
+
+
+def test_unit_temperature_of_one_material_is_stress_free():
+    r = _thermal(project(FIXED), box_mesh((20.0, 30.0, 60.0), (2, 2, 4)), [12e-6])
+    row = r.check("unit_temperature")
+    assert row["status"] == "pass" and row["value"]["relative"] < 1e-9
+    # free expansion alpha dT (x - a) plus the rigid motion that the 3-2-1 support leaves: of the order alpha dT x the size
+    d = 12e-6 * np.sqrt(20 ** 2 + 30 ** 2 + 60 ** 2)
+    assert 0.5 * d < row["value"]["max_displacement_mm"] < 2 * d
+    assert "material_data" not in r.info
+    assert _thermal(project(FIXED), box_mesh((20.0, 30.0, 60.0), (1, 1, 2)), [0.0]).check("unit_temperature")["status"] == "not_applicable"
+
+
+def test_unit_temperature_finds_a_rigid_face_and_two_alphas():
+    """A point mass on a rigid face (RBE2-like) holds the face from expanding: the check fails and names a node of that
+    face; two parts of different alpha bonded together: stressed by design, a warning."""
+    import dataclasses as dc
+    mesh = box_mesh((20.0, 20.0, 40.0), (2, 2, 4))
+    p = project(FIXED)
+    p.analyses[0].connections = [load_feature({"kind": "point_mass", "selection": "F6", "mass": 1e-3, "behavior": "rigid"},
+                                              "C", "connection")]
+    row = _thermal(p, mesh, [12e-6]).check("unit_temperature")
+    assert row["status"] == "fail" and row["value"]["relative"] > 1e-3
+    assert mesh.nodes[row["value"]["node"], 2] == pytest.approx(40.0)          # at the rigid face
+    c = mesh.nodes[mesh.tets[:, :4]].mean(axis=1)
+    two = dc.replace(mesh, tet_part=(c[:, 2] > 20.0).astype(np.int32), part_names=["Al", "Steel"])
+    p2 = project(FIXED)
+    p2.materials.append(dc.replace(p2.materials[0], name="Alu", E=70000.0))
+    p2.assignment = {"Al": "Alu", "Steel": "Steel"}
+    row2 = _thermal(p2, two, [12e-6, 23e-6]).check("unit_temperature")
+    assert row2["status"] == "warning" and row2["value"]["relative"] > 1e-2

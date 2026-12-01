@@ -10,7 +10,14 @@ row of the map M (reduced unknowns -> mesh DOF) and an offset; a free DOF is the
 the empty row with the offset g. Beam elements on the extra nodes (the bolts) are added as 12 x 12 blocks.
 
 Rigid body (`Builder.rigid_body`): every node of a face u = u_ref + theta x (x - p) from a pair of extra nodes
-(displacement, rotation) at the point p.
+(displacement, rotation) at the point p. With `fixed` a component of a face node that a support holds already stays held
+(it is not made dependent), so a rigid face may touch a support.
+
+Held extra DOFs (`Builder.hold`, remote supports and remote displacements): a component of the displacement or of the
+rotation of a reference point gets a prescribed value. Like a held mesh DOF it is no unknown: a dependent DOF that names it
+as a master takes coefficient x value into its offset (`extra_fixed`, `extra_g`).
+
+General equations (`Builder.equation`, supports in local axes): u_d = sum a_k u_k + c with mesh masters and an offset c.
 
 Beam initial elongation (bolt preload, free thermal elongation): an element with the axial stiffness k = EA/L and the
 initial elongation g carries N = k (e . (u_b - u_a) - g); g enters as the load k g B, B = (-e, 0, e, 0) on the DOFs of
@@ -28,15 +35,15 @@ import numba as nb
 import numpy as np
 import scipy.sparse as sp
 
-from feab.kernel.assembly import ElementError, _find, add_blocks, dof_pattern, element_K, free_numbering, node_pattern
+from feab.kernel.assembly import (ElementError, _find, add_blocks, dof_pattern, element_K, free_numbering, group_pairs,
+                                   node_pattern)
 from feab.kernel.cache import memo
 from feab.kernel.elements import TET_DN4, TET_DN64, TET_MREF, TET_N64, TET_W4, TET_W64, TET_WSUM
 from feab.kernel.mass import _element_m
 
 PREFIX = "con_"
 FIELDS = ("extra_xyz", "dep", "ptr", "col", "val", "c", "beam_dofs", "beam_k", "beam_R", "beam_axial", "beam_preload",
-          "beam_m", "beam_kg")
-OPTIONAL = ("beam_m", "beam_kg")       # older files: zero blocks
+          "beam_m", "beam_kg", "extra_fixed", "extra_g")
 
 
 class ConstraintError(ValueError):
@@ -59,11 +66,19 @@ class Constraints:
     beam_preload: np.ndarray     # (b,) required axial force of the preload case; NaN = no condition
     beam_m: np.ndarray = None    # (b, 12, 12) consistent mass in global axes (eigen analyses)
     beam_kg: np.ndarray = None   # (b, 12, 12) geometric stiffness of a unit axial force (1 N tension) in global axes
+    extra_fixed: np.ndarray = None   # (3 nx,) held DOFs of the extra nodes (remote supports)
+    extra_g: np.ndarray = None       # (3 nx,) their prescribed values
 
     def __post_init__(self):
-        for k in OPTIONAL:
+        for k in ("beam_m", "beam_kg"):
             if getattr(self, k) is None:
                 setattr(self, k, np.zeros((len(self.beam_dofs), 12, 12)))
+        self.extra_fixed = np.zeros(3 * len(self.extra_xyz), bool) if self.extra_fixed is None else np.asarray(self.extra_fixed, bool)
+        self.extra_g = np.zeros(3 * len(self.extra_xyz)) if self.extra_g is None else np.asarray(self.extra_g, float)
+
+    def homogeneous(self) -> "Constraints":
+        """The same constraints with the held extra DOFs at 0 and no offsets (eigen analyses, perturbations)."""
+        return dc.replace(self, extra_g=np.zeros_like(self.extra_g), c=np.zeros_like(self.c))
 
     @property
     def n_extra(self) -> int:
@@ -105,19 +120,26 @@ class Builder:
     def __init__(self, nodes: np.ndarray):
         self.nodes = nodes
         self.extra: list[np.ndarray] = []
-        self.rows: list[tuple[int, list[tuple[int, float]]]] = []
+        self.rows: list[tuple[int, list[tuple[int, float]], float]] = []     # (dependent DOF, [(master, coefficient)], offset)
         self.owner: dict[int, str] = {}
+        self.dep_owner: dict[int, str] = {}  # dependent mesh DOF -> the feature that made it dependent
+        self.held: dict[int, float] = {}     # extra DOF (extended numbering) -> prescribed value
         self.beams: list[dict] = []
         self.bodies: list[dict] = []        # rigid bodies that expand with a temperature change (nodes, point, alpha)
 
-    def rigid_body(self, idx: np.ndarray, point, label: str, alpha=None) -> int:
+    def rigid_body(self, idx: np.ndarray, point, label: str, alpha=None, fixed: np.ndarray | None = None) -> int:
         """The nodes `idx` follow u = u_ref + theta x (x - p) of a new pair of extra nodes at p. -> the index of the pair.
         `alpha` (scalar or per node of `idx`) = the body expands with a temperature change: in a load case with the mean
-        temperature change dT of its nodes, u = u_ref + theta x (x - p) + alpha dT (x - p) (`thermal_offsets`)."""
+        temperature change dT of its nodes, u = u_ref + theta x (x - p) + alpha dT (x - p) (`thermal_offsets`).
+        `fixed` (3n bool, the supports so far): a held component of a face node stays held and is not made dependent."""
         for n in idx:
             other = self.owner.get(int(n))
             if other is not None:
                 raise ConstraintError(f"node {int(n)} is in two rigid bodies ({other!r} and {label!r}): the faces touch")
+            for c in range(3):
+                o = self.dep_owner.get(3 * int(n) + c)
+                if o is not None:
+                    raise ConstraintError(f"node {int(n)} of {label!r} is already tied by {o!r}")
             self.owner[int(n)] = label
         pair = len(self.extra) // 2
         p = np.asarray(point, float)
@@ -129,10 +151,36 @@ class Builder:
             self.bodies.append({"nodes": np.asarray(idx, np.int64), "r": r.copy(),
                                 "alpha": np.broadcast_to(np.asarray(alpha, float), (len(idx),)).copy()})
         for n, (rx, ry, rz) in zip(idx, r):
-            self.rows.append((3 * n + 0, [(e0 + 0, 1.0), (e1 + 1, rz), (e1 + 2, -ry)]))
-            self.rows.append((3 * n + 1, [(e0 + 1, 1.0), (e1 + 2, rx), (e1 + 0, -rz)]))
-            self.rows.append((3 * n + 2, [(e0 + 2, 1.0), (e1 + 0, ry), (e1 + 1, -rx)]))
+            for d, terms in ((3 * n + 0, [(e0 + 0, 1.0), (e1 + 1, rz), (e1 + 2, -ry)]),
+                             (3 * n + 1, [(e0 + 1, 1.0), (e1 + 2, rx), (e1 + 0, -rz)]),
+                             (3 * n + 2, [(e0 + 2, 1.0), (e1 + 0, ry), (e1 + 1, -rx)])):
+                if fixed is None or not fixed[d]:
+                    self.rows.append((int(d), terms, 0.0))
+                    self.dep_owner[int(d)] = label
         return pair
+
+    def pair_dofs(self, pair: int) -> np.ndarray:
+        """(6,) extended DOF numbers of a pair: displacement x y z, rotation x y z."""
+        nm = len(self.nodes)
+        return np.concatenate([3 * (nm + 2 * pair) + np.arange(3), 3 * (nm + 2 * pair + 1) + np.arange(3)])
+
+    def hold(self, pair: int, values) -> None:
+        """Prescribe components of the reference point of a pair: `values` (6,) = ux uy uz rx ry rz [mm, rad], None = free."""
+        for d, v in zip(self.pair_dofs(pair), values):
+            if v is not None:
+                self.held[int(d)] = float(v)
+
+    def equation(self, dep: int, terms: list[tuple[int, float]], c: float, label: str) -> None:
+        """u_dep = sum coefficient u_master + c with masters among the mesh DOFs (they must stay independent)."""
+        d = int(dep)
+        o = self.dep_owner.get(d) or self.owner.get(d // 3)
+        if o is not None:
+            raise ConstraintError(f"node {d // 3} of {label!r} is already tied by {o!r}")
+        self.rows.append((d, [(int(k), float(a)) for k, a in terms], float(c)))
+        self.dep_owner[d] = label
+
+    def is_dependent(self, dof: int) -> bool:
+        return int(dof) in self.dep_owner
 
     def beam(self, pair_a: int, pair_b: int, K: np.ndarray, R: np.ndarray, axial: float, preload: float | None,
              M: np.ndarray | None = None, KG: np.ndarray | None = None, thermal: dict | None = None, **meta) -> int:
@@ -169,13 +217,18 @@ class Builder:
         dep = np.array([r[0] for r in self.rows], np.int64)
         ptr = np.zeros(len(self.rows) + 1, np.int64)
         np.cumsum([len(r[1]) for r in self.rows], out=ptr[1:])
+        n3, nx = 3 * len(self.nodes), len(self.extra)
+        xf, xg = np.zeros(3 * nx, bool), np.zeros(3 * nx)
+        for d, v in self.held.items():
+            xf[d - n3], xg[d - n3] = True, v
         con = Constraints(
             len(self.nodes), np.asarray(self.extra, float).reshape(-1, 3), dep, ptr,
             np.array([k for r in self.rows for k, _ in r[1]], np.int64), np.array([v for r in self.rows for _, v in r[1]], float),
-            np.zeros(len(dep)), np.array([b["dofs"] for b in self.beams], np.int64).reshape(nb_, 12),
+            np.array([r[2] for r in self.rows], float), np.array([b["dofs"] for b in self.beams], np.int64).reshape(nb_, 12),
             np.array([b["K"] for b in self.beams]).reshape(nb_, 12, 12), np.array([b["R"] for b in self.beams]).reshape(nb_, 3, 3),
             np.array([b["axial"] for b in self.beams]), np.array([b["preload"] for b in self.beams]),
-            np.array([b["M"] for b in self.beams]).reshape(nb_, 12, 12), np.array([b["KG"] for b in self.beams]).reshape(nb_, 12, 12))
+            np.array([b["M"] for b in self.beams]).reshape(nb_, 12, 12), np.array([b["KG"] for b in self.beams]).reshape(nb_, 12, 12),
+            xf, xg)
         con.validate(fixed)
         return con
 
@@ -321,7 +374,13 @@ class System:
             off[:, np.asarray(homogeneous, bool)] = 0.0
         U[:n3] += off
         ex = self.free[n3:]
-        U[n3:] = X[ex]
+        own = ex >= 0
+        U[n3:][own] = X[ex[own]]
+        if (~own).any():                                       # held DOFs of the reference points: their values
+            gx = np.repeat(np.where(self.con.extra_fixed, self.con.extra_g, 0.0)[:, None], X.shape[1], axis=1)
+            if homogeneous is not None:
+                gx[:, np.asarray(homogeneous, bool)] = 0.0
+            U[n3:][~own] = gx[~own]
         return U
 
     def beam_forces(self, U: np.ndarray, gaps: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -399,22 +458,26 @@ class System:
         return r
 
 
-def assemble(nodes, tets, mat_of, Ctab, fixed: np.ndarray, g: np.ndarray, con: Constraints) -> System:
-    """The reduced upper CSR of T^T K T, its right-hand side terms and the map of the mesh DOFs. The same inputs in one compute
-    worker return the same (shared, read-only) arrays: `feab.kernel.cache`."""
-    key = (nodes, tets, mat_of, Ctab, fixed, g, con.n_mesh, *(getattr(con, k) for k in FIELDS))
-    free, M, off, indptr, indices, data, rhs_g = memo("Kc", key, lambda: _assemble_parts(nodes, tets, mat_of, Ctab, fixed, g, con))
+def assemble(nodes, tets, mat_of, Ctab, fixed: np.ndarray, g: np.ndarray, con: Constraints, groups=None) -> System:
+    """The reduced upper CSR of T^T K T, its right-hand side terms and the map of the mesh DOFs. `groups` = node sets
+    (extended numbering) that the pattern couples too, with the masters of their dependent nodes (blocks outside the mesh).
+    The same inputs in one compute worker return the same (shared, read-only) arrays: `feab.kernel.cache`."""
+    groups = [np.unique(np.asarray(s, np.int64)) for s in groups or ()]
+    gkey = (np.concatenate(groups), np.array([len(s) for s in groups])) if groups else ()
+    key = (nodes, tets, mat_of, Ctab, fixed, g, con.n_mesh, *(getattr(con, k) for k in FIELDS), *gkey)
+    free, M, off, indptr, indices, data, rhs_g = memo("Kc", key, lambda: _assemble_parts(nodes, tets, mat_of, Ctab, fixed, g, con,
+                                                                                       groups))
     return System(con, free, M, off, indptr, indices, data, rhs_g, np.asarray(nodes, float))
 
 
-def _assemble_parts(nodes, tets, mat_of, Ctab, fixed, g, con: Constraints) -> tuple:
+def _assemble_parts(nodes, tets, mat_of, Ctab, fixed, g, con: Constraints, groups=()) -> tuple:
     nn, n3 = len(nodes), 3 * len(nodes)
     con.validate(fixed)
-    fixed_ext = np.concatenate([fixed, np.zeros(3 * con.n_extra, bool)])
+    fixed_ext = np.concatenate([fixed, con.extra_fixed])
     fixed_ext[con.dep] = True
     free = free_numbering(fixed_ext)
     nr = int((free >= 0).sum())
-    g_ext = np.concatenate([g, np.zeros(3 * con.n_extra)])
+    g_ext = np.concatenate([g, np.where(con.extra_fixed, con.extra_g, 0.0)])
     # the map: free mesh DOFs -> themselves; dependent DOFs -> their free masters, fixed masters into the offset
     rows_d = np.repeat(con.dep, np.diff(con.ptr))
     mf = free[con.col]
@@ -433,18 +496,10 @@ def _assemble_parts(nodes, tets, mat_of, Ctab, fixed, g, con: Constraints) -> tu
         masters.setdefault(int(d) // 3, set()).add(int(m) // 3)
     isdep = np.zeros(nn, bool)
     isdep[list(masters)] = True
-    lo, hi = [], []
-    for t in tets[isdep[tets].any(axis=1)]:
-        s = sorted(set(t.tolist()).union(*(masters.get(int(n), ()) for n in t)))
-        a, b = np.triu_indices(len(s))
-        lo.append(np.asarray(s)[a])
-        hi.append(np.asarray(s)[b])
-    for d in con.beam_dofs:
-        s = np.unique(d // 3)
-        a, b = np.triu_indices(len(s))
-        lo.append(s[a])
-        hi.append(s[b])
-    extra = (np.concatenate(lo), np.concatenate(hi)) if lo else None
+    # node sets: the elements and the blocks with dependent nodes (+ the masters' nodes), every bolt beam (its 4 nodes)
+    sets = [np.fromiter(set(t.tolist()).union(*(masters.get(int(n), ()) for n in t)), np.int64)
+            for t in [*tets[isdep[tets].any(axis=1)], *groups]]
+    extra = group_pairs([*sets, *(d // 3 for d in con.beam_dofs)])
     nptr, ncol = node_pattern(nn + con.n_extra, tets, extra)
     indptr, indices = dof_pattern(nn + con.n_extra, nptr, ncol, free, 3)
     data = np.zeros(len(indices))

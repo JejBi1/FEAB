@@ -1,4 +1,6 @@
-"""Structured tet10 meshes of a box without Gmsh (fast tests). Face numbers: 1 x=0, 2 x=Lx, 3 y=0, 4 y=Ly, 5 z=0, 6 z=Lz."""
+"""Structured tet10 meshes of a box without Gmsh (fast tests). Face numbers: 1 x=0, 2 x=Lx, 3 y=0, 4 y=Ly, 5 z=0, 6 z=Lz.
+Curve numbers: 4 a + k + 1 for the edge along axis a (0 x, 1 y, 2 z) at the k-th corner (0, 0), (L, 0), (0, L), (L, L) of
+the two other axes in their order; point numbers 1 + i + 2 j + 4 k for the corner (i Lx, j Ly, k Lz)."""
 from __future__ import annotations
 
 import numpy as np
@@ -54,13 +56,44 @@ def box_mesh(L=(1.0, 1.0, 1.0), n=(2, 2, 2), part="Box") -> Mesh:
     for ax in range(3):
         face[np.isclose(cen[:, ax], 0)] = 2 * ax + 1
         face[np.isclose(cen[:, ax], L[ax])] = 2 * ax + 2
-    m = Mesh(pts, tets, tet_part, [part], tris, face, tri_parts, key=f"box{tuple(L)}{tuple(n)}")
+    edges, edge_id = [], []
+    for a in range(3):
+        b, c = [x for x in range(3) if x != a]
+        for k, (vb, vc) in enumerate(((0, 0), (1, 0), (0, 1), (1, 1))):
+            on = np.isclose(pts[:, b], vb * L[b]) & np.isclose(pts[:, c], vc * L[c])
+            idx = np.nonzero(on)[0]
+            idx = idx[np.argsort(pts[idx, a])]
+            for e in range(0, len(idx) - 2, 2):
+                edges.append([idx[e], idx[e + 2], idx[e + 1]])
+                edge_id.append(4 * a + k + 1)
+    vtx, vtx_id = [], []
+    for k in range(2):
+        for j in range(2):
+            for i in range(2):
+                corner = np.array([i, j, k]) * L
+                vtx.append(int(np.argmin(np.linalg.norm(pts - corner, axis=1))))
+                vtx_id.append(1 + i + 2 * j + 4 * k)
+    m = Mesh(pts, tets, tet_part, [part], tris, face, tri_parts, key=f"box{tuple(L)}{tuple(n)}",
+             edges=np.array(edges), edge_id=np.array(edge_id), vertex_node=np.array(vtx), vertex_id=np.array(vtx_id))
     m.check()
     return m
 
 
 # ------------------------------------------------------------------------------------------------ frames
 FRAME_E, FRAME_NU, FRAME_RHO, FRAME_ALPHA = 210000.0, 0.3, 7.85e-9, 12e-6
+
+
+def two_blocks(lower=(2, 2, 2), upper=(3, 3, 2), size=(10.0, 10.0, 10.0), names=("Lower", "Upper")):
+    """Two boxes (cubes 10 mm), meshed apart (no shared node): Lower z 0..h (faces 1-6), Upper z h..2 h (faces 7-12,
+    finer)."""
+    a, b = box_mesh(size, lower, names[0]), box_mesh(size, upper, names[1])
+    off = len(a.nodes)
+    m = Mesh(np.vstack([a.nodes, b.nodes + [0, 0, size[2]]]), np.vstack([a.tets, b.tets + off]),
+             np.concatenate([a.tet_part, b.tet_part + 1]), list(names), np.vstack([a.tris, b.tris + off]),
+             np.concatenate([a.tri_face, b.tri_face + 6]), np.vstack([a.tri_parts, np.where(b.tri_parts >= 0, b.tri_parts + 1, -1)]),
+             key="two blocks")
+    m.check()
+    return m
 
 
 def frame_project(nodes: dict, sections: dict, members: list, *, shear=True, arc_angle=2.0):

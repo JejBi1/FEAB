@@ -1,8 +1,8 @@
 """Backends: external finite element programs that FEAB drives through files (not linked).
 
 `calculix` writes a CalculiX input deck from a `DiscreteModel`, runs the ccx executable as a separate process and
-reads its output files. `nastran` writes a Nastran bulk data file and reads OP2 results through the optional
-package pyNastran (BSD-3, imported only when an OP2 is read). FEAB imports no code of these programs (licence separation, see docs/methods/en/solvers.md).
+reads its output files (the Nastran cross-check is the optional module `feab-nastran` in `modules/`, it uses the helpers
+here). FEAB imports no code of these programs (licence separation, see docs/methods/en/solvers.md).
 """
 from __future__ import annotations
 
@@ -19,13 +19,15 @@ NO_WINDOW = 0x08000000 if os.name == "nt" else 0           # CREATE_NO_WINDOW
 
 def find_tool(env: str, folder: str, patterns: list[str], path_names: tuple[str, ...]) -> Path | None:
     """An external program: the file named by the environment variable `env` (None when it is not a file), else the first
-    match of the glob `patterns` (in order) in `tools/<folder>` under the FEAB folder and under its parent folder (the FEA
-    Studio tree), else the first of `path_names` in PATH."""
+    match of the glob `patterns` (in order) in `tools/<folder>` under the FEAB folder, under its parent folder (the FEA
+    Studio tree) and in the installed FEA Studio (`%LOCALAPPDATA%/Programs/FEA Studio`), else the first of `path_names`
+    in PATH."""
     v = os.environ.get(env, "").strip()
     if v:
         p = Path(v)
         return p if p.is_file() else None
-    for base in (ROOT, ROOT.parent):
+    local = os.environ.get("LOCALAPPDATA", "")
+    for base in (ROOT, ROOT.parent, *((Path(local) / "Programs" / "FEA Studio",) if local else ())):
         d = base / "tools" / folder
         if not d.is_dir():
             continue
@@ -57,6 +59,22 @@ def elastic_constants(C: np.ndarray, error: type[Exception] = ValueError, target
     if np.abs(C - ref).max() > ISO_TOL * np.abs(ref).max():
         raise error(f"only isotropic materials can be written to {target} yet")
     return E, nu
+
+
+def is_isotropic(C: np.ndarray) -> bool:
+    """Whether a 6 x 6 elasticity is isotropic (within ISO_TOL)."""
+    try:
+        elastic_constants(C)
+    except ValueError:
+        return False
+    return True
+
+
+def upper_21(C: np.ndarray, order=(0, 1, 2, 3, 4, 5)) -> list[float]:
+    """The 21 constants of the upper triangle of a symmetric 6 x 6, column by column (D11, D12, D22, D13, D23, D33, ...),
+    with the rows and columns taken in `order` (the Voigt order of the target program)."""
+    A = np.asarray(C, float)[np.ix_(order, order)]
+    return [float(A[i, j]) for j in range(6) for i in range(j + 1)]
 
 
 def groups(dm) -> list[tuple[int, float, np.ndarray]]:

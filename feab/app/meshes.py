@@ -17,8 +17,8 @@ def _changed_mesh(project: Project, base: str, name: str, settings: dict, cmd: s
 @command
 def set_mesh(self: Session, mesh: str = DEFAULT_MESH, **settings) -> dict:
     """Change the settings of a named mesh (size, min_size, part_sizes, algorithm; local refinement spheres
-    [{center, radius, size, transition}] and face_sizes [{selection, size, transition}]). Only the analyses on that
-    mesh become out of date."""
+    [{center, radius, size, transition}] and face_sizes [{selection, size, transition}]; parts = mesh only these parts,
+    geometry = its own geometry {kind, path | boxes} for a submodel). Only the analyses on that mesh become out of date."""
     ms = _changed_mesh(self.project, mesh, mesh, settings, "set_mesh")
     self._put_mesh(mesh, ms)
     return dump(ms)

@@ -33,7 +33,8 @@ import time
 import numpy as np
 
 from feab.analyses._dynamics import Loads, SettingsError, curve_factor, schedule
-from feab.analyses.heat import NonlinearError, TangentSolver, cavity_info, heat_flows, newton, radiation_faces, radiation_tangent
+from feab.analyses.heat import (NonlinearError, TangentSolver, cavity_info, conductance_info, couple, heat_flows, newton,
+                                radiation_faces, radiation_tangent)
 from feab.discrete import ABS_ZERO, W_M2, DiscreteModel
 from feab.kernel import heat as hk
 from feab.kernel import mass as mk
@@ -104,8 +105,12 @@ def _conduction_coupling(dm: DiscreteModel, G: np.ndarray) -> np.ndarray:
     if ft is not None and len(ft):
         hit = hasG[ft].any(axis=1)
         ft, fh = ft[hit], np.asarray(fh, float)[hit]
+    cp = couple(dm)
+    if cp is not None:
+        hit = hasG[cp[0]].any(axis=1)
+        cp = tuple(x[hit] for x in cp)
     return hk.assemble(dm.nodes, tets[sel], dm.mat_of[sel], dm.Ctab, np.asarray(a["capacity"], float)[sel], fixed, G, ft, fh,
-                       capacity=False)[5]
+                       capacity=False, couple=cp)[5]
 
 
 class _History:
@@ -227,7 +232,8 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     a = dm.arrays
     g_const = np.where(a["g_curve"] < 0, dm.g, 0.0) if "g_curve" in a else dm.g
     free, indptr, indices, dK, dM, rhs_g = hk.assemble(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, a["capacity"], dm.fixed, g_const,
-                                                       a.get("film_tris"), a.get("film_h"), capacity=not explicit)
+                                                       a.get("film_tris"), a.get("film_h"), capacity=not explicit,
+                                                       couple=couple(dm))
     nf, nc = len(rhs_g), dm.F.shape[1]
     hist = _History(dm, free, rhs_g, g_const, explicit) if _varies(dm) else None
     load = dm.F[free >= 0] + rhs_g[:, None] if hist is None else hist.load(0.0)     # constant in time without curves
@@ -337,6 +343,8 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     heat, balance = heat_flows(dm_end, T[:, -1], free, Qc, capacity_rate=Mrate, rf=rf_end)
     if cavity_info(rf):
         info["cavity_radiation"] = cavity_info(rf)
+    if "tc_conn" in a:
+        info["contact_conductance_W"] = conductance_info(dm, T[:, -1])
     merge_info(info, {"dof": int(dm.ndof), "free_dof": int(nf), "plan": plan, "steps": nsteps, "dt_s": dt, "theta": theta,
                       "times_s": {k: round(v, 3) for k, v in t.items()}, **dm.info})
     return ThermalResults(dm.case_names, out * dt, T, q / W_M2, heat, balance, info)

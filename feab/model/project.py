@@ -14,6 +14,9 @@ from feab.model.frame import Frame
 from feab.model.schema import Feature, SchemaError, Vec3, dump, field, load
 
 FILE_VERSION = 2          # 2: Analysis.connections (bolts moved out of supports)
+MATERIAL_MODELS = ("isotropic", "orthotropic")
+CSYS_KINDS = ("rectangular", "cylindrical")
+ORTHO_KEYS = ("model", "E2", "E3", "nu13", "nu23", "G12", "G13", "G23", "k2", "k3", "orientation")   # saved only when orthotropic
 
 
 @dc.dataclass
@@ -55,6 +58,60 @@ class Material:
     en_k_fs: float = field(0.0, min=0.0, help="Fatemi-Socie normal stress factor k (0 = 1.0, assumed)")
     en_sigma_y: float = field(0.0, unit="MPa", min=0.0, help="Fatemi-Socie yield strength sigma_y (0 = Re, else the cyclic 0.2 % proof stress)")
     en_bm_s: float = field(0.5, min=0.0, help="Brown-Miller normal strain factor S in gamma_a + S d_eps_n (0.5 = the common form)")
+    # orthotropic elasticity in the axes of a rectangular coordinate system (E = E1, nu = nu12); expansion stays isotropic
+    model: str = field("isotropic", choices=MATERIAL_MODELS,
+                       help="isotropic (E, nu) | orthotropic (E = E1, nu = nu12 and the fields below, axes of `orientation`)")
+    E2: float = field(0.0, unit="MPa", min=0.0, help="Orthotropic: Young's modulus along axis 2")
+    E3: float = field(0.0, unit="MPa", min=0.0, help="Orthotropic: Young's modulus along axis 3")
+    nu13: float = field(0.0, min=-0.99, max=0.99, help="Orthotropic: Poisson's ratio 13 (strain -nu13 sigma1 / E1 along 3)")
+    nu23: float = field(0.0, min=-0.99, max=0.99, help="Orthotropic: Poisson's ratio 23")
+    G12: float = field(0.0, unit="MPa", min=0.0, help="Orthotropic: shear modulus 12")
+    G13: float = field(0.0, unit="MPa", min=0.0, help="Orthotropic: shear modulus 13")
+    G23: float = field(0.0, unit="MPa", min=0.0, help="Orthotropic: shear modulus 23")
+    k2: float = field(0.0, unit="W/(m K)", min=0.0, help="Orthotropic: conductivity along axis 2 (0 = k)")
+    k3: float = field(0.0, unit="W/(m K)", min=0.0, help="Orthotropic: conductivity along axis 3 (0 = k)")
+    orientation: str = field("", help="Orthotropic: rectangular coordinate system of the axes 1 2 3 = x y z ('' = global)")
+    # strengths of a ply of a layered shell (first-ply failure, `feab.kernel.laminate`): 0 = not given
+    ply_Xt: float = field(0.0, unit="MPa", min=0.0, help="Ply: tensile strength along the fibre (axis 1)")
+    ply_Xc: float = field(0.0, unit="MPa", min=0.0, help="Ply: compressive strength along the fibre (positive)")
+    ply_Yt: float = field(0.0, unit="MPa", min=0.0, help="Ply: tensile strength across the fibre (axis 2)")
+    ply_Yc: float = field(0.0, unit="MPa", min=0.0, help="Ply: compressive strength across the fibre (positive)")
+    ply_S: float = field(0.0, unit="MPa", min=0.0, help="Ply: in-plane shear strength S12")
+
+    @property
+    def ply_strengths(self) -> tuple[float, float, float, float, float] | None:
+        """(Xt, Xc, Yt, Yc, S) when all are given, else None."""
+        s = (self.ply_Xt, self.ply_Xc, self.ply_Yt, self.ply_Yc, self.ply_S)
+        return s if all(v > 0 for v in s) else None
+
+    def validate(self) -> None:
+        if self.model == "orthotropic":
+            missing = [k for k in ("E", "E2", "E3", "G12", "G13", "G23") if not getattr(self, k) > 0]
+            if missing:
+                raise SchemaError(f"material {self.name!r}: an orthotropic material needs {', '.join(missing)} > 0")
+        elif self.orientation:
+            raise SchemaError(f"material {self.name!r}: `orientation` belongs to an orthotropic material")
+
+
+@dc.dataclass
+class CoordinateSystem:
+    """A named coordinate system: `origin`, the `z` axis and the `x` axis (made normal to z; y = z x x). Rectangular = the
+    axes x y z; cylindrical = radial, tangential and axial (r, theta, z) about the z axis through the origin."""
+
+    name: str
+    kind: str = field("rectangular", choices=CSYS_KINDS)
+    origin: Vec3 = field((0.0, 0.0, 0.0), unit="mm")
+    z: Vec3 = field((0.0, 0.0, 1.0), help="Direction of the z axis (the axis of a cylindrical system)")
+    x: Vec3 = field((1.0, 0.0, 0.0), help="Direction of the x axis (made normal to z; theta = 0 of a cylindrical system)")
+
+    def validate(self) -> None:
+        z, x = self.z, self.x
+        nz = sum(c * c for c in z) ** 0.5
+        if not nz > 0:
+            raise SchemaError(f"coordinate system {self.name!r}: z must be a non-zero vector")
+        cx = (z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0])
+        if not sum(c * c for c in cx) ** 0.5 > 1e-9 * nz * max(sum(c * c for c in x) ** 0.5, 1e-300):
+            raise SchemaError(f"coordinate system {self.name!r}: x must not be parallel to z")
 
 
 @dc.dataclass
@@ -74,6 +131,31 @@ class Geometry:
 
 
 DEFAULT_MESH = "default"     # name of the mesh `Project.mesh`; the other named meshes are in `Project.meshes`
+
+
+@dc.dataclass
+class Ply:
+    material: str = field(help="Material of the ply (isotropic, or orthotropic: E = E1 along the fibre, E2, nu = nu12, G12, G13, G23)")
+    thickness: float = field(unit="mm", min=0.0, help="Ply thickness")
+    angle: float = field(0.0, unit="deg", help="Fibre angle about the shell normal from the reference direction")
+
+
+@dc.dataclass
+class ShellLayup:
+    """A layered shell section (PCOMP): plies from the bottom (the side opposite to the surface normal) to the top."""
+
+    plies: list[Ply] = field(default_factory=list, help="Plies from the bottom to the top")
+    reference: Vec3 = field((1.0, 0.0, 0.0), help="0 deg direction, projected onto the (flat) part")
+
+    def validate(self) -> None:
+        if not self.plies:
+            raise SchemaError("a layup needs at least one ply")
+        if any(not p.thickness > 0 for p in self.plies):
+            raise SchemaError("every ply needs a thickness > 0")
+
+    @property
+    def thickness(self) -> float:
+        return float(sum(p.thickness for p in self.plies))
 
 
 @dc.dataclass
@@ -105,10 +187,12 @@ class MeshSettings:
     algorithm: int = field(10, choices=(1, 4, 10), help="Gmsh 3D algorithm: 1 Delaunay, 4 Frontal, 10 HXT")
     spheres: list[RefineSphere] = field(default_factory=list, help="Local refinement spheres {center, radius, size, transition}")
     face_sizes: list[RefineFaces] = field(default_factory=list, help="Element size on selections {selection, size, transition}")
+    parts: list[str] = field(default_factory=list, help="Mesh only these parts (empty = all; a submodel of one part)")
+    geometry: Geometry | None = field(None, help="Own geometry of this mesh (a submodel of a detail; none = the project geometry)")
 
 
 # keys written only when they are used (a project without them is saved as before)
-OPTIONAL_MESH_KEYS = ("spheres", "face_sizes")
+OPTIONAL_MESH_KEYS = ("spheres", "face_sizes", "parts", "geometry")
 
 
 @dc.dataclass
@@ -126,19 +210,54 @@ class Box:
 
 @dc.dataclass
 class Selection:
-    """A set of surface faces of the mesh. Every given rule must hold (AND); no rule = all outer faces of the parts."""
+    """A set of surface faces of the mesh, or of geometry curves (`edges`) and points (`points`). Every given rule must
+    hold (AND); no rule = all outer faces of the parts. With curves or points the selection takes faces only when `faces`
+    are given too; `plane` and `box` filter the curves (all nodes of a line element) and the points as well."""
 
     name: str
     faces: list[int] = field(default_factory=list, help="Geometry face numbers (the numbers the viewer shows)")
+    edges: list[int] = field(default_factory=list, help="Geometry curve numbers (edge selection)")
+    points: list[int] = field(default_factory=list, help="Geometry point numbers (point selection)")
     parts: list[str] = field(default_factory=list, help="Only faces of these parts")
     plane: Plane | None = None
     box: Box | None = None
+
+
+ACTION_CATEGORIES = ("", "permanent", "variable", "accidental")
 
 
 @dc.dataclass
 class LoadCase:
     name: str
     loads: list[Feature] = dc.field(default_factory=list, metadata={"domain": "load"})
+    category: str = field("", choices=ACTION_CATEGORIES,
+                          help="EN 1990 action: permanent (G) | variable (Q) | accidental (A) | '' = not in generated combinations")
+    psi_class: str = field("A", help="Variable action: the class of the psi factors (EN 1990 Table A1.1: A ... H, snow, "
+                                     "snow_high, wind, temperature) or 'psi0,psi1,psi2'")
+    exclusive: str = field("", help="Group of variable cases that never act together (wind directions); '' = none")
+
+
+@dc.dataclass
+class Combination:
+    """A linear combination of the load cases of a linear analysis: the sum of factor x case (results superpose)."""
+    name: str
+    factors: dict[str, float] = field(default_factory=dict, help="load case -> factor")
+    kind: str = field("", help="What it checks: ULS, ULS accidental, SLS characteristic, ... ('' = user)")
+
+
+def check_combinations(combinations: list, case_names: list[str]) -> None:
+    """SchemaError for a combination whose name is a load case or another combination, that names an unknown case or
+    has no factor."""
+    names = set()
+    for c in combinations:
+        if c.name in case_names or c.name in names:
+            raise SchemaError(f"combination name {c.name!r} is used twice or is the name of a load case")
+        names.add(c.name)
+        bad = [k for k in c.factors if k not in case_names]
+        if bad:
+            raise SchemaError(f"combination {c.name!r} names unknown load case(s) {bad}")
+        if not c.factors:
+            raise SchemaError(f"combination {c.name!r} has no factor")
 
 
 @dc.dataclass
@@ -149,6 +268,7 @@ class Analysis:
     connections: list[Feature] = dc.field(default_factory=list, metadata={"domain": "connection"})
     probes: list[Feature] = dc.field(default_factory=list, metadata={"domain": "tool"})   # response at points (command add_probe)
     cases: list[LoadCase] = field(default_factory=list)
+    combinations: list[Combination] = field(default_factory=list, help="Combinations of the load cases (static)")
     links: dict[str, str] = field(default_factory=dict, help="input name -> source analysis")
     settings: dict[str, float | str] = field(default_factory=dict, help="Settings of the analysis type")
     mesh: str = field(DEFAULT_MESH, help="Named mesh of the analysis (Project.mesh = 'default', the others Project.meshes)")
@@ -174,10 +294,14 @@ class Project:
     assignment: dict[str, str] = field(default_factory=dict, help="part -> material")
     default_material: str = ""
     selections: list[Selection] = field(default_factory=list)
+    coordinate_systems: list[CoordinateSystem] = field(default_factory=list, help="Named coordinate systems (supports, loads, "
+                                                                                    "material axes)")
     analyses: list[Analysis] = field(default_factory=list)
     frame: Frame | None = field(None, help="Frame model (nodes, sections, members) of the frame analyses")
     shell_thickness: dict[str, float] = field(default_factory=dict, unit="mm",
                                               help="Shell analyses: part -> thickness of the surface part")
+    shell_layups: dict[str, ShellLayup] = field(default_factory=dict,
+                                                help="Shell analyses: part -> layered section (replaces shell_thickness)")
     shell_offset: dict[str, float] = field(default_factory=dict,
                                            help="Shell analyses: part -> CalculiX OFFSET of the mesh surface in units of the "
                                                 "thickness (0 mid, 0.5 top, -0.5 bottom face; missing = 0)")
@@ -188,13 +312,18 @@ class Project:
     def validate(self) -> None:
         if self.version > FILE_VERSION:
             raise SchemaError(f"version: the file is version {self.version}, this program reads up to {FILE_VERSION}")
-        for what, items in (("material", self.materials), ("selection", self.selections), ("analysis", self.analyses)):
+        for what, items in (("material", self.materials), ("selection", self.selections), ("analysis", self.analyses),
+                            ("coordinate system", self.coordinate_systems)):
             names = [i.name for i in items]
             dup = {n for n in names if names.count(n) > 1}
             if dup:
                 raise SchemaError(f"{what} name(s) used twice: {', '.join(sorted(dup))}")
         if DEFAULT_MESH in self.meshes:
             raise SchemaError(f"meshes: the name {DEFAULT_MESH!r} is the mesh `mesh` of the project")
+        for m in self.materials:
+            if m.orientation:
+                if self.csys(m.orientation).kind != "rectangular":
+                    raise SchemaError(f"material {m.name!r}: the orientation {m.orientation!r} must be a rectangular coordinate system")
         for a in self.analyses:
             if a.mesh != DEFAULT_MESH and a.mesh not in self.meshes:
                 raise SchemaError(f"analysis {a.name!r}: unknown mesh {a.mesh!r} (meshes: {', '.join(self.mesh_names())})")
@@ -208,6 +337,9 @@ class Project:
 
     def analysis(self, name: str) -> Analysis:
         return _named(self.analyses, name, "analysis")
+
+    def csys(self, name: str) -> CoordinateSystem:
+        return _named(self.coordinate_systems, name, "coordinate system")
 
     def mesh_names(self) -> list[str]:
         return [DEFAULT_MESH, *self.meshes]
@@ -271,9 +403,13 @@ def _named(items: list, name: str, what: str):
 def compact(data: dict) -> dict:
     """The saved layout: keys of the named meshes and of the local refinement only when they are used, so a project
     that does not use them is written exactly as before (and an older program reads it)."""
-    for k in ("meshes", "shell_thickness", "shell_offset"):
+    for k in ("meshes", "shell_thickness", "shell_layups", "shell_offset", "coordinate_systems"):
         if not data.get(k):
             data.pop(k, None)
+    for m in data.get("materials") or []:
+        if isinstance(m, dict) and m.get("model", "isotropic") == "isotropic":
+            for k in ORTHO_KEYS:
+                m.pop(k, None)
     for ms in [data.get("mesh"), *(data.get("meshes") or {}).values()]:
         if isinstance(ms, dict):
             for k in OPTIONAL_MESH_KEYS:

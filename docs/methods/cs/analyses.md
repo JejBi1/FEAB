@@ -766,6 +766,11 @@ Jeden výpočet dá tabulku: každá kontrola má hodnotu, mez, stav (vyhovuje, 
 - Jednotkové 1 g: statika s podporami pod 9810 mm/s^2 v X, Y a Z; součet reakcí proti tíze.
 - Modální báze (vazba `basis`, nepovinná): kumulativní efektivní hmota v každém směru; nejvyšší tvar proti 1,5 x `cutoff_Hz`.
 - Singularity uzlů: stupně volnosti K bez podpor, které nemají tuhost.
+- Jednotková teplota (termoelastická kontrola ECSS-E-ST-32-03): model na staticky určité podpoře 3-2-1 (uzel a: x, y, z;
+  uzel b daleko od a: dvě složky napříč a-b; uzel c daleko od přímky a-b: složka ve směru normály roviny a-b-c; uzly
+  vázané rovnicemi se nepoužijí; podpory a pružiny se pominou) pod rovnoměrným +1 K s alfa každého materiálu (teplotní
+  síly tet10 analýzy `static`). Model s jednou alfa se volně roztáhne, největší napětí von Mises musí být pod 1e-6 x
+  E alfa dT.
 
 ### Proč tato volba
 Kontroly NASA-STD-5002B najdou chyby modelu, které výpočet zatížení neukáže: chybnou hmotu, uzemnění (tuhý pohyb, který
@@ -788,6 +793,12 @@ které podpory nevidí.
   Báze má být s vetknutým základem (LAR 26); báze volného tělesa dá varování.
 - Další bloky tuhosti diskrétního modelu (`arrays` `stiffness_conn`, `stiffness_blocks`) se přidají ke K, takže pružina do
   země se ukáže v kontrolách volného tělesa, deformační energie a 1 g.
+- Jednotková teplota: `MATERIAL_DATA` = relace zkopíruje pole materiálů (alfa); nevyhovuje = jedna alfa a napětí nad
+  mezí, s uzlem největšího napětí; varování = díly s různou alfa (napětí je dané návrhem); nelze použít = žádný materiál
+  s alfa. Kontrola najde prvky, které se neroztahují s konstrukcí: tuhé plochy bodových hmot (RBE2), tuhé spoje, šrouby
+  a vazbové rovnice uvnitř modelu. Opěrné plochy FE šroubů se roztahují s dílem a nosníky šroubů se prodlouží o alfa L
+  jako ve `static` (posuny na 1 K: `con_th1_dof`, `con_th1_off`, `con_beam_gth1`); tuhá plocha bodové hmoty nebo tuhého
+  vzdáleného zatížení se neroztahuje, a proto ji kontrola najde.
 - Šrouby ([spoje: bolt](connections.md#bolt)): každá kontrola používá redukované neznámé eliminace vazeb:
   K = T^T K T s nosníky šroubů, M = T^T M T a k tomu hmotnost šroubu (dřík, hlava, matice, podložky), tuhé pohyby převedené přes T.
   Hmotové vlastnosti zahrnují hmotnost šroubů (`bolt_mass_t`). Kontrola 1 g zatíží i hmotnost šroubů.
@@ -807,11 +818,17 @@ každého šroubu v jeho těžišti `cg_mm`); každá kontrola, kterou nelze pro
 - `tests/test_model_check.py::test_session_without_and_with_a_modal_basis`: nepovinná vazba, efektivní hmota, mezní frekvence.
 - `tests/test_fe_bolt_eigen.py::test_model_check_passes_on_the_bolted_assembly`: dvě sešroubované desky, hmota = síť + šroub
   s 1e-12, 6 tuhých tvarů, poměr sil tuhých pohybů pod 1e-12, reakce 1 g = tíha i se šroubem.
+- `tests/test_model_check.py::test_unit_temperature_of_one_material_is_stress_free`: poměrné napětí pod 1e-9.
+- `test_unit_temperature_finds_a_rigid_face_and_two_alphas`: tuhá bodová hmota na horní ploše nevyhoví a největší
+  napětí je na té ploše; spojené díly z oceli a hliníku dají varování.
+- `tests/test_fe_bolt_eigen.py::test_unit_temperature_of_the_bolted_assembly_is_stress_free`: desky a M10 s jednou alfa
+  vyhoví.
 
 ### Zdroje
 1. NASA-STD-5002B: Load Analyses of Spacecraft and Payloads. NASA, 10. 3. 2026, 4.9.3.1 [LAR 69] (kontroly modelu), 4.9.1.2 [LAR 51] (cíl efektivní hmoty), 4.4.2.2 [LAR 26] (1,5 x mezní frekvence). https://standards.nasa.gov/standard/NASA/NASA-STD-5002
 2. ATA Engineering: FEA model checking procedures (jednotková tíže, tvary volného tělesa); webinář o uzemnění (práh GROUNDCHECK 1e-10 x největší diagonální tuhost). https://ata-e.com/resources/fea-model-checking-procedures (neověřeno proti příručce MSC)
 3. N. J. Higham: Accuracy and Stability of Numerical Algorithms, 2. vydání. SIAM, 2002 (mez zaokrouhlení kvadratické formy).
+4. ECSS-E-ST-32-03C: Space engineering - Structural finite element models. ESA-ESTEC, 2008 (kontroly modelu). (neověřeno)
 
 ## buckling
 
@@ -1425,6 +1442,28 @@ a je potřeba plastické přetvoření, zbytkové přetvoření nebo mezní plas
   plochou se pohybuje s B. Ostatní strany si ponechají původní uzel, takže díl spojený s A, nebo díl, který se A a B
   dotýká jen podél čáry, zůstane spojený s A. Všechny kontakty dílů se otevřou najednou; když jsou všechny strany uzlu
   stranami B, ponechá si původní uzel první strana.
+- Šrouby a vazbové rovnice (FE šrouby, tuhé plochy vzdálených zatížení a podpor, držené referenční body, podpory
+  v lokálních osách; `feab/backends/calculix/constraints.py`): uzly mimo síť FEAB jsou uzly ccx za sítí (rozšířené
+  číslování stupňů volnosti FEAB); každý závislý stupeň volnosti u_d = součet a_k u_k + c_d je jedna `*EQUATION`
+  (posun c_d = člen uzlu Z drženého na součiniteli kroku). Matice K 12 x 12 nosníku šroubu se rozloží na osový tvar
+  k B B^T (k = EA/L, B = (-e, 0, e, 0)) a vlastní tvary lambda phi phi^T zbytku (5: ohyb, smyk, krut); každý tvar má
+  pomocný uzel q = phi . u (`*EQUATION`) s uzemněnou pružinou lambda (SPRING1), deck tedy drží přesně 1/2 u^T K u.
+  Osový tvar: SPRING2 k mezi q_a = B . u a kotevním uzlem, N = k (e . (u_b - u_a) - g), g = posuv kotvy.
+- Předpětí šroubů: první krok je stav předpětí (kotvy zatížené -F_V, žádné jiné zatížení: N = F_V); každý další krok
+  kotvy zamkne v dosažené poloze (`*BOUNDARY, FIXED`), síla ve šroubu pak sleduje spoj a kontaktní dvojice mezi
+  sevřenými díly se může rozevřít. Úloha bez nelinearity (bez kontaktu, plasticity a NLGEOM) běží v ccx jako nezávislé
+  lineární kroky od nedeformovaného stavu, proto FEAB nejprve spočte samotný krok předpětí, přečte g a kotvy drží v 0
+  s ekvivalentním zatížením k g na osovém uzlu (1/2 k (q - g)^2).
+- Nalisování (pole kontaktu `interference` > 0; < 0 = vůle): karta CalculiX `*CLEARANCE, MASTER, SLAVE,
+  VALUE = - interference` nahradí geometrickou mezeru dvojice, plochy tedy mohou v síti ležet na sobě (jmenovité
+  rozměry); přesah se vymezí v prvním kroku (náběh s časem kroku).
+- Mezní zatížení (nastavení `limit_load` = 1): výstup po každém přírůstku (`FREQUENCY=1`) dá dráhu zatížení
+  (info["load_path"]: celkový čas, součinitel zatížení, největší |u|); když ccx skončí, protože přírůstky už
+  nekonvergují (konstrukce víc neunese), výsledkem je poslední zkonvergovaný přírůstek a info["limit_load_factor"] jeho
+  součinitel zatížení (zatížení kroku nabíhá z kroku předchozího). Geometrická imperfekce (vazba `imperfection` na
+  analýzu `buckling` nebo `modal` na stejné síti): uzly decku se posunou o `imperfection_amplitude` x tvar
+  `imperfection_mode` normovaný na největší |phi| = 1; s NLGEOM je to nelineární vzpěr (typu GMNIA). CalculiX 2.23 nemá
+  řízení délkou oblouku (Riks; klíčové slovo ve zdrojích není): dráha končí v limitním bodě.
 
 ### Proč tato volba
 - Vlastník rozhodl, že CalculiX je řešič pro nelineární úlohy. FEAB nemá vlastní nelineární řešič.
@@ -1493,7 +1532,7 @@ a je potřeba plastické přetvoření, zbytkové přetvoření nebo mezní plas
   Kopie, kterou používá více dílů, je jeden řádek `split_alias` / `split_part` a jeden řádek (kopie, díl) na každý další
   díl v `split_share`. Plocha mezi dvěma díly, které na ní používají stejné uzly (spojená plocha B-C), dostane kopie.
   `info["open_root"]["pairs"][i]["copy_shared_with"]` uvádí díly, které používají kopie dílu B.
-- Zatím ne: šrouby a jiné vazbové rovnice mezi uzly (odmítnuto),
+- Zatím ne: teplotní roztažnost a setrvačnost šroubů a tuhých ploch (odmítnuto), plošné pružiny a bodové hmoty (odmítnuto),
   kinematické nebo kombinované zpevnění s vícebodovou křivkou (odmítnuto), kinematické nebo kombinované zpevnění bez
   NLGEOM (NLGEOM se zapne), nelineární kinematické zpevnění (Armstrong-Frederick), sledující zatížení,
   řízení délkou oblouku (CalculiX 2.23 nemá metodu Riks). Zatížení nad mezním zatížením skončí chybou programu CalculiX
@@ -1578,6 +1617,20 @@ Reference: řešení lineárního zpevnění pro malá přetvoření v uzavřen�
   bilineární hodnota (nebo výpočet nezkonverguje): to je důvod vynuceného NLGEOM;
 - cesta přes relaci (`add_material(plastic_hardening='kinematic')`, posloupnost "Pull*1, Pull*-1"): PEEQ do 2e-5;
 - karty zpevnění tří pravidel, odmítnutí a karty vstupu bez programu ccx.
+- `tests/test_nonlinear_static.py::test_interference_fit_of_two_blocks_carries_the_same_pressure_as_the_closure`:
+  přesah D dá tlak sevření D, p = D / (2 h / E + 1 / K), na 1e-4; vůle ponechá plochy otevřené.
+- `test_rigid_remote_force_and_remote_support_in_calculix_equal_the_own_static`: tuhá vzdálená síla s momentem nahoře,
+  tuhá vzdálená podpora s předepsaným pootočením dole: U shodné s vlastní statikou FEAB na 2e-6.
+- `test_preloaded_bolt_in_calculix_equals_the_own_static_of_a_bonded_joint`: dvě spojené desky 40 x 40 x 10, M10,
+  F_V = 10 kN, F_A = 4 kN (lineární cesta: úloha předpětí, zatížení k g): N = F_V na 1e-6, N pod F_A = F_V + Phi F_A
+  ze `static` na 1e-6, U = superpozice stavů statiky na 2e-6, prodloužení g na 1e-5.
+- `test_preloaded_bolted_joint_with_contact_separates`: desky sítěné zvlášť s kontaktem: předpětí N = kontaktní síla =
+  F_V (1e-5); pod F_A F_šroub - F_kontakt = F_A (1e-5) a F_V < F_šroub < F_V + 0,1 F_A; pod 3 F_A je spoj rozevřený,
+  kontaktní síla 0 a F_šroub = 3 F_A (1e-5); rovnováha 1e-5.
+- `test_limit_load_mode_returns_the_collapse_load_factor_and_the_load_path`: kolaps nosníku ve tříbodovém ohybu při
+  1,50 ... 1,62 x mez pružnosti (teorie nosníků 1,5), dráha zatížení k němu stoupá.
+- `test_imperfection_from_the_buckling_mode_is_amplified_by_one_over_one_minus_p_over_pcr`: konzolový sloup při
+  P = Pcr / 2 s imperfekcí e0 x první tvar vzpěru se prohne o e0 navíc (na 8 %).
 
 ### Zdroje
 1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (klíčová slova *PLASTIC (HARDENING=ISOTROPIC, KINEMATIC, COMBINED), *CYCLIC HARDENING, *STATIC, *STEP (INC, NLGEOM), *CONTROLS, *NODE PRINT, *EL FILE). https://www.dhondt.de/ccx_2.23.pdf

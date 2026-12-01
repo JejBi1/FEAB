@@ -26,7 +26,7 @@ import numpy as np
 
 from feab.app.session import CommandError, command
 
-STRESS_3D = ("Sxx [MPa]", "Syy [MPa]", "Szz [MPa]", "Sxy [MPa]", "Syz [MPa]", "Sxz [MPa]")
+STRESS_3D = ("Sxx [MPa]", "Syy [MPa]", "Szz [MPa]", "Sxy [MPa]", "Sxz [MPa]", "Syz [MPa]")   # FEAB order (kernel, CalculiX C3D10)
 STRESS_AXI = ("sigma_r [MPa]", "sigma_z [MPa]", "sigma_theta [MPa]", "tau_rz [MPa]")
 EQUILIBRIUM_OK = 1e-4          # an imbalance above this is shown as "check" in the panel (the solvers refuse 1e-6 / 1e-4 themselves)
 
@@ -250,14 +250,7 @@ def locate_point(mesh, point, tolerance: float = 0.0) -> tuple[np.ndarray, np.nd
         d = np.linalg.norm(mesh.nodes - p, axis=1)
         i = int(np.argmin(d))
         return np.array([i]), np.array([1.0]), {"method": "node", "node": i, "distance_mm": float(d[i]), "inside": False}
-    from feab.mesh.transfer import Locator
-    loc = getattr(mesh, "_viewer_locator", None)
-    if loc is None:
-        loc = Locator(mesh.nodes, mesh.tets)
-        try:
-            mesh._viewer_locator = loc                      # kept on the mesh: a probe click does not rebuild the KD-tree
-        except AttributeError:
-            pass
+    loc = mesh.locator()                                  # kept on the mesh: a probe click does not rebuild the KD-tree
     tr = loc.locate(p[None], far=None)
     e = int(tr.elem[0])
     dist = float(tr.distance[0])

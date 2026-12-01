@@ -189,3 +189,53 @@ def test_missing_settings_are_reported(tmp_path):
     s.project.analyses[0].type = "transient_heat"
     with pytest.raises(Exception, match="end_time"):
         s.run("solve", analysis="Heat")
+
+
+# ------------------------------------------------------------------------------------------------ contact conductance
+def _two_block_project(type_, h, settings=None):
+    p = project(type_, [{"kind": "temperature", "selection": "F5", "value": 0.0},
+                        {"kind": "temperature", "selection": "F12", "value": 100.0},
+                        {"kind": "contact_conductance", "slave": "F11", "master": "F6", "h": h, "name": "Joint"}],
+                {"C": []}, settings)
+    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 13)]
+    return p
+
+
+def test_contact_conductance_in_series_on_non_matching_meshes():
+    """Two cubes 10 mm meshed apart (2 x 2 against 3 x 3 faces at z = 10), 0 and 100 degC on the far faces, conductance h
+    at the interface: q = dT / (2 L / k + 1 / h), linear in each block, the jump q / h at the interface (exact: the
+    temperature is linear, the projection of the flat coinciding faces exact)."""
+    from tests.helpers import two_blocks
+    h = 5000.0
+    m = two_blocks()
+    r = run(heat, _two_block_project("heat", h), m)
+    q = 100.0 / (2 * 0.01 / K + 1 / h)                              # W/m^2
+    T = r.temperature("C")
+    lower = np.arange(len(m.nodes)) < len(box_mesh((10, 10, 10), (2, 2, 2)).nodes)
+    z = m.nodes[:, 2] * 1e-3
+    expect = np.where(lower, q * z / K, 100.0 - q * (0.02 - z) / K)
+    assert np.allclose(T, expect, rtol=0, atol=1e-8)
+    assert r.info["contact_conductance_W"]["C"]["Joint"] == pytest.approx(-q * 1e-4, rel=1e-9)   # into the slave (upper)
+    assert r.heat["C"]["F12"] == pytest.approx(q * 1e-4, rel=1e-9)
+    assert r.balance["C"] < 1e-10
+
+
+def test_contact_conductance_in_a_transient_reaches_the_steady_state():
+    from tests.helpers import two_blocks
+    h = 5000.0
+    m = two_blocks((1, 1, 2), (1, 1, 2))
+    r = run(transient_heat, _two_block_project("transient_heat", h, {"end_time": 2000.0, "dt": 50.0,
+                                                                      "initial_temperature": 0.0}), m)
+    q = 100.0 / (2 * 0.01 / K + 1 / h)
+    top_of_lower = (m.nodes[:, 2] == 10.0) & (np.arange(len(m.nodes)) < len(m.nodes) // 2)
+    assert r.T[top_of_lower, -1, 0] == pytest.approx(q * 0.01 / K, rel=1e-3)
+    assert r.info["contact_conductance_W"]["C"]["Joint"] == pytest.approx(-q * 1e-4, rel=1e-3)
+
+
+def test_contact_conductance_refusals():
+    with pytest.raises(Exception, match="must differ"):
+        load_feature({"kind": "contact_conductance", "slave": "F1", "master": "F1", "h": 10.0})
+    p = project("heat", [{"kind": "temperature", "selection": "F5", "value": 0.0},
+                         {"kind": "contact_conductance", "slave": "F1", "master": "F3", "h": 10.0}], {"C": []})
+    with pytest.raises(DiscretizationError, match="share mesh nodes"):
+        run(heat, p, box_mesh((10, 10, 10), (1, 1, 1)))

@@ -20,12 +20,13 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from feab.app.session import CommandError, Session
-from feab.model import (DEFAULT_MESH, Geometry, MeshSettings, SchemaError, Selection, describe, dump, load, load_feature)
+from feab.model import (DEFAULT_MESH, CoordinateSystem, Geometry, MeshSettings, SchemaError, Selection, describe, dump, load,
+                        load_feature)
 from feab.ui.forms import FormContext, SchemaForm, settings_schema
 from feab.ui.materials import MaterialEditor
 
 FEATURE_KINDS = ("support", "load", "connection", "probe")
-GROUP_HINT = {"materials": "material", "selections": "selection", "meshes": "mesh", "analyses": "analysis", "supports": "support",
+GROUP_HINT = {"materials": "material", "selections": "selection", "coordinate_systems": "csys", "meshes": "mesh", "analyses": "analysis", "supports": "support",
               "loads": "load", "connections": "connection", "probes": "probe"}
 ERRORS = (CommandError, SchemaError, ValueError, KeyError, IndexError)
 
@@ -132,7 +133,8 @@ class Inspector(QWidget):
         fr = p.frame
         return FormContext(selections=[s.name for s in p.selections], materials=[m.name for m in p.materials], cases=cases,
                            analyses=[a.name for a in p.analyses if a.name != analysis], parts=list(parts),
-                           nodes=[n.name for n in fr.nodes] if fr else [], members=[m.name for m in fr.members] if fr else [])
+                           nodes=[n.name for n in fr.nodes] if fr else [], members=[m.name for m in fr.members] if fr else [],
+                           csys=[c.name for c in p.coordinate_systems])
 
     def show_item(self, kind: str, key: Any) -> None:
         """Show an item of the project for editing (kind, key as the model tree gives them)."""
@@ -269,6 +271,33 @@ class Inspector(QWidget):
 
     def _edit_selection(self, kind: str, key: Any) -> None:
         self._selection_page(key, None)
+
+    def _csys_page(self, name: str | None, initial: dict | None) -> None:
+        adding = name is None
+
+        def build():
+            init = {"name": ""} if adding else dump(self.session.project_data().csys(name))
+            init.update(initial or {})
+            return SchemaForm(describe(CoordinateSystem), initial=init, context=self.context(), disabled=() if adding else ("name",),
+                              validator=lambda v: load(CoordinateSystem, v, "coordinate system"))
+
+        def apply():
+            v = self.form.values()
+            nm = v.pop("name")
+            if not nm:
+                raise ValueError("name: a name is required")
+            if adding and any(c.name == nm for c in self.session.project_data().coordinate_systems):
+                raise ValueError(f"name: the coordinate system {nm!r} exists (it would be replaced)")
+            self.session.run("add_coordinate_system", name=nm, **v)
+            return ("add" if adding else "update"), "csys", nm
+        self._set_page(build(), "New coordinate system" if adding else f"Coordinate system {name}",
+                       "Origin, z axis and x axis (made normal to z). Cylindrical: r, theta, z about the z axis.", apply)
+
+    def _edit_csys(self, kind: str, key: Any) -> None:
+        self._csys_page(key, None)
+
+    def _new_csys(self, kind: str, key: Any, initial: dict | None) -> None:
+        self._csys_page(None, initial)
 
     def _new_selection(self, kind: str, key: Any, initial: dict | None) -> None:
         self._selection_page(None, initial)

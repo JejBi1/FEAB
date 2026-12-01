@@ -2,6 +2,8 @@
 
 1. The window (`feab.ui`) and the report (`feab.report`) reach the session only through `Session.run` and the documented read
    methods in `SESSION_API`. The live project (`session.project`), the caches and every `_private` attribute are not part of it.
+   The check follows the session into `getattr(session, "...")` and into the functions and classes of the front ends that are
+   given it (any parameter name); a function of `feab.app` that is given it must be listed in `SESSION_HELPERS`.
 2. No module imports a `_private` name of another package.
 3. Every command is a registered `@command`; no command module of the application is left unlisted.
 
@@ -23,8 +25,15 @@ SESSION_API = {
     "solve_order", "solves_project",                          # the plan of a solve; whether an analysis type needs a mesh
     "stored", "clear_failure", "stop_worker", "close",        # progress of a long command, a cancelled run, the end of the window
 }
+# Functions of the application a front end may hand the session to. They live beside the session and change with it, so they
+# may read more than SESSION_API; a new one is a decision (add it here with the reason), not something a front end grows into.
+SESSION_HELPERS = {
+    "feab.app.checks.Faces": "face numbers of the selections from the cached mesh or the geometry preview (setup check, report)",
+    "feab.app.preview.cached_preview_of": "the geometry preview when it is cached (the window asks every redraw; no child process)",
+}
 FRONT_ENDS = ("feab/ui", "feab/report")
 SESSION_NAMES = {"session", "sess"}                           # names that hold a session; also `<anything>.session` / `._session`
+GETATTR_FAMILY = ("getattr", "hasattr", "setattr", "delattr")
 
 
 def _is_session_expr(node: ast.AST, aliases: set[str]) -> bool:
@@ -43,18 +52,32 @@ def _command_function(fn: ast.AST) -> bool:
                for d in getattr(fn, "decorator_list", []))
 
 
-def session_accesses(path: Path):
-    """(line, attribute) of every attribute read or written on a session in a file: names called session / sess, anything `.session`,
-    the parameters annotated `Session` and the first parameter of a `@command` function, and what is assigned from those."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    out: list[tuple[int, str]] = []
+def _functions(tree: ast.AST) -> list:
+    return [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+
+
+def _imported_names(tree: ast.AST) -> dict[str, str]:
+    """Local name -> qualified name of every `from x import y [as z]` of a file (the lazy ones inside functions included)."""
+    out = {}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.ImportFrom) and n.module and n.level == 0:
+            for a in n.names:
+                out[a.asname or a.name] = f"{n.module}.{a.name}"
+    return out
+
+
+def _scan(tree: ast.AST, extra: dict[int, set[str]]):
+    """Accesses to a session in one file and the calls that pass a session on. `extra` = id(function) -> names of its parameters
+    that are given a session by a call somewhere. Returns (accesses [(line, attr)], calls [(call node, position, keyword)])."""
+    accesses: list[tuple[int, str]] = []
+    calls: list[tuple[ast.Call, int, str]] = []
 
     def scan(scope: ast.AST, aliases: set[str]) -> None:
         aliases = set(aliases)
         body = list(ast.walk(scope))
         if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
             args = [*scope.args.posonlyargs, *scope.args.args, *scope.args.kwonlyargs]
-            aliases |= {a.arg for a in args if _annotated_session(a)}
+            aliases |= {a.arg for a in args if _annotated_session(a)} | extra.get(id(scope), set())
             if _command_function(scope) and args:
                 aliases.add(args[0].arg)
         for node in body:                                     # `s = self.session`, `sess = session`
@@ -63,38 +86,126 @@ def session_accesses(path: Path):
                     aliases.add(node.targets[0].id)
         for node in body:
             if isinstance(node, ast.Attribute) and _is_session_expr(node.value, aliases):
-                out.append((node.lineno, node.attr))
+                accesses.append((node.lineno, node.attr))
+            if not isinstance(node, ast.Call):
+                continue
+            f = node.func
+            if isinstance(f, ast.Name) and f.id in GETATTR_FAMILY and len(node.args) >= 2 and _is_session_expr(node.args[0], aliases):
+                name = node.args[1]                           # getattr(session, "_x"): the name, or "?" when it is computed
+                accesses.append((node.lineno, name.value if isinstance(name, ast.Constant) and isinstance(name.value, str) else "?"))
+                continue
+            calls.extend((node, i, "") for i, a in enumerate(node.args) if _is_session_expr(a, aliases))
+            calls.extend((node, -1, k.arg) for k in node.keywords if k.arg and _is_session_expr(k.value, aliases))
 
     scan(tree, set())                                         # the module level
-    for fn in ast.walk(tree):
-        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            scan(fn, set())
-    return sorted(set(out))
+    for fn in _functions(tree):
+        scan(fn, set())
+    return sorted(set(accesses)), calls
+
+
+def _callee(call: ast.Call) -> tuple[str, bool] | None:
+    """(name, called on an object) of a call: f(...) -> ("f", False), x.f(...) -> ("f", True)."""
+    f = call.func
+    if isinstance(f, ast.Name):
+        return f.id, False
+    if isinstance(f, ast.Attribute):
+        return f.attr, True
+    return None
+
+
+def front_end_report(files: list[Path]):
+    """Session use of a set of files, following the session into the functions and classes of these files that it is passed to
+    (by position or keyword, any parameter name; matched by name), to a fixed point. Returns (accesses [(file, line, attr)],
+    helpers [(file, line, qualified name)]): the helpers are callables imported from `feab.app` that are given the session."""
+    trees = {f: ast.parse(f.read_text(encoding="utf-8")) for f in files}
+    defs: dict[str, list[tuple[ast.AST, bool]]] = {}         # name -> (function, bound: its first parameter is self / cls)
+    for tree in trees.values():
+        for fn in _functions(tree):
+            defs.setdefault(fn.name, []).append((fn, False))
+        for c in ast.walk(tree):                              # a class called with a session: its __init__
+            if isinstance(c, ast.ClassDef):
+                defs.setdefault(c.name, []).extend((fn, True) for fn in c.body if isinstance(fn, ast.FunctionDef) and fn.name == "__init__")
+    extra: dict[int, set[str]] = {}
+    grown = True
+    while grown:
+        grown = False
+        for tree in trees.values():
+            for call, pos, kw in _scan(tree, extra)[1]:
+                ce = _callee(call)
+                for fn, bound in defs.get(ce[0], []) if ce else []:
+                    params = [a.arg for a in (*fn.args.posonlyargs, *fn.args.args)]
+                    if (bound or ce[1]) and params and params[0] in ("self", "cls"):
+                        params = params[1:]
+                    name = kw or (params[pos] if pos < len(params) else "")
+                    if name and name not in extra.setdefault(id(fn), set()):
+                        extra[id(fn)].add(name)
+                        grown = True
+    accesses, helpers = [], []
+    for f, tree in trees.items():
+        found, calls = _scan(tree, extra)
+        accesses += [(f, line, attr) for line, attr in found]
+        imported = _imported_names(tree)
+        for call, _, _ in calls:
+            fn, q = call.func, ""
+            if isinstance(fn, ast.Name):
+                q = imported.get(fn.id, "")
+            elif isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name) and fn.value.id in imported:
+                q = f"{imported[fn.value.id]}.{fn.attr}"     # from feab.app import checks; checks.Faces(session)
+            if q.startswith("feab.app."):
+                helpers.append((f, call.lineno, q))
+    return sorted(set(accesses)), sorted(set(helpers))
+
+
+def session_accesses(path: Path) -> list[tuple[int, str]]:
+    """(line, attribute) of every attribute read or written on a session in one file (see `front_end_report`)."""
+    return [(line, attr) for _, line, attr in front_end_report([path])[0]]
+
+
+def _front_end_files() -> list[Path]:
+    return [f for sub in FRONT_ENDS for f in sorted((ROOT / sub).rglob("*.py"))]
 
 
 def test_front_ends_use_only_the_public_session_api():
-    bad = []
-    for sub in FRONT_ENDS:
-        for f in sorted((ROOT / sub).rglob("*.py")):
-            for line, attr in session_accesses(f):
-                if attr not in SESSION_API:
-                    bad.append(f"{f.relative_to(ROOT)}:{line}: session.{attr}")
+    bad = [f"{f.relative_to(ROOT)}:{line}: session.{attr}" for f, line, attr in front_end_report(_front_end_files())[0]
+           if attr not in SESSION_API]
     assert not bad, ("use `session.run(...)` or a method of SESSION_API (add one to Session, documented, when a front end needs more):\n"
                      + "\n".join(bad))
 
 
+def test_front_ends_hand_the_session_only_to_the_listed_helpers():
+    """A function of `feab.app` that a front end calls with the session can read anything of it, so it is a part of the session
+    API: it is listed in SESSION_HELPERS (with the reason), or the front end uses a command."""
+    bad = [f"{f.relative_to(ROOT)}:{line}: {q}(session, ...)" for f, line, q in front_end_report(_front_end_files())[1]
+           if q not in SESSION_HELPERS]
+    assert not bad, "list the helper in SESSION_HELPERS or use a command:\n" + "\n".join(bad)
+
+
+def test_the_session_helpers_exist():
+    import importlib
+    for q in SESSION_HELPERS:
+        mod, name = q.rsplit(".", 1)
+        assert hasattr(importlib.import_module(mod), name), f"SESSION_HELPERS names {q}, which does not exist"
+
+
 def test_the_checker_sees_what_it_should():
-    """The rule is only worth something when it finds a violation: aliases, `@command` functions and annotated parameters."""
+    """The rule is only worth something when it finds a violation: aliases, `@command` functions, annotated parameters,
+    getattr with a name, a parameter of any name that is given the session, and a helper of the application."""
     import tempfile
-    src = ('class W:\n    def a(self):\n        s = self.session\n        return s._results, self.session.project, self.session.run\n'
-           'def b(x: Session):\n    return x.cached_mesh, x._worker\n'
+    src = ('from feab.app.preview import cached_preview_of\n'
+           'class W:\n    def a(self):\n        s = self.session\n        draw(self.session, 1)\n        Panel(owner=s)\n'
+           '        cached_preview_of(self.session)\n        return s._results, self.session.project, self.session.run\n'
+           'def b(x: Session):\n    return x.cached_mesh, x._worker, getattr(x, "_cache"), hasattr(x, "_jobs")\n'
            '@command\ndef c(self):\n    return self.project, self.state\n'
-           'def d(sess):\n    return sess._failed\n')
+           'def d(sess):\n    return sess._failed\n'
+           'def draw(ctx, n):\n    return ctx._scene\n'
+           'class Panel:\n    def __init__(self, owner):\n        self.x = owner._overview\n')
     with tempfile.TemporaryDirectory() as d:
         f = Path(d) / "m.py"
         f.write_text(src, encoding="utf-8")
-        found = {attr for _, attr in session_accesses(f)}
-    assert found == {"_results", "project", "run", "cached_mesh", "_worker", "state", "_failed"}
+        accesses, helpers = front_end_report([f])
+    assert {attr for _, _, attr in accesses} == {"_results", "project", "run", "cached_mesh", "_worker", "_cache", "_jobs", "state",
+                                                  "_failed", "_scene", "_overview"}
+    assert [q for _, _, q in helpers] == ["feab.app.preview.cached_preview_of"]
 
 
 def test_the_public_session_api_exists():

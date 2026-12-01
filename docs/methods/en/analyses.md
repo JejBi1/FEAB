@@ -772,12 +772,19 @@ One run gives a table: each check has a value, a limit, a status (pass, fail, wa
 - Unit 1 g: statics with the supports under 9810 mm/s^2 in X, Y and Z; the sum of the reactions against the weight.
 - Modal basis (link `basis`, optional): cumulative effective mass per direction; highest mode against 1.5 x `cutoff_Hz`.
 - Grid point singularities: DOFs of the unconstrained K with no stiffness.
+- Unit temperature (thermo-elastic check of ECSS-E-ST-32-03): the model on an isostatic 3-2-1 support (node a: x, y, z;
+  node b far from a: the two components across a-b; node c far from the line a-b: the component along the normal of the
+  plane a-b-c; nodes tied by constraint equations are not used; supports and springs ignored) under a uniform +1 K with
+  the alpha of every material (tet10 thermal forces of `static`). A model of one alpha expands freely, so the largest von
+  Mises stress must be below 1e-6 x E alpha dT.
 
 ### Why this option
 The checks of NASA-STD-5002B find modelling errors that a load analysis does not show: wrong mass, grounding (a rigid
 motion that stores energy), mechanisms (more than 6 zero modes) and an incomplete modal basis. One analysis type keeps them
 together with their references, so the report can quote them. The 1 g check is not in the standard; it is common industry practice
-and it finds load paths to ground that the supports do not see.
+and it finds load paths to ground that the supports do not see. The unit temperature check (ECSS-E-ST-32-03) finds
+elements that do not expand with the structure: rigid faces of point masses (RBE2), rigid connections, bolts and
+constraint equations inside the model (in a Nastran model typically a RBE2 with alpha 0).
 
 ### Internal procedure
 - Settings: `free_modes` 4, `target_mass` 0 t (0 = no check), `mass_tol` 0.01, `target_cg_x/y/z` 0 mm, `cg_tol` 0 mm
@@ -798,6 +805,11 @@ and it finds load paths to ground that the supports do not see.
   K = T^T K T with the bolt beams, M = T^T M T plus the bolt mass (shank, head, nut, washers), the rigid motions mapped through T.
   The mass properties include the bolt mass (`bolt_mass_t`). The 1 g check also loads the bolt mass.
   A singular DOF of a rigid-body point is named as such.
+- Unit temperature: `MATERIAL_DATA` = the session copies the material fields (alpha); fail = one alpha and a stress
+  above the limit, with the node of the largest stress; warning = parts of different alpha (stressed by design); not
+  applicable = no material with alpha. The bearing faces of FE bolts expand with their part and the bolt beams elongate
+  by alpha L, as in `static` (offsets per 1 K: `con_th1_dof`, `con_th1_off`, `con_beam_gth1`); the rigid face of a point
+  mass or of a rigid remote load does not expand, so the check finds it.
 
 ### Checks
 Agreement of the mass matrix and the element integration (mass and CG to 1e-9; with bolts the integration adds the mass
@@ -813,11 +825,16 @@ of each bolt at its centre of gravity `cg_mm`); every check that cannot run give
 - `tests/test_model_check.py::test_session_without_and_with_a_modal_basis`: optional link, effective mass, cutoff.
 - `tests/test_fe_bolt_eigen.py::test_model_check_passes_on_the_bolted_assembly`: two bolted plates, mass = mesh + bolt to 1e-12,
   6 rigid modes, rigid-motion force ratio below 1e-12, 1 g reactions = weight with the bolt.
+- `tests/test_model_check.py::test_unit_temperature_of_one_material_is_stress_free`: relative stress below 1e-9.
+- `test_unit_temperature_finds_a_rigid_face_and_two_alphas`: a rigid point mass on the top face fails with the largest
+  stress on that face; steel and aluminium parts bonded together give a warning.
+- `tests/test_fe_bolt_eigen.py::test_unit_temperature_of_the_bolted_assembly_is_stress_free`: plates and M10 of one alpha pass.
 
 ### Sources
 1. NASA-STD-5002B: Load Analyses of Spacecraft and Payloads. NASA, 10 March 2026, 4.9.3.1 [LAR 69] (model checks), 4.9.1.2 [LAR 51] (effective mass goal), 4.4.2.2 [LAR 26] (1.5 x cutoff). https://standards.nasa.gov/standard/NASA/NASA-STD-5002
 2. ATA Engineering: FEA model checking procedures (unit gravity, free-free modes); grounding webinar (GROUNDCHECK threshold 1e-10 x the largest diagonal stiffness). https://ata-e.com/resources/fea-model-checking-procedures (not verified against the MSC manual)
 3. N. J. Higham: Accuracy and Stability of Numerical Algorithms, 2nd edition. SIAM, 2002 (rounding bound of a quadratic form).
+4. ECSS-E-ST-32-03C: Space engineering - Structural finite element models. ESA-ESTEC, 2008 (model checks). (not verified)
 
 ## buckling
 
@@ -1433,6 +1450,29 @@ and the plastic strain, the residual strain or the plastic limit load is needed.
   bonded to B by a face moves with B. The other sides keep the original node, so a part bonded to A, or a part that
   touches A and B only along a line, stays joined to A. All the contacts by parts are opened in one pass; when every
   side of a node is a B side, the first side keeps the original node.
+- Bolts and constraint equations (FE bolts, rigid faces of remote loads and supports, held reference points, supports
+  in local axes; `feab/backends/calculix/constraints.py`): the extra nodes of FEAB are ccx nodes after the mesh (the
+  extended DOF numbering of FEAB); every dependent DOF u_d = sum a_k u_k + c_d is one `*EQUATION` (an offset c_d = the
+  term of a node Z held at the step factor). The 12 x 12 bolt beam K is split into the axial mode k B B^T (k = EA/L,
+  B = (-e, 0, e, 0)) and the eigenmodes lambda phi phi^T of the rest (5: bending, shear, torsion); every mode gets an
+  auxiliary node q = phi . u (`*EQUATION`) with a grounded spring lambda (SPRING1), so the deck holds exactly
+  1/2 u^T K u. The axial mode: a SPRING2 k between q_a = B . u and an anchor node, N = k (e . (u_b - u_a) - g), g = the
+  anchor displacement.
+- Bolt preload: the first step is the preload case (the anchors loaded by -F_V, no other load: N = F_V); every later
+  step locks the anchors where they are (`*BOUNDARY, FIXED`), so the bolt force follows the joint, and a contact pair
+  between the clamped parts can open (separation). A job without any nonlinearity (no contact, no plasticity, no
+  NLGEOM) runs in ccx as independent linear steps from the undeformed state, so there FEAB runs the preload step alone
+  first, reads g and holds the anchors at 0 with the equivalent load k g on the axial node (1/2 k (q - g)^2).
+- Interference fit (contact field `interference` > 0; < 0 = a clearance): the CalculiX card `*CLEARANCE, MASTER, SLAVE,
+  VALUE = - interference` replaces the geometric gap of the pair, so the faces may coincide in the mesh (nominal sizes);
+  the overlap is taken up in the first step (ramped with the step time).
+- Limit load (setting `limit_load` = 1): the output after every increment (`FREQUENCY=1`) gives the load path
+  (info["load_path"]: total time, load factor, largest |u|); when ccx stops because the increments no longer converge
+  (the structure carries no more load), the result is the last converged increment and info["limit_load_factor"] its
+  load factor (the loads of a step ramp from the step before). Geometric imperfection (link `imperfection` to a
+  `buckling` or `modal` analysis on the same mesh): the nodes of the deck are moved by `imperfection_amplitude` x mode
+  `imperfection_mode` scaled to the largest |phi| = 1; with NLGEOM this is a nonlinear buckling analysis (GMNIA style).
+  CalculiX 2.23 has no arc-length (Riks) control (the keyword is not in its sources): the path ends at the limit point.
 
 ### Why this option
 - The owner decided that CalculiX is the backend for the nonlinear work. FEAB has no own nonlinear solver.
@@ -1502,7 +1542,7 @@ and the plastic strain, the residual strain or the plastic limit load is needed.
   cut, at each interface node of that face. A copy that more parts use is one row of `split_alias` / `split_part` and
   one row (copy, part) per further part in `split_share`. A face between two parts that use the same nodes (a bonded
   face B-C) gets the copies. `info["open_root"]["pairs"][i]["copy_shared_with"]` names the parts that use the copies of B.
-- Not yet: bolts and other constraint equations between nodes (refused), kinematic or combined hardening with a multi-point curve (refused), kinematic or combined hardening
+- Not yet: the thermal expansion and the inertia of bolts and rigid faces (refused), surface springs and point masses (refused), kinematic or combined hardening with a multi-point curve (refused), kinematic or combined hardening
   without NLGEOM (NLGEOM is switched on), nonlinear (Armstrong-Frederick) kinematic hardening, follower loads,
   arc-length control (CalculiX 2.23 has no Riks method). A load above the limit load ends with the CalculiX error
   "increment size smaller than minimum".
@@ -1586,6 +1626,20 @@ segment that leaves the surface gives dp = (|sigma - a| - R) / H, a moves by Hk 
   the bilinear value (or the run does not converge): this is the reason for the forced NLGEOM;
 - the session path (`add_material(plastic_hardening='kinematic')`, sequence "Pull*1, Pull*-1"): PEEQ to 2e-5;
 - the hardening cards of the three rules, the refusals and the deck cards without ccx.
+- `tests/test_nonlinear_static.py::test_interference_fit_of_two_blocks_carries_the_same_pressure_as_the_closure`: an
+  interference D gives the pressure of the closure D, p = D / (2 h / E + 1 / K), to 1e-4; a clearance leaves the faces open.
+- `test_rigid_remote_force_and_remote_support_in_calculix_equal_the_own_static`: a rigid remote force with a moment on
+  the top, a rigid remote support with a prescribed rotation below: U equal to the FEAB static solution to 2e-6.
+- `test_preloaded_bolt_in_calculix_equals_the_own_static_of_a_bonded_joint`: two bonded plates 40 x 40 x 10, M10,
+  F_V = 10 kN, F_A = 4 kN (the linear path: preload job, load k g): N = F_V to 1e-6, N under F_A = F_V + Phi F_A of
+  `static` to 1e-6, U = the superposition of the static cases to 2e-6, the gap g to 1e-5.
+- `test_preloaded_bolted_joint_with_contact_separates`: the plates meshed apart with contact: preload N = contact force
+  = F_V (1e-5); under F_A F_bolt - F_contact = F_A (1e-5) with F_V < F_bolt < F_V + 0.1 F_A; under 3 F_A the joint is open,
+  contact force 0 and F_bolt = 3 F_A (1e-5); equilibrium 1e-5.
+- `test_limit_load_mode_returns_the_collapse_load_factor_and_the_load_path`: the collapse of the three-point bending beam
+  at 1.50 ... 1.62 x the elastic limit (beam theory 1.5), the load path rising to it.
+- `test_imperfection_from_the_buckling_mode_is_amplified_by_one_over_one_minus_p_over_pcr`: a cantilever column at
+  P = Pcr / 2 with the imperfection e0 x its first buckling mode deflects by e0 more (to 8 %).
 
 ### Sources
 1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (keywords *PLASTIC (HARDENING=ISOTROPIC, KINEMATIC, COMBINED), *CYCLIC HARDENING, *STATIC, *STEP (INC, NLGEOM), *CONTROLS, *NODE PRINT, *EL FILE). https://www.dhondt.de/ccx_2.23.pdf

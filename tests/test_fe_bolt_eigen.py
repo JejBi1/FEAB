@@ -300,3 +300,17 @@ def test_model_check_passes_on_the_bolted_assembly(plates):
     assert r.check("singularities")["status"] == "pass"
     g = r.check("gravity")
     assert g["status"] == "pass" and g["value"]["weight_N"] == pytest.approx(mp["mass_t"] * 9810.0, rel=1e-12)
+
+
+def test_unit_temperature_of_the_bolted_assembly_is_stress_free(plates):
+    """Plates and bolt of one alpha (the 8.8 class: 11.5e-6): the bearing faces expand with the plates and the bolt
+    elongates freely, so the unit temperature check of model_check passes."""
+    from feab.model.schema import dump
+    m, p = plates
+    for mat in p.materials:
+        mat.alpha = 11.5e-6
+    a = Analysis("C", type="model_check", supports=list(p.analyses[0].supports), connections=list(p.analyses[0].connections))
+    dm = build(p, m, a, "structural", None, dict(model_check.SETTINGS), False)
+    dm.info["material_data"] = {mat.name: dump(mat) for mat in p.materials}
+    row = model_check.solve(dm).check("unit_temperature")
+    assert row["status"] == "pass", row["explanation"]

@@ -3,7 +3,7 @@
 Tento modul porovná výsledky FEAB s výsledky programu Nastran: NX / Simcenter Nastran, MSC Nastran nebo MYSTRAN. Modul
 je volitelný. FEAB pracuje i bez něj.
 
-Kód: `feab/backends/nastran/` (`bdf.py`, `op2.py`, `compare.py`, `run.py`). Testy: `tests/test_nastran.py`.
+Kód: volitelný modul `feab-nastran` (`modules/feab-nastran/feab_nastran/`: `bdf.py`, `extras.py`, `op2.py`, `comparison.py`, `run.py`, příkazy relace v `commands.py`). Testy: `modules/feab-nastran/tests/`.
 
 ## Co je potřeba
 
@@ -51,8 +51,24 @@ Všechna data jsou ze stejného diskrétního modelu, který používá řešič
 - Názvy (titulek, zatěžovací stavy, materiály) jsou jen v `TITLE`, `LABEL` a v komentářích `$`. Zápis ponechá
   tisknutelné ASCII, jeden řádek, nejvýše 64 znaků. Název nemůže začít novou kartu ani nový příkaz.
 
-Zápis skončí chybou pro: tepelné analýzy, FE šrouby a jiné vazební rovnice mezi uzly, anizotropní materiály, prvky
-jiné než tet10, analýzy s propojenými vstupy (předpětí).
+Části mimo síť (`feab_nastran/extras.py`), přesně a čitelně pro MSC / NX Nastran i MYSTRAN (MYSTRAN nezná
+DMIG, proto se DMIG nepoužívá):
+- referenční bod tuhé plochy (vzdálené zatížení nebo podpora, bodová hmota, opěrná plocha FE šroubu) = jeden `GRID`
+  se 6 stupni volnosti (id = počet uzlů sítě + dvojice + 1);
+- každá vazbová rovnice (tuhé plochy, slepené plochy, podpory v lokálních osách, cyklická symetrie) = jedna `MPC`
+  (množina 2, `MPC = 2` v řízení případů);
+- symetrický blok (tuhost a hmota nosníku FE šroubu, plošné pružiny pružného uložení, bodová nebo plošná hmota) = jeho
+  vlastní tvary: pro každý tvar pomocný `GRID` (volná jen složka 1) svázaný `MPC` q = phi . u, s `CELAS2` lambda
+  k uzemněnému `GRID` (tuhost) nebo s `CONM2` lambda na něm (hmota). Energie je přesně 1/2 u^T A u;
+- držený referenční bod (vzdálená podpora): `SPC` na složkách GRID;
+- statika se zrychlením: setrvačnost hmot v referenčních bodech (šroub, hlava, matice, tuhá bodová hmota) jako `FORCE`
+  / `MOMENT` na jejich GRID.
+Stav předpětí šroubů FEAB není subcase: zatěžovací stavy jsou změny stavu (superpozice) jako ve FEAB; porovnání stav
+předpětí vynechá (`not_compared`). Při porovnání s modelem postaveným v Nastranu nativně (RBE2, CBAR, CONM2) souhlasí
+stejné veličiny, karty se liší.
+
+Zápis skončí chybou pro: tepelné analýzy, vazbovou rovnici s posunem (předepsaná nenulová hodnota přes tuhou plochu),
+teplotní změnu s vazbovými rovnicemi, prvky jiné než tet10, analýzy s propojenými vstupy (předpětí).
 
 ## Co čte čtečka OP2
 
@@ -69,18 +85,25 @@ jiné než tet10, analýzy s propojenými vstupy (předpětí).
 1. Přiřazení uzlů. Čtečka najde každý uzel FEAB v souboru OP2:
    - podle čísla GRID (uzel + 1), ověřeno souřadnicemi, nebo
    - jen podle souřadnic (preprocesor uzly přečísloval), tolerance 1e-6 x velikost modelu.
-   Když jsou sítě různé, porovnají se jen celkové hodnoty a zpráva to uvede (`limits`).
+   Když jsou sítě různé, pole FEAB se interpolují do uzlů Nastranu, které leží v síti FEAB (tvarové funkce tet10 prvku
+   FEAB, který uzel obsahuje; uzel dál než 5 % velikosti prvku vně sítě se vynechá, `mapped_grids` = jejich počet). Bez
+   geometrie uzlů v OP2 se porovnají jen celkové hodnoty (`limits`).
 2. Statika, stejná síť: největší relativní rozdíl posuvů, reakce každé podpory FEAB a výslednice reakcí. Tyto
    hodnoty dávají verdikt `agrees`.
-3. Statika, jiná síť: výslednice reakcí (verdikt) a největší posuv (jen informace).
+3. Statika, jiná síť: výslednice reakcí a posuvy interpolované do přiřazených uzlů `U_mapped` (verdikt), největší
+   posuv (jen informace).
 4. Vlastní kmity: tvary tuhého tělesa se neporovnávají (frekvence pod 1 % první elastické frekvence FEAB). Se
    stejnou sítí: matice MAC (bez váhy, posuvy všech uzlů), párování podle největšího celkového MAC, rozdíl frekvencí
-   každého páru. Téměř stejné frekvence (1e-4) se porovnají jako podprostor. S jinou sítí: frekvence v pořadí, bez MAC.
+   každého páru. Téměř stejné frekvence (1e-4) se porovnají jako podprostor. S jinou sítí: stejné párování MAC na tvarech
+   FEAB interpolovaných do přiřazených uzlů; bez geometrie uzlů frekvence v pořadí, bez MAC.
 5. Napětí jsou jen informace. Nejsou ve verdiktu. Nastran dává rohová napětí prvků (čtečka je zprůměruje). FEAB dává
    uzlová napětí (hodnoty z Gaussových bodů extrapolované do rohů a zprůměrované, pravidlo CalculiX). Jsou to dvě různé
    rekonstrukce stejného pole. Porovnání použije jen rohové uzly.
 
-Výchozí meze (mění je `tol`): posuvy 1e-4, reakce 1e-4, frekvence 1e-3, MAC 0,99.
+Výchozí meze (mění je `tol`): posuvy 1e-4, reakce 1e-4, frekvence 1e-3, MAC 0,99; jiná síť (jiná diskretizace):
+`U_mapped` 0,05, `frequency_mapped` 0,05, `mac_mapped` 0,9. Ověření:
+`tests/test_nastran.py::test_another_mesh_compares_mapped_displacements_and_mac` (dvě sítě konzoly: posuvy < 2 %,
+MAC > 0,99, frekvence < 2 %).
 
 ## Postup pro diplomovou práci (konstrukce spočtená v NX)
 
@@ -106,12 +129,13 @@ Zkontrolujte jednotky v NX: FEAB používá mm, t, s, N, MPa. Model NX v jiných
 - pyNastran 1.4.1 přečte BDF, který FEAB zapíše: stejné uzly, prvky, materiály, zatížení, podpory a teploty (test).
 - Čtečka OP2 a porovnání: ověřeno soubory OP2, které zapíše pyNastran ze známých polí (také přečíslované uzly, jiná
   síť, prohozené tvary, volné těleso).
-- Celý cyklus s MYSTRAN (SOL 101, SOL 103): testy existují, ale MYSTRAN při prvním běhu nebyl k dispozici. Testy se
-  tedy přeskočily.
+- Celý cyklus s MYSTRAN 19.0 (`tools/mystran`): SOL 101 a SOL 103 konzoly; tuhá bodová hmota na tuhé ploše s gravitací
+  a pružným uložením: U na 4e-8, reakce na 6e-9, frekvence na 4e-5, MAC 1,0; tuhá vzdálená síla s momentem: U na 3e-8;
+  dvě desky s předepnutým M10: zatěžovací stav U na 3e-8, tvary s hmotou šroubu na 5e-4 (`tests/test_nastran.py`).
 - NX / Simcenter Nastran: nespuštěno. Instalace NX na vývojovém počítači nemá spustitelný řešič.
 
-Zatím ne: skořepiny, pruty, šrouby (RBE2 / CBEAM), ortotropní materiály (MAT9), SOL 105 (vzpěr), SOL 111 / 112
-(odezva), SOL 200, volby výstupu napětí v PSOLID.
+Zatím ne: skořepiny, prutové konstrukce, nativní karty RBE2 / CBAR / CONM2 (části mimo síť jsou přesné MPC a pružiny
+a hmoty tvarů), SOL 105 (vzpěr), SOL 111 / 112 (odezva), SOL 200, volby výstupu napětí v PSOLID.
 
 ## Zdroje
 

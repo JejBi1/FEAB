@@ -350,3 +350,18 @@ def test_inspector_wired_to_the_tree():
     t.addRequested.emit("material", "")
     insp.editor.apply_library("PA6")
     assert insp.apply() and t.item_texts("material", "PA6")[1] == "E 3000"
+
+
+def test_coordinate_systems_are_listed_renamed_and_deleted_with_their_users():
+    s = model()
+    s.run("add_coordinate_system", name="Axis", kind="cylindrical", origin=[10, 10, 0])
+    s.run("add_material", name="Wood", E=12000.0, model="orthotropic", E2=800.0, E3=500.0, G12=700.0, G13=600.0, G23=80.0,
+          nu13=0.3, nu23=0.4)
+    s.run("add_coordinate_system", name="Grain", x=[0, 1, 0])
+    s.run("add_material", name="Wood", E=12000.0, model="orthotropic", E2=800.0, E3=500.0, G12=700.0, G13=600.0, G23=80.0,
+          nu13=0.3, nu23=0.4, orientation="Grain")
+    t = make(s)
+    assert t.item_texts("csys", "Axis")[:2] == ["Axis", "cylindrical"] and t.item_texts("coordinate_systems", "")[1] == "2"
+    assert t.rename_item("csys", "Grain", "Fibre") and s.project_data().material("Wood").orientation == "Fibre"
+    assert t.delete_item("csys", "Fibre")                    # asked twice (answered yes): removed, the material back to global axes
+    assert s.project_data().material("Wood").orientation == "" and t.item_texts("csys", "Fibre") is None

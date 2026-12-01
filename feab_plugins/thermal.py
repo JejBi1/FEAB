@@ -17,7 +17,7 @@ import numpy as np
 from feab.discrete import W, W_M2, Context, DiscretizationError
 from feab.kernel import integrate
 from feab.model.schema import Feature, SchemaError, feature, field
-from feab_plugins.structural import Curve, _curve
+from feab_plugins.common import Curve, curve_json
 
 HEAT_CURVE_HELP = ("Load-time curve of transient_heat: the load acts as a(t) times its value (none = full value from t = 0); "
                    "the steady heat analysis uses factor 1")
@@ -37,7 +37,7 @@ class Temperature(Feature):
     curve: Curve | None = field(None, help=T_CURVE_HELP)
 
     def discretize(self, ctx: Context) -> None:
-        ctx.fix(self.selection, ctx.nodes_of(self.selection), values=(self.value,), curve=_curve(self.curve))
+        ctx.fix(self.selection, ctx.nodes_of(self.selection), values=(self.value,), curve=curve_json(self.curve))
 
 
 @feature("convection", "support", "Convection", physics="thermal")
@@ -50,7 +50,28 @@ class Convection(Feature):
     curve: Curve | None = field(None, help=AMBIENT_CURVE_HELP)
 
     def discretize(self, ctx: Context) -> None:
-        ctx.add_film(self.selection, ctx.faces(self.selection), self.h * W_M2, self.ambient, curve=_curve(self.curve))
+        ctx.add_film(self.selection, ctx.faces(self.selection), self.h * W_M2, self.ambient, curve=curve_json(self.curve))
+
+
+@feature("contact_conductance", "support", "Thermal contact conductance", physics="thermal")
+class ContactConductance(Feature):
+    """Heat flow h (T_slave - T_master) per area across the gap of two faces that share no mesh node (parts meshed apart,
+    the meshes need not match): bolted or pressed joints, thermal pads, an interface resistance R = 1 / h."""
+
+    slave: str = field(help="Selection of the slave faces (every point of them is projected onto the master faces)")
+    master: str = field(help="Selection of the master faces")
+    h: float = field(unit="W/(m^2 K)", min=0.0, help="Contact conductance (= 1 / the contact resistance per area)")
+    name: str = field("", help="Name (empty = 'slave - master')")
+
+    def validate(self) -> None:
+        if self.slave == self.master:
+            raise SchemaError("contact_conductance: the slave and the master selections must differ")
+        if not self.h > 0:
+            raise SchemaError("contact_conductance: h must be positive")
+
+    def discretize(self, ctx: Context) -> None:
+        ctx.add_conductance(self.name or f"{self.slave} - {self.master}", ctx.faces(self.slave), ctx.faces(self.master),
+                            self.h * W_M2)
 
 
 @feature("radiation", "support", "Radiation to the ambient", physics="thermal")
@@ -65,7 +86,7 @@ class Radiation(Feature):
     curve: Curve | None = field(None, help=AMBIENT_CURVE_HELP)
 
     def discretize(self, ctx: Context) -> None:
-        ctx.add_radiation(self.selection, ctx.faces(self.selection), self.emissivity, self.ambient, curve=_curve(self.curve))
+        ctx.add_radiation(self.selection, ctx.faces(self.selection), self.emissivity, self.ambient, curve=curve_json(self.curve))
 
 
 @feature("cavity_radiation", "support", "Radiation between faces (cavity)", physics="thermal")
@@ -101,7 +122,7 @@ class CavityRadiation(Feature):
         surfaces = [(s, ctx.faces(s), e) for s, e in zip(self.selections, eps)]
         ctx.add_cavity("cavity " + ", ".join(self.selections), surfaces, closed=self.closed,
                        space_temperature=self.space_temperature, patch_size=self.patch_size, max_patches=self.max_patches,
-                       rays=self.rays, obstruction=self.rays > 0, curve=_curve(self.curve))
+                       rays=self.rays, obstruction=self.rays > 0, curve=curve_json(self.curve))
 
 
 @feature("heat_flux", "load", "Heat flux", physics="thermal")
@@ -114,7 +135,7 @@ class HeatFlux(Feature):
 
     def discretize(self, ctx: Context) -> None:
         ctx.add_load(integrate.face_scalar(ctx.mesh.nodes, ctx.faces(self.selection), self.q * W_M2), self.selection,
-                     curve=_curve(self.curve))
+                     curve=curve_json(self.curve))
 
 
 @feature("heat_flow", "load", "Heat flow", physics="thermal")
@@ -128,7 +149,7 @@ class HeatFlow(Feature):
     def discretize(self, ctx: Context) -> None:
         tris = ctx.faces(self.selection)
         area = integrate.face_area(ctx.mesh.nodes, tris)
-        ctx.add_load(integrate.face_scalar(ctx.mesh.nodes, tris, self.P * W / area), self.selection, curve=_curve(self.curve))
+        ctx.add_load(integrate.face_scalar(ctx.mesh.nodes, tris, self.P * W / area), self.selection, curve=curve_json(self.curve))
 
 
 @feature("heat_generation", "load", "Heat generation", physics="thermal")
@@ -145,7 +166,7 @@ class HeatGeneration(Feature):
         V = integrate.tet_volumes(ctx.mesh.nodes, tets).sum()
         q = np.full(len(el), self.P * W / V)
         label = "generation " + (", ".join(self.parts) if self.parts else "(all parts)")
-        ctx.add_load(integrate.volume_scalar(ctx.mesh.nodes, tets, q), label, curve=_curve(self.curve))
+        ctx.add_load(integrate.volume_scalar(ctx.mesh.nodes, tets, q), label, curve=curve_json(self.curve))
 
 
 @feature("uniform_temperature", "load", "Uniform temperature")
@@ -160,7 +181,7 @@ class UniformTemperature(Feature):
     def discretize(self, ctx: Context) -> None:
         dT = np.zeros(len(ctx.mesh.nodes))
         dT[np.unique(ctx.mesh.tets[ctx.elements_of(self.parts)])] = self.T - self.T_ref
-        ctx.add_temperature_change(dT, curve=_curve(self.curve))
+        ctx.add_temperature_change(dT, curve=curve_json(self.curve))
 
 
 @feature("temperature_field", "load", "Temperature from a heat analysis")
@@ -204,4 +225,4 @@ class TemperatureField(Feature):
                 raise DiscretizationError(f"temperature from {self.source!r}: follow_source_time needs a transient heat analysis "
                                           "(more than one output time)")
             follow = (times, ctx.on_mesh(res.T[:, :, k]) - self.T_ref)
-        ctx.add_temperature_change(T - self.T_ref, curve=_curve(self.curve), follow=follow)
+        ctx.add_temperature_change(T - self.T_ref, curve=curve_json(self.curve), follow=follow)

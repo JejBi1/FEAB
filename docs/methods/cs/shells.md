@@ -194,3 +194,63 @@ hmotnostmi. Používá stejný skořepinový model jako `shell_static`.
 1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (*FREQUENCY, skořepinový prvek S6, faktory účasti a efektivní modální hmotnost v souboru .dat). https://www.dhondt.de/ccx_2.23.pdf
 2. R. D. Blevins: Formulas for Natural Frequency and Mode Shape. Van Nostrand Reinhold, 1979 (dotisk Krieger 2001) (konzolový nosník, lambda_1 = 1.87510; volný nosník, lambda_1 = 4.73004).
 3. A. W. Leissa: Vibration of Plates, NASA SP-160. NASA, Washington, 1969 (kapitola 4, prostě podepřená obdélníková deska).
+
+
+## shell_layup
+
+### Účel
+Vrstvené skořepiny (PCOMP v Nastranu): potahy z uhlíkového kompozitu, lamináty, potah panelu satelitu po vrstvách;
+napětí ve vrstvách a porušení první vrstvy. Příkaz `set_shell_layup(part, plies, reference)`: vrstvy {material,
+thickness, angle} od spodu (proti normále plochy) nahoru, úhel vláken kolem normály od směru `reference` promítnutého
+do dílu. Materiál vrstvy je izotropní nebo ortotropní (E = E1 ve směru vláken, E2, E3, nu = nu12, nu13, nu23, G12, G13,
+G23) s pevnostmi vrstvy `ply_Xt`, `ply_Xc`, `ply_Yt`, `ply_Yc`, `ply_S`.
+
+### Metoda
+- Tuhost: CalculiX `*SHELL SECTION, COMPOSITE` (řádek na vrstvu: tloušťka, materiál, orientace); materiál
+  `*ELASTIC, TYPE=ENGINEERING CONSTANTS`, jedna `*ORIENTATION` na vrstvu (osa 1 = e1 pootočená o úhel kolem normály,
+  osa 2 v rovině). CalculiX rozvine každý S6 na jeden C3D15 pro každou vrstvu.
+- Výsledky vrstev (`feab/kernel/laminate.py`, klasická teorie laminátu): přetvoření v rovině na spodní a horní ploše
+  v těžišti každého prvku (gradient tri6 posuvů rozvinutých uzlů první a poslední vrstvy, v osách skladby), lineární
+  po tloušťce, napětí ve vrstvách Q T_eps eps(z) na plochách každé vrstvy, součinitel rezervy R kritéria (nastavení
+  `failure_criterion`: tsai_wu, tsai_hill, max_stress) do porušení první vrstvy; FI = 1 / R. CLT: ABD = součet Qbar_k
+  (momenty z), Qbar = T_eps^T Q T_eps.
+
+### Proč tato volba
+- CalculiX integruje vrstvy po tloušťce sám (žádný rozmazaný průřez), tedy stejný model, jaký potřebuje porovnání.
+  Napětí ve vrstvách se berou z přetvoření, ne z uzlových napětí rozvinutých prvků, která CalculiX extrapoluje a průměruje
+  přes vrstvy.
+- CLT je standard výpočtu porušení první vrstvy; smyková napětí příčná k ploše se neudávají (tenké lamináty).
+- Jedno jádro (`feab.kernel.laminate`) drží numeriku laminátu pro skořepinovou analýzu i její testy.
+
+### Vnitřní postup
+- `_shell.layup_info`: díl musí být rovinný s jednou normálou prvků (zakřivený díl nebo otočené normály se odmítnou);
+  tloušťka je součet vrstev (nahrazuje `shell_thickness`), plošná hmotnost součet rho_k t_k.
+- `calculix.shell.layup_cards` zapíše průřez; `calculix.shell._frd_elements` čte rozvinuté prvky jako (m, L, 15)
+  (číslované za skořepinovými prvky, po prvcích a po vrstvách), `faces` vezme spodek první a vršek poslední vrstvy.
+- CalculiX 2.23 nezapisuje síly rozvinutých uzlů kompozitního prvku (změřeno: nula): reakční moment jediné podpory se
+  dopočte z globální rovnováhy, u více podpor se neudává (NaN), momentová rovnováha se nekontroluje (`moment_imbalance`
+  None); silová rovnováha se kontroluje jako u každé skořepiny.
+- Výsledky: info["laminate"] pro každý stav a díl: nejmenší R s prvkem, vrstvou, plochou a napětím ve vrstvě, a pro
+  každou vrstvu nejmenší R a největší |sigma1|, |sigma2|, |tau12|.
+
+### Kontroly
+- Žádná vrstva, vrstva bez tloušťky, neznámý materiál: `CommandError`; zakřivený díl, otočené normály, referenční směr
+  kolmý k dílu, materiál vrstvy bez E: `DiscretizationError`; neznámé kritérium: `LaminateError`.
+
+### Ověření
+- `tests/test_laminate.py::test_clt_closed_forms`: izotropní vrstvy dají A = Q t, B = 0, D = Q t^3 / 12 při libovolném
+  úhlu; Qbar(90) prohodí osy; symetrická skladba má B = 0, B11 skladby [0/90] ručně; natočení přetvoření.
+- `test_failure_criteria_by_hand`: maximální napětí, Tsai-Hill a kvadratická rovnice Tsai-Wu ručně na 1e-12.
+- `test_surface_strain_of_a_linear_field`: přetvoření tri6 lineárního pole posuvů přesně.
+- `test_cross_ply_strip_bends_with_the_laminate_stiffness`: pásek CFRP [0/90/90/0], síla na konci: w = F L^3 d11 / (3 b)
+  do 3 %, sigma1 vnější vrstvy u vetknutí do 10 %.
+- `test_unsymmetric_strip_in_tension_follows_the_abd_inverse`: [0/90] staticky určitě podepřený pod N: přetvoření obou
+  ploch uprostřed délky = eps0 -+ t/2 kappa z ABD^-1 (eps_x 1e-4, eps_y 2e-3), průhyb kappa L^2 / 8 na 1e-3 (znaménko
+  určuje pořadí vrstev), jeden C3D15 na vrstvu.
+- `test_layup_of_equal_isotropic_plies_equals_the_plain_shell`: dvě ocelové vrstvy = obyčejná skořepina (průhyb 3e-6,
+  frekvence 1e-5).
+
+### Zdroje
+1. R. M. Jones: Mechanics of Composite Materials, 2. vydání. Taylor & Francis, 1999 (CLT, Tsai-Hill, Tsai-Wu).
+2. S. W. Tsai, E. M. Wu: A general theory of strength for anisotropic materials. J. Compos. Mater. 5 (1971) 58-80.
+3. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (*SHELL SECTION, COMPOSITE; *ORIENTATION).

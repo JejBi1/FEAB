@@ -1,4 +1,4 @@
-"""The material dialog: the properties in groups (elastic, density, thermal, strength, fatigue, plasticity) and a picker of
+"""The material dialog: the properties in groups (elastic, density, thermal, strength, fatigue, plasticity, orthotropic) and a picker of
 the built-in library (`feab.model.library`: steels, aluminium, cast iron, titanium, copper, POM, PA6) in the project units.
 
 `MaterialEditor` is the widget (also for the inspector panel), `MaterialDialog` puts it in a dialog.
@@ -27,6 +27,8 @@ GROUPS: list[tuple[str, list[str]]] = [
     ("Fatigue strain-life", ["en_sigma_f", "en_b", "en_eps_f", "en_c", "en_K", "en_n",
                              "en_tau_f", "en_b0", "en_gamma_f", "en_c0", "en_k_fs", "en_sigma_y", "en_bm_s"]),
     ("Plasticity", ["plastic_Et", "plastic_curve", "plastic_hardening", "plastic_kinematic_share"]),
+    ("Orthotropic", ["model", "E2", "E3", "nu13", "nu23", "G12", "G13", "G23", "k2", "k3", "orientation"]),
+    ("Ply strength", ["ply_Xt", "ply_Xc", "ply_Yt", "ply_Yc", "ply_S"]),
 ]
 NEW_MATERIAL = {"name": "Steel", "E": 210000.0, "nu": 0.3, "rho": 7.85e-9}
 

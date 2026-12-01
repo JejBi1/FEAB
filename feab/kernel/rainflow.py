@@ -93,7 +93,12 @@ def rainflow(x, rng, mean, cnt):
     """ASTM E1049 three-point rainflow of the history x; writes range, mean and count (1 or 0.5); returns the number."""
     rev = np.empty(x.shape[0] + 1)
     m = reversals(x, rev)
-    st = np.empty(max(m, 1))
+    return stack_count(rev, m, np.empty(max(m, 1)), rng, mean, cnt)
+
+
+@nb.njit(cache=True)
+def stack_count(rev, m, st, rng, mean, cnt):
+    """The three-point stack of the m reversals rev (work row st, length >= m): writes the cycles, returns their number."""
     top = 0                      # stack size
     bot = 0                      # index of the first point still in the stack (the starting point)
     nc = 0
@@ -126,6 +131,14 @@ def rainflow(x, rng, mean, cnt):
 @nb.njit(cache=True)
 def close_block(x):
     """A repeated block rotated to start and end at its largest |value| (every cycle of the repetition closes)."""
+    out = np.empty(x.shape[0] + 1)
+    close_into(x, out)
+    return out
+
+
+@nb.njit(cache=True)
+def close_into(x, y):
+    """`close_block` of x written into y (length >= len(x) + 1); returns len(x) + 1."""
     n = x.shape[0]
     j = 0
     best = -1.0
@@ -133,11 +146,10 @@ def close_block(x):
         if abs(x[i]) > best:
             best = abs(x[i])
             j = i
-    out = np.empty(n + 1)
     for i in range(n):
-        out[i] = x[(j + i) % n]
-    out[n] = x[j]
-    return out
+        y[i] = x[(j + i) % n]
+    y[n] = x[j]
+    return n + 1
 
 
 @nb.njit(cache=True)
@@ -254,26 +266,31 @@ def merge(rng, mean, cnt, nc):
     return m
 
 
+@nb.njit(cache=True)
+def equivalent_history(F, S, j, eq_method):
+    """The equivalent stress history (T,) of node j: sigma(t) = sum_c F[t, c] S[j, :, c], then `equivalent`."""
+    T = F.shape[0]
+    x = np.empty(T)
+    for t in range(T):
+        s0 = s1 = s2 = s3 = s4 = s5 = 0.0
+        for c in range(F.shape[1]):
+            f = F[t, c]
+            s0 += f * S[j, 0, c]
+            s1 += f * S[j, 1, c]
+            s2 += f * S[j, 2, c]
+            s3 += f * S[j, 3, c]
+            s4 += f * S[j, 4, c]
+            s5 += f * S[j, 5, c]
+        x[t] = equivalent(s0, s1, s2, s3, s4, s5, eq_method)
+    return x
+
+
 @nb.njit(parallel=True, cache=True)
 def history_nodes(F, S, node, eq_method, mean_method, SD, ND, k, k2, Rm, blocks, closed, out_D, out_sf, out_amp):
     """Non-proportional loading. F (T, K) factors of the K source cases, S (n, 6, K) their nodal stresses; one entry per
     (node, material) pair: node[p] and the S-N data of the pair."""
-    T = F.shape[0]
     for p in nb.prange(node.shape[0]):
-        j = node[p]
-        x = np.empty(T)
-        for t in range(T):
-            s0 = s1 = s2 = s3 = s4 = s5 = 0.0
-            for c in range(F.shape[1]):
-                f = F[t, c]
-                s0 += f * S[j, 0, c]
-                s1 += f * S[j, 1, c]
-                s2 += f * S[j, 2, c]
-                s3 += f * S[j, 3, c]
-                s4 += f * S[j, 4, c]
-                s5 += f * S[j, 5, c]
-            x[t] = equivalent(s0, s1, s2, s3, s4, s5, eq_method)
-        rng, mean, cnt, nc = cycles(x, closed)
+        rng, mean, cnt, nc = cycles(equivalent_history(F, S, node[p], eq_method), closed)
         out_D[p], out_sf[p], out_amp[p] = node_result(rng, mean, cnt, nc, 1.0, SD[p], ND[p], k[p], k2[p], Rm[p], mean_method, blocks)
 
 

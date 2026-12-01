@@ -27,17 +27,40 @@ from feab.backends.calculix.deck import (DeckError, _f, _lines, boundary_card, c
                                           node_card, text)
 
 JOB = "feab_shell"
-BOT, TOP, MID = (0, 1, 2, 6, 7, 8), (3, 4, 5, 12, 13, 14), (9, 10, 11)     # slots of the tri6 nodes in the C3D15 order
+BOT, TOP = (0, 1, 2, 6, 7, 8), (3, 4, 5, 12, 13, 14)     # slots of the tri6 nodes in the C3D15 order (mid layer 9 10 11)
 
 
-def groups(dm) -> list[tuple[int, float, float, np.ndarray]]:
-    """(material index, thickness, density, offset, element indices) per distinct group, in the order of the first element."""
-    off = dm.arrays.get("shell_offset", np.zeros(len(dm.arrays["shell_t"])))
-    key = np.stack([dm.arrays["shell_mat"], dm.arrays["shell_t"], dm.arrays["shell_rho"], off], axis=1).astype(float)
+def groups(dm) -> list[tuple[int, float, float, float, int, np.ndarray]]:
+    """(material index, thickness, density, offset, layup index (-1 = none), element indices) per distinct group, in the
+    order of the first element."""
+    m = len(dm.arrays["shell_t"])
+    off = dm.arrays.get("shell_offset", np.zeros(m))
+    lay = dm.arrays.get("shell_layup", np.full(m, -1))
+    key = np.stack([dm.arrays["shell_mat"], dm.arrays["shell_t"], dm.arrays["shell_rho"], off, lay], axis=1).astype(float)
     uniq, first, inv = np.unique(key, axis=0, return_index=True, return_inverse=True)
     inv = inv.ravel()
-    return [(int(uniq[g, 0]), float(uniq[g, 1]), float(uniq[g, 2]), float(uniq[g, 3]), np.nonzero(inv == g)[0])
+    return [(int(uniq[g, 0]), float(uniq[g, 1]), float(uniq[g, 2]), float(uniq[g, 3]), int(uniq[g, 4]), np.nonzero(inv == g)[0])
             for g in np.argsort(first)]
+
+
+def layup_cards(li: int, lay: dict, elset: str, off: float, mat_labels: dict) -> str:
+    """Materials (engineering constants, once per name in `mat_labels`), one *ORIENTATION per ply (axis 1 = the fibre:
+    e1 turned by the angle about the normal, axis 2 in the plane) and the *SHELL SECTION, COMPOSITE of a layup (plies from
+    the bottom = the first line)."""
+    out = []
+    e1, e2 = np.asarray(lay["e1"]), np.asarray(lay["e2"])
+    lines = []
+    for k, p in enumerate(lay["plies"]):
+        if p["material"] not in mat_labels:
+            mat_labels[p["material"]] = f"MP{len(mat_labels) + 1}"
+            out.append(material_card(mat_labels[p["material"]], p["material"], 0.0, 0.0, p["rho"], eng=p))
+        a = np.radians(p["angle"])
+        d1, d2 = np.cos(a) * e1 + np.sin(a) * e2, -np.sin(a) * e1 + np.cos(a) * e2
+        name = f"OL{li + 1}_{k + 1}"
+        out.append(f"*ORIENTATION, NAME={name}\n" + ", ".join(_f(v) for v in (*d1, *d2)) + "\n")
+        lines.append(f"{_f(p['thickness'])}, , {mat_labels[p['material']]}, {name}\n")
+    out.append(f"*SHELL SECTION, ELSET={elset}, COMPOSITE{f', OFFSET={_f(off)}' if off else ''}\n" + "".join(lines))
+    return "".join(out)
 
 
 def write_deck(dm, path: str | Path, procedure: str, modes: int = 10, title: str = "") -> dict:
@@ -51,9 +74,13 @@ def write_deck(dm, path: str | Path, procedure: str, modes: int = 10, title: str
     grp = groups(dm)
     if procedure == "modal" and any(g[2] <= 0 for g in grp):
         raise DeckError("every material needs a density for natural frequencies")
-    for gi, (mi, t, rho, off, els) in enumerate(grp):
-        E, nu = elastic_constants(dm.Ctab[mi])
+    plies: dict = {}
+    for gi, (mi, t, rho, off, li, els) in enumerate(grp):
         out.append(f"*ELEMENT, TYPE=S6, ELSET=EG{gi + 1}\n" + _lines("%d" + ", %d" * 6, np.column_stack([els + 1, tris[els] + 1])))
+        if li >= 0:
+            out.append(layup_cards(li, dm.info["layups"][li], f"EG{gi + 1}", off, plies))
+            continue
+        E, nu = elastic_constants(dm.Ctab[mi])
         out.append(material_card(f"M{gi + 1}", names[mi] if mi < len(names) else mi, E, nu, rho)
                    + f"*SHELL SECTION, ELSET=EG{gi + 1}, MATERIAL=M{gi + 1}{f', OFFSET={_f(off)}' if off else ''}\n{_f(t)}\n")
     T = dm.arrays.get("shell_frames")
@@ -83,8 +110,9 @@ def write_deck(dm, path: str | Path, procedure: str, modes: int = 10, title: str
     Path(path).write_text("".join(out), encoding="ascii", newline="\n")
     return {"procedure": procedure, "nodes": len(dm.nodes), "elements": int(len(tris)), "element": "S6",
             "boundary_dofs": int(len(fixed)), "transformed_nodes": int(local.sum()),
-            "sections": [{"material": names[mi] if mi < len(names) else mi, "thickness": t, "offset": off,
-                          "elements": int(len(els))} for mi, t, _, off, els in grp]}
+            "sections": [{"material": names[mi] if 0 <= mi < len(names) else None,
+                          "layup": dm.info["layups"][li]["part"] if li >= 0 else None, "thickness": t, "offset": off,
+                          "elements": int(len(els))} for mi, t, _, off, li, els in grp]}
 
 
 def _frd_nodes(body: str) -> tuple[np.ndarray, np.ndarray]:
@@ -102,35 +130,47 @@ def _frd_nodes(body: str) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _frd_elements(body: str, m: int, label: str) -> np.ndarray:
-    """Connectivity (m, 15) of the elements 1..m of an element block (a ' -1' line and the ' -2' lines of each element)."""
+    """Connectivity (m, L, 15) of the expanded elements of an element block (a ' -1' line and the ' -2' lines of each
+    element): L C3D15 per shell element, one per layer of a composite section (L = 1 without), numbered k + L e + l (shell
+    element e, layer l from the bottom; k = 1, or m + 1 for a composite section: CalculiX numbers the expanded elements
+    after the shell elements)."""
     try:
         a = np.array(body.split(), dtype=np.int64)
     except ValueError:
         a = np.zeros(0, np.int64)
     if a.size and a.size % 22 == 0:                                   # 5 numbers of the ' -1' line, 10 + 5 on two ' -2' lines
         a = a.reshape(-1, 22)
-        if (a[:, 0] == -1).all() and (a[:, 5] == -2).all() and (a[:, 16] == -2).all() and len(a) >= m \
-                and np.array_equal(a[:m, 1], np.arange(1, m + 1)):
-            return np.concatenate([a[:m, 6:16], a[:m, 17:22]], axis=1)
+        if (a[:, 0] == -1).all() and (a[:, 5] == -2).all() and (a[:, 16] == -2).all() and len(a) >= m and len(a) % m == 0 \
+                and np.array_equal(a[:, 1], a[0, 1] + np.arange(len(a))):
+            return np.concatenate([a[:, 6:16], a[:, 17:22]], axis=1).reshape(m, len(a) // m, 15)
     els, cur = {}, None
-    lines = body.splitlines()
-    for ln in lines:
+    for ln in body.splitlines():
         if ln.startswith(" -1"):
             cur = els.setdefault(int(ln.split()[1]), [])
         elif ln.startswith(" -2") and cur is not None:
             cur.extend(int(v) for v in ln[3:].split())
+    k0 = min(els) if els else 1
+    L = max(len(els) // m, 1)
     try:
-        conn = np.array([els[e + 1] for e in range(m)], np.int64)
+        conn = np.array([els[k0 + i] for i in range(m * L)], np.int64)
     except (KeyError, ValueError):
         raise DeckError(f"{label}: the expanded C3D15 elements are missing or incomplete") from None
-    if conn.shape != (m, 15):
+    if conn.shape != (m * L, 15):
         raise DeckError(f"{label}: an expanded element has not 15 nodes")
-    return conn
+    return conn.reshape(m, L, 15)
+
+
+def faces(layers: np.ndarray) -> np.ndarray:
+    """(m, 15) of the expanded layers (m, L, 15): the bottom slots of the first layer, the top slots of the last one, the
+    rest of the first layer (the bottom and top faces of the whole wall)."""
+    out = layers[:, 0].copy()
+    out[:, TOP] = layers[:, -1][:, TOP]
+    return out
 
 
 def expansion_of_text(txt: str, m: int, label: str = "") -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(expanded node ids (m, 15) in the C3D15 order, ids of the .frd node block, their coordinates) of the first m elements,
-    from the text of the .frd."""
+    """(expanded node ids (m, L, 15) in the C3D15 order, L layers, ids of the .frd node block, their coordinates) of the m
+    shell elements, from the text of the .frd."""
     ids, xyz, conn = [], [], None
     for kind, _, body in frd.iter_blocks(txt):
         if kind == "2C":
@@ -147,18 +187,19 @@ def expansion_of_text(txt: str, m: int, label: str = "") -> tuple[np.ndarray, np
 
 
 def expansion(path: str | Path, m: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(expanded node ids (m, 15) in the C3D15 order, ids of the .frd node block, their coordinates) of the first m elements."""
+    """(expanded node ids (m, L, 15) in the C3D15 order, ids of the .frd node block, their coordinates) of the m elements."""
     return expansion_of_text(frd.read_text(path), m, str(path))
 
 
-def read_expanded(path: str | Path, m: int, names) -> tuple[np.ndarray, dict[str, list]]:
-    """The expansion (m, 15) of the first m shell elements and the result blocks named in `names` ({name: [Block]}), the
-    .frd read once."""
+def read_expanded(path: str | Path, m: int, names) -> tuple[np.ndarray, dict[str, list], tuple[np.ndarray, np.ndarray]]:
+    """The expansion (m, L, 15) of the m shell elements, the result blocks named in `names` ({name: [Block]}) and the
+    expanded nodes (ids, coordinates), the .frd read once."""
     txt = frd.read_text(path)
     got = {k: [] for k in names}
     for b in frd.parse_frd(txt, tuple(names), str(path)):
         got[b.name].append(b)
-    return expansion_of_text(txt, m, str(path))[0], got
+    conn, ids, xyz = expansion_of_text(txt, m, str(path))
+    return conn, got, (ids, xyz)
 
 
 def gather(block, ids: np.ndarray, ncomp: int) -> np.ndarray:

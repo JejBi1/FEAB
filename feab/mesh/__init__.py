@@ -1,8 +1,9 @@
 """Mesh: tet10 volume elements and the tri6 faces of the geometry surfaces.
 
 Node order of the tet10 = CalculiX C3D10 (corners 0-3, mid-sides 01 12 20 03 13 23); tri6 = corners 0-2, mid-sides
-01 12 20, oriented with the normal out of the element that owns the face. Meshing runs in a child process
-(`feab.mesh.worker`) - Gmsh never lives in the session or in the window.
+01 12 20, oriented with the normal out of the element that owns the face; line3 on the geometry curves and the nodes of
+the geometry points (edge and point selections). Meshing runs in a child process (`feab.mesh.worker`) - Gmsh never lives
+in the session or in the window.
 """
 from __future__ import annotations
 
@@ -16,6 +17,9 @@ import threading
 from pathlib import Path
 
 import numpy as np
+
+
+MESH_FORMAT = 2               # part of the cache key: 2 = with the curves (line3) and the geometry points
 
 
 class MeshError(RuntimeError):
@@ -33,14 +37,33 @@ class Mesh:
     tri_parts: np.ndarray        # (k, 2) int32 part on each side (-1 = outside)
     key: str = ""
     info: dict = dc.field(default_factory=dict)    # report of the mesher (local refinement: surfaces found per selection)
+    edges: np.ndarray = None     # (e, 3) int64 line3 on the geometry curves (end, end, middle); edge selections
+    edge_id: np.ndarray = None   # (e,) int32 geometry curve number
+    vertex_node: np.ndarray = None   # (p,) int64 node of every geometry point; point selections
+    vertex_id: np.ndarray = None     # (p,) int32 geometry point number
+
+    def __post_init__(self):
+        self.edges = np.zeros((0, 3), np.int64) if self.edges is None else np.asarray(self.edges, np.int64).reshape(-1, 3)
+        self.edge_id = np.zeros(0, np.int32) if self.edge_id is None else np.asarray(self.edge_id, np.int32)
+        self.vertex_node = np.zeros(0, np.int64) if self.vertex_node is None else np.asarray(self.vertex_node, np.int64)
+        self.vertex_id = np.zeros(0, np.int32) if self.vertex_id is None else np.asarray(self.vertex_id, np.int32)
 
     @property
     def n_nodes(self) -> int:
         return len(self.nodes)
 
+    def locator(self):
+        """The point locator of the tet10 elements (`feab.mesh.transfer.Locator`, a KD-tree), made once per mesh object."""
+        loc = self.__dict__.get("_locator")
+        if loc is None:
+            from feab.mesh.transfer import Locator
+            loc = self.__dict__["_locator"] = Locator(self.nodes, self.tets)
+        return loc
+
     def save(self, path: str | Path) -> None:
         np.savez(path, nodes=self.nodes, tets=self.tets.astype(np.int32), tet_part=self.tet_part, tris=self.tris.astype(np.int32),
-                 tri_face=self.tri_face, tri_parts=self.tri_parts, meta=np.array(json.dumps({"parts": self.part_names, "key": self.key, **self.info})))
+                 tri_face=self.tri_face, tri_parts=self.tri_parts, edges=self.edges.astype(np.int32), edge_id=self.edge_id,
+                 vertex_node=self.vertex_node.astype(np.int32), vertex_id=self.vertex_id, meta=np.array(json.dumps({"parts": self.part_names, "key": self.key, **self.info})))
 
     @classmethod
     def load(cls, path: str | Path) -> "Mesh":
@@ -49,7 +72,10 @@ class Mesh:
             m = cls(nodes=z["nodes"].astype(np.float64), tets=z["tets"].astype(np.int64), tet_part=z["tet_part"].astype(np.int32),
                     part_names=list(meta["parts"]), tris=z["tris"].astype(np.int64), tri_face=z["tri_face"].astype(np.int32),
                     tri_parts=z["tri_parts"].astype(np.int32), key=meta.get("key", ""),
-                    info={k: v for k, v in meta.items() if k not in ("parts", "key")})
+                    info={k: v for k, v in meta.items() if k not in ("parts", "key")},
+                    edges=z["edges"] if "edges" in z else None, edge_id=z["edge_id"] if "edge_id" in z else None,
+                    vertex_node=z["vertex_node"] if "vertex_node" in z else None,
+                    vertex_id=z["vertex_id"] if "vertex_id" in z else None)
         m.check()
         return m
 
@@ -57,7 +83,7 @@ class Mesh:
         n = len(self.nodes)
         if self.nodes.ndim != 2 or self.nodes.shape[1] != 3 or not np.isfinite(self.nodes).all():
             raise MeshError("mesh: bad node coordinates")
-        for name, a, w in (("tets", self.tets, 10), ("tris", self.tris, 6)):
+        for name, a, w in (("tets", self.tets, 10), ("tris", self.tris, 6), ("edges", self.edges, 3)):
             if a.ndim != 2 or a.shape[1] != w or (a.size and (a.min() < 0 or a.max() >= n)):
                 raise MeshError(f"mesh: bad {name}")
         if len(self.tet_part) != len(self.tets) or (len(self.tet_part) and self.tet_part.max() >= len(self.part_names)):
@@ -123,7 +149,7 @@ def _step_digest(path: Path) -> bytes:
 
 
 def mesh_key(geometry: dict, settings: dict, base: Path) -> str:
-    h = hashlib.sha256(json.dumps({"g": geometry, "s": settings}, sort_keys=True).encode())
+    h = hashlib.sha256(json.dumps({"g": geometry, "s": settings, "format": MESH_FORMAT}, sort_keys=True).encode())
     if geometry.get("kind") == "step":
         h.update(_step_digest(base / geometry["path"]))
     return h.hexdigest()[:20]
@@ -180,16 +206,28 @@ def run_child(module: str, job: Path, workdir: Path, log: Path, cancel=None, can
     return rc
 
 
-def generate(geometry: dict, settings: dict, base: Path, workdir: Path, cancel=None) -> Mesh:
-    """Mesh in a child process; `base` = folder of the project file (relative STEP paths). `cancel` = a callable that
-    returns True to stop; `cancel_meshing` stops it from another thread."""
-    workdir.mkdir(parents=True, exist_ok=True)
+def resolved_geometry(geometry: dict, base: Path) -> dict:
+    """A copy of the geometry with the STEP path made absolute (MeshError when the file is missing)."""
     g = dict(geometry)
     if g.get("kind") == "step":
         p = (base / g["path"]).resolve()
         if not p.is_file():
             raise MeshError(f"STEP file not found: {p}")
         g["path"] = str(p)
+    return g
+
+
+def child_failed(log: Path, rc: int, what: str) -> MeshError:
+    """The error of a failed child: the last lines of its log."""
+    tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-5:] if log.is_file() else []
+    return MeshError(f"{what} failed: " + (" | ".join(tail) or f"exit code {rc}"))
+
+
+def generate(geometry: dict, settings: dict, base: Path, workdir: Path, cancel=None) -> Mesh:
+    """Mesh in a child process; `base` = folder of the project file (relative STEP paths). `cancel` = a callable that
+    returns True to stop; `cancel_meshing` stops it from another thread."""
+    workdir.mkdir(parents=True, exist_ok=True)
+    g = resolved_geometry(geometry, base)
     job = workdir / "mesh_job.json"
     out = workdir / "mesh.npz"
     log = workdir / "mesh.log"
@@ -197,8 +235,7 @@ def generate(geometry: dict, settings: dict, base: Path, workdir: Path, cancel=N
     job.write_text(json.dumps({"geometry": g, "settings": settings, "out": str(out)}), encoding="utf-8")
     rc = run_child("feab.mesh.worker", job, workdir, log, cancel)
     if rc != 0 or not out.is_file():
-        tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-5:]
-        raise MeshError("meshing failed: " + (" | ".join(tail) or f"exit code {rc}"))
+        raise child_failed(log, rc, "meshing")
     m = Mesh.load(out)
     m.key = mesh_key(geometry, settings, base)
     return m

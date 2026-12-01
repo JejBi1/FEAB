@@ -136,7 +136,7 @@ def test_expansion_of_the_text(tmp_path):
         f" -1{i + 1:>10d}" + "".join(e125(v) for v in row) + "\n" for i, row in enumerate(xyz)) + " -3\n"
     for rows in ([1, 2, 3, 4, 5], [3, 1, 2, 5, 4]):                         # in order (fast), out of order (by id)
         conn, ids, got = ccs.expansion_of_text(head + elem_block(rows, nodes), 5)
-        assert np.array_equal(conn, [nodes[e] for e in range(1, 6)])
+        assert np.array_equal(conn[:, 0], [nodes[e] for e in range(1, 6)]) and conn.shape == (5, 1, 15)
         assert np.array_equal(ids, np.arange(1, 8)) and np.array_equal(got, np.array([[float(e125(v)) for v in r] for r in xyz]))
     with pytest.raises(ccs.DeckError, match="missing or incomplete"):
         ccs.expansion_of_text(head + elem_block([1, 2, 3], nodes), 5)
@@ -144,4 +144,4 @@ def test_expansion_of_the_text(tmp_path):
         ccs.expansion_of_text(head, 5)
     f = tmp_path / "e.frd"
     f.write_text(head + elem_block([1, 2, 3, 4, 5], nodes), encoding="latin-1")
-    assert np.array_equal(ccs.expansion(f, 5)[0], [nodes[e] for e in range(1, 6)])
+    assert np.array_equal(ccs.expansion(f, 5)[0][:, 0], [nodes[e] for e in range(1, 6)])

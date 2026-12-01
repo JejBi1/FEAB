@@ -2,8 +2,9 @@
 
 Search order (`find_ccx`):
 1. the environment variable FEAB_CCX (a path to any ccx executable);
-2. the FEA Studio build next to the repository: `tools/calculix/**/ccx_spooles[.exe]` (also `ccx_pastix`, `ccx_2.23`) under
-   the FEAB folder and under its parent folder (two levels deep) - the FEA Studio tree holds FEAB as a subfolder;
+2. the FEA Studio build: `tools/calculix/**/ccx_spooles[.exe]` (also `ccx_pastix`, `ccx_2.23`) under the FEAB folder,
+   under its parent folder (two levels deep; the FEA Studio tree once held FEAB as a subfolder) and in the installed FEA
+   Studio (`%LOCALAPPDATA%/Programs/FEA Studio`);
 3. `ccx_2.23` or `ccx` in PATH.
 
 Threads: OMP_NUM_THREADS, CCX_NPROC_STIFFNESS and CCX_NPROC_RESULTS = `threads`. The SPOOLES equation solver gets more
@@ -79,11 +80,13 @@ def _tail(path: Path, n: int = 12) -> str:
 
 
 def run_ccx(workdir: str | Path, job: str, *, exe: str | Path | None = None, threads: int = 0, timeout: float | None = None,
-            cancel=None) -> dict:
+            cancel=None, accept_incomplete: bool = False) -> dict:
     """Run `ccx -i job` in `workdir` (no window on Windows); the output goes to `job.log`.
 
     `cancel` = an object with `is_set()` (threading.Event) or a callable returning True to stop. Raises CcxError with the
-    tail of the log on any failure. Returns {'exe', 'version', 'threads', 'equation_solver_threads', 'seconds', 'log'}."""
+    tail of the log on any failure; with `accept_incomplete` an *ERROR after at least one converged increment (the
+    .sta file; a load the structure cannot carry: no convergence) returns with 'incomplete' = the error line.
+    Returns {'exe', 'version', 'threads', 'equation_solver_threads', 'seconds', 'log', 'incomplete'}."""
     vi = version_info(exe)
     wd = Path(workdir)
     if not (wd / f"{job}.inp").is_file():
@@ -112,8 +115,15 @@ def run_ccx(workdir: str | Path, job: str, *, exe: str | Path | None = None, thr
     if stopped:
         raise CcxError(f"CalculiX stopped: {stopped}\n{_tail(log)}")
     errors = [ln.strip() for ln in out.splitlines() if "*ERROR" in ln]
+    incomplete = ""
     if errors or rc != 0 or "Job finished" not in out:
         why = errors[0] if errors else (f"exit code {rc}" if rc != 0 else "no 'Job finished' in the output")
-        raise CcxError(f"CalculiX failed ({why}); log {log}:\n{_tail(log)}")
+        sta = wd / f"{job}.sta"
+        converged = sta.is_file() and any(ln.split()[:1] and ln.split()[0].isdigit()
+                                          for ln in sta.read_text(encoding="latin-1", errors="replace").splitlines())
+        if not (accept_incomplete and converged):
+            raise CcxError(f"CalculiX failed ({why}); log {log}:\n{_tail(log)}")
+        incomplete = why
     return {"exe": vi["exe"], "version": vi["version"], "threads": threads,
-            "equation_solver_threads": int(env["CCX_NPROC_EQUATION_SOLVER"]), "seconds": round(seconds, 3), "log": str(log)}
+            "equation_solver_threads": int(env["CCX_NPROC_EQUATION_SOLVER"]), "seconds": round(seconds, 3), "log": str(log),
+            "incomplete": incomplete}

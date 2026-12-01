@@ -418,6 +418,92 @@ ukazatel rozevření spojeného styku.
 2. FEA Studio (místní referenční implementace): `fea_core/joints/evaluate.py` (`step_forces`: síla rovinou spoje, buňka šroubu podle nejbližší osy); není to publikace.
 3. NASA-STD-5020B (2021) Requirements for Threaded Fastening Systems in Spaceflight Hardware: oddělení (rozevření) předepjatých spojů při mezních zatíženích jako návrhová kontrola. (neověřeno)
 
+## bolt_ecss
+
+### Účel
+Rezervy bezpečnosti šroubových spojů kosmického prostředku ve tvaru ECSS-E-HB-32-23: rozevření sevřených dílů,
+mez kluzu a pevnosti šroubu a prokluz, pro každý FE šroub a zatěžovací stav (příkaz relace `bolt_margins`).
+
+### Metoda
+- Síly v každém stavu z rozdělení MKP podle [bolt_assessment](#bolt_assessment): F_SA (přírůstek síly ve šroubu),
+  F_PA = F_A - F_SA (odlehčení sevřených dílů), F_Q (příčná síla přes rovinu spoje).
+- Předpětí: předpětí MKP F_V je jmenovité; F_V,max = (1 + Gamma) F_V, F_V,min = (1 - Gamma) F_V - F_Z - dF_th (Gamma
+  rozptyl metody utahování, F_Z ztráta sednutím podle VDI 2230, pokud není zadaná, dF_th teplotní ztráta).
+- Kd = KM KP KQ. MoS_sep = F_V,min / (FOS_sep Kd F_PA) - 1 (F_PA > 0); MoS_y = Rp0,2 A_s / (F_V,max + FOSY Kd F_SA+) - 1;
+  MoS_u = Rm A_s / (F_V,max + FOSU Kd F_SA+) - 1; MoS_slip = mu q_F (F_V,min - Kd F_PA+) / (FOS_slip Kd F_Q) - 1 (mu > 0).
+  Předpětí se součiniteli nenásobí (není to vnější zatížení).
+
+### Proč tato volba
+- Lineární MKP dá rozdělení sil ve spoji (součinitel zatížení Phi z tuhosti skutečných dílů); rezervy příručky pak
+  potřebují jen rozsah předpětí a součinitele, což jsou data projektu (vstupy).
+- Samotné rozevření (nelineární otevření) modeluje `nonlinear_static` s kontaktem a předepnutými šrouby
+  ([analýzy: nonlinear_static](analyses.md#nonlinear_static)); tato rezerva je návrhová kontrola lineárního výpočtu.
+
+### Vnitřní postup
+- `feab/post/bolt_ecss.py` (numerika), příkaz relace `bolt_margins` spustí `bolt_assessment.assess` pro síly a vezme d,
+  třídu a A_s každého šroubu z jeho nosníku (`info["constraints"]["beams"]`), Rp0,2 a Rm podle ISO 898-1 / 3506-1.
+- Síly pod 1e-6 F_V se počítají jako nula (zaokrouhlení stavu předpětí).
+- Výchozí hodnoty (nahradit hodnotami projektu): rozptyl 0,25, FOSY 1,1, FOSU 1,25, FOS_sep 1,2, FOS_slip 1,1.
+
+### Kontroly
+- Šroub bez předpětí, F_V,min <= 0, součinitel menší než 1, rozptyl mimo 0 ... 1: `CommandError`.
+
+### Ověření
+- `tests/test_bolt_assessment.py::test_ecss_bolt_margins_by_hand`: dvě desky s M10 8.8, F_V 10 kN, F_A 4 kN, F_Q 500 N:
+  čtyři rezervy ručně ze sil MKP na 1e-12; stav předpětí nemá rezervu rozevření ani prokluzu.
+
+### Zdroje
+1. ECSS-E-HB-32-23A: Space engineering - Threaded fasteners handbook. ESA-ESTEC, 2010. (neověřeno)
+2. VDI 2230 Part 1: Systematic calculation of highly stressed bolted joints. VDI, 2015 (ztráta sednutím F_Z).
+3. NASA-STD-5020B: Requirements for threaded fastening systems in spaceflight hardware. NASA, 2021. (neověřeno)
+
+## tied
+
+### Účel
+Slepení dvou dílů sítěných zvlášť, jejichž sítě na rozhraní nesouhlasí (spoj `tied`): jednotka na panelu, vložka
+v sendviči, konzola na rámu, díly sítěné jednotlivě. Obdoba lepení v Nastranu (BSURF / BGSET) a *TIE v Abaqusu.
+
+### Metoda
+Každý uzel podřízených ploch se promítne na hlavní plochy tri6 (`feab/kernel/surface.py`: nejbližší bod Gaussovou-Newtonovou
+metodou na zakřivené ploše); do vyhledávací vzdálenosti `tolerance` (0 = polovina střední délky hrany hlavní plochy)
+jeho posuv sleduje hlavní plochu v tom místě: u_s = součet N_i(r, s) u_i, jedna vazbová rovnice na složku, eliminovaná
+jako tuhé plochy (u = T w + c, `feab/kernel/constraints.py`). Mezera do tolerance se přemostí tuze (bez počátečního
+napětí); uzly obou ploch se přeskočí (už jsou spojené), stejně jako stupně volnosti podřízené strany držené podporou nebo
+svázané jiným prvkem (poznámka ve varováních).
+
+### Proč tato volba
+- Rovnice uzel-plocha nepotřebují nové neznámé a K zůstává symetrická pozitivně definitní (stejná eliminace jako u
+  tuhých ploch a FE šroubů); bere je každá pevnostní analýza s vazbovými rovnicemi a deck CalculiX analýzy
+  nonlinear_static je zapíše jako *EQUATION.
+- Vazba drží lineární pole posuvů přesně, ale přenos sil není variačně konzistentní (není to metoda mortar), takže na
+  nesouhlasných sítích projde test patch jen v limitě: chyba tuhosti tyče v tahu klesá jako 1 / n se sítí, porucha
+  napětí zůstává v uzlech rozhraní (změřeno níže). Vazba mortar s plochami tri6 by potřebovala duální tvarové funkce
+  (integrály rohových funkcí tri6 jsou nulové); není provedeno.
+- Jemnější síť patří na podřízenou stranu: hrubá hlavní plocha pak nese jemnou (chyba je asi 4x menší než opačně).
+
+### Vnitřní postup
+- `feab_plugins/tied.py`; varování o přeskočených uzlech přes `Context.note`.
+- Hlavní uzel, který je sám svázaný (řetěz vazeb), eliminace odmítne (závislý hlavní uzel).
+
+### Kontroly
+- Dvakrát stejný výběr: `SchemaError`; žádný podřízený uzel do tolerance nebo všechny podřízené uzly sdílené s hlavní
+  plochou: `DiscretizationError`.
+
+### Ověření
+- `tests/test_tied.py::test_matching_meshes_tied_are_exact`: souhlasné sítě svázané, rovnoměrné napětí na 1e-9.
+- `test_non_matching_interface_converges_and_stays_local`: rozhraní 2 x 2 proti 3 x 3 prvkům, zjemňované spolu: chyba
+  tuhosti tyče 0,24 %, 0,12 %, 0,08 %; s hrubou podřízenou stranou asi 4x větší; napětí 2,5 mm od rozhraní rovnoměrné na
+  1,5 % (přímo na rozhraní +-10 %).
+- `test_glued_cantilever_bends_like_one_piece`: průhyb konce a první vlastní frekvence do 2 % od konzoly z jednoho kusu.
+- `test_far_nodes_are_not_tied_and_refusals`: mezera 4 mm za vyhledávací vzdáleností odmítnuta, s větší přemostěna.
+- `test_tied_interface_in_calculix_equals_the_own_static`: stejný model v decku CalculiX (*EQUATION) na 2e-6.
+
+### Zdroje
+1. MSC Nastran Quick Reference Guide: BSURF, BGSET, BCTABLE (lepený kontakt). (neověřeno)
+2. T. A. Laursen: Computational Contact and Impact Mechanics. Springer, 2002 (vazba uzel-segment a mortar, test patch).
+3. B. I. Wohlmuth: A mortar finite element method using dual spaces for the Lagrange multiplier. SIAM J. Numer. Anal. 38
+   (2000) 989-1012.
+
 ## weld
 
 ### Účel

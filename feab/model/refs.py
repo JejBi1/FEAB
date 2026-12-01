@@ -10,16 +10,17 @@ SELECTION_LIST_FIELDS = ("selections",)
 CASE_FIELDS = ("case", "load_case", "preload_case")                       # a load case (of this analysis or of the source)
 PART_FIELDS = ("part",)
 PART_LIST_FIELDS = ("parts",)
+CSYS_FIELDS = ("csys", "orientation")                                    # a coordinate system
 
 
 def field_role(name: str) -> str:
     """What a feature field names, from the field name: selection, selections, case, analysis, material, part, parts,
-    node, member, members or '' (a plain value)."""
+    node, member, members, csys or '' (a plain value)."""
     if name in SELECTION_FIELDS or name.endswith("_selection"):
         return "selection"
     for role, names in (("selections", SELECTION_LIST_FIELDS), ("case", CASE_FIELDS), ("analysis", ("source",)),
                         ("material", ("material",)), ("part", PART_FIELDS), ("parts", PART_LIST_FIELDS),
-                        ("node", ("node",)), ("member", ("member",)), ("members", ("members",))):
+                        ("node", ("node",)), ("member", ("member",)), ("members", ("members",)), ("csys", CSYS_FIELDS)):
         if name in names:
             return role
     return ""

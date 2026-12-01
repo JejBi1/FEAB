@@ -229,9 +229,9 @@ def quantity(res, mesh, a, name: str, case: str, part: str, selection: str, poin
             raise ConvergenceError("convergence: component is x, y, z or magnitude")
         return float(u[comps[component]]), [float(x) for x in point]
     if name == "von_mises_at":
-        from feab.post.probes import von_mises6
+        from feab.kernel.recovery import von_mises
         S = tr.apply(res.S[:n, :, k])
-        return float(von_mises6(S[:, :, None])[0, 0]), [float(x) for x in point]
+        return float(von_mises(S[:, :, None])[0, 0]), [float(x) for x in point]
     raise ConvergenceError(f"convergence: unknown quantity {name!r} (max_von_mises, von_mises_at, displacement_at, frequency)")
 
 

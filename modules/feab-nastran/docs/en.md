@@ -3,7 +3,7 @@
 This module compares FEAB results with results of Nastran: NX / Simcenter Nastran, MSC Nastran or MYSTRAN. It is
 optional. FEAB works without it.
 
-Code: `feab/backends/nastran/` (`bdf.py`, `op2.py`, `compare.py`, `run.py`). Tests: `tests/test_nastran.py`.
+Code: the optional module `feab-nastran` (`modules/feab-nastran/feab_nastran/`: `bdf.py`, `extras.py`, `op2.py`, `comparison.py`, `run.py`, the session commands in `commands.py`). Tests: `modules/feab-nastran/tests/`.
 
 ## What you need
 
@@ -50,8 +50,25 @@ All data comes from the same discrete model that the FEAB solver uses. Thus both
 - Names (title, load cases, materials) are only in `TITLE`, `LABEL` and `$` comments. The writer keeps printable
   ASCII, one line, maximum 64 characters. A name cannot start a new card or a new command.
 
-The writer stops with an error for: thermal analyses, FE bolts and other constraint equations between nodes,
-anisotropic materials, elements that are not tet10, analyses with linked inputs (prestress).
+Parts outside the mesh (`feab_nastran/extras.py`), exact and readable by MSC / NX Nastran and MYSTRAN
+(MYSTRAN has no DMIG, so no DMIG is used):
+- a reference point of a rigid face (remote load or support, point mass, FE bolt bearing face) = one `GRID` with 6 DOFs
+  (id = mesh nodes + pair + 1);
+- every constraint equation (rigid faces, tied faces, supports in local axes, cyclic symmetry) = one `MPC` (set 2,
+  `MPC = 2` in the case control);
+- a symmetric block (FE bolt beam stiffness and mass, the face springs of an elastic support, a point or surface mass)
+  = its eigenmodes: per mode an auxiliary `GRID` (only component 1 free) tied by an `MPC` q = phi . u, with a `CELAS2`
+  lambda to a grounded `GRID` (stiffness) or a `CONM2` lambda on it (mass). The energy is exactly 1/2 u^T A u;
+- a held reference point (remote support): `SPC` on the GRID components;
+- statics with an acceleration: the inertia of the masses on the reference points (bolt, head, nut, rigid point mass) as
+  `FORCE` / `MOMENT` on their GRIDs.
+The bolt preload case of FEAB is not a subcase: the load cases are the changes of the state (superposition), as in FEAB;
+the comparison leaves the preload case out (`not_compared`). For a comparison with a model built natively in Nastran
+(RBE2, CBAR, CONM2) the same quantities agree, the cards differ.
+
+The writer stops with an error for: thermal analyses, a constraint equation with an offset (a prescribed non-zero value
+through a rigid face), a temperature change with constraint equations, elements that are not tet10, analyses with
+linked inputs (prestress).
 
 ## What the OP2 reader reads
 
@@ -68,19 +85,26 @@ anisotropic materials, elements that are not tet10, analyses with linked inputs 
 1. Node match. The reader finds each FEAB node in the OP2 file:
    - by GRID id (node + 1), checked with the coordinates, or
    - by coordinates only (a pre-processor renumbered the grids), tolerance 1e-6 x model size.
-   If the meshes are different, only global values are compared, and the report says so (`limits`).
+   If the meshes are different, the FEAB fields are interpolated to the Nastran grids that lie in the FEAB mesh (tet10
+   shape functions of the FEAB element that contains the grid; a grid more than 5 % of the element size outside is left
+   out, `mapped_grids` = their number). Without the grid geometry in the OP2 only global values are compared
+   (`limits`).
 2. Static, same mesh: maximum relative difference of the displacements, of the reaction of each FEAB support, and
    of the reaction resultant. These values give the verdict `agrees`.
-3. Static, other mesh: the reaction resultant (verdict) and the largest displacement (information only).
+3. Static, other mesh: the reaction resultant and the displacements interpolated to the mapped grids `U_mapped`
+   (verdict), the largest displacement (information only).
 4. Modal: rigid-body modes are not compared (frequency below 1 % of the first elastic FEAB frequency). With the same
    mesh: MAC matrix (no weight, translations of all nodes), pairing by the largest total MAC, frequency difference
-   of each pair. Near-equal frequencies (1e-4) are compared as a subspace. With another mesh: the frequencies in order,
-   no MAC.
+   of each pair. Near-equal frequencies (1e-4) are compared as a subspace. With another mesh: the same MAC pairing on
+   the FEAB shapes interpolated to the mapped grids; without the grid geometry the frequencies in order, no MAC.
 5. Stresses are information only. They are not in the verdict. Nastran gives element corner stresses (averaged by the
    reader). FEAB gives nodal stresses (Gauss point values extrapolated to the corners and averaged, the CalculiX
    rule). These are two different recoveries of the same field. The comparison uses the corner nodes only.
 
-Default limits (`tol` changes them): displacements 1e-4, reactions 1e-4, frequencies 1e-3, MAC 0.99.
+Default limits (`tol` changes them): displacements 1e-4, reactions 1e-4, frequencies 1e-3, MAC 0.99; another mesh
+(the discretization differs): `U_mapped` 0.05, `frequency_mapped` 0.05, `mac_mapped` 0.9. Validation:
+`tests/test_nastran.py::test_another_mesh_compares_mapped_displacements_and_mac` (two meshes of a cantilever:
+displacements < 2 %, MAC > 0.99, frequencies < 2 %).
 
 ## Workflow for the thesis (structure computed in NX)
 
@@ -108,12 +132,14 @@ Check the units in NX: FEAB uses mm, t, s, N, MPa. An NX model in other units gi
   (test).
 - OP2 reader and comparison: tested with OP2 files that pyNastran writes from known arrays (also renumbered grids,
   another mesh, swapped modes, free body).
-- MYSTRAN round trip (SOL 101, SOL 103): the tests exist, but MYSTRAN was not available for the first run. Thus these
-  tests were skipped.
+- MYSTRAN 19.0 round trip (`tools/mystran`): SOL 101 and SOL 103 of the cantilever; a rigid point mass on a rigid
+  face with gravity and an elastic support: U to 4e-8, reactions to 6e-9, frequencies to 4e-5, MAC 1.0; a rigid remote
+  force with a moment: U to 3e-8; two plates with a preloaded M10: the load case U to 3e-8, the modes with the bolt mass
+  to 5e-4 (`tests/test_nastran.py`).
 - NX / Simcenter Nastran: not run. The NX installation on the development computer has no solver executable.
 
-Not yet: shells, beams, bolts (RBE2 / CBEAM), orthotropic materials (MAT9), SOL 105 (buckling), SOL 111 / 112
-(response), SOL 200, PSOLID stress output options.
+Not yet: shells, frame beams, native RBE2 / CBAR / CONM2 cards (the parts outside the mesh are exact MPC + mode
+springs and masses), SOL 105 (buckling), SOL 111 / 112 (response), SOL 200, PSOLID stress output options.
 
 ## Sources
 

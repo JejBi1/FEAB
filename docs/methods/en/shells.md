@@ -202,3 +202,64 @@ factors and the effective masses. It uses the same shell model as `shell_static`
 1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (*FREQUENCY, shell element S6, participation factors and effective modal mass in the .dat). https://www.dhondt.de/ccx_2.23.pdf
 2. R. D. Blevins: Formulas for Natural Frequency and Mode Shape. Van Nostrand Reinhold, 1979 (reprint Krieger 2001) (cantilever beam, lambda_1 = 1.87510; free-free beam, lambda_1 = 4.73004).
 3. A. W. Leissa: Vibration of Plates, NASA SP-160. NASA, Washington, 1969 (chapter 4, simply supported rectangular plate).
+
+
+## shell_layup
+
+### Purpose
+Layered shells (the PCOMP of Nastran): CFRP face sheets, laminates, a satellite panel skin modelled ply by ply; the ply
+stresses and the first-ply failure. Command `set_shell_layup(part, plies, reference)`: plies {material, thickness,
+angle} from the bottom (opposite to the surface normal) to the top, the fibre angle about the normal from the
+`reference` direction projected onto the part. The ply material is isotropic or orthotropic (E = E1 along the fibre,
+E2, E3, nu = nu12, nu13, nu23, G12, G13, G23) with the ply strengths `ply_Xt`, `ply_Xc`, `ply_Yt`, `ply_Yc`, `ply_S`.
+
+### Method
+- Stiffness: CalculiX `*SHELL SECTION, COMPOSITE` (one line per ply: thickness, material, orientation); the material with
+  `*ELASTIC, TYPE=ENGINEERING CONSTANTS`, one `*ORIENTATION` per ply (axis 1 = e1 turned by the angle about the normal,
+  axis 2 in the plane). CalculiX expands every S6 into one C3D15 per ply.
+- Ply results (`feab/kernel/laminate.py`, classical lamination theory): the in-plane strains of the bottom and top
+  faces at the centroid of every element (tri6 gradient of the displacements of the expanded nodes of the first and the
+  last ply, in the layup axes), linear through the thickness, the ply stresses Q T_eps eps(z) at the faces of every ply,
+  the reserve factor R of the criterion (setting `failure_criterion`: tsai_wu, tsai_hill, max_stress) to the first-ply
+  failure; FI = 1 / R. CLT: ABD = sum Qbar_k (z moments), Qbar = T_eps^T Q T_eps.
+
+### Why this option
+- CalculiX integrates the layers through the thickness itself (no smeared section), the same model the comparison
+  needs. The ply stresses are taken from the strains, not from the nodal stresses of the expanded elements, which
+  CalculiX extrapolates and averages across the plies.
+- CLT is the standard of the first-ply failure analysis; the transverse shear stresses are not given (thin laminates).
+- One kernel (`feab.kernel.laminate`) holds the laminate numerics for the shell analysis and its tests.
+
+### Internal procedure
+- `_shell.layup_info`: the part must be flat with one element normal (a curved part or flipped normals: refused); the
+  thickness is the sum of the plies (it replaces `shell_thickness`), the areal mass sum rho_k t_k.
+- `calculix.shell.layup_cards` writes the section; `calculix.shell._frd_elements` reads the expanded elements as
+  (m, L, 15) (numbered after the shell elements, element by element, ply by ply), `faces` takes the bottom of the first
+  and the top of the last ply.
+- CalculiX 2.23 writes no forces of the expanded nodes of a composite element (measured: zero): the reaction moment of
+  a single support comes from the global balance, of several supports it is not given (NaN), the moment balance is
+  not checked (`moment_imbalance` None); the force balance is checked as for every shell.
+- Results: info["laminate"] per case and part: the smallest R with its element, ply, face and ply stresses, and per
+  ply the smallest R and the largest |sigma1|, |sigma2|, |tau12|.
+
+### Checks
+- No ply, a ply without thickness, an unknown material: `CommandError`; a curved part, flipped normals, a reference
+  normal to the part, a ply material without E: `DiscretizationError`; an unknown criterion: `LaminateError`.
+
+### Validation
+- `tests/test_laminate.py::test_clt_closed_forms`: isotropic plies give A = Q t, B = 0, D = Q t^3 / 12 at any angle;
+  Qbar(90) swaps the axes; a symmetric layup has B = 0, the B11 of [0/90] by hand; the strain rotation.
+- `test_failure_criteria_by_hand`: max stress, Tsai-Hill and the Tsai-Wu quadratic by hand to 1e-12.
+- `test_surface_strain_of_a_linear_field`: the tri6 strain of a linear displacement field exact.
+- `test_cross_ply_strip_bends_with_the_laminate_stiffness`: [0/90/90/0] CFRP strip, tip load: w = F L^3 d11 / (3 b)
+  within 3 %, sigma1 of the outer ply at the root within 10 %.
+- `test_unsymmetric_strip_in_tension_follows_the_abd_inverse`: [0/90] held statically determinate under N: the
+  mid-length strains of both faces = eps0 -+ t/2 kappa of ABD^-1 (eps_x 1e-4, eps_y 2e-3), the deflection kappa L^2 / 8
+  to 1e-3 (the sign fixes the order of the plies), one C3D15 per ply.
+- `test_layup_of_equal_isotropic_plies_equals_the_plain_shell`: two steel plies = the plain shell (deflection 3e-6,
+  frequencies 1e-5).
+
+### Sources
+1. R. M. Jones: Mechanics of Composite Materials, 2nd edition. Taylor & Francis, 1999 (CLT, Tsai-Hill, Tsai-Wu).
+2. S. W. Tsai, E. M. Wu: A general theory of strength for anisotropic materials. J. Compos. Mater. 5 (1971) 58-80.
+3. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (*SHELL SECTION, COMPOSITE; *ORIENTATION).

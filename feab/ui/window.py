@@ -332,6 +332,7 @@ class MainWindow(QMainWindow):
         m = self.menu_add
         m.addAction("Material...", self.add_material_dialog)
         m.addAction("Selection (from the picked faces)", self.add_selection_from_picked)
+        m.addAction("Coordinate system", lambda: self.add_item("csys"))
         m.addAction("Mesh", lambda: self.add_item("mesh"))
         m.addAction("Analysis", lambda: self.add_item("analysis"))
         m.addSeparator()

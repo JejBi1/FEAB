@@ -84,17 +84,14 @@ def auto_scale(nodes: np.ndarray, disp: np.ndarray | None) -> float:
 
 
 def selection_faces(mesh, sel) -> list[int]:
-    """Geometry face IDs matching a Selection on the mesh (uses `resolve_selection` lazily for plane/box/parts)."""
+    """Geometry face numbers to highlight for a selection. A selection of listed faces only shows exactly those faces (also one
+    that is not an outer face, so the user sees what was picked); any other rule shows what the solver takes."""
     if not len(mesh.tris):
         return []
     if sel.faces and not sel.parts and sel.plane is None and sel.box is None:
         return sorted({int(f) for f in sel.faces})
-    from feab.discrete import DiscretizationError, resolve_selection
-    try:
-        idx = resolve_selection(sel, mesh)
-    except DiscretizationError:
-        return []
-    return sorted({int(f) for f in mesh.tri_face[idx]})
+    from feab.discrete import selection_face_ids
+    return selection_face_ids(sel, mesh)
 
 
 # ------------------------------------------------------------------------------------------------ legend, extrema, probe
@@ -170,9 +167,16 @@ STYLES: dict[str, tuple[str, tuple[float, float, float]]] = {
     "weld": ("Weld", (0.95, 0.60, 0.20)),
     "contact": ("Contact", (0.55, 0.55, 0.95)),
     "probe": ("Probe", (1.00, 1.00, 1.00)),
+    "elastic_support": ("Elastic support", (0.30, 0.65, 0.95)),
+    "compression_only_support": ("Compression-only support", (0.20, 0.45, 0.80)),
+    "point_mass": ("Point mass", (0.85, 0.85, 0.30)),
+    "surface_mass": ("Surface mass", (0.85, 0.85, 0.30)),
+    "rotation": ("Rotation", (0.35, 0.80, 0.30)),
+    "hydrostatic_pressure": ("Hydrostatic pressure", (0.98, 0.78, 0.10)),
+    "bearing_load": ("Bearing load", (0.92, 0.22, 0.20)),
 }
 GREY = (0.62, 0.62, 0.66)
-_FORCE_KINDS = ("force", "shell_force", "twod_force")
+_FORCE_KINDS = ("force", "shell_force", "twod_force", "remote_force")
 _PRESSURE_KINDS = {"pressure": "value", "shell_pressure": "value", "twod_pressure": "value", "heat_flux": "q", "heat_flow": "P"}
 _ACCEL_KINDS = {"acceleration": "a", "shell_acceleration": "a", "twod_acceleration": "a"}
 _BASE_KINDS = ("sine_base", "random_base", "shock_base", "base_acceleration_history")
@@ -334,6 +338,11 @@ def setup_markers(project, mesh, analysis: str, case: str | None = None) -> list
         if f.KIND == "bolt" and len(idxs) == 2:
             c = [tri_normals(mesh, i)[0].mean(axis=0) for i in idxs]
             m["points"], m["lines"] = np.array(c), [(c[0], c[1])]
+        if f.KIND in ("remote_force", "remote_support") and idx is not None and len(idx):
+            cen, _, area = tri_normals(mesh, idx)              # the reference point and its line to the area centroid
+            c = (cen * area[:, None]).sum(axis=0) / max(float(area.sum()), 1e-300)
+            pt = np.asarray(f.point, float) if getattr(f, "point", None) is not None else c
+            m["points"], m["lines"] = pt[None, :], ([(pt, c)] if np.linalg.norm(pt - c) > 0 else [])
         if f.KIND == "weld":
             for line in getattr(f, "lines", []) or []:
                 pts = np.asarray(line, float)

@@ -116,6 +116,11 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     Um = np.ascontiguousarray(U[:n3])
     t0 = time.perf_counter()
     S, Fint = recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, Um, alpha, dT)
+    spring_r = {}
+    if space.springs:                                                      # elastic supports: forces of the surface springs
+        Fs = space.block_forces(U)
+        Fint = Fint + Fs[:n3]
+        spring_r = spring_reactions(space, U, len(names))
     extra, residual = scale, None
     if space.constrained:
         fg, fl = sysm.beam_forces(U, gaps)
@@ -127,6 +132,9 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     t["recovery"] = time.perf_counter() - t0
     reactions, balance = reactions_and_balance(dc.replace(dm, F=F, case_names=names) if len(cut) else dm, Fint, space.free[:n3],
                                                extra, residual=residual)
+    for lab, r in spring_r.items():                    # reaction = - the spring forces (added to a support of the same selection)
+        for k, name in enumerate(names):
+            reactions[name][lab] = [float(x) for x in np.asarray(reactions[name].get(lab, np.zeros(3))) + r[:, k]]
     worst = max(balance.values()) if balance else 0.0
     if worst > EQUILIBRIUM_TOL:
         raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {EQUILIBRIUM_TOL:.0e})")
@@ -154,7 +162,22 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         add_warnings(info, "clamp force", cwarn, limit=20)
     if dT is not None:
         info["alpha"] = [float(x) for x in alpha]          # with dT: a prestressed state (buckling, modal) needs both
-    return StaticResults(names, Um.reshape(len(dm.nodes), 3, -1), S, von_mises(S), reactions, balance, info, dT)
+    res = StaticResults(names, Um.reshape(len(dm.nodes), 3, -1), S, von_mises(S), reactions, balance, info, dT)
+    if dm.info.get("combinations"):                       # load combinations: superposition, appended as cases
+        from feab.model import Combination
+        from feab.post.combinations import append_static
+        res = append_static(res, [Combination(**c) for c in dm.info["combinations"]])
+    return res
+
+
+def spring_reactions(space: Space, U: np.ndarray, nc: int) -> dict[str, np.ndarray]:
+    """{elastic support: (3, nc) its reaction = - the sum of its spring forces per global component} for the displacements U."""
+    labels = space.dm.info.get("blocks", {}).get("labels", [])
+    out = {}
+    for i in np.unique(space.kblocks.label):
+        f = space.block_forces(U[:, :nc], {int(i)})[:space.n3]
+        out[labels[int(i)]] = -f.reshape(-1, 3, f.shape[1]).sum(axis=0)
+    return out
 
 
 def _bolt_forces(f: np.ndarray) -> dict[str, float]:

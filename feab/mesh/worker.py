@@ -308,6 +308,18 @@ def main(job_path: str) -> int:
                 tet_part.append(np.full(len(c), vol_part[t], np.int32))
         tets = np.concatenate(tets)[:, GMSH_TO_CCX]
         tet_part = np.concatenate(tet_part)
+        if s.get("parts"):                                    # only these parts: the others are meshed and dropped
+            want = set(s["parts"])
+            keep_p = [i for i, nm in enumerate(part_names) if nm in want
+                      or any(vol_base[t] in want for t, j in vol_part.items() if j == i)]
+            if not keep_p:
+                print(f"none of the parts {sorted(want)} is in the geometry (parts: {', '.join(part_names)})", flush=True)
+                return 2
+            sel = np.isin(tet_part, keep_p)
+            remap = np.full(len(part_names), -1, np.int32)
+            remap[keep_p] = np.arange(len(keep_p))
+            tets, tet_part = tets[sel], remap[tet_part[sel]]
+            part_names = [part_names[i] for i in keep_p]
         tris, tri_face = [], []
         for _, t in gmsh.model.getEntities(2):
             types, _, conn = gmsh.model.mesh.getElements(2, t)
@@ -318,6 +330,7 @@ def main(job_path: str) -> int:
                     tri_face.append(np.full(len(c), t, np.int32))
         tris = np.concatenate(tris) if tris else np.zeros((0, 6), np.int64)
         tri_face = np.concatenate(tri_face) if tri_face else np.zeros(0, np.int32)
+        edges, edge_id, vtx, vtx_id = curves_and_points(gmsh)
 
         used = np.unique(tets)
         lut = np.full(int(tags.max()) + 1, -1, np.int64)
@@ -330,13 +343,46 @@ def main(job_path: str) -> int:
         if (tris < 0).any():
             keep = (tris >= 0).all(axis=1)
             tris, tri_face = tris[keep], tri_face[keep]
+        if s.get("parts") and len(tris):                      # faces of the dropped parts whose nodes stay
+            known = np.isin(_face_keys(tris[:, :3], len(coord)), _face_keys(tets[:, TET_FACES].reshape(-1, 3), len(coord)))
+            tris, tri_face = tris[known], tri_face[known]
         tris, tri_parts = orient(coord, tets, tet_part, tris)
+        edges, vtx = new[edges], new[vtx]
+        keep = (edges >= 0).all(axis=1)
+        edges, edge_id = edges[keep], edge_id[keep]
+        keep = vtx >= 0
+        vtx, vtx_id = vtx[keep], vtx_id[keep]
         np.savez(job["out"], nodes=coord, tets=tets.astype(np.int32), tet_part=tet_part, tris=tris.astype(np.int32),
-                 tri_face=tri_face, tri_parts=tri_parts, meta=np.array(json.dumps({"parts": part_names, "refinement": refine})))
+                 tri_face=tri_face, tri_parts=tri_parts, edges=edges.astype(np.int32), edge_id=edge_id,
+                 vertex_node=vtx.astype(np.int32), vertex_id=vtx_id,
+                 meta=np.array(json.dumps({"parts": part_names, "refinement": refine})))
         print(f"mesh: {len(coord)} nodes, {len(tets)} tet10, {len(part_names)} parts", flush=True)
         return 0
     finally:
         gmsh.finalize()
+
+
+def curves_and_points(gmsh) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """(line3 elements (k, 3) as Gmsh node tags: end, end, middle; their curve numbers (k,); the node tag of every geometry
+    point (p,); the point numbers (p,)): the edges and vertices that edge and point selections refer to."""
+    edges, edge_id = [], []
+    for _, t in gmsh.model.getEntities(1):
+        types, _, conn = gmsh.model.mesh.getElements(1, t)
+        for ty, c in zip(types, conn):
+            if ty == 8:                                       # 3-node second-order line
+                c = c.reshape(-1, 3)
+                edges.append(c)
+                edge_id.append(np.full(len(c), t, np.int32))
+    vtx, vtx_id = [], []
+    for _, t in gmsh.model.getEntities(0):
+        types, _, conn = gmsh.model.mesh.getElements(0, t)
+        for ty, c in zip(types, conn):
+            if ty == 15 and len(c):
+                vtx.append(int(c[0]))
+                vtx_id.append(t)
+    return (np.concatenate(edges).astype(np.int64) if edges else np.zeros((0, 3), np.int64),
+            np.concatenate(edge_id) if edge_id else np.zeros(0, np.int32),
+            np.asarray(vtx, np.int64), np.asarray(vtx_id, np.int32))
 
 
 if __name__ == "__main__":
