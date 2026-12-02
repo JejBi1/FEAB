@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from feab.model import field_role
+from feab.ui import i18n
 
 BIG = 1e300
 INT_MAX = 2_000_000_000
@@ -227,7 +228,8 @@ class NumberEditor(Editor):
         lay.setContentsMargins(0, 0, 0, 0)
         if self.nullable:
             self.edit = QLineEdit(self)
-            self.edit.setPlaceholderText("(not set)" if spec.get("description", "").find("required") < 0 else "(required)")
+            desc = spec.get("x-description-en", spec.get("description", ""))
+            self.edit.setPlaceholderText(i18n.tr("(not set)") if desc.find("required") < 0 else i18n.tr("(required)"))
             self.edit.textChanged.connect(lambda _t: self.changed.emit())
             lay.addWidget(self.edit)
             self.spin = None
@@ -915,6 +917,7 @@ class SchemaForm(QWidget):
                  validator: Callable[[dict], Any] | None = None, disabled=(), auto_group: bool = True,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        schema = i18n.schema(schema)                    # descriptions and titles in the language of the window
         self.ctx = context or FormContext(list(selections), list(materials), list(cases), list(analyses), list(parts), list(nodes),
                                           list(members))
         self.validator = validator

@@ -25,6 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
+from feab.analyses import _beams
 from feab.backends.calculix import frd, shell as ccs
 from feab.backends.calculix.run import run_ccx
 from feab.discrete import (DiscreteModel, DiscretizationError, elasticity, part_materials, point_rules, resolve_selection,
@@ -46,9 +47,9 @@ class SurfaceContext:
     """What the contexts of the shell and of the 2D features share: the held DOFs (`ncomp` per node: 6 / 3), their values and
     owners, the load vectors and the selections of faces, nodes and edges of the surface mesh."""
 
-    def __init__(self, project, mesh, n_cases: int, ncomp: int):
+    def __init__(self, project, mesh, n_cases: int, ncomp: int, n_extra: int = 0):
         self.project, self.mesh = project, mesh
-        nd = ncomp * len(mesh.nodes)
+        nd = ncomp * (len(mesh.nodes) + n_extra)          # n_extra: nodes after the mesh nodes (the beams of a mixed model)
         self.fixed = np.zeros(nd, bool)
         self.g = np.zeros(nd)
         self.owner = np.full(nd, -1, np.int64)
@@ -87,22 +88,38 @@ class SurfaceContext:
 class ShellContext(SurfaceContext):
     """What a shell feature may do when it is discretized (`apply_shell(ctx)`)."""
 
-    def __init__(self, project, mesh, n_cases: int, shell_tris: np.ndarray | None = None):
-        super().__init__(project, mesh, n_cases, 6)
-        n = len(mesh.nodes)
+    def __init__(self, project, mesh, n_cases: int, shell_tris: np.ndarray | None = None, beams=None):
+        super().__init__(project, mesh, n_cases, 6, 0 if beams is None else len(beams.xyz))
+        n = len(self.fixed) // 6
+        self.beams = beams                         # `feab.analyses._beams.Beams` of a mixed model with frame members
         self.T = np.tile(np.eye(3), (n, 1, 1))   # local axes (columns) of every node; identity = global axes
         self.dropped_drilling = 0
         self.shell_tris = mesh.tris if shell_tris is None else shell_tris     # the shell elements (mixed: not the solid faces)
-        self.normals = node_normals(mesh.nodes, self.shell_tris)
+        self.normals = np.zeros((n, 3))
+        self.normals[:len(mesh.nodes)] = node_normals(mesh.nodes, self.shell_tris)
+        self.beam_accel = np.zeros((max(n_cases, 1), 3))   # acceleration of the beams per case (CalculiX *DLOAD GRAV)
         self.rho_t = np.zeros(len(self.shell_tris))   # filled by `build`
         self.density = np.zeros(len(mesh.tets))       # of the solid elements (mixed), filled by `build`
 
     def nodal_mass(self) -> np.ndarray:
-        """(n,) consistent nodal masses of the shells (rho t over the area) and of the solid elements of a mixed model."""
-        m = integrate.face_scalar(self.mesh.nodes, self.shell_tris, self.rho_t)
+        """(n,) consistent nodal masses of the shells (rho t over the area), of the solid elements and of the beams of a
+        mixed model."""
+        m = np.zeros(len(self.fixed) // 6)
+        m[:len(self.mesh.nodes)] = integrate.face_scalar(self.mesh.nodes, self.shell_tris, self.rho_t)
         if len(self.mesh.tets):
-            m = m + integrate.volume_scalar(self.mesh.nodes, self.mesh.tets, self.density)
+            m[:len(self.mesh.nodes)] += integrate.volume_scalar(self.mesh.nodes, self.mesh.tets, self.density)
+        if self.beams is not None:
+            m += self.beams.node_mass
         return m
+
+    def frame_node(self, name: str) -> int:
+        """Node id of a frame node of the beams (DiscretizationError without beams or for an unknown node)."""
+        if self.beams is None:
+            raise DiscretizationError("a frame node needs the beams of a mixed model (the setting beams 1 and the project "
+                                      "frame with members)")
+        if name not in self.beams.joint:
+            raise DiscretizationError(f"frame node {name!r} is not a node of a member (nodes: {', '.join(self.beams.joint)})")
+        return self.beams.joint[name]
 
     def fix(self, label: str, nodes: np.ndarray, dofs, values=None, frame=None) -> None:
         """Hold the DOFs (0-5: ux uy uz rx ry rz) of nodes at `values` (default 0), in the axes `frame` (3, 3) or (k, 3, 3)
@@ -151,7 +168,8 @@ class ShellContext(SurfaceContext):
         """Nodal forces (3n,) of the current load case, or nodal moments (moment=True), in global axes."""
         if self.case < 0:
             raise DiscretizationError("a load can only be added inside a load case")
-        self.F.reshape(-1, 6, self.F.shape[1])[:, 3 * moment:3 * moment + 3, self.case] += np.asarray(f3).reshape(-1, 3)
+        f3 = np.asarray(f3).reshape(-1, 3)                 # the mesh nodes (a load from the mesh) or all nodes
+        self.F.reshape(-1, 6, self.F.shape[1])[:len(f3), 3 * moment:3 * moment + 3, self.case] += f3
 
     def line_force(self, selection: str, F) -> np.ndarray:
         """Total force F spread uniformly along the edges of a selection (3-point Gauss on the quadratic edges) -> (3n,)."""
@@ -244,12 +262,19 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
     tris = mesh.tris[is_shell].astype(np.int64)
     solid_names = [mesh.part_names[i] for i in np.unique(mesh.tet_part)]
     shell_names = [mesh.part_names[i] for i in shell_idx]
+    st = settings or {}
+    own = st.get("solver", "feab") == "feab"
+    if st.get("joint", "hinge") == "rigid" and not own:
+        raise DiscretizationError("joint 'rigid' (shell and beam rotations tied to the solid) needs the own solver (setting "
+                                  "solver 'feab'): CalculiX takes no equation on a shell rotation")
+    beams = _beams.build(project, mesh, np.unique(tris), own=own) if st.get("beams") else None
     for f in [*analysis.supports, *analysis.connections, *(ld for c in analysis.cases for ld in c.loads), *analysis.probes]:
-        if f.PHYSICS != "shell":
+        if f.PHYSICS != "shell" and not (f.PHYSICS == "frame" and hasattr(f, "apply_shell") and beams is not None):
             raise DiscretizationError(f"{f.KIND!r} is a {f.PHYSICS} feature; analysis {analysis.name!r} is a shell analysis "
-                                      "(shell_support, shell_displacement, shell_force, shell_moment, shell_pressure, shell_acceleration)")
+                                      "(shell_support, shell_displacement, shell_force, shell_moment, shell_pressure, shell_acceleration; "
+                                      "with the setting beams 1 also frame_support and node_load)")
     cases = analysis.cases or []
-    ctx = ShellContext(project, mesh, len(cases), tris)
+    ctx = ShellContext(project, mesh, len(cases), tris, beams)
     th, offs, lays = project.shell_thickness, project.shell_offset, project.shell_layups
     missing = [p for p in shell_names if p not in lays and not th.get(p, 0.0) > 0]
     if missing:
@@ -283,17 +308,19 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
         ctx.case = i
         for ld in case.loads:
             ld.apply_shell(ctx)
-    solid_only = np.ones(len(mesh.nodes), bool)
-    solid_only[np.unique(tris)] = False
-    if len(mesh.tets):                                    # nodes of the solids alone have no rotation (C3D10)
-        so = np.zeros(len(mesh.nodes), bool)
-        so[np.unique(mesh.tets)] = True
-        so &= solid_only
+    if beams is not None and not own:
+        moment_axes(ctx, beams)
+    nn = len(ctx.fixed) // 6                              # mesh nodes and the new nodes of the beams
+    so = np.ones(nn, bool)                                # nodes without rotation: of the solids or of truss members alone
+    so[np.unique(tris)] = False
+    if beams is not None:
+        so[np.unique(beams.elements)] = False             # a beam node has rotations (CalculiX: the knot of the expanded beam)
+    if so.any():
         rot = (6 * np.nonzero(so)[0][:, None] + np.arange(3, 6)[None, :]).ravel()
         ctx.fixed[rot], ctx.g[rot], ctx.owner[rot] = False, 0.0, -1
         if np.abs(ctx.F.reshape(-1, 6, ctx.F.shape[1])[so][:, 3:]).max(initial=0.0) > 0:
-            raise DiscretizationError("a moment acts on nodes of the solids alone (no rotation there): put it on a shell or "
-                                      "use a remote load")
+            raise DiscretizationError("a moment acts on nodes without rotation (of the solids or of truss members alone): "
+                                      "put it on a shell or a beam, or use a remote load")
     if require_support and not ctx.fixed.any():
         raise DiscretizationError(f"analysis {analysis.name!r} has no support")
     names = [c.name for c in cases] or ["(no load)"]
@@ -308,6 +335,8 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
         info["mixed"] = {"solid_parts": solid_names, "shell_parts": shell_names, "tet10": int(len(mesh.tets)),
                          "solid_mass_t": float(integrate.volume_scalar(mesh.nodes, mesh.tets, ctx.density).sum()),
                          "coupling": "shared nodes: CalculiX ties the expanded shell to the solid elements there"}
+    if beams is not None:
+        info["beams"] = _beams.info(beams)
     if ctx.dropped_drilling:
         info["drilling_rotations_left_free"] = ctx.dropped_drilling
     if layups:
@@ -315,7 +344,7 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
     local = ~np.isclose(ctx.T, np.eye(3), atol=1e-12).all(axis=(1, 2))
     held_t = ctx.fixed.reshape(-1, 6)[:, :3]
     inplane = held_t & (np.abs(np.einsum("nij,ni->nj", ctx.T, ctx.normals)) < 1 - 1e-6)
-    if (local[:, None] & inplane).any():
+    if (local[:, None] & inplane).any() and not own:
         info["warnings"] = [f"{int((local[:, None] & inplane).any(axis=1).sum())} node(s) hold a displacement in the shell "
                             "plane in inclined axes: CalculiX holds the two face nodes of the expanded element there and "
                             "leaves its mid-surface node free, so the membrane response near those supports is too soft "
@@ -324,10 +353,43 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
     arrays = {"shell_tris": tris, "shell_mat": mat_of_part[part], "shell_layup": lay_of_part[part],
               "shell_t": t_el, "shell_rho": rho_el, "shell_part": part.astype(np.int32), "shell_offset": o_el,
               "shell_frames": ctx.T}
+    nodes = mesh.nodes
+    if beams is not None:
+        arrays.update(beam_elements=beams.elements, beam_member=beams.member, beam_mass=beams.beam_mass,
+                      beam_accel=ctx.beam_accel[:max(len(cases), 1)], beam_axes=beams.axes, beam_trusses=beams.trusses,
+                      beam_truss_member=beams.truss_member, beam_ties=beams.ties, beam_node_mass=beams.node_mass)
+        nodes = np.vstack([mesh.nodes, beams.xyz])
     Ctab = np.stack([iso_C(m.E, m.nu) for m in mats] + [elasticity(project, m) for m in smats]) if mats or smats \
         else np.zeros((0, 6, 6))
-    return DiscreteModel(mesh.nodes, mesh.tets.astype(np.int64), tet_mat, Ctab, ctx.density, ctx.fixed, ctx.g, ctx.F, names,
+    return DiscreteModel(nodes, mesh.tets.astype(np.int64), tet_mat, Ctab, ctx.density, ctx.fixed, ctx.g, ctx.F, names,
                          sup, info, 6, arrays)
+
+
+def moment_axes(ctx: ShellContext, beams) -> None:
+    """A moment on a beam node that no shell shares is given in the member axes of the node (its *TRANSFORM). CalculiX
+    applies such a moment through a mean-rotation constraint of the expanded section about the axis of each component
+    (gen3dforc); about a global axis that is no axis of the section the moment comes out wrong (measured on a tube along
+    (1, 1, 0): 1000 N mm about x acted as 1000 about x and 333 about y; RECT, BOX 10 - 15 %), about the member axes it is
+    exact (measured). A node shared with a shell is a knot and takes any moment. A node held in global directions that
+    depend on the axes (a roller) cannot take the member axes: refused."""
+    n = len(ctx.fixed) // 6
+    M = np.abs(ctx.F.reshape(n, 6, -1)[:, 3:]).max(axis=(1, 2))
+    if not M.any():
+        return
+    keep = np.zeros(n, bool)
+    keep[np.unique(ctx.shell_tris)] = True                  # knots: the shell carries the rotation
+    for m in beams.members:
+        R = np.array([m["axis"], m["y"], np.cross(m["axis"], m["y"])])
+        for node in m["nodes"]:
+            if M[node] == 0 or keep[node]:
+                continue
+            keep[node] = True
+            if not np.allclose(ctx.T[node], np.eye(3), atol=1e-12) or not _frame_free(
+                    ctx.fixed.reshape(n, 6)[node][None], ctx.g.reshape(n, 6)[node][None])[0]:
+                raise DiscretizationError(f"member {m['name']!r}: a moment on a beam node that is held in some global "
+                                          "directions only: CalculiX takes a moment on a beam node correctly only in its "
+                                          "member axes; hold all translations (and rotations) there, or move the moment")
+            ctx.T[node] = R.T                               # columns: the member axes x, y, z
 
 
 def shell_parts(mesh) -> list[int]:
@@ -368,16 +430,49 @@ def ccx_info(winfo, rinfo, t0) -> dict:
             "ccx": {k: rinfo[k] for k in ("exe", "version", "seconds", "threads")}}
 
 
+def _one_case(dm, k: int):
+    """The discrete model with the load case k only (the arrays per case cut to it)."""
+    import dataclasses
+    arr = dict(dm.arrays)
+    if "beam_accel" in arr:
+        arr["beam_accel"] = arr["beam_accel"][k:k + 1]
+    return dataclasses.replace(dm, F=dm.F[:, k:k + 1], case_names=[dm.case_names[k]], arrays=arr)
+
+
+def _merge_cases(parts: list):
+    """One ShellStaticResults of the results of single load cases (in their order)."""
+    from feab.analyses.shell_static import ShellStaticResults
+    r0 = parts[0]
+    cat = lambda name: None if getattr(r0, name) is None else np.concatenate([getattr(p, name) for p in parts], axis=-1)  # noqa: E731
+    info = dict(r0.info)
+    info["balance"] = {k: v for p in parts for k, v in p.info["balance"].items()}
+    if "beam_forces" in info:
+        info["beam_forces"] = {k: v for p in parts for k, v in p.info["beam_forces"].items()}
+    info["runs"] = len(parts)
+    return ShellStaticResults([c for p in parts for c in p.case_names], cat("U"), cat("S"), cat("vm"),
+                              {k: v for p in parts for k, v in p.reactions.items()},
+                              {k: v for p in parts for k, v in p.equilibrium.items()}, info, None, cat("S_top"), cat("S_bot"),
+                              cat("rotation"), r0.normal, {k: v for p in parts for k, v in (p.beam_forces or {}).items()} or None)
+
+
 def solve_static(dm, threads: int = 0):
     from feab.analyses.shell_static import ShellStaticResults
     t0 = time.perf_counter()
     if not len(dm.case_names) or not (np.abs(dm.F).any() or np.abs(dm.g).any()):
         raise DiscretizationError("shell_static needs a load case with a load or a prescribed displacement")
+    if len(dm.case_names) > 1 and len(dm.arrays.get("beam_trusses", ())):
+        # CalculiX carries the force of a SPRINGA into the next step as a prestress (measured: the own weight after a case
+        # with 100 N in the bar deflected 5.5 % less): one run per load case
+        return _merge_cases([solve_static(_one_case(dm, k), threads) for k in range(len(dm.case_names))])
     wd, winfo, rinfo = run(dm, "static", threads)
     try:
         n, nc, tris = len(dm.nodes), len(dm.case_names), dm.arrays["shell_tris"]
         U, RF = ccs.read_dat_all(wd / f"{ccs.JOB}.dat", n, nc)
-        layers, got, expanded = ccs.read_expanded(wd / f"{ccs.JOB}.frd", len(tris), ("DISP", "STRESS", "FORC"))
+        beamed = "beam_elements" in dm.arrays
+        layers, got, expanded, *bx = ccs.read_expanded(wd / f"{ccs.JOB}.frd", len(tris), ("DISP", "STRESS", "FORC"),
+                                                       dm if beamed else None)
+        beam_forces = _beams.section_forces(dm, bx[1], frd.read_dat_element_stresses(wd / f"{ccs.JOB}.dat"), U) if beamed \
+            else None
         conn = ccs.faces(layers)
         disp, stress, forc = got["DISP"], got["STRESS"], got["FORC"]
         if not (len(disp) == len(stress) == len(forc) == nc):
@@ -403,7 +498,8 @@ def solve_static(dm, threads: int = 0):
                 Ss = ccs.gather(stress[k], solid_nodes + 1, 6)[:, [0, 1, 2, 3, 5, 4]]
                 St[solid_nodes, :, k] = Sb[solid_nodes, :, k] = Ss
             reactions[name], balance[name], moments[name] = _balance(dm, RF[:, :, k], dm.F[:, k].reshape(n, 6), forc[k],
-                                                                     layers, expanded, -ot_node[:, None] * nrm)
+                                                                     layers, expanded, -ot_node[:, None] * nrm,
+                                                                     bx[0] if bx else None)
     finally:
         if not dm.info.get("settings", {}).get("keep_files"):
             shutil.rmtree(wd, ignore_errors=True)
@@ -412,17 +508,22 @@ def solve_static(dm, threads: int = 0):
         hint = ("; a shell joined to a solid along a line is a hinge about that line (the solid nodes have no rotation): "
                 "the model may be a mechanism under this load - hold the shell otherwise or join it over an area"
                 if len(dm.tets) else "")
+        if "beam_elements" in dm.arrays:
+            hint += ("; a beam joined to a shell at one node turns freely about the shell normal (the expanded shell gives "
+                     "the joint no stiffness about the normal): join it along a line of the shell (a stiffener), or to "
+                     "two or more shell nodes")
         raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {EQUILIBRIUM_TOL:.0e}){hint}")
     worst_m = max((m["moment_imbalance"] for m in moments.values() if m["moment_imbalance"] is not None), default=0.0)
     if worst_m > MOMENT_TOL:
         raise EquilibriumError(f"moment balance check failed: imbalance {worst_m:.2e} (limit {MOMENT_TOL:.0e})")
     info = {**ccx_info(winfo, rinfo, t0), "balance": moments, **dm.info, **({"laminate": lam} if lam else {}),
+            **({"beam_forces": _beams.force_summary(beam_forces)} if beam_forces else {}),
             "note": "U (of the mid-surface point of a node) and RF from the .dat (7 significant digits); stresses, rotations and reaction "
                     "moments from the expanded C3D15 nodes in the .frd (6 significant digits); rotations about the shell "
                     "normal not given"}
     Sm = 0.5 * (St + Sb)
     vm = np.maximum(von_mises(St), von_mises(Sb))
-    return ShellStaticResults(list(dm.case_names), U, Sm, vm, reactions, balance, info, None, St, Sb, rot, nrm)
+    return ShellStaticResults(list(dm.case_names), U, Sm, vm, reactions, balance, info, None, St, Sb, rot, nrm, beam_forces)
 
 
 TOP_, BOT_ = np.array(ccs.TOP), np.array(ccs.BOT)
@@ -476,21 +577,31 @@ def laminate_results(dm, conn: np.ndarray, disp: list) -> dict:
 SLOT_NODE = np.array([0, 1, 2, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5])   # C3D15 slot -> its tri6 node
 
 
-def _balance(dm, RF: np.ndarray, F: np.ndarray, forc, layers: np.ndarray, expanded, arm_load: np.ndarray):
+def _balance(dm, RF: np.ndarray, F: np.ndarray, forc, layers: np.ndarray, expanded, arm_load: np.ndarray, beam_x=None):
     """Reactions {support: [Fx Fy Fz Mx My Mz]} (moments about the origin; a node held by two supports counts for the first),
     the equilibrium measure (the residual of the free translations, as the other analyses, or the global force balance,
     the larger one) and the global moment balance of one case. F (n, 6) = nodal forces and moments; a nodal force acts on
     the mid-surface, at x + arm_load. A model with composite sections: CalculiX 2.23 writes no forces of the expanded
     nodes of a composite element (measured: zero), so the reaction moment is the one that balances the loads and the
-    reaction forces (given for a single support only; the moment balance is then not a check: None)."""
+    reaction forces (given for a single support only; the moment balance is then not a check: None). `beam_x` = (beam
+    node ids, expanded node ids) of the B32R beams: their expanded-node forces give the reaction moments of held beam
+    nodes as for the shells."""
     n = len(dm.nodes)
     fixed = dm.fixed.reshape(n, 6)
     held = fixed.any(axis=1)
     R = RF - F[:, :3]
+    tr = np.asarray(dm.arrays.get("beam_trusses", np.zeros((0, 2))), np.int64).ravel()
+    if len(tr):        # CalculiX evaluates a SPRINGA force on the deformed line (a second-order force along the bar at its
+        Tn = dm.arrays["shell_frames"][tr]         # ends, measured): no reaction in the free directions of those nodes
+        Rl_ = np.einsum("nji,nj->ni", Tn, R[tr])
+        Rl_[~fixed[tr, :3]] = 0.0
+        R[tr] = np.einsum("nij,nj->ni", Tn, Rl_)
     # moment of the forces of the expanded nodes (every layer) about their shell node: arm = the expanded node - the node
     tris, t_el = dm.arrays["shell_tris"], dm.arrays["shell_t"]
     v = np.broadcast_to(tris[:, None, SLOT_NODE], layers.shape).reshape(-1)
     xid = layers.reshape(-1)
+    if beam_x is not None:
+        v, xid = np.concatenate([v, beam_x[0]]), np.concatenate([xid, beam_x[1]])
     keep = held[v]
     _, u = np.unique(np.stack([v[keep], xid[keep]], axis=1), axis=0, return_index=True)
     v, xid = v[keep][u], xid[keep][u]
@@ -520,10 +631,15 @@ def _balance(dm, RF: np.ndarray, F: np.ndarray, forc, layers: np.ndarray, expand
                   + (np.abs(F[:, 3:]).sum() + np.abs(Mr[held]).sum()) / t_el.mean()) + 1e-300
     Rl = np.einsum("nji,nj->ni", dm.arrays["shell_frames"], R)             # in the node axes of the held DOFs
     free = ~fixed[:, :3]
-    if len(dm.tets):                                    # mixed: at a node shared by a shell and a solid CalculiX reports the
-        coupled = np.zeros(n, bool)                     # force of the expanded shell as RF (measured), not a residual
+    coupled = np.zeros(n, bool)                         # mixed: at a node shared by a shell and a solid CalculiX reports the
+    if len(dm.tets):                                    # force of the expanded shell as RF (measured), not a residual
         coupled[np.intersect1d(np.unique(tris), np.unique(dm.tets))] = True
-        free &= ~coupled[:, None]
+    if "beam_elements" in dm.arrays:                    # likewise a beam node on a mesh node (the joint), and the two
+        bn = np.unique(dm.arrays["beam_elements"])      # nodes of a released end (the force of the tie)
+        coupled[bn[bn < dm.info["beams"]["first_node"]]] = True
+        coupled[np.asarray(dm.arrays["beam_ties"], np.int64).ravel()] = True
+    coupled[tr] = True
+    free &= ~coupled[:, None]
     resid = float(np.abs(Rl[free]).sum() / scale)
     fsum = F[:, :3].sum(axis=0) + R[held].sum(axis=0)
     x = dm.nodes - dm.nodes.mean(axis=0)                                  # moments about the centroid of the nodes

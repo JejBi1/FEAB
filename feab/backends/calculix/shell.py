@@ -99,6 +99,7 @@ def write_deck(dm, path: str | Path, procedure: str, modes: int = 10, title: str
                                  None if iso else dm.Ctab[mi])
                    + f"*SOLID SECTION, ELSET=ES{gi + 1}, MATERIAL=MS{gi + 1}\n")
         solids.append({"material": names[mi] if mi < len(names) else None, "elements": int(len(els))})
+    out.append(beam_cards(dm, procedure, len(tris) + len(dm.tets)))
     T = dm.arrays.get("shell_frames")
     local = np.zeros(len(dm.nodes), bool) if T is None else ~np.isclose(T, np.eye(3), atol=1e-12).all(axis=(1, 2))
     if local.any():
@@ -110,13 +111,22 @@ def write_deck(dm, path: str | Path, procedure: str, modes: int = 10, title: str
     fixed = np.nonzero(dm.fixed)[0]
     out.append(boundary_card(fixed, dm.g[fixed], ncomp=6))
     if procedure == "static":
+        acc = dm.arrays.get("beam_accel")
         for k, case in enumerate(dm.case_names):
             f = dm.F[:, k].copy()
+            grav = "*DLOAD, OP=NEW\n" if acc is not None and np.any(acc[:k]) else ""   # a load of a step stays in ccx
+            if acc is not None and np.any(acc[k]):             # the beams: *DLOAD GRAV instead of their nodal inertia forces
+                f.reshape(-1, 2, 3)[:, 0] -= dm.arrays["beam_mass"][:, None] * acc[k][None, :]
+                a = float(np.linalg.norm(acc[k]))
+                grav = "*DLOAD, OP=NEW\n" + "".join(f"EB{mi + 1}, GRAV, {_f(a)}, " + ", ".join(_f(c / a) for c in acc[k]) + "\n"
+                                                    for mi in beam_members(dm))
             if local.any():                                    # loads of a node with local axes: in those axes
                 f6 = f.reshape(-1, 2, 3)
                 f6[local] = np.einsum("nji,ngj->ngi", T[local], f6[local])
+            beam_print = "*EL PRINT, ELSET=EBALL\nS\n" if beam_members(dm) else ""   # the section forces of the beams
             out.append(f"** load case {k + 1}: {text(case)}\n*STEP\n*STATIC, SOLVER=SPOOLES\n" + cload_card(f, ", OP=NEW", 6)
-                       + "*NODE PRINT, NSET=NALL, GLOBAL=YES\nU, RF\n*NODE FILE\nU, RF\n*EL FILE\nS\n*END STEP\n")
+                       + grav + "*NODE PRINT, NSET=NALL, GLOBAL=YES\nU, RF\n*NODE FILE\nU, RF\n*EL FILE\nS\n" + beam_print
+                       + "*END STEP\n")
     elif procedure == "modal":
         if modes < 1:
             raise DeckError("modes must be at least 1")
@@ -129,7 +139,78 @@ def write_deck(dm, path: str | Path, procedure: str, modes: int = 10, title: str
             "sections": [{"material": names[mi] if 0 <= mi < len(names) else None,
                           "layup": dm.info["layups"][li]["part"] if li >= 0 else None, "thickness": t, "offset": off,
                           "elements": int(len(els))} for mi, t, _, off, li, els in grp],
-            **({"solids": solids} if solids else {})}
+            **({"solids": solids} if solids else {}),
+            **({"beams": int(len(dm.arrays["beam_elements"]))} if "beam_elements" in dm.arrays else {})}
+
+
+def beam_ids(dm) -> np.ndarray:
+    """Element ids of the B32R beams (after the shells and the solids)."""
+    k = len(dm.arrays.get("beam_elements", ()))
+    return len(dm.arrays["shell_tris"]) + len(dm.tets) + 1 + np.arange(k)
+
+
+def _beam_constants(m: dict) -> dict:
+    """Engineering constants of a beam material in the member axes: E in every direction, nu 0, G of the material (beam
+    theory: no lateral strain, so a cross-section tied rigidly at a knot does not stiffen the beam)."""
+    E, G = m["E"], m["G"]
+    return {"E1": E, "E2": E, "E3": E, "nu12": 0.0, "nu13": 0.0, "nu23": 0.0, "G12": G, "G13": G, "G23": G}
+
+
+def beam_members(dm) -> list[int]:
+    """Indices of the B32R members (not the trusses) of a model with beams."""
+    return [mi for mi, m in enumerate(dm.info.get("beams", {}).get("members", [])) if m.get("kind", "beam") != "truss"]
+
+
+def beam_cards(dm, procedure: str, before: int) -> str:
+    """The frame members: per beam member *ELEMENT TYPE=B32R (ids after the `before` shell and solid elements), its
+    material (`_beam_constants` in the member axes) and per group of elements with the same axes (one group on a straight
+    member, one per element on an arc) an *ORIENTATION and a *BEAM SECTION (the dims of `_beams.ccx_section`, the
+    1-direction = the section axis z of FEAB); per truss member a SPRINGA (k = E A / L) and MASS elements (rho A L / 2) at
+    its ends; the released ends tied to their frame nodes in the three translations (*EQUATION)."""
+    if "beams" not in dm.info:
+        return ""
+    els, own, axes = dm.arrays["beam_elements"], dm.arrays["beam_member"], dm.arrays["beam_axes"]
+    out = []
+    for mi in beam_members(dm):
+        m = dm.info["beams"]["members"][mi]
+        k = np.nonzero(own == mi)[0]
+        if procedure == "modal" and m["rho"] <= 0:
+            raise DeckError(f"member {m['name']!r}: the material needs a density for natural frequencies")
+        out.append(f"** member {text(m['name'])}: section {text(m['section'])}\n*ELEMENT, TYPE=B32R, ELSET=EB{mi + 1}\n"
+                   + _lines("%d, %d, %d, %d", np.column_stack([before + 1 + k, els[k] + 1]))
+                   + material_card(f"MB{mi + 1}", m["material"], 0.0, 0.0, m["rho"], eng=_beam_constants(m)))
+        _, grp = np.unique(np.round(axes[k].reshape(len(k), 9), 12), axis=0, return_inverse=True)
+        grp = grp.ravel()
+        for g in range(int(grp.max()) + 1):
+            name = f"EB{mi + 1}" if grp.max() == 0 else f"EB{mi + 1}_{g + 1}"
+            R = axes[k[grp == g][0]]
+            if grp.max() > 0:
+                out.append(f"*ELSET, ELSET={name}\n" + _lines("%d", (before + 1 + k[grp == g])[:, None]))
+            out.append(f"*ORIENTATION, NAME=O{name}\n" + ", ".join(_f(v) for v in (*R[0], *R[1])) + "\n"
+                       + f"*BEAM SECTION, ELSET={name}, MATERIAL=MB{mi + 1}, SECTION={m['ccx_section']}, "
+                         f"ORIENTATION=O{name}\n"
+                       + ", ".join(_f(v) for v in m["dims"]) + "\n" + ", ".join(_f(v) for v in R[2]) + "\n")
+    nxt = before + 1 + len(els)
+    for t, mi in enumerate(dm.arrays["beam_truss_member"]):
+        m = dm.info["beams"]["members"][mi]
+        a, b = dm.arrays["beam_trusses"][t]
+        mass = m["rho"] * m["A"] * m["length"] / 2
+        if procedure == "modal" and mass <= 0:
+            raise DeckError(f"member {m['name']!r}: the material needs a density for natural frequencies")
+        out.append(f"** truss member {text(m['name'])}: section {text(m['section'])}\n"
+                   f"*ELEMENT, TYPE=SPRINGA, ELSET=ET{mi + 1}\n{nxt}, {a + 1}, {b + 1}\n*SPRING, ELSET=ET{mi + 1}\n\n{_f(m['k'])}\n")
+        nxt += 1
+        if mass > 0:
+            out.append(f"*ELEMENT, TYPE=MASS, ELSET=MT{mi + 1}\n{nxt}, {a + 1}\n{nxt + 1}, {b + 1}\n"
+                       f"*MASS, ELSET=MT{mi + 1}\n{_f(mass)}\n")
+            nxt += 2
+    ties = dm.arrays.get("beam_ties")
+    if ties is not None and len(ties):
+        out.append("** released member ends: tied to the frame node in the translations (a spherical hinge)\n*EQUATION\n"
+                   + "".join(f"2\n{a + 1}, {d}, 1., {f + 1}, {d}, -1.\n" for a, f in ties for d in (1, 2, 3)))
+    if beam_members(dm):
+        out.append("*ELSET, ELSET=EBALL\n" + "".join(f"EB{mi + 1}\n" for mi in beam_members(dm)))
+    return "".join(out)
 
 
 def _frd_nodes(body: str) -> tuple[np.ndarray, np.ndarray]:
@@ -209,15 +290,69 @@ def expansion(path: str | Path, m: int) -> tuple[np.ndarray, np.ndarray, np.ndar
     return expansion_of_text(frd.read_text(path), m, str(path))
 
 
-def read_expanded(path: str | Path, m: int, names) -> tuple[np.ndarray, dict[str, list], tuple[np.ndarray, np.ndarray]]:
+def read_expanded(path: str | Path, m: int, names, dm=None):
     """The expansion (m, L, 15) of the m shell elements, the result blocks named in `names` ({name: [Block]}) and the
-    expanded nodes (ids, coordinates), the .frd read once."""
+    expanded nodes (ids, coordinates), the .frd read once; with the discrete model `dm` of a model with beams also the
+    beam expansion (`beam_expansion`: pairs of beam node and expanded node, and the expanded elements X20) as the fourth
+    and fifth item."""
     txt = frd.read_text(path)
     got = {k: [] for k in names}
     for b in frd.parse_frd(txt, tuple(names), str(path)):
         got[b.name].append(b)
     conn, ids, xyz = expansion_of_text(txt, m, str(path))
+    if dm is not None:
+        return conn, got, (ids, xyz), *beam_expansion(txt, dm)
     return conn, got, (ids, xyz)
+
+
+FRD_HE20 = np.r_[0:12, 16:20, 12:16]      # CalculiX node k of a C3D20 = node FRD_HE20[k] of the .frd element (type 4)
+
+
+def beam_expansion(txt: str, dm) -> tuple[tuple[np.ndarray, np.ndarray], np.ndarray]:
+    """The expanded nodes of the B32R beams (frd type 4, 20 nodes per element) assigned to their beam nodes: ((beam node
+    ids (k,), expanded node ids (k,)), each pair once; the coordinates (e, 20, 3) of the expanded elements in the CalculiX
+    node order). An expanded node belongs to the beam node of its element nearest along the element axis (CalculiX expands
+    a beam node into the nodes of its cross-section)."""
+    els = dm.arrays.get("beam_elements")
+    if els is None or not len(els):
+        return (np.zeros(0, np.int64), np.zeros(0, np.int64)), np.zeros((0, 20, 3))
+    want = {int(e): k for k, e in enumerate(beam_ids(dm))}
+    conn, cur, ids, xyz = {}, None, [], []
+    for kind, _, body in frd.iter_blocks(txt):
+        if kind == "2C":
+            i, x = _frd_nodes(body)
+            ids.append(i)
+            xyz.append(x)
+        elif kind == "3C":
+            for ln in body.splitlines():
+                if ln.startswith(" -1"):
+                    f = ln.split()
+                    cur = conn.setdefault(want[int(f[1])], []) if int(f[1]) in want else None
+                elif ln.startswith(" -2") and cur is not None:
+                    cur.extend(int(v) for v in ln[3:].split())
+            break
+    if len(conn) != len(els) or any(len(v) != 20 for v in conn.values()):
+        raise DeckError("the expanded B32R elements (20 nodes) are missing or incomplete in the .frd")
+    ids, xyz = np.concatenate(ids), np.concatenate(xyz)
+    lut = np.full(int(ids.max()) + 1, -1, np.int64)
+    lut[ids] = np.arange(len(ids))
+    bn, xn, X20 = [], [], []
+    for k, e in enumerate(els):
+        xid = np.array(conn[k], np.int64)
+        X20.append(xyz[lut[xid[FRD_HE20]]])
+        P = dm.nodes[e]                                            # end, middle, end
+        ax = (P[2] - P[0]) / np.linalg.norm(P[2] - P[0])
+        s = (xyz[lut[xid]] - P[0]) @ ax
+        near = np.argmin(np.abs(s[:, None] - ((P - P[0]) @ ax)[None, :]), axis=1)
+        bn.append(e[near])
+        xn.append(xid)
+    pairs = np.unique(np.stack([np.concatenate(bn), np.concatenate(xn)], axis=1), axis=0)
+    X20 = np.array(X20)
+    other = X20[:, [1, 2, 3, 0, 5, 6, 7, 4]]                          # the edges of the two faces 1-4 and 5-8: their middle
+    off = np.linalg.norm(X20[:, 8:16] - 0.5 * (X20[:, :8] + other), axis=2)    # nodes 9-16 (also on an arc element)
+    if (off > 0.25 * np.linalg.norm(other - X20[:, :8], axis=2)).any():
+        raise DeckError("the expanded B32R elements are not in the C3D20 node order")
+    return (pairs[:, 0], pairs[:, 1]), X20
 
 
 def gather(block, ids: np.ndarray, ncomp: int) -> np.ndarray:

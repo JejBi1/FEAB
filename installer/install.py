@@ -1,13 +1,16 @@
 """FEAB installer for Windows (standard library only; no admin rights, everything in one folder).
 
     python installer/install.py [--target DIR] [--extras ui,mcp] [--modules nastran] [--no-shortcuts] [--dry-run]
+    python installer/install.py --uninstall [--target DIR] [--dry-run]
 
 Steps: a virtual environment `.venv` in the target folder (the FEAB folder by default), `pip install` of FEAB with the
 extras (ui = the window, mcp = the MCP server, direct = rslab) and of the optional modules of `modules/` (e.g. nastran =
 the Nastran cross-check), launchers `FEAB.bat` (window), `FEAB MCP.bat` (MCP server, stdio) and `FEAB shell.bat` (a
 console in the environment), Start menu shortcuts (Windows, through PowerShell; skipped when it is not available), and
 `doctor`: the found CalculiX and MYSTRAN executables (FEAB_CCX / FEAB_MYSTRAN, tools/, an installed FEA Studio, PATH).
-`--dry-run` prints the plan as JSON and changes nothing.
+`--dry-run` prints the plan as JSON and changes nothing. `--uninstall` removes what the installation made (`.venv`, the
+launchers, the Start menu folder FEAB), never the FEAB files or projects; it must run from a Python outside that `.venv`
+(`Uninstall FEAB.bat` takes the base Python of the environment).
 """
 from __future__ import annotations
 
@@ -71,7 +74,7 @@ def make_shortcuts(target: Path) -> list[str]:
     ps = shutil.which("powershell")
     if ps is None:
         return []
-    menu = Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs/FEAB"
+    menu = start_menu()
     menu.mkdir(parents=True, exist_ok=True)
     made = []
     for name in ("FEAB.bat", "FEAB MCP.bat"):
@@ -81,6 +84,35 @@ def make_shortcuts(target: Path) -> list[str]:
         if subprocess.run([ps, "-NoProfile", "-Command", script], capture_output=True).returncode == 0:
             made.append(str(lnk))
     return made
+
+
+def start_menu() -> Path:
+    return Path(os.environ.get("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs/FEAB"
+
+
+def _menu_points_to(target: Path) -> bool:
+    """The Start menu shortcuts of FEAB start the launchers of `target` (a .lnk keeps its target path as text), so the
+    uninstallation of another copy leaves them."""
+    links = list(start_menu().glob("*.lnk"))
+    keys = [str(target).lower().encode(enc) for enc in ("utf-16-le", "mbcs" if os.name == "nt" else "utf-8", "utf-8")]
+    return bool(links) and all(any(k in lk.read_bytes().lower() for k in keys) for lk in links)
+
+
+def uninstall(target: Path, dry_run: bool = False) -> list[str]:
+    """Remove the environment, the launchers and the Start menu folder of an installation; the removed (or, dry run, the
+    existing) paths. Refused from the Python of that environment (it cannot delete itself)."""
+    venv = target / ".venv"
+    if Path(sys.prefix).resolve() == venv.resolve():
+        raise SystemExit("run the uninstaller with a Python outside the FEAB environment (Uninstall FEAB.bat does)")
+    items = [venv, *(target / n for n in LAUNCHERS), *([start_menu()] if os.name == "nt" and _menu_points_to(target) else [])]
+    out = [str(p) for p in items if p.exists()]
+    if not dry_run:
+        for p in items:
+            if p.is_dir():
+                shutil.rmtree(p)
+            elif p.exists():
+                p.unlink()
+    return out
 
 
 def doctor(target: Path) -> dict:
@@ -103,7 +135,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--modules", default="", help="optional modules of modules/ (e.g. nastran)")
     ap.add_argument("--no-shortcuts", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="print the plan and change nothing")
+    ap.add_argument("--uninstall", action="store_true", help="remove the environment, the launchers and the shortcuts")
     a = ap.parse_args(argv)
+    if a.uninstall:
+        gone = uninstall(Path(a.target).resolve(), a.dry_run)
+        print(("would remove: " if a.dry_run else "removed: ") + (", ".join(gone) or "nothing (not installed)"))
+        return 0
     if sys.version_info < (3, 11):
         print(f"FEAB needs Python 3.11 or newer (this is {sys.version.split()[0]})", file=sys.stderr)
         return 1

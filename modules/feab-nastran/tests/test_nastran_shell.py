@@ -184,3 +184,54 @@ def test_mixed_model_deck(tmp_path):
     shell_grids = {g for e in range(m) for g in b.elements[e + 1].node_ids}
     assert len(shell_grids & set(conn.ravel() + 1)) == 17                # the joint (size 2.5)
     assert {b.properties[b.elements[m + 1].pid].type, b.properties[b.elements[1].pid].type} == {"PSOLID", "PSHELL"}
+
+
+def test_mixed_model_with_beams_deck(tmp_path):
+    """Frame members in the shell deck: two CBAR per B32R element on its grids (a curved member as chords), PBAR with the
+    FEAB section values, CROD + PROD for a truss member, an MPC tie (components 1-3) for a released end."""
+    from pyNastran.bdf.bdf import read_bdf
+    from tests.test_shell_beams import session
+    s = session(tmp_path, "occ.addRectangle(0, 0, 0, 50, 10)", 2.5, 2.0)
+    s.run("set_frame", nodes=[{"name": "J", "xyz": [50, 5, 0]}, {"name": "M", "xyz": [75, 5, 0]},
+                              {"name": "T", "xyz": [100, 5, 0]}, {"name": "U", "xyz": [75, 5, 25]}],
+          sections=[{"name": "S", "material": "Steel", "shape": "rhs", "dims": {"h": 12.0, "b": 8.0, "t": 1.0}},
+                    {"name": "R", "material": "Steel", "shape": "circle", "dims": {"d": 4.0}}],
+          members=[{"name": "a", "start": "J", "end": "M", "section": "S", "release_start": ["T", "My", "Mz"]},
+                   {"name": "b", "start": "M", "end": "T", "section": "S", "through": [87.5, 5, 6.0]},
+                   {"name": "c", "start": "U", "end": "T", "section": "R", "kind": "truss"}])
+    s.run("add_analysis", name="A", type="shell_static", beams=1)
+    s.run("add_support", analysis="A", kind="shell_support", selection="Root", type="fixed")
+    s.run("add_support", analysis="A", kind="frame_support", node="U")
+    s.run("add_load", analysis="A", case="F", kind="node_load", node="T", force=[0, 0, -10.0])
+    info = s.run("export_bdf", analysis="A", path=str(tmp_path / "b.bdf"))
+    dm = s._discrete(s.project.analysis("A"))
+    b = read_bdf(str(tmp_path / "b.bdf"), debug=None)
+    els = dm.arrays["beam_elements"]
+    bars = [e for e in b.elements.values() if e.type == "CBAR"]
+    rods = [e for e in b.elements.values() if e.type == "CROD"]
+    assert len(bars) == 2 * len(els) == info["beams"]["cbar"] and len(rods) == 1
+    pairs = {tuple(e.node_ids) for e in bars}
+    assert all((int(r[0]) + 1, int(r[1]) + 1) in pairs and (int(r[1]) + 1, int(r[2]) + 1) in pairs for r in els)
+    members = dm.info["beams"]["members"]
+    p = b.properties[bars[0].pid]
+    assert p.type == "PBAR" and abs(p.A / members[0]["A"] - 1) < 1e-9 and abs(p.i1 / members[0]["Iz"] - 1) < 1e-9 \
+        and abs(p.i2 / members[0]["Iy"] - 1) < 1e-9 and abs(p.j / members[0]["J"] - 1) < 1e-9     # large field: 10 digits
+    assert abs(p.k1 * p.A / members[0]["Asy"] - 1) < 1e-9 and abs(p.k2 * p.A / members[0]["Asz"] - 1) < 1e-9
+    assert abs(b.properties[rods[0].pid].A / (math.pi * 4.0) - 1) < 1e-9
+    assert not b.mpcs and str(bars[0].pa) == "456" and not bars[0].pb       # own solver (default): pin flags of the end
+    s.run("add_analysis", name="C", type="shell_static", beams=1, solver="calculix")   # CalculiX model: a tie node + MPC
+    s.run("add_support", analysis="C", kind="shell_support", selection="Root", type="fixed")
+    s.run("add_support", analysis="C", kind="frame_support", node="U")
+    s.run("add_load", analysis="C", case="F", kind="node_load", node="T", force=[0, 0, -10.0])
+    s.run("export_bdf", analysis="C", path=str(tmp_path / "c.bdf"))
+    dmc = s._discrete(s.project.analysis("C"))
+    bc = read_bdf(str(tmp_path / "c.bdf"), debug=None)
+    mpcs = [m for v in bc.mpcs.values() for m in v]
+    a, f = (int(v) + 1 for v in dmc.arrays["beam_ties"][0])
+    assert len(mpcs) == 3 and {(m.nodes[0], m.nodes[1]) for m in mpcs} == {(a, f)}
+    assert "MPC = 2" in (tmp_path / "c.bdf").read_text()
+    from feab.analytic.frame import arc
+    cen, r = arc([75, 5, 0], [87.5, 5, 6.0], [100, 5, 0])[:2]      # the curved member: chords between its arc nodes
+    assert np.allclose(np.linalg.norm(dm.nodes[members[1]["nodes"]] - cen, axis=1), r)
+    v = np.array(bars[0].x)
+    assert abs(np.linalg.norm(v) - 1) < 1e-12 and abs(v @ (dm.nodes[els[0][2]] - dm.nodes[els[0][0]])) < 1e-9   # y normal to x

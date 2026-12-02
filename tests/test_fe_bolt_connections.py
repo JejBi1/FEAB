@@ -7,6 +7,7 @@ import json
 
 import numpy as np
 import pytest
+pytestmark = pytest.mark.slow
 
 from feab.analyses import modal, static
 from feab.analytic import fasteners as fs

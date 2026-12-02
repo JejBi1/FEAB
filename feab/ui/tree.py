@@ -89,7 +89,7 @@ class ModelTree(QWidget):
         self._seen: set[tuple] = set()
         self.view = _View(self)
         self.view.setColumnCount(3)
-        self.view.setHeaderLabels(["Name", "Kind", "State"])
+        self.view.setHeaderLabels([tr("Name"), tr("Kind"), tr("State")])
         self.view.setUniformRowHeights(True)
         self.view.setIndentation(14)
         self.view.setTextElideMode(Qt.TextElideMode.ElideMiddle)
@@ -127,7 +127,7 @@ class ModelTree(QWidget):
         sel_names = {s.name for s in p.selections}
 
         g = dump(p.geometry)
-        self._add(v, "geometry", "", tr("Geometry"), g["kind"], "", detail=(g["path"] if g["kind"] == "step" else f"{len(g['boxes'])} box(es)"))
+        self._add(v, "geometry", "", tr("Geometry"), g["kind"], "", detail=(g["path"] if g["kind"] == "step" else tr("{n} box(es)", n=len(g['boxes']))))
 
         parts = self._group(v, "parts", "Parts")
         names = next((m.part_names for m in (self.session.cached_mesh(n) for n in p.mesh_names()) if m is not None), [])
@@ -231,7 +231,7 @@ class ModelTree(QWidget):
         return self._add(parent, kind, key, tr(title), "", "")
 
     def _add(self, parent, kind: str, key: Any, text: str, kindtext: str, state: str, detail: str = "") -> QTreeWidgetItem:
-        it = QTreeWidgetItem(parent, [text, kindtext, state])
+        it = QTreeWidgetItem(parent, [text, kindtext, tr(state)])        # the colour goes by the English state
         it.setData(0, ROLE, (kind, key))
         tip = f"{text}" + (f"\n{detail}" if detail else "")
         for c in range(3):
@@ -327,7 +327,7 @@ class ModelTree(QWidget):
             if ok:
                 menu.addAction(text, fn)
         if kind in ADD_KIND:
-            menu.addAction(f"Add {LABEL[ADD_KIND[kind]]}...", lambda: self.addRequested.emit(ADD_KIND[kind], key))
+            menu.addAction(tr("Add {what}...", what=tr(LABEL[ADD_KIND[kind]])), lambda: self.addRequested.emit(ADD_KIND[kind], key))
         if kind == "part":                                     # hide / ignore without editing the geometry
             p = self.session.project_data()
             now = "ignored" if key in p.ignored_parts else "hidden" if key in p.hidden_parts else "shown"
@@ -356,14 +356,14 @@ class ModelTree(QWidget):
     def _title(self, kind: str, key: Any) -> str:
         """The name of an item as a person reads it ("load force of case Down")."""
         if kind in ("material", "selection", "csys", "mesh", "analysis"):
-            return f"{LABEL[kind]} {key!r}"
+            return f"{tr(LABEL[kind])} {key!r}"
         a = self.session.project_data().analysis(key[0]) if isinstance(key, tuple) and key else None
         if kind == "case":
-            return f"load case {key[1]!r} of {key[0]!r}"
+            return tr("load case {case!r} of {analysis!r}", case=key[1], analysis=key[0])
         if a is not None and kind in ("support", "connection", "probe"):
-            return f"{kind} {getattr(a, kind + 's')[key[1]].KIND} of {key[0]!r}"
+            return tr("{what} {kind} of {analysis!r}", what=tr(kind), kind=getattr(a, kind + 's')[key[1]].KIND, analysis=key[0])
         if a is not None and kind == "load":
-            return f"load {next(c for c in a.cases if c.name == key[1]).loads[key[2]].KIND} of case {key[1]!r}"
+            return tr("load {kind} of case {case!r}", kind=next(c for c in a.cases if c.name == key[1]).loads[key[2]].KIND, case=key[1])
         return f"{kind} {key!r}"
 
     def _feature_name(self, kind: str, key: tuple) -> str:
@@ -380,7 +380,7 @@ class ModelTree(QWidget):
             return False
         try:
             title = self._title(kind, key)
-            if confirm and not self.ask_yes("Delete", f"Delete the {title}?"):
+            if confirm and not self.ask_yes(tr("Delete"), tr("Delete the {what}?", what=title)):
                 return False
             cmd, args = self._delete_command(kind, key)
             try:
@@ -388,7 +388,8 @@ class ModelTree(QWidget):
             except CommandError as e:
                 if "force=true" not in str(e):
                     raise
-                if not self.ask_yes("Delete", f"{str(e).split(': ', 1)[-1].split(' (force')[0]}\n\nDelete it with those anyway?"):
+                if not self.ask_yes(tr("Delete"), str(e).split(': ', 1)[-1].split(' (force')[0]
+                                    + "\n\n" + tr("Delete it with those anyway?")):
                     return False
                 self._run(cmd, **args, force=True)
         except (CommandError, SchemaError, KeyError, IndexError) as e:
@@ -427,7 +428,7 @@ class ModelTree(QWidget):
                 analysis, old = key[0], self._feature_name(kind, key)
                 if not old:
                     raise CommandError(f"this {kind} has no name: give it one in its form")
-            new = new_name if new_name is not None else self.ask_text("Rename", f"New name of the {self._title(kind, key)}:", old)
+            new = new_name if new_name is not None else self.ask_text(tr("Rename"), tr("New name of the {what}:", what=self._title(kind, key)), old)
             if not new or new == old:
                 return False
             self._run("rename", kind=kind, name=old, new_name=new, analysis=analysis)

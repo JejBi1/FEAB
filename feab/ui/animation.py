@@ -21,6 +21,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton, QSlider, QWidget
 
 from feab.ui.scene import auto_scale
+from feab.ui.i18n import tr
 
 _UNSET = object()
 STEPS_PER_SECOND = 10.0         # a time result runs through its output times at this rate (speed 1)
@@ -236,7 +237,7 @@ class AnimationBar(QWidget):
             self.slider.blockSignals(False)
             self._label(a.view.step_index(a.step))
         self.btn.setChecked(a.playing)
-        self.btn.setText("Stop" if a.playing else "Play")
+        self.btn.setText(tr("Stop") if a.playing else tr("Play"))
 
     def _label(self, j: int) -> None:
         v = self.anim.view
@@ -247,7 +248,7 @@ class AnimationBar(QWidget):
 
     def _on_playing(self, on: bool) -> None:
         self.btn.setChecked(on)
-        self.btn.setText("Stop" if on else "Play")
+        self.btn.setText(tr("Stop") if on else tr("Play"))
 
     def _on_frame(self, _phase: float, step: int) -> None:
         if step >= 0 and self.anim.mode == "time":

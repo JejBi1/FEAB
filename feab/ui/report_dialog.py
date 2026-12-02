@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QLineEdit, QListWidget, QListWidgetItem, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 from feab.app.session import Session
+from feab.ui.i18n import tr
 
 LANG_NAMES = (("cs", "Čeština"), ("en", "English"))
 
@@ -32,7 +33,7 @@ class ReportDialog(QDialog):
     def __init__(self, session: Session, parent: QWidget | None = None, current: str = "") -> None:
         super().__init__(parent)
         self.session = session
-        self.setWindowTitle("Calculation report")
+        self.setWindowTitle(tr("Calculation report"))
         self.resize(560, 640)
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel("Analyses in the report (an analysis that is not solved is reported by its setup only):"))
@@ -107,7 +108,7 @@ class ReportDialog(QDialog):
                 if self.lst_fields.item(i).checkState() == Qt.CheckState.Checked]
 
     def _browse(self) -> None:
-        p, _ = QFileDialog.getSaveFileName(self, "Report file", self.edt_path.text(), "HTML (*.html)")
+        p, _ = QFileDialog.getSaveFileName(self, tr("Report file"), self.edt_path.text(), "HTML (*.html)")
         if p:
             self.edt_path.setText(p if p.lower().endswith(".html") else p + ".html")
 

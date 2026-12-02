@@ -77,7 +77,10 @@ def test_triangles_and_surface_layout(session, bracket):
     from feab.app.preview import preview_of
     pv = preview_of(session)
     s = pv.surface()
-    assert set(s) == {"nodes", "triangles", "edges", "face_id", "part_id", "part_names"}
+    assert set(s) == {"nodes", "triangles", "edges", "face_id", "part_id", "part_names", "curve_segments", "curve_id",
+                      "vertex_node", "vertex_id"}
+    assert len(s["curve_id"]) == len(s["curve_segments"]) == len(s["edges"]) and len(set(s["curve_id"].tolist())) > 10
+    assert len(s["vertex_id"]) == len(s["vertex_node"]) > 8 and s["vertex_node"].max() < len(s["nodes"])
     assert len(s["triangles"]) == len(s["face_id"]) == len(s["part_id"]) > 100
     assert s["triangles"].max() < len(s["nodes"]) and s["edges"].shape[1] == 2 and len(s["edges"]) > 0
     # the triangles of a planar face cover its area

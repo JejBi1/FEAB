@@ -18,6 +18,14 @@ What is written (the same model as the CalculiX S6 deck, `feab.backends.calculix
 - loads: FORCE and MOMENT (CID 0) from the FEAB consistent nodal forces and moments, so the load vectors are identical;
 - a mixed model: the solid elements as CTETRA after the shells (element len(shells) + e + 1, `bdf.solid_cards`), sharing
   the grids of the joint (a grid of the solids alone keeps its components 4-6 unused: AUTOSPC);
+- the frame members of a model with beams (setting `beams` 1, `feab.analyses._beams`): a B32R element of CalculiX (end,
+  middle, end) is two CBAR (end - middle, middle - end) on the same grids, so a curved member is a chain of chords; a
+  PBAR per member with the section values of FEAB (A, I1 = Iz, I2 = Iy, J, K1 = A_sy / A, K2 = A_sz / A: the true
+  section, also the rounded rhs whose corners the CalculiX BOX leaves out) and a MAT1 (E, nu, rho of the material); the
+  orientation vector of a CBAR = the member axis y of its element (plane 1 = x-y). A truss member: CROD + PROD (A). A
+  released end of the own solver (the default) = the pin flags PA / PB of the end CBAR (the released components);
+  of the CalculiX model (a spherical hinge: a node of its own tied in the translations) = MPC of components 1-3 between
+  that grid and the grid of the frame node (MPC set `extras.MPC_SID`), the CBAR on it keeping all its DOFs. Ids after the shells and the solids: CBAR, then CROD; PBAR / PROD and MAT1 ids after the sections;
 - SOL 101 (one SUBCASE per load case) or SOL 103 (EIGRL, consistent mass), from `bdf.start`.
 """
 from __future__ import annotations
@@ -29,8 +37,64 @@ import numpy as np
 from feab.backends import elastic_constants
 from feab.backends.calculix.shell import groups
 from feab_nastran.bdf import BdfError, _Cards, check_solution, solid_cards, spc_cards, start
+from feab_nastran.extras import MPC_SID
 
 CORD_ID0 = 1                      # CORD2R ids: the local node axes first, then one per layup
+
+
+def _pin(release: list[str]) -> int | None:
+    """The pin flag of a CBAR end (components 1-6 in the element axes) of FEAB end releases N Vy Vz T My Mz."""
+    from feab.model.frame import END_FORCES
+    code = "".join(str(END_FORCES.index(r) + 1) for r in sorted(release, key=END_FORCES.index))
+    return int(code) if code else None
+
+
+def beam_cards(c: _Cards, dm, sol: str, first_id: int, first_eid: int) -> dict:
+    """The frame members of a model with beams: MAT1 + PBAR (or PROD) per member, CBAR per half of a B32R element, CROD per
+    truss member, MPC for the released ends (see the module text); returns the counts and ids."""
+    bm = dm.info["beams"]
+    els, own, axes = dm.arrays["beam_elements"], dm.arrays["beam_member"], dm.arrays["beam_axes"]
+    eid, pid = first_eid, first_id
+    out = {"cbar": 0, "crod": 0, "mpc": 0, "first_property": first_id, "first_element": first_eid, "members": []}
+    trusses = dm.arrays.get("beam_trusses", np.zeros((0, 2)))
+    for mi, m in enumerate(bm["members"]):
+        if sol == "modal" and m["rho"] <= 0:
+            raise BdfError(f"member {m['name']!r}: the material needs a density for natural frequencies")
+        c.comment(f"member {m['name']}: section {m['section']} ({m['kind']})")
+        c.large("MAT1", [pid, float(m["E"]), None, float(m["nu"]), float(m["rho"])])
+        if m["kind"] == "truss":
+            c.large("PROD", [pid, pid, float(m["A"])])
+            t = int(np.nonzero(np.asarray(dm.arrays["beam_truss_member"]) == mi)[0][0])
+            a, b = (int(v) for v in trusses[t])
+            c.small("CROD", [eid, pid, a + 1, b + 1])
+            out["members"].append({"member": m["name"], "property": pid, "elements": [eid]})
+            eid += 1
+            out["crod"] += 1
+        else:
+            Asy, Asz = m["Asy"], m["Asz"]
+            c.large("PBAR", [pid, pid, float(m["A"]), float(m["Iz"]), float(m["Iy"]), float(m["J"]), None, None,
+                             None, None, None, None, None, None, None, None, float(Asy / m["A"]), float(Asz / m["A"])])
+            first = eid
+            ks = np.nonzero(own == mi)[0]
+            tied = bool(m.get("released"))                  # CalculiX model: released ends are tie nodes (MPC below)
+            pins = [None if tied else _pin(m.get(f"release_{e}", [])) for e in ("start", "end")]
+            for k in ks:
+                y = axes[k][1]
+                for h, (ga, gb) in enumerate(((els[k][0], els[k][1]), (els[k][1], els[k][2]))):
+                    pa = pins[0] if (k == ks[0] and h == 0) else None
+                    pb = pins[1] if (k == ks[-1] and h == 1) else None
+                    c.large("CBAR", [eid, pid, int(ga) + 1, int(gb) + 1, *(float(v) for v in y),
+                                     *([None, pa, pb] if (pa or pb) else [])])
+                    eid += 1
+                    out["cbar"] += 1
+            out["members"].append({"member": m["name"], "property": pid, "elements": [first, eid - 1]})
+        pid += 1
+    for a, f in np.asarray(dm.arrays.get("beam_ties", np.zeros((0, 2))), np.int64).reshape(-1, 2):
+        for comp in (1, 2, 3):                           # the released end follows the frame node in the translations
+            c.small("MPC", [MPC_SID, int(a) + 1, comp, 1.0, int(f) + 1, comp, -1.0])
+            out["mpc"] += 1
+    return out
+
 
 
 def _cord(c: _Cards, cid: int, ex, ez) -> None:
@@ -49,7 +113,8 @@ def write_shell_bdf(dm, path: str | Path, sol: str = "static", modes: int = 10, 
     if sol == "modal" and any(g[2] <= 0 for g in grp):
         raise BdfError("every material needs a density for natural frequencies")
     fixed = np.nonzero(dm.fixed)[0]
-    c, load_sid, _ = start(dm, sol, modes, title, bool(len(fixed)), False, False, grid_forces)
+    ties = np.asarray(dm.arrays.get("beam_ties", np.zeros((0, 2))), np.int64).reshape(-1, 2)
+    c, load_sid, _ = start(dm, sol, modes, title, bool(len(fixed)), bool(len(ties)), False, grid_forces)
     c.small("PARAM", ["AUTOSPC", "YES"])
     # ------------------------------------------------------------------ coordinate systems and grids
     T = dm.arrays.get("shell_frames")
@@ -104,6 +169,8 @@ def write_shell_bdf(dm, path: str | Path, sol: str = "static", modes: int = 10, 
         sections.append({"pid": pid, "layup": layups[li]["part"] if li >= 0 else None, "thickness": t, "zoffs": zoffs,
                          "material": names[mi] if 0 <= mi < len(names) else None, "elements": int(len(els))})
     solids = solid_cards(c, dm, None, len(grp) + len(ply_mid) + 1, len(tris) + 1) if len(dm.tets) else []
+    beams = beam_cards(c, dm, sol, len(grp) + len(ply_mid) + len(solids) + 1, len(tris) + len(dm.tets) + 1) \
+        if "beams" in dm.info else {}
     # ------------------------------------------------------------------ constraints (in the CD axes of the grid)
     nonzero = spc_cards(c, dm, sol == "static")
     # ------------------------------------------------------------------ loads (global axes)
@@ -122,7 +189,8 @@ def write_shell_bdf(dm, path: str | Path, sol: str = "static", modes: int = 10, 
     c.lines.append("ENDDATA")
     Path(path).write_text("\n".join(c.lines) + "\n", encoding="ascii", newline="\n")
     return {"sol": 101 if sol == "static" else 103, "path": str(path), "nodes": n, "elements": int(len(tris)),
-            "element": "CTRIA6", "sections": sections, **({"solids": solids} if solids else {}), "spc_dofs": int(len(fixed)), "prescribed_nonzero": len(nonzero),
+            "element": "CTRIA6", "sections": sections, **({"solids": solids} if solids else {}),
+            **({"beams": beams} if beams else {}), "spc_dofs": int(len(fixed)), "prescribed_nonzero": len(nonzero),
             "load_cards": n_cards, "local_axes_grids": int(local.sum()),
             "cases": [{"subcase": k + 1, "name": nm, "load_sid": load_sid.get(k)} for k, nm in enumerate(dm.case_names)]
             if sol == "static" else [],

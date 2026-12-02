@@ -8,7 +8,10 @@ Supports `shell_support` (fixed, pinned, symmetry, roller; inclined ones in loca
 about the in-plane axes, stresses on the top (+t/2 from the mid-surface, side of the element normal), mid and bottom
 surfaces in global axes (`surface_stress` = in a surface frame), reactions [Fx Fy Fz Mx My Mz] per support. Equilibrium:
 the residual of the free translations and the global force balance (limit EQUILIBRIUM_TOL) and the global moment balance
-(limit MOMENT_TOL, from the 6-digit .frd). With solids: a mixed model (docs shells.md mixed_model). Shared code: `_shell`.
+(limit MOMENT_TOL, from the 6-digit .frd). With solids: a mixed model (docs shells.md mixed_model); setting `beams` 1:
+the frame members of the project join as CalculiX B32R beams (docs shells.md mixed_model_beams). Setting `solver` feab:
+the own solver of the mixed model (`_mixed`: own shell element, tet10, exact frame elements of any section and release;
+`joint` rigid ties the rotations of shells and beams on solid nodes to the solid). Shared code: `_shell`.
 
 Layered parts (`Project.shell_layups`, PCOMP): CalculiX *SHELL SECTION, COMPOSITE; the ply stresses and the first-ply
 failure (setting `failure_criterion` tsai_wu | tsai_hill | max_stress) per case and part in info["laminate"]
@@ -25,9 +28,11 @@ from feab.kernel.recovery import von_mises
 from feab.post import StaticResults
 
 PHYSICS = "shell"
-SETTINGS: dict[str, float | str | None] = {"threads": 0.0, "keep_files": 0.0, "failure_criterion": "tsai_wu"}
-TEXT_SETTINGS = ("failure_criterion",)
-CHOICES = {"failure_criterion": ("tsai_wu", "tsai_hill", "max_stress")}      # `feab.kernel.laminate.CRITERIA`
+SETTINGS: dict[str, float | str | None] = {"threads": 0.0, "keep_files": 0.0, "failure_criterion": "tsai_wu", "beams": 0.0,
+                                           "solver": "feab", "joint": "hinge"}
+TEXT_SETTINGS = ("failure_criterion", "solver", "joint")
+CHOICES = {"failure_criterion": ("tsai_wu", "tsai_hill", "max_stress"),       # `feab.kernel.laminate.CRITERIA`
+           "solver": ("feab", "calculix"), "joint": ("hinge", "rigid")}
 build = _shell.build
 
 
@@ -40,6 +45,9 @@ class ShellStaticResults(StaticResults):
     S_bot: np.ndarray | None = None      # (n, 6, nc) at -t/2
     rotation: np.ndarray | None = None   # (n, 3, nc) rad, rotation about the in-plane axes (no drilling rotation)
     normal: np.ndarray | None = None     # (n, 3) unit node normal (mean of the element normals)
+    beam_forces: dict | None = None      # {case: {member: {s, N, Vy, Vz, T, My, Mz}}} at the element ends (`_beams.section_forces`)
+    META = {"cases": "case_names", "reactions": "reactions", "equilibrium": "equilibrium", "info": "info",
+            "beam_forces": "beam_forces"}
 
     def surface_stress(self, direction=(1.0, 0.0, 0.0)) -> dict[str, np.ndarray]:
         """{'top', 'mid', 'bottom'}: (n, 3, nc) sigma_11, sigma_22, sigma_12 in the surface frame of every node: e1 = the
@@ -69,4 +77,7 @@ Results = ShellStaticResults
 
 
 def solve(dm, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0) -> ShellStaticResults:
+    if dm.info.get("settings", {}).get("solver", "feab") == "feab":
+        from feab.analyses import _mixed
+        return _mixed.solve_static(dm, budget_gb=budget_gb)
     return _shell.solve_static(dm, threads)

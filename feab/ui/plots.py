@@ -12,6 +12,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from feab.app.results_api import describe
+from feab.ui.i18n import tr
 
 DEFAULT_BOLT_COMPONENTS = ("N", "F_clamp")
 
@@ -255,7 +256,7 @@ class PlotsWidget(QWidget):
                 self.show_point_history(self._point, self.cmb_qty.currentText(), self.cmb_case.currentText())
             else:
                 self.plot.clear()
-                self.lbl.setText("Click a point on the model in probe mode." if src == "Point history" else "")
+                self.lbl.setText(tr("Click a point on the model in probe mode.") if src == "Point history" else "")
         except Exception as e:                              # a plot of what the session cannot give: say it
             self.plot.clear()
             self.lbl.setText(str(e))

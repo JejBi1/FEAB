@@ -30,8 +30,8 @@ from feab.kernel.recovery import recover
 from feab.kernel.solver import Factorization, Upper
 from feab.post import bolt_dynamics as bd
 from feab.post.sine import loglog  # noqa: F401  (the table interpolation of the excitations: rsp.loglog)
+from feab.model.units import G  # noqa: F401  (rsp.G of the response analyses)
 
-G = 9810.0
 DAMPING = {"damping": 0.01, "eta": 0.0, "rayleigh_a": 0.0, "rayleigh_b": 0.0}
 # declarations of the response analysis modules (harmonic, random_vibration, response_spectrum import them)
 PHYSICS = "structural"

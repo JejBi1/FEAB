@@ -43,6 +43,7 @@ from feab.kernel.assembly import add_blocks
 from feab.kernel.recovery import recover
 from feab.kernel.solver import Factorization, SolverError, Upper, add_warnings
 from feab.post import ModelCheckResults
+from feab.model.units import G
 
 PHYSICS = "structural"
 SETTINGS: dict[str, float | None] = {"free_modes": 4.0, "target_mass": 0.0, "mass_tol": 0.01, "target_cg_x": 0.0,
@@ -54,7 +55,6 @@ CONSTRAINTS = True                          # bolts: the checks run on the reduc
 INPUTS = {"basis": "modal"}
 OPTIONAL_INPUTS = ("basis",)
 
-G = 9810.0                 # mm/s^2
 RIGID_LIMIT_HZ = 1e-4      # NASA-STD-5002B 4.9.3.1 a
 GAP_RATIO = 1e3            # first elastic mode >= GAP_RATIO x the applied rigid limit (FEAB convention)
 ENERGY_TOL = 1e-10         # MSC Nastran GROUNDCHECK default: 1e-10 x the largest diagonal stiffness

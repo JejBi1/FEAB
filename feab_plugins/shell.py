@@ -98,7 +98,7 @@ class ShellMoment(Feature):
 
     def apply_shell(self, ctx) -> None:
         m = ctx.line_force(self.selection, self.M).reshape(-1, 3)
-        if (np.abs(np.einsum("ij,ij->i", m, ctx.normals)) > 1e-9 * np.abs(self.M).max()).any():
+        if (np.abs(np.einsum("ij,ij->i", m, ctx.normals[:len(m)])) > 1e-9 * np.abs(self.M).max()).any():
             raise DiscretizationError(f"shell_moment on {self.selection!r}: the moment has a component about the shell "
                                       "normal (drilling), which a shell node cannot take")
         ctx.add_load(m.ravel(), moment=True)
@@ -125,3 +125,5 @@ class ShellAcceleration(Feature):
     def apply_shell(self, ctx) -> None:
         m = ctx.nodal_mass()
         ctx.add_load((m[:, None] * np.asarray(self.a, float)[None, :]).ravel())
+        if ctx.beams is not None and ctx.case >= 0:            # the deck writes the beam part as *DLOAD GRAV
+            ctx.beam_accel[ctx.case] += np.asarray(self.a, float)

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+pytestmark = pytest.mark.slow
 
 from feab.analyses import modal, static
 from feab.discrete import Context, DiscretizationError, build

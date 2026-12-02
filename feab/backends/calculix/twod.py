@@ -24,6 +24,12 @@ ELEMENT = {"axisymmetric": "CAX6", "plane_stress": "CPS6", "plane_strain": "CPE6
 SEGMENT = 180.0                 # CAX6: whole circumference / the 2-degree segment of the .dat forces
 
 
+def heated(dm) -> np.ndarray:
+    """Elements with the thermal strain (bool per element; all when the model has no `twod_heated`)."""
+    n = len(dm.arrays["twod_tris"])
+    return np.broadcast_to(np.asarray(dm.arrays.get("twod_heated", True), bool), (n,))
+
+
 def write_deck(dm, path: str | Path, procedure: str, modes: int = 10) -> dict:
     """Deck of `procedure` 'static' (one *STATIC step per load case) or 'modal' (*FREQUENCY, `modes` modes)."""
     kind, tris, mat = dm.info["kind"], dm.arrays["twod_tris"], dm.arrays["twod_mat"]
@@ -34,15 +40,20 @@ def write_deck(dm, path: str | Path, procedure: str, modes: int = 10) -> dict:
     names = dm.info.get("materials", [])
     out = ["*HEADING\nFEAB 2D model\n** written by FEAB (GPL-3.0-or-later); CalculiX runs as a separate program\n",
            node_card(dm.nodes, 2)]
+    hot = heated(dm)
     for mi in np.unique(mat):
-        els = np.nonzero(mat == mi)[0]
-        E, nu = elastic_constants(dm.Ctab[mi])
-        out.append(f"*ELEMENT, TYPE={ELEMENT[kind]}, ELSET=EG{mi + 1}\n"
-                   + _lines("%d" + ", %d" * 6, np.column_stack([els + 1, tris[els] + 1]))
-                   + material_card(f"M{mi + 1}", names[mi] if mi < len(names) else mi, E, nu, rho[mi],
-                                   alpha[mi] if thermal else None)
-                   + f"*SOLID SECTION, ELSET=EG{mi + 1}, MATERIAL=M{mi + 1}\n"
-                   + ("" if kind == "axisymmetric" else f"{_f(dm.info['thickness'])}\n"))
+        for h in (True, False):                     # the elements not heated: a copy of the material without expansion
+            els = np.nonzero((mat == mi) & (hot == h))[0]
+            if not len(els):
+                continue
+            lab = f"{mi + 1}" if h else f"{mi + 1}C"
+            E, nu = elastic_constants(dm.Ctab[mi])
+            out.append(f"*ELEMENT, TYPE={ELEMENT[kind]}, ELSET=EG{lab}\n"
+                       + _lines("%d" + ", %d" * 6, np.column_stack([els + 1, tris[els] + 1]))
+                       + material_card(f"M{lab}", names[mi] if mi < len(names) else mi, E, nu, rho[mi],
+                                       (alpha[mi] if h else 0.0) if thermal else None)
+                       + f"*SOLID SECTION, ELSET=EG{lab}, MATERIAL=M{lab}\n"
+                       + ("" if kind == "axisymmetric" else f"{_f(dm.info['thickness'])}\n"))
     fixed = np.nonzero(dm.fixed)[0]
     out.append(boundary_card(fixed, dm.g[fixed]))
     if thermal:

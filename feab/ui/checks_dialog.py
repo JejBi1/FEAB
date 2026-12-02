@@ -6,9 +6,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QHe
                                QVBoxLayout, QWidget)
 
 from feab.app.checks import worst_level
+from feab.ui.i18n import tr
 
 _COLOR = {"error": "#c62828", "warning": "#b26a00", "info": "#37474f"}
-_TITLE = {"error": "Errors", "warning": "Warnings", "info": "Notes"}
+COUNT = {"error": ("{n} error", "{n} errors"), "warning": ("{n} warning", "{n} warnings"), "info": ("{n} note", "{n} notes")}
 
 
 class CheckDialog(QDialog):
@@ -19,21 +20,21 @@ class CheckDialog(QDialog):
         super().__init__(parent)
         self.items = items
         self.level = worst_level(items)
-        self.setWindowTitle(f"Check of the setup: {analysis}")
+        self.setWindowTitle(tr("Check of the setup: {analysis}", analysis=analysis))
         self.resize(820, 380)
         lay = QVBoxLayout(self)
         n = {lv: sum(1 for i in items if i["level"] == lv) for lv in ("error", "warning", "info")}
         if not items:
-            head = "Nothing to report: the setup looks complete."
+            head = tr("Nothing to report: the setup looks complete.")
         else:
-            head = ", ".join(f"{n[lv]} {_TITLE[lv].lower()[:-1] if n[lv] == 1 else _TITLE[lv].lower()}" for lv in n if n[lv])
+            head = ", ".join(tr(COUNT[lv][n[lv] != 1], n=n[lv]) for lv in n if n[lv])
             if self.level == "error" and solving:
-                head += " - fix the errors before solving."
+                head += tr(" - fix the errors before solving.")
             elif self.level == "warning" and solving:
-                head += " - solve anyway?"
+                head += tr(" - solve anyway?")
         lay.addWidget(QLabel(head))
         self.table = QTableWidget(len(items), 3)
-        self.table.setHorizontalHeaderLabels(["Level", "Item", "Message"])
+        self.table.setHorizontalHeaderLabels([tr("Level"), tr("Item"), tr("Message")])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)

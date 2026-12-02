@@ -42,6 +42,8 @@ from vtkmodules.vtkRenderingCore import (  # noqa: E402
 from feab.ui.scene import arrow_mesh, auto_scale, legend_entries, legend_range, reference_point, value_extrema  # noqa: E402
 
 _KEEP = object()          # "leave this legend option as it is" (None means automatic for the range)
+PICK_PX = 8.0             # edge and point picking: the largest distance of the click from the curve / point [device pixels]
+PICK_BEHIND = 0.02        # ... a curve or point behind the hit surface by more than this share of the model size is hidden
 
 
 def _cells(rows: np.ndarray) -> vtkCellArray:
@@ -131,6 +133,19 @@ class VtkScene:
         self.edge_actor = self._add_actor(self._edge_map, color=(0.14, 0.16, 0.20), line_width=1.0)
         self.hl_actor = self._add_actor(self._hl_map, color=(1.0, 0.72, 0.15), opacity=0.55)
         self.frame_actor = self._add_actor(self._frame_map, color=(0.35, 0.78, 0.98), line_width=3.0)
+
+        # picked geometry curves and points (edge and point selections), drawn on the shared surface points
+        self._chl_pd, self._vhl_pd = vtkPolyData(), vtkPolyData()
+        self._chl_map, self._vhl_map = vtkPolyDataMapper(), vtkPolyDataMapper()
+        for pd, mp in ((self._chl_pd, self._chl_map), (self._vhl_pd, self._vhl_map)):
+            pd.SetPoints(self._pts)
+            mp.SetInputData(pd)
+            mp.SetResolveCoincidentTopologyToPolygonOffset()
+            mp.SetRelativeCoincidentTopologyPolygonOffsetParameters(-2.0, -2.0)
+        self.chl_actor = self._add_actor(self._chl_map, color=(1.0, 0.45, 0.1), line_width=5.0)
+        self.vhl_actor = self._add_actor(self._vhl_map, color=(1.0, 0.45, 0.1))
+        self.vhl_actor.GetProperty().SetPointSize(14.0)
+        self.vhl_actor.GetProperty().RenderPointsAsSpheresOn()
 
         self.picker = vtkCellPicker()
         self.picker.SetTolerance(0.005)
@@ -279,6 +294,8 @@ class VtkScene:
         self._edge_pd.SetLines(_cells(surf["edges"]))
         self._undef_pd.SetLines(_cells(surf["edges"]))
         self._hl_pd.SetPolys(_empty_polys())
+        self._chl_pd.SetLines(_cells(np.zeros((0, 2), np.int64)))
+        self._vhl_pd.SetVerts(_cells(np.zeros((0, 1), np.int64)))
 
     def update_geometry(self, nodes: np.ndarray, disp: np.ndarray | None = None, scale: float = 0.0, *,
                         label_scale: float | None = None) -> None:
@@ -292,7 +309,7 @@ class VtkScene:
         arr = numpy_to_vtk(np.ascontiguousarray(coords if len(coords) else np.zeros((0, 3), np.float64)), deep=True)
         self._pts.SetData(arr)
         self._pts.Modified()
-        for pd in (self._surf_pd, self._edge_pd, self._hl_pd, self._setup_pd):
+        for pd in (self._surf_pd, self._edge_pd, self._hl_pd, self._setup_pd, self._chl_pd, self._vhl_pd):
             pd.Modified()
         self._ref_nodes = ref
         if self.undef_actor.GetVisibility():
@@ -528,6 +545,22 @@ class VtkScene:
         mask = np.isin(self._surf["face_id"], np.asarray(list(face_ids), dtype=np.int32))
         self._hl_pd.SetPolys(_cells(tris[mask]))
 
+    def highlight_curves(self, curve_ids) -> None:
+        """Draw the geometry curves with these numbers thick (the picked edges); [] removes them."""
+        seg, cid = self._surf.get("curve_segments"), self._surf.get("curve_id")
+        if seg is None or not len(seg) or not len(curve_ids):
+            self._chl_pd.SetLines(_cells(np.zeros((0, 2), np.int64)))
+            return
+        self._chl_pd.SetLines(_cells(seg[np.isin(cid, np.asarray(list(curve_ids), np.int32))]))
+
+    def highlight_vertices(self, vertex_ids) -> None:
+        """Mark the geometry points with these numbers (the picked points); [] removes them."""
+        vn, vid = self._surf.get("vertex_node"), self._surf.get("vertex_id")
+        if vn is None or not len(vn) or not len(vertex_ids):
+            self._vhl_pd.SetVerts(_cells(np.zeros((0, 1), np.int64)))
+            return
+        self._vhl_pd.SetVerts(_cells(vn[np.isin(vid, np.asarray(list(vertex_ids), np.int32))][:, None]))
+
     def set_edges(self, show: bool) -> None:
         self.edge_actor.SetVisibility(bool(show))
 
@@ -554,6 +587,74 @@ class VtkScene:
         pid = int(self._surf["part_id"][cid])
         pnames = self._surf["part_names"]
         return int(self._surf["face_id"][cid]), (pnames[pid] if 0 <= pid < len(pnames) else "")
+
+    def _display(self, X: np.ndarray) -> np.ndarray | None:
+        """Display coordinates (n, 2) [device pixels] of the world points X (n, 3); None without a sized render window."""
+        w, h = self.renderer.GetSize()
+        if w <= 0 or h <= 0:
+            return None
+        M = self.renderer.GetActiveCamera().GetCompositeProjectionTransformMatrix(self.renderer.GetTiledAspectRatio(), -1, 1)
+        m = np.array([[M.GetElement(i, j) for j in range(4)] for i in range(4)])
+        p = np.column_stack([X, np.ones(len(X))]) @ m.T
+        ndc = p[:, :2] / p[:, 3:4]
+        ox, oy = self.renderer.GetOrigin()
+        return np.column_stack([ox + (ndc[:, 0] + 1) / 2 * w, oy + (ndc[:, 1] + 1) / 2 * h])
+
+    def _visible(self, x: float, y: float, P: np.ndarray) -> np.ndarray:
+        """Which of the world points P (k, 3) are not hidden by the surface at the display position (x, y): the surface hit
+        there is the nearest thing the person sees; a candidate further from the camera by more than PICK_BEHIND x the
+        model size lies behind it."""
+        if not len(self._surf["triangles"]) or not self.picker.Pick(float(x), float(y), 0.0, self.renderer):
+            return np.ones(len(P), bool)
+        if self.picker.GetCellId() < 0:
+            return np.ones(len(P), bool)
+        eye = np.array(self.renderer.GetActiveCamera().GetPosition(), float)
+        hit = np.linalg.norm(np.array(self.picker.GetPickPosition(), float) - eye)
+        pts = vtk_to_numpy(self._pts.GetData())
+        size = float(np.ptp(pts, axis=0).max()) if len(pts) else 1.0
+        return np.linalg.norm(P - eye, axis=1) <= hit + PICK_BEHIND * size
+
+    def pick_curve(self, x: float, y: float, tol: float = PICK_PX) -> int | None:
+        """The number of the geometry curve drawn nearest to the display position (x, y), within `tol` pixels and not hidden
+        by the surface; None when there is none."""
+        seg, cid = self._surf.get("curve_segments"), self._surf.get("curve_id")
+        if seg is None or not len(seg):
+            return None
+        pts = vtk_to_numpy(self._pts.GetData())
+        used, inv = np.unique(seg, return_inverse=True)
+        xy = self._display(pts[used])
+        if xy is None:
+            return None
+        a, b = xy[inv.reshape(-1, 2)[:, 0]], xy[inv.reshape(-1, 2)[:, 1]]
+        ab = b - a
+        t = np.clip(((np.array([x, y]) - a) * ab).sum(axis=1) / np.maximum((ab * ab).sum(axis=1), 1e-30), 0.0, 1.0)
+        d = np.linalg.norm(a + t[:, None] * ab - np.array([x, y]), axis=1)
+        near = np.nonzero(d <= tol)[0]
+        if not len(near):
+            return None
+        P = pts[seg[near, 0]] * (1 - t[near, None]) + pts[seg[near, 1]] * t[near, None]
+        ok = self._visible(x, y, P)
+        if not ok.any():
+            return None
+        near = near[ok]
+        return int(cid[near[np.argmin(d[near])]])
+
+    def pick_vertex(self, x: float, y: float, tol: float = PICK_PX) -> int | None:
+        """The number of the geometry point drawn nearest to the display position (x, y), within `tol` pixels and not hidden
+        by the surface; None when there is none."""
+        vn, vid = self._surf.get("vertex_node"), self._surf.get("vertex_id")
+        if vn is None or not len(vn):
+            return None
+        P = vtk_to_numpy(self._pts.GetData())[vn]
+        xy = self._display(P)
+        if xy is None:
+            return None
+        d = np.linalg.norm(xy - np.array([x, y]), axis=1)
+        near = np.nonzero(d <= tol)[0]
+        if not len(near):
+            return None
+        near = near[self._visible(x, y, P[near])]
+        return int(vid[near[np.argmin(d[near])]]) if len(near) else None
 
     def pick_point(self, x: float, y: float) -> dict | None:
         """The surface point under the display position (x, y): {'xyz': the same place on the undeformed model (what a probe
@@ -597,19 +698,25 @@ class VtkScene:
 
 def _empty_surface() -> dict:
     return {"nodes": np.zeros((0, 3)), "triangles": np.zeros((0, 3), np.int64), "edges": np.zeros((0, 7), np.int64),
-            "face_id": np.zeros(0, np.int32), "part_id": np.zeros(0, np.int32), "part_names": []}
+            "face_id": np.zeros(0, np.int32), "part_id": np.zeros(0, np.int32), "part_names": [],
+            "curve_segments": np.zeros((0, 2), np.int64), "curve_id": np.zeros(0, np.int32),
+            "vertex_node": np.zeros(0, np.int64), "vertex_id": np.zeros(0, np.int32)}
 
 
 class VtkViewer(QWidget):
     """Qt widget wrapping QVTKRenderWindowInteractor, orientation axes, face picking and the result overlays.
 
-    Signals: `facePicked(face_id, part, shift)` (probe mode off), `pointProbed(xyz)` (probe mode on: a list [x, y, z] of
+    Signals: `facePicked(face_id, part, shift)`, `edgePicked(curve, shift)`, `vertexPicked(point, shift)` (probe mode off,
+    by the pick mode `set_pick_mode`: face | edge | point), `pointProbed(xyz)` (probe mode on: a list [x, y, z] of
     the clicked surface point on the undeformed model, mm). The scene methods used by the application are mirrored here
     with a render call: `set_stale`, `show_setup` / `clear_setup`, `set_legend`, `set_undeformed`, `show_result`,
     `show_probe_label`, `save_screenshot`."""
 
     facePicked = Signal(int, str, bool)
+    edgePicked = Signal(int, bool)
+    vertexPicked = Signal(int, bool)
     pointProbed = Signal(object)
+    PICK_MODES = ("face", "edge", "point")
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -632,6 +739,7 @@ class VtkViewer(QWidget):
         self._press_pos: QPoint | None = None
         self._initialized = False
         self._probe_mode = False
+        self._pick_mode = "face"
         self.last_probe: dict | None = None       # the last click of the probe mode: {'xyz', 'shown', 'cell', 'face'}
 
     def _ensure_init(self) -> None:
@@ -708,6 +816,16 @@ class VtkViewer(QWidget):
     def probe_mode(self) -> bool:
         return self._probe_mode
 
+    def set_pick_mode(self, mode: str) -> None:
+        """What a click picks outside the probe mode: 'face', 'edge' (a geometry curve) or 'point' (a geometry point)."""
+        if mode not in self.PICK_MODES:
+            raise ValueError(f"pick mode {mode!r} (face, edge, point)")
+        self._pick_mode = mode
+
+    @property
+    def pick_mode(self) -> str:
+        return self._pick_mode
+
     def save_screenshot(self, path: str | Path, size: tuple[int, int] | None = None) -> str:
         """Write what the view shows (result, legend, overlays) to a PNG; returns the path. Without a shown window the scene
         is rendered offscreen at `size` (default the widget size, at least 400 x 300)."""
@@ -739,10 +857,19 @@ class VtkViewer(QWidget):
                             self.last_probe = hit
                             self.pointProbed.emit(hit["xyz"])
                     else:
-                        face = self.scene.pick(x, y)
-                        if face is not None:
-                            shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
-                            self.facePicked.emit(face[0], face[1], shift)
+                        shift = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+                        if self._pick_mode == "edge":
+                            c = self.scene.pick_curve(x, y, PICK_PX * dpr)
+                            if c is not None:
+                                self.edgePicked.emit(c, shift)
+                        elif self._pick_mode == "point":
+                            v = self.scene.pick_vertex(x, y, PICK_PX * dpr)
+                            if v is not None:
+                                self.vertexPicked.emit(v, shift)
+                        else:
+                            face = self.scene.pick(x, y)
+                            if face is not None:
+                                self.facePicked.emit(face[0], face[1], shift)
                 self._press_pos = None
         return super().eventFilter(obj, event)
 

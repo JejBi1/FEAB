@@ -7,6 +7,7 @@ bending-extension coupling of the unsymmetric [0/90] fixes the order of the plie
 """
 import numpy as np
 import pytest
+pytestmark = pytest.mark.slow
 
 from feab.backends import calculix
 from feab.kernel import laminate as lm
@@ -81,7 +82,7 @@ def strip(tmp_path, layup, t_ply, clamped=True):
     s.run("set_shell_layup", part=part, plies=[{"material": "CFRP", "thickness": t_ply, "angle": a} for a in layup])
     plane("Root", s, 0, 0.0)
     plane("Tip", s, 0, L)
-    s.run("add_analysis", name="A", type="shell_static")
+    s.run("add_analysis", name="A", type="shell_static", solver="calculix")   # reads the CalculiX files
     if clamped:
         s.run("add_support", analysis="A", kind="shell_support", selection="Root", type="fixed")
         return s, L, b

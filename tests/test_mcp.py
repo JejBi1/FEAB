@@ -177,7 +177,8 @@ def test_one_command_at_a_time(tmp_path):
 
 READONLY = {"cancel", "check_setup", "status", "state", "project_graph", "summary", "analysis_types", "feature_kinds", "calculator_kinds",
             "calculate", "probe_curves", "bolt_curves", "list_meshes", "result_fields", "result_overview", "probe_point", "hotspots",
-            "list_materials", "envelope", "path_results", "section_force", "error_estimate", "plasticity_assessment", "margins", "sine_assessment", "steel_check"}
+            "list_materials", "envelope", "path_results", "section_force", "error_estimate", "plasticity_assessment", "margins", "sine_assessment", "steel_check",
+            "reproducibility"}
 
 
 def test_read_only_commands_are_marked_in_the_registry():
@@ -367,8 +368,8 @@ class _Gated:
 
     def __init__(self):
         import threading
-        self.entered = {n: threading.Event() for n in ("a", "b", "convergence")}
-        self.release = {n: threading.Event() for n in ("a", "b", "convergence")}
+        self.entered = {n: threading.Event() for n in ("a", "b", "convergence", "parametric_study")}
+        self.release = {n: threading.Event() for n in ("a", "b", "convergence", "parametric_study")}
 
     def run(self, name, /, **kw):
         import threading
@@ -404,21 +405,22 @@ def test_overlapping_calls_leave_stdout_as_it_was(tmp_path):
 
 
 def test_read_only_calls_are_refused_while_convergence_changes_the_project(tmp_path):
-    """convergence puts finer mesh settings into the project while it runs (restored at the end): a read-only command in
-    that time would read them, so it gets a busy error; the other long commands (solve ...) still allow it."""
+    """convergence and parametric_study put temporary settings into the project while they run (restored at the end):
+    a read-only command in that time would read them, so it gets a busy error; the other long commands (solve ...) still allow it."""
     import threading
     pytest.importorskip("mcp")
     from mcp.server.mcpserver.exceptions import ToolError
     from feab.mcp.server import Host
     specs = {s.command: s for s in tools.tool_specs()}
-    fake = _Gated()
-    host = Host(session=fake)
-    t = threading.Thread(target=host.call, args=(specs["convergence"], {"analysis": "A"}), name="convergence")
-    t.start()
-    assert fake.entered["convergence"].wait(20)
-    for command in ("status", "state"):
-        with pytest.raises(ToolError, match="busy: feab_convergence"):
-            host.call(specs[command], {"analysis": "A"} if command == "state" else {})
-    fake.release["convergence"].set()
-    t.join(20)
-    assert json.loads(host.call(specs["status"], {})) == {"command": "status"}
+    for cmd, args in (("convergence", {"analysis": "A"}), ("parametric_study", {"watch": ["A:x"]})):
+        fake = _Gated()
+        host = Host(session=fake)
+        t = threading.Thread(target=host.call, args=(specs[cmd], args), name=cmd)
+        t.start()
+        assert fake.entered[cmd].wait(20)
+        for command in ("status", "state"):
+            with pytest.raises(ToolError, match=f"busy: feab_{cmd}"):
+                host.call(specs[command], {"analysis": "A"} if command == "state" else {})
+        fake.release[cmd].set()
+        t.join(20)
+        assert json.loads(host.call(specs["status"], {})) == {"command": "status"}

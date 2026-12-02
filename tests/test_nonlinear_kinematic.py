@@ -13,6 +13,7 @@ Re 250 MPa checks the same path to the size of the large-strain terms (strain 4e
 """
 import numpy as np
 import pytest
+pytestmark = pytest.mark.slow
 
 from feab.analyses import nonlinear_static as nls
 from feab.app import Session

@@ -1,7 +1,9 @@
 # 2D řezy
 
-Osově souměrné modely, rovinná napjatost a rovinná deformace řezu nakresleného v CAD, které řeší CalculiX
-kvadratickými trojúhelníky CAX6, CPS6 a CPE6. Kód: `feab/analyses/_twod.py`, `twod_static.py`, `twod_modal.py`,
+Osově souměrné modely, rovinná napjatost a rovinná deformace řezu nakresleného v CAD, řešené kvadratickými trojúhelníky
+vlastním řešičem FEAB (nastavení `solver` feab, výchozí: `feab/analyses/_twod_own.py`) nebo CalculiX (`solver`
+calculix: CAX6, CPS6 a CPE6). Validace vlastního řešiče proti CalculiX: `tests/test_twod_own.py` (U do 2e-3, napětí
+v uzlech do 3 % špičky mimo osu, reakce 1e-5, frekvence 1e-6). Kód: `feab/analyses/_twod.py`, `twod_static.py`, `twod_modal.py`,
 vstup `feab/backends/calculix/twod.py`, prvky modelu `feab_plugins/twod.py`, plošná síť `feab/mesh/worker.py`
 (`shell_mesh`, stejná síť jako u skořepin).
 
@@ -18,7 +20,9 @@ deformace). Model je mnohem menší než model tet10 téhož tělesa.
 - Nastavení `kind`: `axisymmetric` (CAX6), `plane_stress` (CPS6) nebo `plane_strain` (CPE6). Výchozí hodnota není.
 - Osová souměrnost: x = poloměr r (x >= 0), y = osa souměrnosti. Nakreslete poloviční řez r-z vpravo od osy y. Uzly na
   ose (x = 0) se drží radiálně (podpora s označením `axis (r = 0)`).
-- Rovinná napjatost a rovinná deformace: nastavení `thickness` (výchozí 1 mm) je rozměr kolmo k rovině.
+- Rovinná napjatost a rovinná deformace: nastavení `thickness` (výchozí 1 mm) je rozměr kolmo k rovině. Rovinná
+  napjatost (CPS6) je deska této tloušťky volná po tloušťce (viz vnitřní postup): držte ji tenkou proti prvkům v rovině,
+  na jejichž napětí záleží.
 - Prvek: CalculiX rozvine každý 2D prvek do 3D klínu a řeší 3D model [1].
 - Podpory (`twod_support`): `fixed` = ux a uy, `symmetry` = posuv kolmo k rovině výběru, `roller` = posuv ve směru
   `direction`. Držený směr musí být x nebo y.
@@ -28,7 +32,9 @@ deformace). Model je mnohem menší než model tet10 téhož tělesa.
   - `twod_acceleration`: rho a (výchozí tíže (0, -9810, 0) mm/s^2); u osové souměrnosti jen ve směru y;
   - `twod_rotation`: rho omega^2 r ustálené rotace, u osové souměrnosti kolem osy y, u rovinných úloh kolem osy z
     počátkem;
-  - `twod_temperature`: rovnoměrná změna teploty dT všech dílů (teplotní přetvoření alpha dT).
+  - `twod_temperature`: rovnoměrná změna teploty dT všech dílů, nebo jen dílů `parts` (teplotní přetvoření alpha dT
+    v nich, v ostatních žádné: přetvoření skočí na jejich hranici, horká skvrna). Všechna teplotní zatížení jedné
+    analýzy ohřívají tytéž díly.
 - Všechny síly jsou konzistentní uzlové síly (`*CLOAD`): Gauss ve 3 bodech na kvadratických hranách, pravidlo 6 bodů
   stupně 4 [2] na ploše tri6, s váhou 2 pi r nebo tloušťkou.
 - Výsledky (`StaticResults`): U (ux, uy; uz = 0), napětí xx yy zz xy xz yz v globálních osách. Osová souměrnost:
@@ -54,7 +60,8 @@ deformace). Model je mnohem menší než model tet10 téhož tělesa.
 - Vstup: `*NODE` (z = 0), jeden `*ELEMENT` + `*MATERIAL` + `*SOLID SECTION` na materiál (tloušťka na řádku za
   `*SOLID SECTION` u CPS6 a CPE6), `*BOUNDARY` stupňů volnosti 1-2 v datech modelu, jeden `*STEP` /
   `*STATIC, SOLVER=SPOOLES` na zatěžovací stav s `*CLOAD, OP=NEW`, se změnou teploty `*EXPANSION, ZERO=0`,
-  `*INITIAL CONDITIONS` 0 a `*TEMPERATURE, OP=NEW` NALL dT. Výstupy: `*NODE PRINT` U, RF (.dat, 7 platných číslic),
+  `*INITIAL CONDITIONS` 0 a `*TEMPERATURE, OP=NEW` NALL dT. S ohřátými `parts` dostanou prvky ostatních dílů vlastní sadu prvků a kopii materiálu
+  s `*EXPANSION` 0: uzlová teplota ve sdílených uzlech skočit nemůže, roztažnost sady prvků ano. Výstupy: `*NODE PRINT` U, RF (.dat, 7 platných číslic),
   `*EL FILE` S (.frd, 6 platných číslic, uzlové hodnoty 2D uzlů).
 - Konvence CalculiX zjištěné zkouškou (CalculiX 2.23, sestavení FEAB `ccx_spooles`):
   - `*CLOAD` prvku CAX6 je síla po celém obvodu; `*CLOAD` prvků CPS6 / CPE6 je po celé tloušťce;
@@ -63,7 +70,10 @@ deformace). Model je mnohem menší než model tet10 téhož tělesa.
   - radiální RF prvku CAX6 (v .dat i v .frd) není zbytek osově souměrných rovnic: volný vnitřní uzel Lamého prstence
     má -29 N. FEAB proto u osově souměrných modelů neuvádí radiální reakci (Fx = 0) a kontroluje jen osové stupně
     volnosti;
-  - CPS6 nedává přesně szz = 0: u otvoru zkušební desky je |szz| 5 MPa proti špičce 327 MPa;
+  - CPS6 nedává přesně szz = 0: u otvoru zkušební desky je |szz| 5 MPa proti špičce 327 MPa. Rozvinuté klíny tvoří
+    desku volnou po tloušťce, takže tloušťka srovnatelná s rozměrem prvku v rovině není rovinná napjatost: ohřátá
+    skvrna o poloměru 1 mm v desce tloušťky 1 mm posune svůj okraj o 7 % víc než rovinná napjatost a má uvnitř
+    szz -6 MPa; při tloušťce 0.01 mm okraj na 2e-4, szz 0.01 MPa (změřeno);
   - rovnoměrná změna teploty drženého prstence dává u_r o 1.53e-4 větší než přesná hodnota, stejně jako 1 - cos(1 stupeň)
     (pravděpodobně segment 2 stupně; nepotvrzeno). Lamého posuvy souhlasí na 1e-5.
 - Hmotnost (`info["mass_t"]`) a objem (`info["volume_mm3"]`) jsou integrály rho w a w po řezu.
@@ -79,7 +89,8 @@ deformace). Model je mnohem menší než model tet10 téhož tělesa.
 - Odmítne se: geometrie s tělesy, uzly se z různým od 0 (|z| > 1e-9 x velikost modelu: geometrie skořepiny), osově
   souměrný řez v x < 0, chybějící nebo neznámý `kind`, rovinná úloha bez tloušťky > 0, konstrukční prvek nebo prvek
   skořepiny ve 2D analýze (a 2D prvek ve skořepinové analýze), šikmá podpora, složka z zatížení, radiální objemová síla
-  v osově souměrném modelu, změna teploty bez alpha, analýza bez podpory.
+  v osově souměrném modelu, změna teploty bez alpha (ohřátého dílu), teplotní zatížení jedné analýzy ohřívající různé
+  díly, neznámý ohřátý díl, analýza bez podpory.
 
 ### Ověření
 `tests/test_twod.py` (sestavení CalculiX 2.23 z FEA Studia; bez ccx se přeskočí). E 210 000 MPa, nu 0.3:
@@ -99,6 +110,12 @@ deformace). Model je mnohem menší než model tet10 téhož tělesa.
 - Prstenec držený osově při dT = 100 K, alpha 1.2e-5: sigma_z = -E alpha dT na 1.2e-5, sigma_r = sigma_theta = 0 na
   2e-11 MPa, u_r = (1 + nu) alpha dT r na 1.53e-4 (viz vnitřní postup), osová reakce na 7e-8. Týž pás v rovinné
   deformaci s rovinou souměrnosti: sigma_y = sigma_z = -E alpha dT / (1 - nu) na 1.1e-5.
+- Ohřátá skvrna (`parts`): kotouč a 1 mm ohřátý o dT 100 K (alpha 1.2e-5) ve studeném prstenci do b 4 mm, rovinná
+  napjatost tloušťky 0.01 mm, čtvrtina se dvěma rovinami souměrnosti, velikost prvku 0.15 mm. Uzavřené řešení nalisování
+  volného teplotního přetvoření eps: p = E eps (b^2 - a^2) / (2 b^2), u(a) = eps a - (1 - nu) p a / E, u(b) = eps a^2 / b,
+  skvrna se sigma = -p: u(a) 0.43 %, u(b) pod 0.6 %, napětí skvrny 0.9 % (průměr 0.07 %); uzlové dT jen ve skvrně;
+  odmítne se druhé teplotní zatížení všech dílů a neznámý díl. NAFEMS T1 (membrána s horkou skvrnou) a FV32 (zužující
+  se membrána) jsou v ověřovací sadě (`feab/app/verification.py`).
 - Odmítnutí: kvádr (těleso), skloněná plocha, chybějící `kind`, neznámý `kind`, osově souměrný řez v x < 0, konstrukční
   prvek ve 2D analýze, 2D prvek ve skořepinové analýze.
 

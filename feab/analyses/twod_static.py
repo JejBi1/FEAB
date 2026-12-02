@@ -1,4 +1,5 @@
-"""Linear statics of a 2D section solved by CalculiX: axisymmetric (CAX6), plane stress (CPS6) or plane strain (CPE6).
+"""Linear statics of a 2D section: axisymmetric, plane stress or plane strain (six-node triangles). Setting `solver`:
+feab (default, the own kernel: `_twod_own`) or calculix (CAX6 / CPS6 / CPE6, `_twod`).
 
 The parts are planar faces of the STEP in the global x-y plane (axisymmetric: x = r >= 0, y = the axis); the mesh is
 their tri6 surface mesh. Setting `kind` (axisymmetric | plane_stress | plane_strain), `thickness` [mm] for the plane
@@ -13,11 +14,16 @@ from feab.analyses import _twod
 from feab.post import StaticResults
 
 PHYSICS = "twod"
-SETTINGS: dict[str, float | str | None] = {"kind": None, "thickness": 1.0, "threads": 0.0, "keep_files": 0.0}
-CHOICES = {"kind": _twod.KINDS}
+SETTINGS: dict[str, float | str | None] = {"kind": None, "thickness": 1.0, "threads": 0.0, "keep_files": 0.0,
+                                           "solver": "feab"}
+TEXT_SETTINGS = ("solver",)
+CHOICES = {"kind": _twod.KINDS, "solver": ("feab", "calculix")}
 Results = StaticResults
 build = _twod.build
 
 
 def solve(dm, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0) -> StaticResults:
+    if dm.info.get("settings", {}).get("solver", "feab") == "feab":
+        from feab.analyses import _twod_own
+        return _twod_own.solve_static(dm, budget_gb=budget_gb)
     return _twod.solve_static(dm, threads)

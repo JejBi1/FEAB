@@ -1,8 +1,8 @@
 # Shells
 
 Thin-walled parts (satellite panels, sheet metal brackets) as surface parts with a thickness, alone or with solids
-(`mixed_model`), solved by CalculiX with
-S6 shell elements. Code: `feab/analyses/_shell.py`, `shell_static.py`, `shell_modal.py`, the deck and readers
+(`mixed_model`) and with beams (`mixed_model_beams`), solved by CalculiX with
+S6 shell elements or by the own solver of FEAB (`mixed_model_own`). Code: `feab/analyses/_shell.py`, `shell_static.py`, `shell_modal.py`, the deck and readers
 `feab/backends/calculix/shell.py`, the features `feab_plugins/shell.py`, the surface mesh `feab/mesh/worker.py`
 (`shell_mesh`).
 
@@ -44,7 +44,9 @@ rotations, the stresses on the top, mid and bottom surfaces and the support reac
   components; no drilling rotation). Reactions per support = [Fx Fy Fz Mx My Mz], moments about the origin.
 
 ### Why this option
-- The owner decided that CalculiX solves the shells. FEAB has no own shell element.
+- The own solver (`mixed_model_own`) is the default since 2 Dec 2026: the owner wants CalculiX only for what FEAB cannot
+  solve itself. `solver` calculix keeps the CalculiX path described here (S6), for the comparison and for its
+  transverse shear (thick walls).
 - S6 (quadratic) rather than S3 (linear): the tri6 mesh uses the same Gmsh second-order meshing as the solids and
   bends without the shear locking of a linear triangle.
 - Separate analysis types (not an option of `static` and `modal`): `static` and `modal` are the own tet10 solver of
@@ -298,6 +300,10 @@ solid parts (tet10) and shell parts (faces without a solid) and solve it in Calc
 - CalculiX connects the expanded shell to the solid at the mid-surface node only: a local, mesh-dependent (weak,
   logarithmic) compliance of the joint. Measured on the axial plate below: the plate end moves 5.5 % (size 2.5) and
   9.7 % (size 1.25) more than F L / (E b t); the strain and stress away from the joint are exact.
+- A rotation-stiff joint by *EQUATION (the rotations of the joint node = the least-squares rotation of the ring of solid
+  nodes) was tried: CalculiX 2.23 does not apply equations on the rotations of a shell node (the model stays a
+  mechanism), while a *BOUNDARY on them works (measured: the plate then bends as clamped, 0.2 % from beam theory). A
+  bending joint therefore needs the shell held in rotation there or joined over an area.
 - At a node shared by a shell and a solid CalculiX reports the force of the expanded shell as RF (measured): the
   residual check of the free DOFs leaves these nodes out; the global force and moment balance stay checks.
 
@@ -314,3 +320,250 @@ solid parts (tet10) and shell parts (faces without a solid) and solve it in Calc
 
 ### Sources
 1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (shell elements, expansion, connection to volume elements).
+
+
+## mixed_model_beams
+
+### Purpose
+Beams in the mixed model (a satellite frame, rails and stiffeners on panels): the frame members of the project
+(`set_frame`: nodes, sections, members) join `shell_static` and `shell_modal` with the setting `beams` 1 as CalculiX B32R
+elements beside the shells and the solids (without it the frame stays out: it may serve the frame analyses only). Code: `feab/analyses/_beams.py`, `calculix/shell.beam_cards`.
+
+### Method
+- A frame node that lies on a node of the mesh (within 1e-6 x the model size) IS that node. On a shell node the joint is
+  rigid in the rotations about the two axes in the shell plane (CalculiX ties the expanded beam and the expanded shell at
+  the node, a knot) and a hinge about the shell normal: the three expanded shell nodes lie on the normal, so the knot has
+  no stiffness about it (measured: a moment about the normal on a beam from one shell node is a mechanism; the equilibrium
+  check stops it with this reason). A beam along a line of the shell (a stiffener) or on two or more shell nodes is not
+  affected. On a solid node the joint is a ball joint (the solid nodes have no rotation). The other frame nodes are new
+  nodes after the mesh nodes.
+- A member that runs along shell nodes (a stiffener on a meshed line of a shell, straight or on its arc) takes those
+  nodes as its element nodes in order (corner, mid-side, corner of the tri6 edges; an odd number from end to end), so
+  stiffener and shell share every node. Otherwise the member gets `segments` quadratic elements (0 = ceil(L / max(mesh
+  size, 2 x section depth)), at least 2; on an arc also at most 2 x `arc_angle` per element) on new nodes.
+- Curved members (`through`): the element nodes, the middle ones too, lie on the circle start - through - end, so the
+  B32R elements are curved. The member axes are per element along its chord (z = the arc normal for `arc_up` normal, the
+  direction to the centre for radial, or `up`): one *ORIENTATION and *BEAM SECTION per element. The section forces are
+  given in the axes of the tangent at each element end; s runs along the arc.
+- Truss members (`kind` truss): one CalculiX SPRINGA (an axial spring k = E A / L between the end nodes, translations
+  only, not expanded) and MASS elements of rho A L / 2 at the ends; any section (its area). A node of truss members alone
+  has no rotation (as a solid node). N = k (u_end - u_start) . e, from the displacements.
+- End releases: a released end is a new node at the frame node, tied to it in the three translations (*EQUATION): a
+  spherical hinge, so a release is T, My and Mz together. Releasing T at both ends is refused (the member would spin).
+- Sections: rect -> RECT (h along the section axis z = the CalculiX 1-direction, b along y), circle -> PIPE with the
+  wall = the radius, tube -> PIPE, rhs -> BOX (the corner radii left out: A and I of the sharp box). The section axis z of
+  FEAB (`up`, `roll`) is the 1-direction of CalculiX. I, U, L and T profiles are not B32R sections (see Why this option):
+  in CalculiX they are refused, the own solver of the mixed model takes them.
+- Material of a beam: E in every direction, nu = 0, the shear modulus G = E / (2 (1 + nu)) of the material, in the member
+  axes (*ELASTIC, TYPE=ENGINEERING CONSTANTS with an *ORIENTATION). See the internal procedure.
+- Loads and supports: `frame_support` (held components of a frame node; no springs) and `node_load` (force and moment at
+  a frame node) act in the shell analyses; `shell_acceleration` loads the beams too (written as *DLOAD GRAV on their
+  element sets, see below). A moment on a beam node that no shell shares is written in the member axes of the node
+  (*TRANSFORM, see the internal procedure); such a node held only in some global directions (a roller) refuses a moment. The other shell features act on the mesh as before (a support on a selection holds a
+  joined frame node with the mesh nodes).
+- Results: the beam nodes follow the mesh nodes in U and in the reactions (the views cut the fields to the mesh nodes);
+  `info["beams"]`: per member the section, the CalculiX section, the axes, the node ids from start to end (U of these
+  rows), the joints and the mass. Section forces (`shell_static`): `ShellStaticResults.beam_forces[case][member]` =
+  s (distance from the start node) and N Vy Vz T My Mz in the member axes at the start and the end of every element
+  (FEAB sign: N tension, M_y = int z sigma dA, M_z = -int y sigma dA, as `frame_static`); the summary
+  `info["beam_forces"]` gives per case and member the largest |value| of each and the end forces.
+
+### Why this option
+- CalculiX ties shells and beams in rotation only through its own expanded elements (B32R / S6 share the node, a knot).
+  Measured: a *SPRING on a rotation of a shell node and an *EQUATION on it do not reach the shell (the node does not
+  move), so FEAB's own beam (the FE bolt springs) cannot be joined rigidly to a shell.
+- The U1 beam of CalculiX (a true 2-node beam with a general section A, I11, I12, I22, It: exact Euler-Bernoulli,
+  measured) stops in a model with expanded elements ("first thickness ... is zero" in gen3delem), also with its elements
+  first. A general section (I, U, L, T profiles) is therefore not in this version.
+- RECT strands with offsets (an I or T as flanges and web on the same B32R nodes): bending right (T 60 x 4 + 56 x 4,
+  cantilever: +1.7 % / +0.8 % with the shear), torsion about 100 x too stiff (measured: the strands stay tied at every
+  node). No open profile in CalculiX for that reason.
+- Shared nodes are the Nastran practice (CBAR / CBEAM on the grids of the plates), the comparison of the thesis.
+- Truss = SPRINGA, not a T3D2: the truss elements of CalculiX are expanded like beams and a shared node would become a
+  knot (the bar would carry moments). Measured on a shell node: the elongation F / k to 1e-7.
+- A release as a tie of the translations: CalculiX takes no *EQUATION on a rotation of an expanded beam or shell
+  (measured: a tie of rx carried no torque), so a partial release (My only, or My and Mz with T kept) cannot be made.
+
+### Internal procedure
+- Knot and Poisson: at a node shared with a shell CalculiX ties the cross-section of the expanded beam rigidly. A beam
+  with nu > 0 is then held against its Poisson contraction: a stiffener sharing every node was 1.35 x too stiff in
+  bending (= (1 - nu) / ((1 + nu) (1 - 2 nu)) at nu 0.3, measured). Beam theory has no lateral strain, so the beam
+  material has nu = 0 and the true G in the member axes: the same stiffener then 0.05 % from beam theory, a free beam
+  unchanged (an isotropic nu = 0 would make G = E / 2, 30 % too stiff in torsion and shear).
+- Point loads: CalculiX spreads a force on a beam node over the expanded section, which deforms locally, more with
+  shorter elements (measured on a free cantilever 50 mm, axial tip force: RECT 6 x 6 +5 % (2 elements) to +30 % (10
+  elements) on the tip displacement, PIPE 12 x 1.5 +18 % to +470 % (an hourglass-like oscillation of the axial strain
+  along the whole PIPE); the bending deflection is not affected). Hence the automatic element length of at least twice
+  the section depth, and the acceleration of the beams as *DLOAD GRAV (axial self-weight exact to 1e-7; as nodal forces
+  +25 % on the PIPE). FEAB keeps the consistent nodal forces rho A L (1/6, 2/3, 1/6) in its load vector for the
+  reactions and the checks; the deck writes them as GRAV instead (a later step without acceleration gets
+  `*DLOAD, OP=NEW`, a load of a step stays in CalculiX).
+- Section accuracy (free cantilever 400 mm, own weight, against Euler-Bernoulli): RECT and BOX within 0.4 %, PIPE
+  -0.5 % (thin wall) to -1 % (D 12, t 1.5), CIRC -2.3 % (so the circle is a PIPE with the wall = the radius: -0.7 %).
+- Reaction moments of held beam nodes: from the forces of the expanded C3D20R nodes (frd type 4, assigned to the beam
+  node of their element nearest along the axis), as for the shells. A joint node (beam on a mesh node) is left out of the
+  residual check (CalculiX reports the force of one expanded element there, as at a shell-solid joint).
+- Beam section forces: CalculiX writes them (*EL FILE, SECTION FORCES) only with OUTPUT=2D, which is a setting of the
+  whole job and cannot go with the 3D output the shell results are read from (measured: "SECTION FORCES and OUTPUT=3D
+  are mutually exclusive", also in a second step). FEAB makes them as CalculiX balances the expanded element: the deck
+  prints the stresses of the beam elements at their integration points (`*EL PRINT, ELSET=EBALL`, S: in the member axes
+  of the *ORIENTATION, measured), the .frd gives the 20 nodes of every expanded C3D20R (frd node order = the CalculiX
+  order with nodes 13-16 and 17-20 swapped). The internal nodal forces f = sum B^T sigma w det J use the integration
+  scheme of CalculiX 2.23 [3]: RECT = gauss3d13 (2 x 5 x 5: the 1D rule 0, +-1/sqrt 3, +-sqrt(6/7) with the weights
+  28/45, 27/55, 98/495, the 8 Gauss points first), PIPE = 2 x 8 points on the circle of radius sqrt((1 + (r_i/r_o)^2) / 2)
+  (natural units of the outer radius) with the weight pi/4 (1 - (r_i/r_o)^2) / 2, BOX = 2 x 16 points of beamintscheme
+  (along the walls). The consistent body load of *DLOAD GRAV (sum N rho a w det J) is subtracted. The forces on the 8
+  nodes of an end face, summed and taken about the beam node, are the end forces of the element; in the member axes
+  (-) at the start face, (+) at the end face they are the section forces. The 7 digits of the .dat give equilibrium of
+  every element to about 1e-6.
+- SPRINGA in CalculiX: its force is evaluated on the deformed line also in a linear step (a second-order force along
+  the bar at its ends: the RF of a truss node is no residual and no reaction in its free directions), and it is carried
+  into the next step as a prestress (measured: the own weight after a case with 100 N in the bar deflected 5.5 % less).
+  So a model with truss members runs one ccx job per load case, and the free directions of truss nodes are left out of
+  the reactions and of the residual check.
+- Torsion of the B32R sections (free cantilever, twist against T L / (G J) with the J of FEAB): PIPE 1.000 (tube and
+  circle), RECT 0.85 (15 % too stiff: 6 x 4, 8 x 4, 6 x 6), BOX 0.79 - 0.81 (also the sharp corners against the J of the
+  rounded rhs of FEAB, which has 8 - 15 % less A and I than the BOX).
+- Moments on beam nodes: CalculiX applies a moment on a beam node that is not a knot through a mean-rotation MPC of the
+  expanded section about the axis of each component (gen3dforc [3]). About a global axis that is no axis of the section
+  the moment comes out wrong (measured on a free cantilever along (1, 1, 0), section forces against statics: 1000 N mm
+  about x acted as (1000, 333, 0) on a PIPE, (1000, 153, 0) on a RECT, (1000, 111, 0) on a BOX; along a global axis
+  exact). FEAB therefore gives a node with a moment the member axes as its local axes (*TRANSFORM): each component is
+  then about an axis of the section (exact, measured 1.5e-5).
+
+### Checks
+- Refused (`DiscretizationError`): a beam section other than rect / circle / tube / rhs, an override of the section
+  values, a release other than T My Mz, T released at both ends, a release of a truss member, a member along an even
+  number of shell nodes (ends at a mid-side node), a frame feature without the setting `beams` 1 or without frame members, an unknown frame node, a spring in
+  `frame_support`, a moment on a free beam node that is held only in some global directions.
+- Nastran export (module feab-nastran): CBAR pairs per B32R element with PBAR of the FEAB section values, CROD for truss
+  members, MPC ties for released ends (modules/feab-nastran/docs).
+- Equilibrium error with the reason "turns freely about the shell normal": a beam on one shell node loaded about the
+  normal (see the method).
+
+### Validation
+`tests/test_shell_beams.py` (E 210 000 MPa, nu 0.3, steel):
+- Stiffener: strip 100 x 10 x 1 of two faces and a bar 4 x 8 along the meshed line y = 5 (40 elements on the shell
+  nodes), clamped, tip force 10 N: deflection against Timoshenko with I = bar + plate strip -0.06 %; reactions F and
+  F L to 1e-6 / 1e-5; weight of bar and plate to 1e-6; equilibrium 6e-11.
+- The same strip, modal: in-plane bending (bar h b^3 / 12 + plate t w^3 / 12) -0.39 %, out-of-plane -0.42 % from
+  Euler-Bernoulli with the mass of bar and plate.
+- Beam from a shell node: strip 50 x 10 x 2 clamped, a tube 12 x 1.5 from the middle of its free edge, 10 elements:
+  EI from the cubic term of the deflection on s <= 30 mm (the joint rotation and the shear are in the lower terms)
+  -1.0 %; elongation under its own weight along the axis rho a L^2 / (2 E) 4e-6; weight of strip and tube 6e-7;
+  equilibrium 4e-8.
+- Section forces of the arm (the tube as a cantilever, 10 elements): tip force: Vz = F and My = F (L - s) to 3e-7;
+  own weight along the axis: N = rho A a (L - s) to 1e-6; tip torque and tip moment about y: T and My to 1e-6; the end of
+  one element equals the start of the next to 1e-6; RECT 4 x 8 and BOX 12 x 8 x 1: N, Vz, My of a tip force to 1e-6.
+- A moment (1000, 0, 0) on the free end of a tube along (1, 1, 0) in the plane of the strip: T and My = the moment in the
+  member axes to 1.5e-5, the reaction moment to 5e-5 (without the member axes CalculiX made it (1000, 333, 0)).
+- A moment about the shell normal on the beam from one shell node: the equilibrium error with the reason.
+- Truss member (tube 12 x 1.5 from the strip node, the far end held across): elongation F L / (E A) beyond the joint to
+  1e-7, N = F to 1e-6; gravity: the reactions of the root and of the far end = the weight (7e-6: the second-order SPRINGA
+  force), the far end takes half of the bar; modal: the mass with the bar.
+- Released start (T My Mz) of the arm J - M - T, T pinned: My = 0 at the hinge, -F L / 4 at M to 1e-4 (simply supported),
+  the reaction F / 2.
+- Quarter circle R 40 (tube 8 x 1) from the strip node (clamped by a frame support), tip force: the section forces at
+  every element end = the statics of the tip force to 2e-6; the tip displacement = the own frame of FEAB (chords of
+  0.5 deg) to 1.0 %.
+- Refusals: an I section, a release of My only, T released at both ends, a release of a truss member, an override, a
+  stiffener ending at a mid-side node, a frame feature without a frame, an unknown frame node.
+
+### Sources
+1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (B32R, *BEAM SECTION RECT / PIPE / BOX, *ORIENTATION,
+   *ELASTIC TYPE=ENGINEERING CONSTANTS, knots of expanded elements, *DLOAD GRAV, *USER ELEMENT U1). https://www.dhondt.de/ccx_2.23.pdf
+2. S. P. Timoshenko, J. M. Gere: Mechanics of Materials. Van Nostrand Reinhold, 1972 (cantilever deflection with shear;
+   natural frequencies of a cantilever).
+3. CalculiX 2.23 source code, G. Dhondt (GPL): src/gauss.f (gauss3d13, weight3d13), src/beamintscheme.f (PIPE, BOX),
+   src/e_c3d.f (the integration of the expanded beam), src/gen3dforc.f (moments on beam nodes: knot or mean rotation).
+   https://github.com/Dhondtguido/CalculiX
+
+## mixed_model_own
+
+### Purpose
+The mixed model (shells, solids, frame members) solved by FEAB itself: setting `solver` feab of `shell_static` /
+`shell_modal`. It takes what CalculiX cannot: I, U, L, T and any other frame section (also overrides), any end release,
+a rotation-stiff joint of shells and beams to solids (setting `joint` rigid), a beam joined to one shell node without a
+hinge about the normal. Code: `feab/analyses/_mixed.py`, the element `feab/kernel/shell.py`.
+
+### Method
+- One system of 6 DOFs per node (mesh nodes and the new nodes of the members). The DiscreteModel is the one of the
+  CalculiX path (`_shell.build`: supports, loads, local node axes, layups, offsets); `_beams.build(own=True)` makes the
+  members: the same chains (joints, stiffeners on shell nodes, arcs), any section, the member axes in the principal axes
+  of the section, releases kept in the member (no tie nodes).
+- Shells: the own tri6 element (`feab.kernel.shell`): the membrane of the six-node triangle on the plane of the element
+  corners, DKT bending of its four flat facets, the drilling rotation tied to the membrane rotation by a penalty (gamma =
+  G, Hughes and Brezzi); section [A B; B D] about the mesh surface (plain: t C, t^3 / 12 C; layup: CLT; the offset by the
+  shift of A B D); lumped mass.
+- Solids: the tet10 of the FEAB kernel (stiffness and consistent mass) on the translations of their nodes.
+- Members: every quadratic chain element = two exact Timoshenko elements (end - middle, middle - end) of the frame kernel
+  with the FEAB section values; releases by static condensation (any set); truss members: both ends hinged, no torsion;
+  consistent mass; the acceleration of the members as element loads (equivalent nodal forces and moments; the nodal share
+  the features wrote is taken back), so the nodal solution of the frame part is exact.
+- Node axes: the DOFs of a node held in local axes are turned into them (u = T u'); a node without rotation stiffness
+  (of solids or trusses alone) has its rotations held at zero.
+- Joint `hinge` (default): a node of a shell or a beam that is also a solid node shares the translations only (as in
+  CalculiX). Joint `rigid`: its three rotations follow the solid there, theta = 1/2 curl u = the mean over the tet10 at
+  the node of their shape-function gradients at it; one constraint per rotation, eliminated (slave DOFs); a rigid motion of
+  the solid gives theta exactly, so the constraint adds no load. A node with a held rotation keeps its support.
+- Solution: the reduced K (node axes, held DOFs at their values, slaves) by the factorization of the kernel; a mechanism is
+  an EquilibriumError naming the hinge. Reactions = K u - F at the held DOFs (node axes back to global), per support
+  [F, M about the origin]; checks: the residual of the free DOFs and the force and moment balance.
+- Results as the CalculiX path: U; the rotations about the in-plane axes at shell nodes (full rotation at beam nodes);
+  stresses at +t/2, mid and -t/2 of the shells (global axes, mean of the facet corners at the node; a layup with its top
+  and bottom ply), the tet10 stresses at the nodes of the solids alone; section forces of the members at the ends of their
+  elements (the element loads taken off; FEAB signs); ply stresses and first-ply failure of layups from the element
+  strains. Modal: frequencies, mass-normalized shapes, participation and effective masses of the free DOFs (the eigen
+  driver of the kernel, `_eigen.modal_modes`).
+
+### Why this option
+- CalculiX ties nothing to a shell rotation (no equation, no spring: measured), so neither a rotation-stiff shell-solid
+  joint nor a partial release nor an open section (U1 does not run with shells) can be made there. The own system has all
+  DOFs explicit.
+- Membrane on the corner plane + DKT facets, after three variants measured on the Scordelis-Lo roof and the strip bent in
+  its plane: a membrane on the curved tri6 locks (roof 0.25 / 0.51 / 0.79), Allman's facet membrane is 2 - 4 % stiff in
+  in-plane bending; the chosen one: roof 1.031 / 1.001 / 0.995, strip 0.981 / 0.994 / 0.997.
+- DKT: thin shells (no transverse shear); the satellite panels and sheet parts are thin. Lumped mass: positive, simple,
+  the bending frequencies within 0.1 % of CalculiX.
+- The curl of the solid: the rotation of the material at the joint, the usual shell-to-solid coupling; exact for rigid
+  motions.
+
+### Internal procedure
+- Assembly (`_mixed.system`): the shell elements (36 x 36 per tri6, `shell.element_K`) and the members (12 x 12 per frame
+  element, `frame.beam_k`, condensed by `frame.condensation`, to global by `frame.to_global`) as COO into a 6n matrix; the
+  tet10 matrix of `assembly.assemble` (3 DOFs per node, upper CSR) made symmetric and put on the translations.
+- Reduction (`_mixed.reduction`): Q = the block-diagonal node axes; the DOFs without stiffness (rotations of solid or truss
+  nodes) are held; with joint rigid the rows theta = 1/2 curl u in global DOFs, turned into the node axes, give the slave
+  rotations; u' = T u_r + u_p (u_p: the held values and their slave part); K_r = T^T Q^T K Q T, F_r = T^T Q^T (F - K u_p).
+- K_r and M_r share one upper CSR pattern for the eigen driver (`_common_pattern`).
+- Stresses of a facet corner: eps(z) = eps0 + z kappa at z = z_m + t/2, z_m, z_m - t/2 with C (plain) or the top / bottom
+  ply Qbar (layup), as a tensor in the element axes turned to global.
+
+### Checks
+- A mechanism (a line joint with `joint` hinge under a moment about it, a member free to turn): EquilibriumError.
+- `joint` rigid with `solver` calculix: refused (CalculiX takes no equation on a shell rotation).
+- A free DOF without mass in `shell_modal`: refused.
+
+### Validation
+`tests/test_shell_own.py`:
+- Element: DKT constant curvature exact; 6 rigid modes (a lone element has 2 more of the drilling rotations alone);
+  constant membrane strain exact; square plate under uniform load 16 x 16: simply supported 0.9994, clamped 1.002 of
+  Kirchhoff; strip in plane 20 x 2: 0.9965 of Timoshenko; Scordelis-Lo 8 x 8: 1.0008 of 0.3024.
+- Cylindrical panel R 50, 60 deg, t 1, clamped along an edge, pressure and gravity: the largest |U| 0.3 % from CalculiX,
+  the reaction forces 1e-5, the first four elastic modes of the free panel within 3 %; a [0 / 90 / 0] CFRP strip (bending
+  and axial) within 3 %; a strip with its mesh on the bottom face (offset -0.5) under an axial force: 1 %, the reaction
+  moment of the offset 1e-4 (the own solver applies a nodal force on the mid-surface as CalculiX: the moment
+  -offset t n x F is added).
+- Plate 20 x 30 x 2 on a stiff block (joint rigid): transverse tip force 1.0002 of F L^3 / 3 E I, axial 1.0001 of
+  F L / E A, the first frequency -0.16 % from the cantilever; joint hinge: the mechanism error, a rigid first mode.
+- Members J - M - T with My released at M, I / L (principal axes) / UPE 80, node force and moment and gravity: the
+  displacements and end forces = frame_static to 1e-14.
+- Truss member: elongation and N exact (1e-15), half the weight at each end.
+- Against CalculiX on the same mesh: cantilever strip t 1 out of plane 0.17 % (S6 has transverse shear), in plane 1e-5,
+  the first frequency 0.1 %, modes 2 - 4 within 3 %; the stiffened strip: Timoshenko + 0.01 % (CalculiX -0.06 %).
+
+### Sources
+1. J.-L. Batoz, K.-J. Bathe, L.-W. Ho: A study of three-node triangular plate bending elements. IJNME 15 (1980) 1771-1812.
+2. T. J. R. Hughes, F. Brezzi: On drilling degrees of freedom. CMAME 72 (1989) 105-121.
+3. A. C. Scordelis, K. S. Lo: Computer analysis of cylindrical shells. ACI Journal 61 (1964); R. H. MacNeal, R. L. Harder:
+   A proposed standard set of problems to test finite element accuracy. FEAD 1 (1985) 3-20 (the roof, 0.3024).

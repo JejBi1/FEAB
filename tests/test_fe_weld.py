@@ -9,6 +9,7 @@ import math
 
 import numpy as np
 import pytest
+pytestmark = pytest.mark.slow
 
 from feab.analyses import static
 from feab.analytic import welds

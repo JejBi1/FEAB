@@ -30,11 +30,11 @@ from feab.kernel.recovery import recover, von_mises
 from feab.post import TransientResults
 from feab.post.bolt_dynamics import COMPONENTS
 from feab.post.probes import Probes, StressPatch
+from feab.model.units import G
 
 PROBE_CHUNK = 4096               # columns (steps x cases) per stress recovery of the probe patches
 
 COMMON: dict[str, float | None] = {"end_time": None, "dt": None, "frames": 10.0, "rayleigh_a": 0.0, "rayleigh_b": 0.0}
-G = 9810.0                       # mm/s^2 per g
 CURVE_SHAPES = ("table", "ramp", "sine", "half_sine")
 BASE = "base_history"            # excitation kind of base_acceleration_history
 

@@ -1,7 +1,7 @@
 # P1 – FEAB beyond FEA Studio (plan, 1. 12. 2026)
 
-Goal: what FEA Studio does and FEAB does not, for everyday analyses and for a thesis. Google Colab is a separate step (not
-here). Order = value for the effort; every item ends with tests, docs and a commit. `[x]` = done (commit in brackets).
+Goal: what FEA Studio does and FEAB does not, for everyday analyses and for a thesis. Google Colab: done as a separate
+step (examples/colab/FEAB_Colab.ipynb). Order = value for the effort; every item ends with tests, docs and a commit. `[x]` = done (commit in brackets).
 
 ## 0. Leftovers of the clean-up
 - [x] one evaluation of the selection rules (`feab.discrete.point_rules`, `selection_tris`, `selection_face_ids`); the three
@@ -22,7 +22,8 @@ here). Order = value for the effort; every item ends with tests, docs and a comm
 - [x] elastic support (surface springs: normal and tangential stiffness per area)
 - [x] loads: rotation (centrifugal), hydrostatic and linearly varying pressure, bearing load
 - [x] point mass and surface (non-structural) mass
-- [x] edge and point selections (curves and points of the mesh; supports and forces; picking them in the viewer is still open)
+- [x] edge and point selections (curves and points of the mesh; supports and forces; picked in the viewer: pick mode
+      faces / edges / points, also on the geometry preview)
 
 ## 2. Results
 - [x] load combinations (factors over cases, EN 1990 sets) and envelopes
@@ -33,11 +34,14 @@ here). Order = value for the effort; every item ends with tests, docs and a comm
 - [x] plasticity assessment (Neuber / Glinka on linear results, allowable checks)
 
 ## 3. Thesis support
-- [ ] verification gate: benchmark cases (NAFEMS LE1, LE10, FV32, T1 ..., analytic) with the reference, the FEAB value and
-      the deviation, one table for the report
-- [ ] parametric study: parameters = fields of the schema, watched values = results, a table of design points, CSV
-- [ ] reproducibility block in the report (versions of FEAB, numpy, gmsh, rslab, ccx; project hash; mesh settings)
-- [ ] Word report (.docx) next to HTML / PDF
+- [x] verification gate: command `verification` (`feab/app/verification.py`): cantilever (Timoshenko), free and
+      restrained thermal expansion, cantilever frequency, Euler column, heat slab, NAFEMS LE10 (0.26 %) and LE1 (0.42 %),
+      end to end from the geometry; table + CSV, `report(verification=true)`; NAFEMS T1 (hot spot, 2D plane stress with
+      `twod_temperature(parts=...)`, sigma_yy outside from the tangential strain and the normal stress: 0.97 %) and FV32
+      (tapered membrane, six frequencies within 0.04 %)
+- [x] parametric study: parameters = paths into the project JSON, watched values = paths into the result summaries, grid / zip / explicit design points, table + CSV (command `parametric_study`, `feab/app/study.py`)
+- [x] reproducibility block in the report (versions of FEAB + git commit, Python, numpy, gmsh, rslab, ccx; project SHA-256; mesh settings): command `reproducibility`, `feab/app/environment.py`
+- [x] Word report (.docx) next to HTML / PDF: `report(docx=true)`, `feab/report/docx.py` (standard library only; opened by Word 16: pages, tables, pictures)
 
 ## 4. Nonlinear and special (CalculiX module)
 - [x] nonlinear buckling with an imperfection (scaled buckling mode) and the limit load (last converged increment, load path)
@@ -54,7 +58,8 @@ here). Order = value for the effort; every item ends with tests, docs and a comm
 - [x] topology optimization (SIMP on the own kernel): analysis type `topology`
 - [x] 3D printing (FDM wall / infill model): calculator `fdm_print` -> orthotropic material
 - [x] geometry replacement that keeps the set-up (faces matched by position, normal and area: `replace_geometry`)
-- [x] Czech user interface (window texts: menus, toolbars, docks, tree, dialogs; `feab/ui/i18n.py`; the method docs exist in cs)
+- [x] Czech user interface (window texts: menus, toolbars, docks, tree, dialogs, status messages; the help texts of every
+      form in `feab/ui/data/cs.json`, checked by a test; `feab/ui/i18n.py`; the method docs exist in cs)
 - [x] installer (Windows): `Install FEAB.bat` + `installer/install.py` (venv, extras, modules, launchers, Start menu, doctor)
 
 ## 6. Stand-alone calculators (no mesh, `calculate`)
@@ -74,9 +79,15 @@ Priority over sections 4-7. A satellite is panels, PCBs, a frame, bolted joints 
 needs the same model in both programs and the evaluation of ECSS.
 - [x] S1 point mass on a reference point carried by RBE3 / RBE2 (CONM2: mass, inertia tensor, offset) and non-structural mass
       per area
-- [~] S2 mixed model: done = solids (tet10 / C3D10) and shells (tri6 / S6) in one mesh and one CalculiX analysis
-      (shell_static / shell_modal), joint by shared nodes (a hinge about a line joint); open = beams in the mixed model,
-      a rotation-stiff shell-solid coupling, the mixed model in the own kernel
+- [x] S2 mixed model: done = solids (tet10 / C3D10) and shells (tri6 / S6) in one mesh and one CalculiX analysis
+      (shell_static / shell_modal), joint by shared nodes (a hinge about a line joint); beams = the frame members as
+      CalculiX B32R (rect / circle / tube / rhs; rigid on shell nodes, stiffeners on shell lines; nu = 0 + true G against
+      the knot stiffening; accelerations as *DLOAD GRAV); beam section forces from the integration-point stresses of the
+      expanded C3D20R with the CalculiX schemes, moments on beam nodes in the member axes; curved members (B32R on the
+      arc), truss members (SPRINGA, one ccx job per case), end releases as spherical hinges; I / U / L / T
+      profiles and partial releases (not possible in CalculiX) in the own solver of the mixed model (setting solver
+      feab: own tri6 shell element = LST membrane + DKT facets, tet10, exact frame elements of any section and release;
+      joint rigid = shell / beam rotations tied to the solid by 1/2 curl u); Nastran export of the beams: CBAR pairs + PBAR (FEAB section values), CROD, MPC
 - [x] S3 tied (bonded) contact of non-conforming meshes (node-to-surface equations, the gap tolerance)
 - [x] S4 layered shells (PCOMP: plies, first-ply failure; flat parts; a sandwich core = an isotropic or orthotropic ply)
 - [x] S5 Nastran export: done = reference points, MPC, FE bolts, springs and masses (exact mode cards, MYSTRAN round

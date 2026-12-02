@@ -104,11 +104,16 @@ class TwodRotation(Feature):
 
 @feature("twod_temperature", "load", "2D uniform temperature change", physics="twod")
 class TwodTemperature(Feature):
-    """Uniform temperature change dT of all parts (thermal strain alpha dT; the materials need alpha)."""
+    """Uniform temperature change dT of all parts, or of the named `parts` only (thermal strain alpha dT; the materials of
+    the heated parts need alpha). The other parts keep no thermal strain, so the strain steps at the boundary of the
+    heated parts (a hot spot): this is done by the expansion of the element sets, not by nodal temperatures, which could
+    not step at the shared nodes. All the temperature loads of an analysis heat the same parts."""
 
     dT: float = field(unit="K", help="Temperature change from the stress-free state")
+    parts: list[str] = field(default_factory=list, help="Heated parts (empty = all)")
 
     def apply_twod(self, ctx) -> None:
         if ctx.case < 0:
             raise DiscretizationError("a load can only be added inside a load case")
+        ctx.heat_parts(self.parts)
         ctx.dT[ctx.case] += self.dT

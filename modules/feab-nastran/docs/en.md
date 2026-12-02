@@ -82,7 +82,14 @@ linked inputs (prestress).
 - the offset of a part (the mesh surface at `offset` x t from the mid-surface) is `ZOFFS` = -offset x t;
 - a node with local axes (an inclined support) gets `CD` = a `CORD2R` of its axes: its SPC components and its results
   are in those axes (the comparison turns them back to basic);
-- supports on components 1-6, `PARAM AUTOSPC YES` (CTRIA6 has no drilling stiffness); loads as `FORCE` and `MOMENT`.
+- supports on components 1-6, `PARAM AUTOSPC YES` (CTRIA6 has no drilling stiffness); loads as `FORCE` and `MOMENT`;
+- the frame members of a model with beams (setting `beams` 1): a B32R element of CalculiX (end, middle, end) is two
+  `CBAR` on the same grids (a curved member is a chain of chords), one `PBAR` per member with the section values of FEAB
+  (A, I1 = Iz, I2 = Iy, J, K1 = A_sy / A, K2 = A_sz / A: the true section, also the rounded rhs whose corners the
+  CalculiX BOX leaves out), a `MAT1` per member, the orientation vector = the member axis y of the element; a truss member
+  is a `CROD` + `PROD`; a released end (a spherical hinge: a grid of its own tied in the translations) is an `MPC` of
+  components 1-3 to the grid of the frame node, the CBAR on it keeps every DOF (= pin flags 456). The loads stay the FEAB
+  nodal forces (FORCE / MOMENT), so the load vectors are identical.
 MYSTRAN has no CTRIA6, so `compare_op2` of a shell needs the OP2 of NX or MSC Nastran (`path`). The shell comparison
 compares the translations, the support forces (the support moments about the origin are informative: FEAB takes the
 moment of a composite support from the global balance) and the modes by the MAC of the translations.
@@ -217,8 +224,11 @@ Check the units in NX: FEAB uses mm, t, s, N, MPa. An NX model in other units gi
 - Shells: pyNastran reads the deck back (grids with local axes, CTRIA6, a mixed model with CTETRA after the shells, PSHELL / PCOMP / MAT8 and the material axis,
   offsets, supports, FORCE / MOMENT = the FEAB loads); the comparison with an OP2 in the local axes of the grids
   (`tests/test_nastran_shell.py`). Not run in Nastran (no solver here, MYSTRAN has no CTRIA6).
+- Beams of a mixed model: two CBAR per B32R element on its grids, PBAR = the FEAB section values to 1e-9 (the large
+  field), K1 K2 = the shear areas, CROD + PROD of a truss, the MPC tie of a released end, the arc grids of a curved member
+  (`tests/test_nastran_shell.py`).
 
-Not yet: frame beams, native RBE2 / CBAR / CONM2 cards (the parts outside the mesh are exact MPC + mode
+Not yet: frame analyses (frame_static, ...) as a deck, native RBE2 / CONM2 cards (the parts outside the mesh are exact MPC + mode
 springs and masses), SOL 105 (buckling), SOL 111 / 112 (response), SOL 200, PSOLID stress output options.
 
 ## Sources

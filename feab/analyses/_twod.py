@@ -51,6 +51,18 @@ class TwodContext(_shell.SurfaceContext):
         self.kind, self.thickness, self.tris = kind, thickness, tris
         self.dT = np.zeros(max(n_cases, 1))
         self.rho = np.zeros(len(tris))             # filled by `build`
+        self.heated: list[str] | None = None       # parts with the thermal strain (set by the first temperature load)
+
+    def heat_parts(self, parts) -> None:
+        """The parts a temperature load heats ([] = all); every temperature load of the analysis must name the same."""
+        parts = sorted(parts or [])
+        unknown = [p for p in parts if p not in self.mesh.part_names]
+        if unknown:
+            raise DiscretizationError(f"twod_temperature: unknown part(s) {unknown} (parts: {', '.join(self.mesh.part_names)})")
+        if self.heated is not None and self.heated != parts:
+            raise DiscretizationError("all the twod_temperature loads of an analysis must heat the same parts "
+                                      f"({self.heated or 'all'} and {parts or 'all'})")
+        self.heated = parts
 
     def weight(self, x: np.ndarray) -> np.ndarray:
         """Length out of the plane at the points x (..., 2): 2 pi r (axisymmetric) or the thickness."""
@@ -170,18 +182,23 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
             ld.apply_twod(ctx)
     if require_support and not user_held:
         raise DiscretizationError(f"analysis {analysis.name!r} has no support")
-    if np.any(ctx.dT) and (malpha[np.unique(mat)] <= 0).any():
-        raise DiscretizationError("a temperature change needs a thermal expansion coefficient (alpha) of every material")
+    heated = np.ones(len(tris), bool)               # elements with the thermal strain
+    if ctx.heated:
+        heated = np.isin(mesh.tri_parts[:, 0], [mesh.part_names.index(p) for p in ctx.heated])
+    if np.any(ctx.dT) and (malpha[np.unique(mat[heated])] <= 0).any():
+        raise DiscretizationError("a temperature change needs a thermal expansion coefficient (alpha) of every material"
+                                  + (" of the heated parts" if ctx.heated else ""))
     vol = ctx.body_load(lambda x, e: np.ones((len(e), 2)))[:, 0].sum()
     mass = ctx.body_load(lambda x, e: np.stack([ctx.rho[e]] * 2, axis=1))[:, 0].sum()
     info = {"physics": PHYSICS, "type": analysis.type, "settings": s, "kind": kind, "mesh": mesh.summary(),
             "element": cct.ELEMENT[kind], "materials": [m.name for m in mats], "thickness": t if kind != "axisymmetric" else None,
             "volume_mm3": float(vol), "mass_t": float(mass), "user_support": bool(user_held), "size": size,
+            "heated_parts": ctx.heated or "all",
             "stress_components": ("sigma_r, sigma_z (axial), sigma_theta (hoop), tau_rz, 0, 0" if kind == "axisymmetric"
                                   else "sigma_x, sigma_y, sigma_z, tau_xy, 0, 0")}
     sup = {lab: np.nonzero(ctx.owner == i)[0] for i, lab in enumerate(ctx.labels)}
     arrays = {"twod_tris": tris.astype(np.int64), "twod_mat": mat, "twod_mat_rho": mrho, "twod_mat_alpha": malpha,
-              "twod_dT": ctx.dT[:max(len(cases), 1)]}
+              "twod_dT": ctx.dT[:max(len(cases), 1)], "twod_heated": heated}
     return DiscreteModel(mesh.nodes, np.zeros((0, 10), np.int64), np.zeros(0, np.int32), np.stack([iso_C(m.E, m.nu) for m in mats]),
                          np.zeros(0), ctx.fixed, ctx.g, ctx.F, [c.name for c in cases] or ["(no load)"], sup, info, 3, arrays)
 
@@ -240,7 +257,11 @@ def solve_static(dm, threads: int = 0) -> StaticResults:
             "note": "U and RF from the .dat (7 significant digits), stresses from the .frd (6 digits). Reactions are totals "
                     "over the whole circumference or the whole thickness; axisymmetric: "
                     "the radial reaction is not given (0) and the radial DOFs are not in the equilibrium check"}
-    dT = None if not np.any(dm.arrays["twod_dT"]) else np.tile(dm.arrays["twod_dT"][None, :nc], (n, 1))
+    dT = None
+    if np.any(dm.arrays["twod_dT"]):                    # nodal dT: the nodes of the heated elements (a step: shown at them)
+        hot = np.zeros(n, bool)
+        hot[dm.arrays["twod_tris"][cct.heated(dm)]] = True
+        dT = np.where(hot[:, None], dm.arrays["twod_dT"][None, :nc], 0.0)
     return StaticResults(list(dm.case_names), U, S, von_mises(S), reactions, balance, info, dT)
 
 

@@ -1,7 +1,7 @@
 # Skořepiny
 
 Tenkostěnné díly (panely družic, plechové konzoly) jako plošné díly s tloušťkou, které řeší CalculiX skořepinovými
-prvky S6. Kód: `feab/analyses/_shell.py`, `shell_static.py`, `shell_modal.py`, vstup a čtení výsledků
+prvky S6 nebo vlastní řešič FEAB (`mixed_model_own`). Kód: `feab/analyses/_shell.py`, `shell_static.py`, `shell_modal.py`, vstup a čtení výsledků
 `feab/backends/calculix/shell.py`, prvky modelu `feab_plugins/shell.py`, plošná síť `feab/mesh/worker.py`
 (`shell_mesh`).
 
@@ -41,7 +41,8 @@ střední a dolní ploše a reakce podpor s jejich momenty.
   k počátku.
 
 ### Proč tato volba
-- Vlastník rozhodl, že skořepiny řeší CalculiX. FEAB nemá vlastní skořepinový prvek.
+- Vlastní řešič (`mixed_model_own`) je od 2. 12. 2026 výchozí: vlastník chce CalculiX jen na to, co FEAB sám neumí.
+  `solver` calculix zachovává zde popsanou cestu CalculiX (S6) pro srovnání a pro její příčný smyk (tlusté stěny).
 - S6 (kvadratický) místo S3 (lineární): síť tri6 používá stejné síťování Gmsh druhého řádu jako tělesa
   a ohýbá se bez smykového zamykání lineárního trojúhelníku.
 - Samostatné typy analýz (ne volba typů `static` a `modal`): `static` a `modal` jsou vlastní řešič tet10 programu
@@ -288,6 +289,10 @@ objemových dílů (tet10) a skořepinových dílů (plochy bez tělesa) a vyře
 - CalculiX připojí rozvinutou skořepinu k tělesu jen v uzlu střednice: místní, na síti závislá (slabá, logaritmická)
   poddajnost spoje. Změřeno na osově tažené desce níže: konec desky se posune o 5,5 % (velikost 2,5) a o 9,7 %
   (velikost 1,25) více než F L / (E b t); poměrná deformace a napětí dál od spoje jsou přesné.
+- Ohybově tuhý spoj přes *EQUATION (natočení uzlu spoje = natočení okolních uzlů tělesa metodou nejmenších čtverců)
+  byl vyzkoušen: CalculiX 2.23 rovnice na natočeních uzlu skořepiny neuplatní (model zůstane mechanismem), zatímco
+  *BOUNDARY na nich funguje (změřeno: deska se pak ohýbá jako vetknutá, 0,2 % od teorie nosníku). Ohybový spoj proto
+  potřebuje skořepinu tam drženou v natočení nebo spojení po ploše.
 - V uzlu sdíleném skořepinou a tělesem CalculiX hlásí jako RF sílu rozvinuté skořepiny (změřeno): kontrola reziduí
   volných stupňů volnosti tyto uzly vynechá; celková silová a momentová rovnováha zůstává kontrolou.
 
@@ -304,3 +309,243 @@ objemových dílů (tet10) a skořepinových dílů (plochy bez tělesa) a vyře
 
 ### Zdroje
 1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (shell elements, expansion, connection to volume elements).
+
+
+## mixed_model_beams
+
+### Účel
+Nosníky ve smíšeném modelu (rám satelitu, lišty a výztuhy panelů): pruty rámu projektu (`set_frame`: uzly, průřezy,
+pruty) vstoupí s nastavením `beams` 1 do `shell_static` a `shell_modal` jako prvky B32R CalculiX vedle skořepin a těles
+(bez něj rám zůstane mimo: může sloužit jen rámovým analýzám). Kód:
+`feab/analyses/_beams.py`, `calculix/shell.beam_cards`.
+
+### Metoda
+- Uzel rámu, který leží na uzlu sítě (do 1e-6 x velikost modelu), JE tímto uzlem. Na uzlu skořepiny je spoj tuhý
+  v natočení kolem obou os v rovině skořepiny (CalculiX v uzlu spojí rozvinutý nosník a rozvinutou skořepinu, knot)
+  a kloubový kolem normály skořepiny: tři rozvinuté uzly skořepiny leží na normále, takže knot kolem ní nemá tuhost
+  (změřeno: moment kolem normály na nosníku z jednoho uzlu skořepiny je mechanismus; kontrola rovnováhy ho zastaví
+  s tímto důvodem). Nosník podél čáry skořepiny (výztuha) nebo na dvou a více uzlech skořepiny se to netýká. Na uzlu
+  tělesa je to kulový kloub (uzly těles nemají natočení). Ostatní uzly rámu jsou nové uzly za uzly sítě.
+- Prut, který vede po uzlech skořepiny (výztuha na zasíťované čáře skořepiny, přímé nebo po jejím oblouku), vezme tyto
+  uzly po řadě jako uzly svých prvků (roh, střed, roh hran tri6; od konce ke konci lichý počet), takže výztuha
+  a skořepina sdílejí každý uzel. Jinak dostane prut `segments` kvadratických prvků (0 = ceil(L / max(velikost sítě,
+  2 x hloubka průřezu)), nejméně 2; na oblouku také nejvýš 2 x `arc_angle` na prvek) na nových uzlech.
+- Zakřivené pruty (`through`): uzly prvků, i střední, leží na kružnici začátek - through - konec, takže prvky B32R jsou
+  zakřivené. Osy prutu jsou pro každý prvek podél jeho tětivy (z = normála oblouku pro `arc_up` normal, směr ke středu
+  pro radial, nebo `up`): jedna *ORIENTATION a *BEAM SECTION na prvek. Vnitřní síly jsou v osách tečny na každém konci
+  prvku; s běží po oblouku.
+- Příhradové pruty (`kind` truss): jeden SPRINGA CalculiX (osová pružina k = E A / L mezi koncovými uzly, jen posuvy,
+  nerozvinutá) a prvky MASS rho A L / 2 v koncích; libovolný průřez (jeho plocha). Uzel jen příhradových prutů nemá
+  natočení (jako uzel tělesa). N = k (u_konec - u_začátek) . e, z posuvů.
+- Uvolnění konců: uvolněný konec je nový uzel v uzlu rámu, svázaný s ním ve třech posuvech (*EQUATION): kulový kloub,
+  takže uvolnění je T, My a Mz najednou. Uvolnění T na obou koncích se odmítne (prut by se protáčel).
+- Průřezy: rect -> RECT (h podél osy průřezu z = směr 1 CalculiX, b podél y), circle -> PIPE se stěnou = poloměr,
+  tube -> PIPE, rhs -> BOX (bez rádiusů rohů: A a I ostrohranného profilu). Osa průřezu z FEAB (`up`, `roll`) je směr 1
+  CalculiX. Profily I, U, L a T nejsou průřezy B32R (viz Proč tato volba): v CalculiX se odmítnou, bere je vlastní
+  řešič smíšeného modelu.
+- Materiál nosníku: E ve všech směrech, nu = 0, modul ve smyku G = E / (2 (1 + nu)) materiálu, v osách prutu
+  (*ELASTIC, TYPE=ENGINEERING CONSTANTS s *ORIENTATION). Viz vnitřní postup.
+- Zatížení a podpory: `frame_support` (držené složky uzlu rámu; bez pružin) a `node_load` (síla a moment v uzlu rámu)
+  působí ve skořepinových analýzách; `shell_acceleration` zatíží i nosníky (zapsáno jako *DLOAD GRAV na jejich sady
+  prvků, viz níže). Moment v uzlu nosníku, který nesdílí žádná skořepina, se zapíše v osách prutu (*TRANSFORM, viz
+  vnitřní postup); takový uzel držený jen v některých globálních směrech (posuvná podpora) moment odmítne. Ostatní prvky skořepin působí na síť jako dosud (podpora na výběru drží i připojený uzel rámu).
+- Výsledky: uzly nosníků následují v U a v reakcích za uzly sítě (pohledy pole ořežou na uzly sítě); `info["beams"]`:
+  pro každý prut průřez, průřez CalculiX, osy, čísla uzlů od začátku do konce (řádky U), spoje a hmotnost. Vnitřní
+  síly (`shell_static`): `ShellStaticResults.beam_forces[stav][prut]` = s (vzdálenost od počátečního uzlu) a N Vy Vz T
+  My Mz v osách prutu na začátku a na konci každého prvku (znaménka FEAB: N tah, M_y = int z sigma dA, M_z = -int y
+  sigma dA, jako `frame_static`); souhrn `info["beam_forces"]` dává pro každý stav a prut největší |hodnotu| každé
+  z nich a koncové síly.
+
+### Proč tato volba
+- CalculiX spojí skořepiny a nosníky v natočení jen přes své rozvinuté prvky (B32R / S6 sdílejí uzel, knot). Změřeno:
+  *SPRING na natočení uzlu skořepiny ani *EQUATION na něm skořepinu nezasáhne (uzel se nepohne), takže vlastní nosník
+  FEAB (pružiny šroubů MKP) nelze ke skořepině připojit tuze.
+- Nosník U1 CalculiX (skutečný dvouuzlový nosník s obecným průřezem A, I11, I12, I22, It: přesný Euler-Bernoulli,
+  změřeno) se v modelu s rozvinutými prvky zastaví ("first thickness ... is zero" v gen3delem), i s prvky na začátku.
+  Obecný průřez (profily I, U, L, T) proto v této verzi není.
+- Pásy RECT s posunutím (I nebo T jako pásnice a stojina na stejných uzlech B32R): ohyb správně (T 60 x 4 + 56 x 4,
+  konzola: +1,7 % / +0,8 % se smykem), kroucení asi 100 x tužší (změřeno: pásy zůstanou svázané v každém uzlu). Proto
+  v CalculiX žádný otevřený profil.
+- Příhradový prut = SPRINGA, ne T3D2: příhradové prvky CalculiX se rozvinou jako nosníky a sdílený uzel by se stal
+  knotem (prut by přenášel momenty). Změřeno na uzlu skořepiny: protažení F / k na 1e-7.
+- Uvolnění jako vazba posuvů: CalculiX nebere *EQUATION na natočení rozvinutého nosníku ani skořepiny (změřeno: vazba
+  rx nepřenesla žádný krut), takže částečné uvolnění (jen My, nebo My a Mz se zachovaným T) nejde.
+- Sdílené uzly jsou praxe Nastranu (CBAR / CBEAM na uzlech desek), se kterým diplomová práce srovnává.
+
+### Vnitřní postup
+- Knot a Poisson: v uzlu sdíleném se skořepinou CalculiX tuze spojí průřez rozvinutého nosníku. Nosník s nu > 0 je pak
+  držen proti příčnému zúžení: výztuha sdílející každý uzel byla v ohybu 1,35krát tužší (= (1 - nu) / ((1 + nu)
+  (1 - 2 nu)) pro nu 0,3, změřeno). Teorie nosníků nemá příčné přetvoření, proto má materiál nosníku nu = 0 a skutečné
+  G v osách prutu: táž výztuha je pak 0,05 % od teorie nosníku, volný nosník beze změny (izotropní nu = 0 by dalo
+  G = E / 2, o 30 % tužší v krutu a ve smyku).
+- Osamělé síly: CalculiX rozloží sílu v uzlu nosníku na rozvinutý průřez, který se místně deformuje, víc s kratšími
+  prvky (změřeno na volné konzole 50 mm, osová síla na konci: RECT 6 x 6 +5 % (2 prvky) až +30 % (10 prvků) posuvu
+  konce, PIPE 12 x 1,5 +18 % až +470 % (osové přetvoření kmitá po celé délce trubky); průhyb v ohybu to neovlivní).
+  Proto automatická délka prvku nejméně dvojnásobek hloubky průřezu a zrychlení nosníků jako *DLOAD GRAV (osová vlastní
+  tíha přesně na 1e-7; jako uzlové síly +25 % u PIPE). FEAB ponechá konzistentní uzlové síly rho A L (1/6, 2/3, 1/6)
+  ve svém vektoru zatížení pro reakce a kontroly; vstup je místo nich zapíše jako GRAV (pozdější krok bez zrychlení
+  dostane `*DLOAD, OP=NEW`, zatížení kroku v CalculiX zůstává).
+- Přesnost průřezů (volná konzola 400 mm, vlastní tíha, proti Euler-Bernoullimu): RECT a BOX do 0,4 %, PIPE -0,5 %
+  (tenká stěna) až -1 % (D 12, t 1,5), CIRC -2,3 % (proto je kruh PIPE se stěnou = poloměr: -0,7 %).
+- Reakční momenty držených uzlů nosníku: ze sil rozvinutých uzlů C3D20R (frd typ 4, přiřazené uzlu nosníku svého prvku
+  nejbližšímu podél osy), stejně jako u skořepin. Uzel spoje (nosník na uzlu sítě) se z kontroly reziduí vynechá
+  (CalculiX tam hlásí sílu jednoho rozvinutého prvku, jako u spoje skořepiny s tělesem).
+- SPRINGA v CalculiX: jeho síla se počítá na deformované přímce i v lineárním kroku (síla druhého řádu podél prutu
+  v jeho koncích: RF uzlu příhradového prutu není reziduum ani reakce v jeho volných směrech) a přechází do dalšího
+  kroku jako předpětí (změřeno: vlastní tíha po stavu se 100 N v prutu dala průhyb o 5,5 % menší). Model
+  s příhradovými pruty proto běží jednou úlohou ccx na každý zatěžovací stav a volné směry uzlů příhradových prutů se
+  vynechají z reakcí a z kontroly rezidua.
+- Kroucení průřezů B32R (volná konzola, zkroucení proti T L / (G J) s J FEAB): PIPE 1,000 (trubka i kruh), RECT 0,85
+  (o 15 % tužší: 6 x 4, 8 x 4, 6 x 6), BOX 0,79 - 0,81 (i ostré rohy proti J zaobleného rhs FEAB, který má o 8 - 15 %
+  menší A a I než BOX).
+- Vnitřní síly nosníků: CalculiX je zapíše (*EL FILE, SECTION FORCES) jen s OUTPUT=2D, což je nastavení celé úlohy a
+  nejde dohromady s 3D výstupem, ze kterého se čtou výsledky skořepin (změřeno: "SECTION FORCES and OUTPUT=3D are
+  mutually exclusive", i ve druhém kroku). FEAB je spočítá tak, jak CalculiX rozvinutý prvek vyrovnává: vstupní soubor
+  tiskne napětí prvků nosníků v integračních bodech (`*EL PRINT, ELSET=EBALL`, S: v osách prutu z *ORIENTATION,
+  změřeno), .frd dává 20 uzlů každého rozvinutého C3D20R (pořadí uzlů frd = pořadí CalculiX s prohozenými uzly 13-16
+  a 17-20). Vnitřní uzlové síly f = suma B^T sigma w det J používají integrační schéma CalculiX 2.23 [3]: RECT =
+  gauss3d13 (2 x 5 x 5: 1D pravidlo 0, +-1/sqrt 3, +-sqrt(6/7) s váhami 28/45, 27/55, 98/495, nejdřív 8 Gaussových bodů),
+  PIPE = 2 x 8 bodů na kružnici o poloměru sqrt((1 + (r_i/r_o)^2) / 2) (přirozené jednotky vnějšího poloměru) s váhou
+  pi/4 (1 - (r_i/r_o)^2) / 2, BOX = 2 x 16 bodů beamintscheme (podél stěn). Odečte se konzistentní objemové zatížení
+  *DLOAD GRAV (suma N rho a w det J). Síly na 8 uzlech koncové stěny, sečtené a vzaté k uzlu nosníku, jsou koncové
+  síly prvku; v osách prutu se znaménkem (-) na počáteční stěně a (+) na koncové stěně jsou to vnitřní síly. 7 číslic
+  .dat dává rovnováhu každého prvku asi na 1e-6.
+- Momenty v uzlech nosníku: moment v uzlu nosníku, který není knot, CalculiX aplikuje vazbou středního pootočení
+  rozvinutého průřezu kolem osy každé složky (gen3dforc [3]). Kolem globální osy, která není osou průřezu, vyjde moment
+  špatně (změřeno na volné konzole podél (1, 1, 0), vnitřní síly proti statice: 1000 N mm kolem x působil jako
+  (1000, 333, 0) na PIPE, (1000, 153, 0) na RECT, (1000, 111, 0) na BOX; podél globální osy přesně). FEAB proto dá uzlu
+  s momentem osy prutu jako lokální osy (*TRANSFORM): každá složka je pak kolem osy průřezu (přesně, změřeno 1,5e-5).
+
+### Kontroly
+- Odmítne se (`DiscretizationError`): průřez nosníku jiný než rect / circle / tube / rhs, přepsání hodnot průřezu,
+  uvolnění jiné než T My Mz, T uvolněné na obou koncích, uvolnění příhradového prutu, prut po sudém počtu uzlů
+  skořepiny (končí ve středovém uzlu), prvek rámu
+  bez nastavení `beams` 1 nebo bez prutů rámu, neznámý uzel rámu, pružina ve `frame_support`, moment ve volném uzlu
+  nosníku drženém jen v některých globálních směrech.
+- Export do Nastranu (modul feab-nastran): dvojice CBAR na prvek B32R s PBAR hodnot průřezu FEAB, CROD pro příhradové
+  pruty, vazby MPC pro uvolněné konce (modules/feab-nastran/docs).
+- Chyba rovnováhy s důvodem „turns freely about the shell normal“: nosník na jednom uzlu skořepiny zatížený kolem
+  normály (viz metoda).
+
+### Ověření
+`tests/test_shell_beams.py` (E 210 000 MPa, nu 0,3, ocel):
+- Výztuha: pás 100 x 10 x 1 ze dvou ploch a tyč 4 x 8 podél zasíťované čáry y = 5 (40 prvků na uzlech skořepiny),
+  vetknutý, síla na konci 10 N: průhyb proti Timošenkovi s I = tyč + pás desky -0,06 %; reakce F a F L na 1e-6 / 1e-5;
+  tíha tyče a desky na 1e-6; rovnováha 6e-11.
+- Týž pás, modální: ohyb v rovině (tyč h b^3 / 12 + deska t w^3 / 12) -0,39 %, z roviny -0,42 % od Euler-Bernoulliho
+  s hmotností tyče a desky.
+- Nosník z uzlu skořepiny: pás 50 x 10 x 2 vetknutý, trubka 12 x 1,5 ze středu jeho volné hrany, 10 prvků: EI
+  z kubického členu průhybu na s <= 30 mm (natočení spoje a smyk jsou v nižších členech) -1,0 %; protažení vlastní tíhou
+  podél osy rho a L^2 / (2 E) 4e-6; tíha pásu a trubky 6e-7; rovnováha 4e-8.
+- Vnitřní síly ramena (trubka jako konzola, 10 prvků): síla na konci: Vz = F a My = F (L - s) na 3e-7; vlastní tíha
+  podél osy: N = rho A a (L - s) na 1e-6; kroutící moment a moment kolem y na konci: T a My na 1e-6; konec jednoho prvku
+  = začátek dalšího na 1e-6; RECT 4 x 8 a BOX 12 x 8 x 1: N, Vz, My od síly na konci na 1e-6.
+- Moment (1000, 0, 0) na volném konci trubky podél (1, 1, 0) v rovině pásu: T a My = moment v osách prutu na 1,5e-5,
+  reakční moment na 5e-5 (bez os prutu z něj CalculiX udělal (1000, 333, 0)).
+- Moment kolem normály skořepiny na nosníku z jednoho uzlu skořepiny: chyba rovnováhy s důvodem.
+- Příhradový prut (trubka 12 x 1,5 z uzlu pásu, vzdálený konec držený napříč): protažení F L / (E A) za spojem na 1e-7,
+  N = F na 1e-6; tíha: reakce vetknutí a vzdáleného konce = tíha (7e-6: síla druhého řádu SPRINGA), vzdálený konec
+  nese polovinu prutu; modální: hmotnost s prutem.
+- Uvolněný začátek (T My Mz) ramena J - M - T, T kloubově: My = 0 v kloubu, -F L / 4 v M na 1e-4 (prostý nosník),
+  reakce F / 2.
+- Čtvrtkruh R 40 (trubka 8 x 1) z uzlu pásu (vetknutý podporou rámu), síla na konci: vnitřní síly na každém konci prvku
+  = statika síly na konci na 2e-6; posuv konce = vlastní rám FEAB (tětivy po 0,5 stupně) na 1,0 %.
+- Odmítnutí: průřez I, uvolnění jen My, T uvolněné na obou koncích, uvolnění příhradového prutu, přepsání, výztuha
+  končící ve středovém uzlu, prvek rámu bez rámu, neznámý uzel rámu.
+
+### Zdroje
+1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (B32R, *BEAM SECTION RECT / PIPE / BOX, *ORIENTATION,
+   *ELASTIC TYPE=ENGINEERING CONSTANTS, knots of expanded elements, *DLOAD GRAV, *USER ELEMENT U1). https://www.dhondt.de/ccx_2.23.pdf
+2. S. P. Timoshenko, J. M. Gere: Mechanics of Materials. Van Nostrand Reinhold, 1972 (cantilever deflection with shear;
+   natural frequencies of a cantilever).
+3. Zdrojový kód CalculiX 2.23, G. Dhondt (GPL): src/gauss.f (gauss3d13, weight3d13), src/beamintscheme.f (PIPE, BOX),
+   src/e_c3d.f (integrace rozvinutého nosníku), src/gen3dforc.f (momenty v uzlech nosníku: knot nebo střední pootočení).
+   https://github.com/Dhondtguido/CalculiX
+
+## mixed_model_own
+
+### Účel
+Smíšený model (skořepiny, tělesa, pruty rámu) řešený přímo FEAB: nastavení `solver` feab u `shell_static` /
+`shell_modal`. Bere, co CalculiX neumí: profily I, U, L, T a jakýkoli jiný průřez (i přepsané hodnoty), jakékoli
+uvolnění konců, ohybově tuhý spoj skořepin a nosníků s tělesy (nastavení `joint` rigid) a nosník připojený k jednomu
+uzlu skořepiny bez kloubu kolem normály. Kód: `feab/analyses/_mixed.py`, prvek `feab/kernel/shell.py`.
+
+### Metoda
+- Jedna soustava se 6 stupni volnosti v uzlu (uzly sítě a nové uzly prutů). DiscreteModel je stejný jako u cesty
+  CalculiX (`_shell.build`: podpory, zatížení, lokální osy uzlů, skladby, posunutí); `_beams.build(own=True)` vytvoří
+  pruty: stejné řetězy (spoje, výztuhy na uzlech skořepiny, oblouky), libovolný průřez, osy prutu v hlavních osách
+  průřezu, uvolnění zůstanou v prutu (žádné vázané uzly).
+- Skořepiny: vlastní prvek tri6 (`feab.kernel.shell`): membrána šestiuzlového trojúhelníku v rovině rohů prvku, ohyb DKT
+  na jeho čtyřech rovinných fasetách, natočení kolem normály svázané s natočením membrány penalizací (gamma = G, Hughes
+  a Brezzi); průřez [A B; B D] k ploše sítě (prostá stěna: t C, t^3 / 12 C; skladba: CLT; posunutí posunem A B D);
+  soustředěná hmotnost.
+- Tělesa: tet10 jádra FEAB (tuhost a konzistentní hmotnost) na posuvech jejich uzlů.
+- Pruty: každý kvadratický prvek řetězu = dva přesné Timošenkovy prvky (konec - střed, střed - konec) rámového jádra
+  s hodnotami průřezu FEAB; uvolnění statickou kondenzací (libovolná sada); příhradové pruty: oba konce kloubové, bez
+  kroucení; konzistentní hmotnost; zrychlení prutů jako zatížení prvků (ekvivalentní uzlové síly a momenty; uzlový podíl
+  zapsaný prvky zatížení se odečte), takže uzlové řešení rámové části je přesné.
+- Osy uzlů: stupně volnosti uzlu drženého v lokálních osách se do nich otočí (u = T u'); uzel bez tuhosti v natočení
+  (jen těles nebo příhradových prutů) má natočení držená na nule.
+- Spoj `hinge` (výchozí): uzel skořepiny nebo nosníku, který je i uzlem tělesa, sdílí jen posuvy (jako v CalculiX). Spoj
+  `rigid`: jeho tři natočení sledují těleso v tom místě, theta = 1/2 rot u = průměr přes tet10 v uzlu z gradientů jejich
+  tvarových funkcí v něm; jedna vazba na natočení, eliminovaná (podřízené stupně volnosti); tuhý pohyb tělesa dá theta
+  přesně, takže vazba nepřidá zatížení. Uzel s drženým natočením si nechá svou podporu.
+- Řešení: redukovaná K (osy uzlů, držené stupně volnosti na svých hodnotách, podřízené) rozkladem jádra; mechanismus je
+  EquilibriumError s pojmenovaným kloubem. Reakce = K u - F v držených stupních volnosti (osy uzlu zpět do globálních),
+  pro každou podporu [F, M k počátku]; kontroly: reziduum volných stupňů volnosti a silová a momentová rovnováha.
+- Výsledky jako u cesty CalculiX: U; natočení kolem os v rovině v uzlech skořepin (plné natočení v uzlech nosníků);
+  napětí na +t/2, uprostřed a na -t/2 skořepin (globální osy, průměr rohů faset v uzlu; skladba s horní a dolní vrstvou),
+  napětí tet10 v uzlech jen těles; vnitřní síly prutů na koncích jejich prvků (bez zatížení prvků; znaménka FEAB);
+  napětí ve vrstvách a porušení první vrstvy skladeb z přetvoření prvků. Modální: frekvence, tvary normované hmotností,
+  participační faktory a efektivní hmotnosti volných stupňů volnosti (řešič vlastních čísel jádra, `_eigen.modal_modes`).
+
+### Proč tato volba
+- CalculiX na natočení skořepiny nic neváže (žádnou rovnici ani pružinu: změřeno), takže tam nejde ohybově tuhý spoj
+  skořepiny s tělesem, částečné uvolnění ani otevřený průřez (U1 neběží se skořepinami). Vlastní soustava má všechny
+  stupně volnosti explicitně.
+- Membrána v rovině rohů + fasety DKT po třech změřených variantách na střeše Scordelis-Lo a na pásu ohýbaném v rovině:
+  membrána na zakřiveném tri6 má locking (střecha 0,25 / 0,51 / 0,79), Allmanova membrána faset je v ohybu v rovině
+  o 2 - 4 % tužší; zvolená: střecha 1,031 / 1,001 / 0,995, pás 0,981 / 0,994 / 0,997.
+- DKT: tenké skořepiny (bez příčného smyku); panely satelitu a plechové díly jsou tenké. Soustředěná hmotnost: kladná,
+  jednoduchá, frekvence ohybových tvarů do 0,1 % od CalculiX.
+- Rotace tělesa: natočení materiálu ve spoji, obvyklá vazba skořepiny na těleso; přesná pro tuhé pohyby.
+
+### Vnitřní postup
+- Sestavení (`_mixed.system`): prvky skořepin (36 x 36 na tri6, `shell.element_K`) a pruty (12 x 12 na rámový prvek,
+  `frame.beam_k`, kondenzace `frame.condensation`, do globálních os `frame.to_global`) jako COO do matice 6n; matice tet10
+  z `assembly.assemble` (3 stupně volnosti v uzlu, horní CSR) doplněná na symetrickou a vložená na posuvy.
+- Redukce (`_mixed.reduction`): Q = blokově diagonální osy uzlů; stupně volnosti bez tuhosti (natočení uzlů těles
+  a příhradových prutů) se drží; se spojem rigid řádky theta = 1/2 rot u v globálních stupních volnosti, otočené do os
+  uzlů, dají podřízená natočení; u' = T u_r + u_p (u_p: držené hodnoty a jejich podřízená část); K_r = T^T Q^T K Q T,
+  F_r = T^T Q^T (F - K u_p).
+- K_r a M_r sdílejí jeden horní vzor CSR pro řešič vlastních čísel (`_common_pattern`).
+- Napětí v rohu fasety: eps(z) = eps0 + z kappa v z = z_m + t/2, z_m, z_m - t/2 s C (prostá stěna) nebo Qbar horní /
+  dolní vrstvy (skladba), jako tenzor v osách prvku otočený do globálních.
+
+### Kontroly
+- Mechanismus (čárový spoj s `joint` hinge pod momentem kolem něj, volně otočný prut): EquilibriumError.
+- `joint` rigid se `solver` calculix: odmítne se (CalculiX nebere rovnici na natočení skořepiny).
+- Volný stupeň volnosti bez hmotnosti v `shell_modal`: odmítne se.
+
+### Ověření
+`tests/test_shell_own.py`:
+- Prvek: konstantní křivost DKT přesně; 6 tuhých tvarů (osamělý prvek má 2 další jen natočení kolem normály); konstantní
+  membránové přetvoření přesně; čtvercová deska pod rovnoměrným zatížením 16 x 16: prostě podepřená 0,9994, vetknutá
+  1,002 od Kirchhoffa; pás v rovině 20 x 2: 0,9965 od Timošenka; Scordelis-Lo 8 x 8: 1,0008 z 0,3024.
+- Válcový panel R 50, 60 stupňů, t 1, vetknutý podél hrany, tlak a tíha: největší |U| 0,3 % od CalculiX, síly reakcí
+  1e-5, první čtyři pružné tvary volného panelu do 3 %; pás CFRP [0 / 90 / 0] (ohyb a tah) do 3 %; pás se sítí na
+  spodní ploše (posunutí -0,5) pod osovou silou: 1 %, reakční moment posunutí 1e-4 (vlastní řešič působí uzlovou silou
+  na střední ploše jako CalculiX: přičte se moment -offset t n x F).
+- Deska 20 x 30 x 2 na tuhém kvádru (spoj rigid): příčná síla na konci 1,0002 z F L^3 / 3 E I, osově 1,0001 z
+  F L / E A, první frekvence -0,16 % od konzoly; spoj hinge: chyba mechanismu, první tvar tuhý.
+- Pruty J - M - T s uvolněným My v M, I / L (hlavní osy) / UPE 80, uzlová síla a moment a tíha: posuvy a koncové síly =
+  frame_static na 1e-14.
+- Příhradový prut: protažení a N přesně (1e-15), polovina tíhy v každém konci.
+- Proti CalculiX na stejné síti: konzolový pás t 1 z roviny 0,17 % (S6 má příčný smyk), v rovině 1e-5, první frekvence
+  0,1 %, tvary 2 - 4 do 3 %; vyztužený pás: Timošenko + 0,01 % (CalculiX -0,06 %).
+
+### Zdroje
+1. J.-L. Batoz, K.-J. Bathe, L.-W. Ho: A study of three-node triangular plate bending elements. IJNME 15 (1980) 1771-1812.
+2. T. J. R. Hughes, F. Brezzi: On drilling degrees of freedom. CMAME 72 (1989) 105-121.
+3. A. C. Scordelis, K. S. Lo: Computer analysis of cylindrical shells. ACI Journal 61 (1964); R. H. MacNeal, R. L. Harder:
+   A proposed standard set of problems to test finite element accuracy. FEAD 1 (1985) 3-20 (střecha, 0,3024).

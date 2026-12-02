@@ -22,6 +22,7 @@ from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QP
 from feab.app.session import CommandError, Session
 from feab.model import (DEFAULT_MESH, CoordinateSystem, Geometry, MeshSettings, SchemaError, Selection, describe, dump, load,
                         load_feature)
+from feab.ui import i18n
 from feab.ui.forms import FormContext, SchemaForm, settings_schema
 from feab.ui.materials import MaterialEditor
 
@@ -103,6 +104,7 @@ class Inspector(QWidget):
         if widget is not None:
             self.scroll.setWidget(widget)
         self.row_kind.hide()
+        title, info = i18n.tr(title), i18n.tr(info)          # a fixed text; texts with values come translated
         self.lbl_title.setText(title)
         self.lbl_info.setText(info)
         self.lbl_info.setVisible(bool(info))
@@ -162,15 +164,21 @@ class Inspector(QWidget):
 
     def set_picked_faces(self, faces: list[int]) -> bool:
         """Put face numbers picked in the viewer into the `faces` field of the open selection form; False when none is open."""
-        if self.form is not None and "faces" in self.form.rows:
-            self.form.set_values({"faces": sorted(faces)})
-            return True
-        return False
+        return self.set_picked(faces=faces)
+
+    def set_picked(self, **items: list[int]) -> bool:
+        """Put what was picked in the viewer (faces=, edges=, points=: geometry numbers) into those fields of the open
+        selection form; False when none is open."""
+        if self.form is None or not all(k in self.form.rows for k in items):
+            return False
+        self.form.set_values({k: sorted(v) for k, v in items.items()})
+        return True
 
     # -- information pages
     def _edit_none(self, kind: str, key: Any) -> None:
         hint = GROUP_HINT.get(kind)
-        self._set_page(None, kind.capitalize(), f"Right-click for the menu: add a {hint}." if hint else "", None)
+        self._set_page(None, i18n.tr(kind.replace("_", " ").capitalize()),
+                       i18n.tr("Right-click for the menu: add a {what}.", what=i18n.tr(hint)) if hint else "", None)
 
     def _edit_geometry(self, kind: str, key: Any) -> None:
         def build():
@@ -201,7 +209,7 @@ class Inspector(QWidget):
             if v["shell_thickness"] > 0 or key in self.session.project_data().shell_thickness:
                 self.session.run("set_shell_thickness", part=key, thickness=v["shell_thickness"], offset=v["shell_offset"])
             return "update", "part", key
-        self._set_page(build(), f"Part {key}", "Material and, for a surface part, the shell thickness.", apply)
+        self._set_page(build(), i18n.tr("Part {name}", name=key), "Material and, for a surface part, the shell thickness.", apply)
 
     def _edit_result(self, kind: str, key: Any) -> None:
         name = key[0] if isinstance(key, tuple) else key
@@ -211,17 +219,20 @@ class Inspector(QWidget):
             text = str(e)
         box = QPlainTextEdit(text[:20000])
         box.setReadOnly(True)
-        self._set_page(box, f"Results of {name}", "Summary of the solved analysis.", None)
+        self._set_page(box, i18n.tr("Results of {name}", name=name), "Summary of the solved analysis.", None)
 
     def _edit_case(self, kind: str, key: Any) -> None:
         a = self.session.project_data().analysis(key[0])
         lc = next(c for c in a.cases if c.name == key[1])
-        self._set_page(None, f"Load case {key[1]}", f"Analysis {key[0]}: {len(lc.loads)} load(s): " + ", ".join(f.KIND for f in lc.loads)
-                       + ". Rename it from the context menu of the tree.", None)
+        self._set_page(None, i18n.tr("Load case {name}", name=key[1]),
+                       i18n.tr("Analysis {a}: {n} load(s): {kinds}. Rename it from the context menu of the tree.", a=key[0],
+                               n=len(lc.loads), kinds=", ".join(f.KIND for f in lc.loads)), None)
 
     def _edit_link(self, kind: str, key: Any) -> None:
         a = self.session.project_data().analysis(key[0])
-        self._set_page(None, f"Link {key[1]}", f"Analysis {key[0]} takes the results of {a.links[key[1]]} as {key[1]}.", None)
+        self._set_page(None, i18n.tr("Link {name}", name=key[1]),
+                       i18n.tr("Analysis {a} takes the results of {source} as {name}.", a=key[0], source=a.links[key[1]], name=key[1]),
+                       None)
 
     # -- forms of the model
     def _edit_material(self, kind: str, key: Any) -> None:
@@ -234,7 +245,7 @@ class Inspector(QWidget):
             name = v.pop("name")
             self.session.run("add_material", name=name, **v)
             return "update", "material", name
-        self._set_page(build(), f"Material {key}", "Rename it from the context menu of the tree.", apply)
+        self._set_page(build(), i18n.tr("Material {name}", name=key), "Rename it from the context menu of the tree.", apply)
 
     def _new_material(self, kind: str, key: Any, initial: dict | None) -> None:
         def build():
@@ -265,7 +276,7 @@ class Inspector(QWidget):
                 raise ValueError(f"name: the selection {nm!r} exists (it would be replaced)")
             self.session.run("add_selection", name=nm, **v)
             return ("add" if adding else "update"), "selection", nm
-        self._set_page(build(), "New selection" if adding else f"Selection {name}",
+        self._set_page(build(), "New selection" if adding else i18n.tr("Selection {name}", name=name),
                        "Faces, parts, a plane or a box; every given rule must hold." if adding else "Rename it from the context menu of the tree.",
                        apply)
 
@@ -290,7 +301,7 @@ class Inspector(QWidget):
                 raise ValueError(f"name: the coordinate system {nm!r} exists (it would be replaced)")
             self.session.run("add_coordinate_system", name=nm, **v)
             return ("add" if adding else "update"), "csys", nm
-        self._set_page(build(), "New coordinate system" if adding else f"Coordinate system {name}",
+        self._set_page(build(), "New coordinate system" if adding else i18n.tr("Coordinate system {name}", name=name),
                        "Origin, z axis and x axis (made normal to z). Cylindrical: r, theta, z about the z axis.", apply)
 
     def _edit_csys(self, kind: str, key: Any) -> None:
@@ -324,7 +335,7 @@ class Inspector(QWidget):
                 return "add", "mesh", v["name"]
             self.session.run("set_mesh", mesh=name, **v)
             return "update", "mesh", name
-        self._set_page(build(), "New mesh" if adding else f"Mesh {name}",
+        self._set_page(build(), "New mesh" if adding else i18n.tr("Mesh {name}", name=name),
                        "Only the analyses on this mesh become out of date." if not adding else "", apply)
 
     def _edit_mesh(self, kind: str, key: Any) -> None:
@@ -352,7 +363,8 @@ class Inspector(QWidget):
                 self.session.run("set_settings", analysis=key, **v)
             return "update", "analysis", key
         links = ", ".join(f"{r} <- {s}" for r, s in a.links.items())
-        self._set_page(build(), f"Analysis {key} ({a.type})", (meta.get("help", "") + (f"\nLinks: {links}" if links else "")).strip(),
+        self._set_page(build(), i18n.tr("Analysis {name} ({type})", name=key, type=a.type),
+                       (i18n.tr(meta.get("help", "")) + (i18n.tr("\nLinks: {links}", links=links) if links else "")).strip(),
                        apply)
 
     def _new_analysis(self, kind: str, key: Any, initial: dict | None) -> None:
@@ -390,7 +402,8 @@ class Inspector(QWidget):
             v = self.form.values(omit_none=False)
             self.session.run("update_feature", analysis=analysis, domain=domain, index=index, in_case=case, **v)
             return "update", kind, key
-        self._set_page(build(), f"{f.KIND} ({kind})", f"Analysis {analysis}" + (f", load case {case}" if case else ""), apply)
+        self._set_page(build(), f"{f.KIND} ({i18n.tr(kind)})", i18n.tr("Analysis {name}", name=analysis)
+                       + (i18n.tr(", load case {case}", case=case) if case else ""), apply)
 
     _edit_support = _edit_load = _edit_connection = _edit_probe = _edit_feature
 
@@ -407,13 +420,14 @@ class Inspector(QWidget):
         kinds = self._kinds_for(analysis, domain)
         if not kinds:
             a = self.session.project_data().analysis(analysis)
-            self._set_page(None, f"New {domain}", f"The analysis type {a.type} has no {domain} features.", None)
+            self._set_page(None, i18n.tr("New {what}", what=i18n.tr(domain)),
+                           i18n.tr("The analysis type {type} has no {what} features.", type=a.type, what=i18n.tr(domain)), None)
             return
         self.row_kind.show()
         self.cmb_kind.blockSignals(True)
         self.cmb_kind.clear()
         for k in kinds:
-            self.cmb_kind.addItem(f"{k}  -  {self._fschemas[k].get('title', k)}" if domain != "probe" else k, k)
+            self.cmb_kind.addItem(f"{k}  -  {i18n.tr(self._fschemas[k].get('title', k))}" if domain != "probe" else k, k)
         self.cmb_kind.blockSignals(False)
         self._new_context = (domain, analysis, initial)
         self._feature_form(domain, analysis, initial)
@@ -456,7 +470,7 @@ class Inspector(QWidget):
             args = dict(v) if domain == "probe" else {"kind": kind, **v}
             self.session.run(cmd, analysis=analysis, **args)
             return "add", domain, (analysis, len(getattr(self.session.project_data().analysis(analysis), domain + "s")) - 1)
-        self._set_page(build(), f"New {domain} ({analysis})", "", apply)
+        self._set_page(build(), i18n.tr("New {what} ({analysis})", what=i18n.tr(domain), analysis=analysis), "", apply)
         self.row_kind.show()
 
     # ---------------------------------------------------------------- apply and revert
@@ -491,4 +505,4 @@ class Inspector(QWidget):
 
     def _message(self, text: str, *, ok: bool) -> None:
         self.lbl_message.setStyleSheet("color: #4caf50;" if ok else "color: #d9534f;")
-        self.lbl_message.setText(text)
+        self.lbl_message.setText(i18n.tr(text))

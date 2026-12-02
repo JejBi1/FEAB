@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QW
 
 from feab.app.session import Session
 from feab.model import DEFAULT_MESH
+from feab.ui.i18n import tr
 
 # what Gmsh prints (mesh.log) -> how far the meshing is (the weights are a guess: the 3D step takes most of the time)
 _MESH_STAGES = (("Meshing 1D", 0.05), ("Meshing 2D", 0.15), ("Meshing 3D", 0.35), ("Done meshing 3D", 0.65),
@@ -117,8 +118,8 @@ class Job(QObject):
             for n in names:
                 out[n] = session.run("mesh", name=n)
             return out
-        what = f"all {len(names)} meshes" if len(names) > 1 else repr(names[0])
-        return cls(session, "mesh", f"Meshing {what}", run, names=tuple(names), parent=parent)
+        label = tr("Meshing all {n} meshes", n=len(names)) if len(names) > 1 else tr("Meshing {name!r}", name=names[0])
+        return cls(session, "mesh", label, run, names=tuple(names), parent=parent)
 
     @classmethod
     def solve(cls, session: Session, analysis: str, parent: QObject | None = None) -> "Job":
@@ -127,7 +128,7 @@ class Job(QObject):
         except Exception:                                            # noqa: BLE001 - the plan is only for the progress text
             order = [analysis]
         plan = [n for n in order if session.state(n) != "up_to_date"] or [analysis]
-        return cls(session, "solve", f"Solving {analysis!r}", lambda: session.run("solve", analysis=analysis),
+        return cls(session, "solve", tr("Solving {name!r}", name=analysis), lambda: session.run("solve", analysis=analysis),
                    names=tuple(plan), parent=parent)
 
     @classmethod
@@ -159,7 +160,7 @@ class Job(QObject):
         self.cancelled = True
         self._kill_again()
         self._kill.start()
-        self.progress.emit(f"Cancelling {self.label.lower()}...", -1.0)
+        self.progress.emit(tr("Cancelling: {job}...", job=self.label), -1.0)
 
     def _kill_again(self) -> None:
         if self.running:
@@ -183,7 +184,7 @@ class Job(QObject):
     # ------------------------------------------------------------------------------------ progress
     def _tick(self) -> None:
         if self.cancelled:
-            self.progress.emit(f"Cancelling {self.label.lower()}... ({time.monotonic() - self._t0:.0f} s)", -1.0)
+            self.progress.emit(tr("Cancelling: {job}...", job=self.label) + f" ({time.monotonic() - self._t0:.0f} s)", -1.0)
             return
         text, frac = self.describe()
         self.progress.emit(f"{text} ({time.monotonic() - self._t0:.0f} s)", frac)
@@ -198,24 +199,24 @@ class Job(QObject):
             if logs:
                 frac, msg = parse_mesh_log(_tail(max(logs, key=lambda p: p.stat().st_mtime)))
             cur = self.names[min(done, n - 1)] if self.names else DEFAULT_MESH
-            head = f"Meshing {cur!r}" + (f" ({done + 1}/{n})" if n > 1 else "")
+            head = tr("Meshing {name!r}", name=cur) + (f" ({done + 1}/{n})" if n > 1 else "")
             return (f"{head}: {msg}" if msg else f"{head}..."), min((done + frac) / n, 0.99)
         if self.kind == "solve":
             done = sum(1 for k in self.names if s.stored("result", k) is not self._before.get(k))
             cur = self.names[min(done, n - 1)] if self.names else ""
-            head = f"Solving {cur!r}" + (f" ({done + 1}/{n})" if n > 1 else "")
+            head = tr("Solving {name!r}", name=cur) + (f" ({done + 1}/{n})" if n > 1 else "")
             phase = ""
             logs = [p for p in s.workdir.glob("mesh*/mesh.log") if _fresh(p, self._wall0)]
             wlog = s.workdir / "worker.log"
             if logs:                                                # the mesh of the analysis, while it is made
                 frac, msg = parse_mesh_log(_tail(max(logs, key=lambda p: p.stat().st_mtime)))
                 if frac < 1.0 and (not _fresh(wlog, self._wall0) or "stage:" not in _tail(wlog)):
-                    phase = "meshing" + (f": {msg}" if msg else "")
+                    phase = tr("meshing") + (f": {msg}" if msg else "")
             if not phase and _fresh(wlog, self._wall0):
                 st = parse_worker_log(_tail(wlog))
-                phase = st or "building the model"
+                phase = st or tr("building the model")
             elif not phase:
-                phase = "building the model"
+                phase = tr("building the model")
             return f"{head}: {phase}", (done / n if n > 1 else -1.0)
         return self.label + "...", -1.0
 
@@ -257,6 +258,7 @@ class JobBar(QWidget):
         self.setVisible(False)
 
     def attach(self, job: Job) -> None:
+        self._job = job
         self.btn_cancel.setEnabled(True)
         self.on_progress(job.label + "...", -1.0)
         self.setVisible(True)
@@ -270,5 +272,5 @@ class JobBar(QWidget):
         else:
             self.bar.setRange(0, 1000)
             self.bar.setValue(int(frac * 1000))
-        if text.startswith("Cancelling"):
+        if getattr(self, "_job", None) is not None and self._job.cancelled:
             self.btn_cancel.setEnabled(False)

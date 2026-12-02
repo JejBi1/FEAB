@@ -47,3 +47,47 @@ def test_launchers(tmp_path):
 def test_doctor_uses_the_feab_finders():
     d = inst.doctor(ROOT)                      # the development venv of the FEAB folder
     assert set(d) == {"ccx", "mystran"}, d
+
+
+def test_uninstall_removes_only_what_the_installation_made(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    (tmp_path / ".venv" / "Scripts").mkdir(parents=True)
+    inst.write_launchers(tmp_path)
+    (tmp_path / "project.feab.json").write_text("{}")
+    assert len(inst.uninstall(tmp_path, dry_run=True)) == 4 and (tmp_path / ".venv").exists()
+    gone = inst.uninstall(tmp_path)
+    assert {Path(p).name for p in gone} == {".venv", "FEAB.bat", "FEAB MCP.bat", "FEAB shell.bat"}
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["project.feab.json"]
+    assert inst.uninstall(tmp_path) == []
+
+
+def test_package_leaves_out_books_binaries_and_environments(tmp_path):
+    pspec = importlib.util.spec_from_file_location("feab_package", ROOT / "installer" / "package.py")
+    pkg = importlib.util.module_from_spec(pspec)
+    pspec.loader.exec_module(pkg)
+    for rel in ("book.pdf", "docs/x.pdf", ".venv/Scripts/python.exe", ".scratch/a.py", "tools/mystran/mystran.exe",
+                "feab/__pycache__/a.pyc", "FEAB.bat", "dist/FEAB.zip", "tests/test_checks.py",
+                "modules/feab-nastran/tests/test_nastran.py"):
+        assert pkg.excluded(rel), rel
+    for rel in ("Install FEAB.bat", "feab/report/pdf.py", "installer/install.py", "modules/feab-nastran/pyproject.toml"):
+        assert not pkg.excluded(rel), rel
+    d = pkg.build(tmp_path, dry_run=True)
+    assert "Install FEAB.bat" in d["names"] and "pyproject.toml" in d["names"]
+    assert not [n for n in d["names"] if n.lower().endswith(".pdf") or n.startswith(("tools/", ".venv/"))]
+    assert not tmp_path.joinpath(Path(d["zip"]).name).exists()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Start menu shortcuts are made on Windows")
+def test_uninstall_keeps_the_shortcuts_of_another_copy(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    here, other = tmp_path / "here", tmp_path / "other"
+    for d in (here, other):
+        d.mkdir()
+        inst.write_launchers(d)
+    if not inst.make_shortcuts(here):
+        pytest.skip("no PowerShell")
+    assert inst._menu_points_to(here) and not inst._menu_points_to(other)
+    inst.uninstall(other)
+    assert inst.start_menu().is_dir()                         # the shortcuts of `here` stay
+    inst.uninstall(here)
+    assert not inst.start_menu().exists()

@@ -4,6 +4,7 @@ The markers and the geometry helpers are pure NumPy; the `VtkScene` state is che
 needed); one test renders a PNG offscreen and looks at its pixels."""
 import numpy as np
 import pytest
+pytestmark = pytest.mark.slow
 
 pytest.importorskip("vtkmodules.vtkRenderingCore")
 pytest.importorskip("PySide6.QtWidgets")
@@ -293,3 +294,88 @@ def test_viewer_probe_mode_emits_the_clicked_point(sess, tmp_path):
     out = v.save_screenshot(tmp_path / "s.png", size=(320, 240))
     assert os.path.getsize(out) > 500
     v.deleteLater()
+
+
+def test_viewer_picks_edges_and_points(sess):
+    """Edge and point picking: the curve or point drawn nearest to the click within PICK_PX, not one hidden behind the
+    surface; the picked ones are marked (thick lines, points); the viewer emits by its pick mode."""
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication
+    from vtkmodules.vtkRenderingCore import vtkRenderWindow
+    from feab.ui.viewer import VtkViewer
+    _app = QApplication.instance() or QApplication(["feab-test"])   # noqa: F841 (keeps the application alive)
+    mesh = sess._mesh
+    X = mesh.nodes
+    surf = surface_triangles(mesh)
+
+    def line(x, y):                                 # the nodes of a vertical box edge, bottom to top
+        ids = np.nonzero((np.abs(X[:, 0] - x) < 1e-9) & (np.abs(X[:, 1] - y) < 1e-9))[0]
+        return ids[np.argsort(X[ids, 2])]
+    front, back = line(L[0], L[1]), line(0.0, 0.0)
+    seg = np.concatenate([np.column_stack([front[:-1], front[1:]]), np.column_stack([back[:-1], back[1:]])])
+    surf.update(curve_segments=seg, curve_id=np.array([7] * (len(front) - 1) + [3] * (len(back) - 1), np.int32),
+                vertex_node=np.array([front[-1], back[-1]]), vertex_id=np.array([11, 12], np.int32))
+    sc = VtkScene()
+    rw = vtkRenderWindow()
+    rw.SetOffScreenRendering(1)
+    rw.SetSize(400, 300)
+    rw.AddRenderer(sc.renderer)
+    sc.set_surface(surf)
+    cam = sc.renderer.GetActiveCamera()                         # seen from +x, +y, +z (not along the diagonal of the box)
+    cam.SetFocalPoint(L[0] / 2, L[1] / 2, L[2] / 2)
+    cam.SetPosition(L[0] / 2 + 200, L[1] / 2 + 100, L[2] / 2 + 150)
+    cam.SetViewUp(0, 0, 1)
+    sc.renderer.ResetCamera()
+    rw.Render()
+
+    def at(xyz):
+        return sc._display(np.asarray([xyz], float))[0]
+    assert sc.pick_curve(*at([L[0], L[1], 30.0])) == 7                           # the front edge
+    assert sc.pick_curve(*(at([L[0], L[1], 30.0]) + [5.0, 0.0])) == 7            # 5 px beside it
+    assert sc.pick_curve(*at([0.0, 0.0, 30.0])) is None                          # the back edge: hidden behind the box
+    assert sc.pick_curve(*at([L[0] / 2, L[1] / 2, L[2] / 2])) is None            # far from every edge
+    assert sc.pick_vertex(*at([L[0], L[1], L[2]])) == 11
+    assert sc.pick_vertex(*at([0.0, 0.0, L[2]])) == 12          # the back top corner is on the outline: visible
+    sc.highlight_curves([7])
+    sc.highlight_vertices([11, 12])
+    assert sc._chl_pd.GetNumberOfLines() == len(front) - 1 and sc._vhl_pd.GetNumberOfVerts() == 2
+    sc.highlight_curves([])
+    assert sc._chl_pd.GetNumberOfLines() == 0
+    rw.RemoveRenderer(sc.renderer)
+    rw.Finalize()
+
+    v = VtkViewer()                                              # the click goes by the pick mode
+    v.resize(400, 300)
+    v.scene.set_surface(surf)
+    v.scene.pick_curve = lambda x, y, tol: 7
+    v.scene.pick_vertex = lambda x, y, tol: 11
+    got = []
+    v.edgePicked.connect(lambda c, s: got.append(("edge", c, s)))
+    v.vertexPicked.connect(lambda p, s: got.append(("point", p, s)))
+    v.facePicked.connect(lambda f, p, s: got.append(("face", f, s)))
+    for mode, mods in (("edge", Qt.KeyboardModifier.ShiftModifier), ("point", Qt.KeyboardModifier.NoModifier)):
+        v.set_pick_mode(mode)
+        QTest.mouseClick(v.iren, Qt.MouseButton.LeftButton, mods, QPoint(5, 5))
+    assert got == [("edge", 7, True), ("point", 11, False)] and v.pick_mode == "point"
+    with pytest.raises(ValueError):
+        v.set_pick_mode("volume")
+
+
+def test_mesh_surface_carries_the_curves_and_points():
+    """surface_triangles: two segments per line3 of a geometry curve, the geometry points; a hidden part keeps its own out."""
+    from feab.mesh import Mesh
+    m = box_mesh(L, (1, 1, 2))
+    X = m.nodes
+    ids = np.nonzero((np.abs(X[:, 0]) < 1e-9) & (np.abs(X[:, 1]) < 1e-9))[0]
+    ids = ids[np.argsort(X[ids, 2])]                             # 5 nodes along z: two line3 (end, end, middle)
+    m2 = Mesh(m.nodes, m.tets, m.tet_part, m.part_names, m.tris, m.tri_face, m.tri_parts,
+              edges=np.array([[ids[0], ids[2], ids[1]], [ids[2], ids[4], ids[3]]]), edge_id=np.array([4, 4], np.int32),
+              vertex_node=ids[[0, 4]], vertex_id=np.array([1, 2], np.int32))
+    s = surface_triangles(m2)
+    assert len(s["curve_segments"]) == 4 and set(s["curve_id"]) == {4} and list(s["vertex_id"]) == [1, 2]
+    assert {tuple(sorted(r)) for r in s["curve_segments"].tolist()} == {tuple(sorted(p)) for p in zip(ids[:-1], ids[1:])}
+    hidden = surface_triangles(m2, hidden=m2.part_names)
+    assert len(hidden["curve_segments"]) == 0 and len(hidden["vertex_node"]) == 0

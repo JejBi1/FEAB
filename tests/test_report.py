@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 import pytest
+pytestmark = pytest.mark.slow
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")      # a Qt application made here must not open windows on a screen
 
@@ -42,8 +43,10 @@ def test_czech_report_has_every_section_and_embedded_pictures(solved):
     assert h.startswith("<!doctype html>") and 'lang="cs"' in h and "Zpráva o výpočtu FEAB" in h
     for label in ("Geometrie", "Díly", "Materiály", "Výběry", "Nastavení sítě", "Statistika sítě", "Zadání: Static", "Podpory",
                   "Zatížení", "Extrémní hodnoty podle stavů", "Reakce a rovnováha", "v rovnováze", "Bezpečnosti",
-                  "Varování a poznámky"):
+                  "Varování a poznámky", "Reprodukovatelnost", "SHA-256 projektu", "numpy"):
         assert label in h, label
+    rep = solved.run("reproducibility")
+    assert rep["project_sha256"] in h and len(rep["project_sha256"]) == 64 and rep["packages"]["numpy"] in h
     assert 'src="http' not in h and 'href="http' not in h                          # self-contained
     assert len(re.findall(r'src="data:image/png;base64,', h)) == out["images"] >= 5
     s = solved.run("summary", analysis="Static")["cases"]["Tip force"]
@@ -162,3 +165,24 @@ def test_report_shows_the_numbers_of_result_overview(solved, tmp_path):
     modes = text(solved.run("report", analysis="Modes", path=str(tmp_path / "modes.html"), lang="en", images=False)["html"])
     for m in solved.run("result_overview", analysis="Modes")["modes"]:
         assert data.fmt(m["frequency_Hz"]) in modes
+
+
+def test_word_document(solved):
+    """The .docx: a valid Office Open XML package (well-formed parts, the relationships of every picture), the headings
+    numbered as in the HTML, the tables and the texts of the report."""
+    import zipfile
+    import xml.etree.ElementTree as ET
+    out = solved.run("report", analysis="Static", path=str(solved.out / "word.html"), docx=True, fields=["von Mises"])
+    assert out["docx"].endswith(".docx")
+    with zipfile.ZipFile(out["docx"]) as z:
+        names = set(z.namelist())
+        assert {"[Content_Types].xml", "_rels/.rels", "word/document.xml", "word/styles.xml", "word/_rels/document.xml.rels"} <= names
+        for n in names - {f for f in names if f.endswith(".png")}:
+            ET.fromstring(z.read(n))                                   # well-formed
+        doc = z.read("word/document.xml").decode("utf-8")
+        rels = z.read("word/_rels/document.xml.rels").decode("utf-8")
+        pngs = [n for n in names if n.startswith("word/media/")]
+    assert len(pngs) == out["images"] > 0 and all(f'Target="media/image{i + 1}.png"' in rels for i in range(len(pngs)))
+    assert doc.count("<w:drawing>") == len(pngs) and 'w:val="Heading1"' in doc and "<w:tbl>" in doc
+    for label in ("Zpráva o výpočtu FEAB", "1  ", "Reakce a rovnováha", "S235", "Reprodukovatelnost"):
+        assert label in doc, label

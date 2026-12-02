@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+pytestmark = pytest.mark.slow
 
 from feab.analyses import modal, static
 from feab.app import CommandError, Session

@@ -6,6 +6,7 @@ import sys
 
 import numpy as np
 import pytest
+pytestmark = pytest.mark.slow
 
 from feab.app.session import Session
 from feab.backends import calculix
@@ -64,7 +65,7 @@ def test_mixed_mesh_shares_the_nodes_of_the_joint(tmp_path):
 def test_mixed_static_and_modal(tmp_path):
     s, _, _ = model(tmp_path)
     F = 100.0
-    s.run("add_analysis", name="A", type="shell_static")
+    s.run("add_analysis", name="A", type="shell_static", solver="calculix")
     s.run("add_support", analysis="A", kind="shell_support", selection="Bottom", type="fixed")
     s.run("add_load", analysis="A", case="Axial", kind="shell_force", selection="Top", F=[0, 0, F])
     s.run("add_load", analysis="A", case="G", kind="shell_acceleration", a=[0, 0, -9810.0])
@@ -85,7 +86,7 @@ def test_mixed_static_and_modal(tmp_path):
     assert max(r.equilibrium.values()) < 1e-6
     mix = r.info["mixed"]
     assert mix["tet10"] == len(m.tets) and mix["solid_mass_t"] == pytest.approx(20 * 20 * 10 * RHO, rel=1e-9)
-    s.run("add_analysis", name="M", type="shell_modal", modes=3)
+    s.run("add_analysis", name="M", type="shell_modal", solver="calculix", modes=3)
     s.run("add_support", analysis="M", kind="shell_support", selection="Bottom", type="fixed")
     s.run("solve", analysis="M")
     f = s.results("M").frequencies
@@ -95,7 +96,7 @@ def test_mixed_static_and_modal(tmp_path):
 @needs_ccx
 def test_a_transverse_load_on_the_hinged_joint_is_explained(tmp_path):
     s, _, _ = model(tmp_path, size=5.0)
-    s.run("add_analysis", name="A", type="shell_static")
+    s.run("add_analysis", name="A", type="shell_static", solver="calculix")
     s.run("add_support", analysis="A", kind="shell_support", selection="Bottom", type="fixed")
     s.run("add_load", analysis="A", case="Bend", kind="shell_force", selection="Top", F=[0, 1.0, 0])
     with pytest.raises(EquilibriumError, match="hinge"):

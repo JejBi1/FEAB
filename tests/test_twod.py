@@ -11,6 +11,7 @@ import sys
 
 import numpy as np
 import pytest
+pytestmark = pytest.mark.slow
 
 from feab.analytic.notch import kt_plate_hole
 from feab.app.session import CommandError, Session
@@ -226,6 +227,48 @@ def test_axial_frequency_of_a_rod(tmp_path):
     s.run("solve", analysis="F")                                               # a free plate: 3 rigid modes
     f = s.results("F")
     assert f.rigid.sum() == 3 and (f.frequencies[~f.rigid] > 0).sum() >= 2
+
+
+@needs_ccx
+def test_heated_spot_in_a_disc(tmp_path):
+    """A disc of radius a heated by dT (parts=[the spot]) inside a cold ring a..b, plane stress, quarter with symmetry.
+    Closed form (shrink fit of a free thermal strain eps = alpha dT): interface pressure p = E eps (b^2 - a^2) / (2 b^2),
+    u(a) = eps a - (1 - nu) p a / E, u(b) = eps a^2 / b, the spot uniformly at sigma = -p. The section is thin against
+    the spot (CalculiX CPS6 is a slab free through its thickness)."""
+    a, b, dT = 1.0, 4.0, 100.0
+    s = session(tmp_path, f"q, _ = occ.intersect([(2, occ.addDisk(0, 0, 0, {b}, {b}))], [(2, occ.addRectangle(0, 0, 0, {b}, {b}))]); "
+                          f"d, _ = occ.intersect([(2, occ.addDisk(0, 0, 0, {a}, {a}))], [(2, occ.addRectangle(0, 0, 0, {a}, {a}))]); "
+                          "occ.fragment(q, d)", 0.15)
+    parts = sorted(s.run("geometry_preview")["faces"], key=lambda f: f["area"])
+    spot = parts[0]["parts"][0]
+    plane(s, "X0", 0, 0.0)
+    plane(s, "Y0", 1, 0.0)
+    s.run("add_analysis", name="A", type="twod_static", kind="plane_stress", thickness=0.01)
+    for nm in ("X0", "Y0"):
+        s.run("add_support", analysis="A", kind="twod_support", selection=nm, type="symmetry")
+    s.run("add_load", analysis="A", case="T", kind="twod_temperature", dT=dT, parts=[spot])
+    s.run("solve", analysis="A")
+    r = s.results("A")
+    X = s._mesh_for().nodes[:, :2]
+    R = np.linalg.norm(X, axis=1)
+    ur = (r.U[:, :2, 0] * X).sum(axis=1) / np.maximum(R, 1e-12)
+    eps = ALPHA * dT
+    p = E * eps * (b * b - a * a) / (2 * b * b)
+    assert np.abs(ur[np.abs(R - a) < 1e-6] / (eps * a - (1 - NU) * p * a / E) - 1).max() < 6e-3   # 0.43 %
+    assert np.abs(ur[np.abs(R - b) < 1e-6] / (eps * a * a / b) - 1).max() < 6e-3
+    inner = R < 0.6 * a
+    dev = np.abs(r.S[inner][:, :2, 0] / -p - 1)
+    assert dev.max() < 1.5e-2 and dev.mean() < 2e-3                          # 0.9 % / 0.07 %
+    assert r.info["heated_parts"] == [spot] and r.equilibrium["T"] < 1e-6
+    assert (r.dT[R < a - 1e-6, 0] == dT).all() and (r.dT[R > a + 1e-6, 0] == 0).all()
+    s.run("add_load", analysis="A", case="T2", kind="twod_temperature", dT=dT)
+    with pytest.raises(DiscretizationError, match="same parts"):
+        s.run("solve", analysis="A")
+    s.run("add_analysis", name="B", type="twod_static", kind="plane_stress", thickness=0.01)
+    s.run("add_support", analysis="B", kind="twod_support", selection="X0", type="symmetry")
+    s.run("add_load", analysis="B", case="T", kind="twod_temperature", dT=dT, parts=["no such part"])
+    with pytest.raises(DiscretizationError, match="unknown part"):
+        s.run("solve", analysis="B")
 
 
 def test_refusals(tmp_path):

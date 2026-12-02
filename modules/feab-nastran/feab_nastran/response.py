@@ -31,8 +31,8 @@ from feab.discrete import DiscreteModel
 from feab.post.sine import loglog
 from feab_nastran import extras
 from feab_nastran.bdf import SPC_SID, BdfError, _Cards, check_model, model_cards, text
+from feab.model.units import G
 
-G = 9810.0                                  # mm/s^2 per g (as feab.analyses._response)
 METHOD_SID, FREQ_SID, SDAMP_SID, LOADSET_SID = 1, 2, 3, 4
 DLOAD_SID0, RLOAD_SID0, EXCITE_SID0, LID0, TABLE_ID0 = 1000, 2000, 3000, 4000, 5000
 RANDOM_SID0, PSD_TABLE_ID0 = 6000, 7000

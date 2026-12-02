@@ -15,6 +15,8 @@ from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QLabel, QPlainTextEdit, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
+from feab.ui.i18n import tr
+
 _RED, _AMBER, _GREEN = QColor(200, 60, 50), QColor(205, 150, 30), QColor(60, 150, 80)
 SAFETY_WARN = 1.5            # a safety factor below this is amber, below 1 red
 SINGULARITY_NOTE = ("Peak stresses at supports, sharp inner corners and point loads are singularities: they grow with the mesh "
@@ -35,7 +37,7 @@ def fmt(x, digits: int = 5) -> str:
 
 def _table(headers: list[str]) -> QTableWidget:
     t = QTableWidget(0, len(headers))
-    t.setHorizontalHeaderLabels(headers)
+    t.setHorizontalHeaderLabels([tr(h) for h in headers])
     t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     t.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -98,7 +100,7 @@ class ResultsPanel(QWidget):
         lay = QVBoxLayout(sf)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.tbl_safety)
-        note = QLabel(SINGULARITY_NOTE)
+        note = QLabel(tr(SINGULARITY_NOTE))
         note.setWordWrap(True)
         lay.addWidget(note)
 
@@ -134,8 +136,8 @@ class ResultsPanel(QWidget):
         self.txt_warnings.clear()
         for i in self._tabs.values():
             self.tabs.setTabVisible(i, False)
-        self.tabs.setTabText(self._tabs["warnings"], "Warnings")
-        self.lbl_status.setText("No result.")
+        self.tabs.setTabText(self._tabs["warnings"], tr("Warnings"))
+        self.lbl_status.setText(tr("No result."))
 
     def set_overview(self, ov: dict) -> None:
         """Show an overview dict (the output of `result_overview`)."""
@@ -169,16 +171,16 @@ class ResultsPanel(QWidget):
         for m in ov.get("modes", []):
             em, cum = m.get("effective_mass_ratio"), m.get("cumulative")
             val = m.get("frequency_Hz", m.get("load_factor"))
-            mrows.append([str(m["mode"]), fmt(val), "yes" if m.get("rigid") else "",
+            mrows.append([str(m["mode"]), fmt(val), tr("yes") if m.get("rigid") else "",
                           *[fmt(100 * em[d], 3) if em else "-" for d in "xyz"], *[fmt(100 * cum[d], 3) if cum else "-" for d in "xyz"]])
         _fill(self.tbl_modes, mrows)
         self.tabs.setTabVisible(self._tabs["modes"], bool(mrows))
-        self.tbl_modes.horizontalHeaderItem(1).setText("Load factor" if str(ov.get("kind", "")).endswith("buckling") else "f [Hz]")
+        self.tbl_modes.horizontalHeaderItem(1).setText(tr("Load factor") if str(ov.get("kind", "")).endswith("buckling") else "f [Hz]")
 
         warns = ov.get("warnings", [])
         self.txt_warnings.setPlainText("\n".join(warns))
         self.tabs.setTabVisible(self._tabs["warnings"], bool(warns))
-        self.tabs.setTabText(self._tabs["warnings"], f"Warnings ({len(warns)})" if warns else "Warnings")
+        self.tabs.setTabText(self._tabs["warnings"], tr("Warnings ({n})", n=len(warns)) if warns else tr("Warnings"))
         self._set_status(ov, warns)
         first = next((i for i in self._tabs.values() if self.tabs.isTabVisible(i)), 0)
         self.tabs.setCurrentIndex(self._tabs["modes"] if mrows else first)
@@ -190,17 +192,17 @@ class ResultsPanel(QWidget):
         return fmt(n, 3), (_RED if n < 1.0 else _AMBER if n < SAFETY_WARN else _GREEN)
 
     def _set_status(self, ov: dict, warns: list[str]) -> None:
-        parts = [f"{ov.get('analysis', '')}: {ov.get('kind', '')}, {len(self._cases)} case(s)"]
+        parts = [tr("{analysis}: {kind}, {n} case(s)", analysis=ov.get('analysis', ''), kind=ov.get('kind', ''), n=len(self._cases))]
         bad = [b["case"] for b in ov.get("balance", []) if b.get("ok") is False]
         if bad:
-            parts.append(f"EQUILIBRIUM CHECK FAILED in {', '.join(bad)}")
+            parts.append(tr("EQUILIBRIUM CHECK FAILED in {cases}", cases=', '.join(bad)))
         elif ov.get("balance"):
-            parts.append("equilibrium ok")
+            parts.append(tr("equilibrium ok"))
         weak = [r for r in ov.get("safety", []) if r["safety_Re"] is not None and r["safety_Re"] < 1.0]
         if weak:
-            parts.append(f"stress above Re in {len(weak)} row(s)")
+            parts.append(tr("stress above Re in {n} row(s)", n=len(weak)))
         if warns:
-            parts.append(f"{len(warns)} warning(s)")
+            parts.append(tr("{n} warning(s)", n=len(warns)))
         self.lbl_status.setText("; ".join(parts))
 
     # ------------------------------------------------------------------------------------------------ selection

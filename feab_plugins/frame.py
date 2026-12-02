@@ -1,7 +1,13 @@
 """Supports and loads of the frame analyses (physics "frame"): they write into the supports / loads of a discretized frame
-(`feab.analytic.frame.Supports`, `Loads`). Global axes unless stated; units mm, N, N mm, K."""
+(`feab.analytic.frame.Supports`, `Loads`). Global axes unless stated; units mm, N, N mm, K.
+
+`frame_support` (held components, no springs) and `node_load` also act in the shell analyses of a mixed model with beams
+(`apply_shell`: the frame node is a node of the B32R beams, `feab.analyses._shell.ShellContext.frame_node`)."""
 from __future__ import annotations
 
+import numpy as np
+
+from feab.discrete import DiscretizationError
 from feab.model.frame import COMPONENTS
 from feab.model.schema import Feature, SchemaError, Vec3, feature, field
 
@@ -24,6 +30,11 @@ class FrameSupport(Feature):
         if any(not k > 0 for k in self.springs.values()):
             raise SchemaError(f"frame_support at {self.node!r}: a spring stiffness must be positive")
 
+    def apply_shell(self, ctx) -> None:
+        if self.springs:
+            raise DiscretizationError(f"frame_support at {self.node!r}: springs are not in the shell analyses")
+        ctx.fix(f"frame node {self.node}", np.array([ctx.frame_node(self.node)]), [COMPONENTS.index(c) for c in self.fixed])
+
     def apply_frame(self, sup) -> None:
         sup.fix(self.node, self.fixed)
         for c, k in self.springs.items():
@@ -37,6 +48,15 @@ class NodeLoad(Feature):
     node: str = field(help="Frame node")
     force: Vec3 = field((0.0, 0.0, 0.0), unit="N")
     moment: Vec3 = field((0.0, 0.0, 0.0), unit="N mm")
+
+    def apply_shell(self, ctx) -> None:
+        f = np.zeros((len(ctx.fixed) // 6, 3))
+        i = ctx.frame_node(self.node)
+        f[i] = self.force
+        ctx.add_load(f.ravel())
+        if any(self.moment):
+            f[i] = self.moment
+            ctx.add_load(f.ravel(), moment=True)
 
     def apply_frame(self, loads) -> None:
         loads.node(self.node, self.force, self.moment)

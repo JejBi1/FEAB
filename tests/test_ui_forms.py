@@ -82,9 +82,11 @@ def test_a_valid_sample_of_each_kind_is_accepted_with_no_error(session):
 
 
 def test_a_form_for_every_analysis_type_gives_settings_the_session_accepts(session):
-    types = session.run("analysis_types")["types"]
+    at = session.run("analysis_types")
+    groups, types = at["groups"], at["types"]
     assert len(types) >= 20
     for t, meta in types.items():
+        assert meta["group"] in groups and t in groups[meta["group"]]["types"], (t, meta["group"])
         schema = settings_schema(meta, mesh_names=["default"])
         form = SchemaForm(schema)
         values = form.values()

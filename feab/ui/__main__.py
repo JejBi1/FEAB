@@ -22,6 +22,8 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="feab ui", description="Open the FEAB desktop window.")
     ap.add_argument("project", nargs="?", help="Project file (.feab.json) to open")
     ap.add_argument("--lang", choices=("en", "cs"), help="language of the window (default: the setting, FEAB_LANG, English)")
+    ap.add_argument("--check-view", action="store_true",
+                    help="open the window, show the project and check that the 3D view is on the screen (feab.ui.viewcheck)")
     a = ap.parse_args(sys.argv[1:] if argv is None else list(argv))
 
     from PySide6.QtWidgets import QApplication
@@ -33,6 +35,12 @@ def main(argv: list[str] | None = None) -> int:
     from feab.ui import i18n
     from feab.ui.projectfile import LANGUAGE_KEY, default_settings
     i18n.install(app, a.lang or i18n.choose(default_settings().value(LANGUAGE_KEY, "")))
+    if a.check_view:
+        import json
+        from feab.ui.viewcheck import check_view
+        res = check_view(a.project)
+        print(json.dumps(res, indent=1))
+        return 0 if res["verdict"] == "visible" else 1
     sess = Session()
     win = MainWindow(sess)
     if a.project:

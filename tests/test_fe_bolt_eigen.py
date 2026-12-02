@@ -8,6 +8,7 @@ import dataclasses as dc
 
 import numpy as np
 import pytest
+pytestmark = pytest.mark.slow
 import scipy.linalg as la
 
 from feab.analyses import buckling, model_check, modal, static

@@ -11,6 +11,7 @@ import json
 
 import numpy as np
 import pytest
+pytestmark = pytest.mark.slow
 
 from feab.analyses import (_dynamics, explicit_dynamics, harmonic, modal, random_vibration, response_spectrum, static,
                            transient)

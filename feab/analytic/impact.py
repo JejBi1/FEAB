@@ -18,8 +18,8 @@ from feab.analytic.contact import e_star
 from feab.analytic.registry import calculator
 from feab.model.schema import SchemaError
 from feab.model.schema import field as sfield
+from feab.model.units import G as G_ACC
 
-G_ACC = 9810.0
 BEAMS = {"simply_supported_centre": (48.0, 0.25), "cantilever_tip": (3.0, 1.0), "fixed_fixed_centre": (192.0, 0.125)}
 
 

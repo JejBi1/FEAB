@@ -17,7 +17,8 @@ def solved_analyses(self: Session) -> list[str]:
 
 @command
 def report(self: Session, analysis: str = "", path: str = "", lang: str = "cs", fields: list[str] | None = None,
-           cases: list[str] | None = None, images: bool = True, pdf: bool = False, title: str = "", max_cases: int = 4) -> dict:
+           cases: list[str] | None = None, images: bool = True, pdf: bool = False, title: str = "", max_cases: int = 4,
+           verification: bool = False, docx: bool = False) -> dict:
     """Write the calculation report to `path` (.html, default: next to the project file or in the working folder): one
     self-contained HTML (pictures embedded) with the model summary (geometry, parts, materials, mesh statistics), the setup
     tables (supports, loads, cases, settings), pictures of the setup (supports blue, loads red) and of the result contours,
@@ -25,7 +26,9 @@ def report(self: Session, analysis: str = "", path: str = "", lang: str = "cs", 
     setup. `analysis` = one name or several separated by commas ("" = every solved analysis); an analysis that is not solved
     is reported by its setup only. `lang` = "cs" or "en". `fields` / `cases` choose the pictures (substring of a field name,
     names of cases; default the von Mises stress and |U| of the first `max_cases` = 4 cases). `pdf` also writes a PDF where PySide6
-    is installed. Returns {html, pdf, analyses, images, problems}."""
+    is installed. `verification` adds the table of the verification benchmarks (command `verification`, about half a
+    minute). `docx` also writes the same report as a Word document (.docx, the name of the HTML). Every report ends with the reproducibility block (versions, project SHA-256, mesh settings). Returns {html,
+    pdf, analyses, images, problems}."""
     names = [n.strip() for n in analysis.split(",") if n.strip()] if analysis.strip() not in ("", "*") else solved_analyses(self)
     if not names:
         raise CommandError("report: no solved analysis (name one, or solve first)")
@@ -37,7 +40,7 @@ def report(self: Session, analysis: str = "", path: str = "", lang: str = "cs", 
         stem = self.path.with_suffix("").with_suffix("") if self.path else Path.cwd() / "feab"
         path = f"{stem}_report.html"
     try:
-        return make_report(self, names, path, pdf=pdf, lang=lang, fields=fields, cases=cases, images=images, title=title,
-                           max_cases=max_cases)
+        return make_report(self, names, path, pdf=pdf, docx=docx, lang=lang, fields=fields, cases=cases, images=images, title=title,
+                           max_cases=max_cases, verification=verification)
     except ValueError as e:
         raise CommandError(f"report: {e}") from None

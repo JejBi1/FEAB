@@ -15,7 +15,8 @@ def surface_triangles(mesh, hidden=()) -> dict:
     the faces of the `hidden` parts (names) are left out."""
     if not len(mesh.tris):
         return {"nodes": mesh.nodes, "triangles": np.zeros((0, 3), np.int64), "edges": np.zeros((0, 7), np.int64),
-                "face_id": np.zeros(0, np.int32), "part_id": np.zeros(0, np.int32), "part_names": list(mesh.part_names)}
+                "face_id": np.zeros(0, np.int32), "part_id": np.zeros(0, np.int32), "part_names": list(mesh.part_names),
+                **_curves_and_points(mesh, None)}
     mask = (mesh.tri_parts[:, 1] == -1) if len(mesh.tets) else np.ones(len(mesh.tris), dtype=bool)
     hide = [i for i, nm in enumerate(mesh.part_names) if nm in set(hidden)]
     if hide:
@@ -29,7 +30,25 @@ def surface_triangles(mesh, hidden=()) -> dict:
         "face_id": np.repeat(mesh.tri_face[mask], 4).astype(np.int32),
         "part_id": np.repeat(mesh.tri_parts[mask, 0], 4).astype(np.int32),
         "part_names": list(mesh.part_names),
+        **_curves_and_points(mesh, vis),
     }
+
+
+def _curves_and_points(mesh, vis) -> dict:
+    """The geometry curves (two segments per line3: end - middle - end) and points of a mesh for edge and point picking;
+    with the shown faces `vis` only those whose nodes are on them (a hidden part keeps its curves out of the view)."""
+    e = np.asarray(mesh.edges, np.int64).reshape(-1, 3)
+    seg = np.concatenate([e[:, [0, 2]], e[:, [2, 1]]]) if len(e) else np.zeros((0, 2), np.int64)
+    cid = np.concatenate([mesh.edge_id, mesh.edge_id]).astype(np.int32) if len(e) else np.zeros(0, np.int32)
+    vn, vid = np.asarray(mesh.vertex_node, np.int64), np.asarray(mesh.vertex_id, np.int32)
+    if vis is not None and len(seg) + len(vn):
+        shown = np.zeros(len(mesh.nodes), bool)
+        shown[np.asarray(vis, np.int64).ravel()] = True
+        keep = shown[seg].all(axis=1)
+        seg, cid = seg[keep], cid[keep]
+        keep = shown[vn]
+        vn, vid = vn[keep], vid[keep]
+    return {"curve_segments": seg, "curve_id": cid, "vertex_node": vn, "vertex_id": vid}
 
 
 def frame_lines(frame, res=None, case: int = 0, scale: float = 0.0) -> dict:

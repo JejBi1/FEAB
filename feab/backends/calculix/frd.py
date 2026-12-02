@@ -286,6 +286,33 @@ def parse_dat_nodes(txt: str, kinds=("displacements", "forces")) -> dict[str, li
         out[kind].append((float(m.group(3).replace("D", "E")), ids, vals))
 
 
+_EL_HEAD = re.compile(r"^[ \t]*stresses[ \t]*\(elem, integ\.pnt\.[^)]*\)[ \t]*for set[ \t]+(\S+)[ \t]+and time[ \t]+(\S+)",
+                      re.I | re.M)
+
+
+def read_dat_element_stresses(path: str | Path) -> list[dict[int, np.ndarray]]:
+    """The *EL PRINT blocks of the stresses (S) of a .dat in file order (one per step): {element id: (k, 6) xx yy zz xy xz yz
+    at its integration points in the printed order}."""
+    txt = read_text(path)
+    out, pos, n = [], 0, len(txt)
+    while True:
+        m = _EL_HEAD.search(txt, pos)
+        if m is None:
+            return out
+        eol = txt.find("\n", m.end())
+        q = _WHITE.match(txt, n if eol < 0 else eol + 1).end()
+        e = _BLANK.search(txt, q)
+        region = txt[q:n if e is None else e.start()]
+        pos = q + len(region)
+        rows = [ln.split()[:8] for ln in region.splitlines() if ln.strip()]
+        a = np.array([[float(v.replace("D", "E")) for v in r] for r in rows if len(r) == 8]).reshape(-1, 8)
+        el = a[:, 0].astype(np.int64)
+        order = np.lexsort((a[:, 1], el))
+        el, a = el[order], a[order]
+        cut = np.nonzero(np.diff(el))[0] + 1
+        out.append({int(g[0, 0]): g[:, 2:8].copy() for g in np.split(a, cut) if len(g)})
+
+
 def read_dat_blocks(path: str | Path, kinds=("displacements", "forces")) -> dict[str, list[tuple[float, np.ndarray, np.ndarray]]]:
     """*NODE PRINT blocks of the kinds ('displacements', 'forces') of a .dat, read once: {kind: [(time, node ids, (k, 3) values)]}."""
     return parse_dat_nodes(read_text(path), tuple(kinds))

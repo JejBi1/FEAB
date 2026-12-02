@@ -17,7 +17,7 @@ import numpy as np
 
 from feab.mesh import child_failed, mesh_key, resolved_geometry, run_child
 
-VERSION = 1             # part of the cache key: a change of the tessellation or of the face table makes a new preview
+VERSION = 2             # part of the cache key: a change of the tessellation or of the face table makes a new preview
 
 
 @dc.dataclass
@@ -30,6 +30,14 @@ class Preview:
     part_names: list[str]
     faces: list[dict]            # per face: id, area [mm^2], centroid, normal (outward), type, parts, outer
     key: str = ""
+    edge_curve: np.ndarray = None    # (m,) int32 geometry curve number of every segment of `edges` (edge picking)
+    vertex_node: np.ndarray = None   # (p,) int64 node of every geometry point (point picking)
+    vertex_id: np.ndarray = None     # (p,) int32 geometry point number
+
+    def __post_init__(self):
+        self.edge_curve = np.zeros(0, np.int32) if self.edge_curve is None else np.asarray(self.edge_curve, np.int32)
+        self.vertex_node = np.zeros(0, np.int64) if self.vertex_node is None else np.asarray(self.vertex_node, np.int64)
+        self.vertex_id = np.zeros(0, np.int32) if self.vertex_id is None else np.asarray(self.vertex_id, np.int32)
 
     def face(self, face_id: int) -> dict | None:
         return next((f for f in self.faces if f["id"] == int(face_id)), None)
@@ -47,13 +55,18 @@ class Preview:
         (segments), face_id, part_id, part_names. Interfaces between two parts are not drawn (as in a mesh)."""
         outer = {f["id"] for f in self.faces if f["outer"]}
         keep = np.isin(self.tri_face, np.fromiter(outer, np.int32, len(outer))) if len(self.tris) else np.zeros(0, bool)
+        curves = len(self.edge_curve) == len(self.edges)
         return {"nodes": self.nodes, "triangles": self.tris[keep], "edges": self.edges, "face_id": self.tri_face[keep],
-                "part_id": self.tri_part[keep], "part_names": list(self.part_names)}
+                "part_id": self.tri_part[keep], "part_names": list(self.part_names),
+                "curve_segments": self.edges if curves else np.zeros((0, 2), np.int64),
+                "curve_id": self.edge_curve if curves else np.zeros(0, np.int32),
+                "vertex_node": self.vertex_node, "vertex_id": self.vertex_id}
 
     def save(self, folder: Path) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         np.savez(folder / "preview.npz", nodes=self.nodes, tris=self.tris.astype(np.int32), tri_face=self.tri_face,
-                 tri_part=self.tri_part, edges=self.edges.astype(np.int32))
+                 tri_part=self.tri_part, edges=self.edges.astype(np.int32), edge_curve=self.edge_curve,
+                 vertex_node=self.vertex_node.astype(np.int32), vertex_id=self.vertex_id)
         (folder / "faces.json").write_text(json.dumps({"parts": self.part_names, "faces": self.faces, "key": self.key}),
                                            encoding="utf-8")
 
@@ -63,7 +76,7 @@ class Preview:
         with np.load(folder / "preview.npz", allow_pickle=False) as z:
             return cls(z["nodes"].astype(np.float64), z["tris"].astype(np.int64), z["tri_face"].astype(np.int32),
                        z["tri_part"].astype(np.int32), z["edges"].astype(np.int64), list(meta["parts"]), list(meta["faces"]),
-                       meta.get("key", ""))
+                       meta.get("key", ""), *(z[k] if k in z else None for k in ("edge_curve", "vertex_node", "vertex_id")))
 
 
 MATCH_REL = 0.05        # replace_geometry: a face moves by at most 5 % of the model size (centroid)
@@ -203,16 +216,26 @@ def _tessellate(gmsh, g: dict, out: str, faces_path: str) -> int:
         faces.append({"id": int(t), "area": float(gmsh.model.occ.getMass(2, t)), "centroid": [float(x) for x in c],
                       "normal": nrm, "type": gmsh.model.getType(2, t), "parts": sorted({part_names[i] for i in pidx}),
                       "outer": len(owners) < 2})
-    edges = []
+    edges, edge_curve = [], []
     for _, t in gmsh.model.getEntities(1):
         types, _, conn = gmsh.model.mesh.getElements(1, t)
         for ty, c in zip(types, conn):
             if ty == 1:
                 edges.append(lut[np.asarray(c, np.int64)].reshape(-1, 2))
+                edge_curve.append(np.full(len(edges[-1]), t, np.int32))
+    vtx, vtx_id = [], []
+    for _, t in gmsh.model.getEntities(0):                       # the geometry points (the numbers of point selections)
+        types, _, conn = gmsh.model.mesh.getElements(0, t)
+        for ty, c in zip(types, conn):
+            if ty == 15 and len(c):
+                vtx.append(int(lut[int(c[0])]))
+                vtx_id.append(t)
     tris = np.concatenate(tris) if tris else np.zeros((0, 3), np.int64)
     edges = np.concatenate(edges) if edges else np.zeros((0, 2), np.int64)
     np.savez(out, nodes=xyz, tris=tris.astype(np.int32), tri_face=np.concatenate(tri_face) if tri_face else np.zeros(0, np.int32),
-             tri_part=np.concatenate(tri_part) if tri_part else np.zeros(0, np.int32), edges=edges.astype(np.int32))
+             tri_part=np.concatenate(tri_part) if tri_part else np.zeros(0, np.int32), edges=edges.astype(np.int32),
+             edge_curve=np.concatenate(edge_curve) if edge_curve else np.zeros(0, np.int32),
+             vertex_node=np.asarray(vtx, np.int32), vertex_id=np.asarray(vtx_id, np.int32))
     Path(faces_path).write_text(json.dumps({"parts": part_names, "faces": faces}), encoding="utf-8")
     print(f"preview: {len(faces)} faces, {len(tris)} triangles, {len(part_names)} parts", flush=True)
     return 0

@@ -83,7 +83,13 @@ teplotní změnu s vazbovými rovnicemi, prvky jiné než tet10, analýzy s prop
 - uzel s místními osami (šikmá podpora) dostane `CD` = `CORD2R` svých os: jeho složky SPC i výsledky jsou v těchto
   osách (porovnání je otočí zpět do základních);
 - podpory na složkách 1-6, `PARAM AUTOSPC YES` (CTRIA6 nemá tuhost v natočení kolem normály); zatížení jako `FORCE` a
-  `MOMENT`.
+  `MOMENT`;
+- pruty rámu modelu s nosníky (nastavení `beams` 1): prvek B32R CalculiX (konec, střed, konec) jsou dva `CBAR` na
+  stejných uzlech (zakřivený prut je řetěz tětiv), jeden `PBAR` na prut s hodnotami průřezu FEAB (A, I1 = Iz, I2 = Iy,
+  J, K1 = A_sy / A, K2 = A_sz / A: skutečný průřez, i zaoblený rhs, jehož rohy BOX CalculiX vynechá), `MAT1` na prut,
+  orientační vektor = osa y prutu v prvku; příhradový prut je `CROD` + `PROD`; uvolněný konec (kulový kloub: vlastní
+  uzel svázaný v posuvech) je `MPC` složek 1-3 k uzlu rámu, CBAR na něm si nechá všechny stupně volnosti (= příznaky
+  kloubu 456). Zatížení zůstávají uzlové síly FEAB (FORCE / MOMENT), takže vektory zatížení jsou shodné.
 MYSTRAN nemá CTRIA6, proto `compare_op2` skořepiny potřebuje OP2 z NX nebo MSC Nastranu (`path`). Porovnání skořepin
 srovná posuvy, síly podpor (momenty podpor k počátku jsou informativní: FEAB bere moment kompozitní podpory z celkové
 rovnováhy) a tvary kmitů podle MAC posuvů.
@@ -213,8 +219,11 @@ Zkontrolujte jednotky v NX: FEAB používá mm, t, s, N, MPa. Model NX v jiných
 - Skořepiny: pyNastran přečte zpět vstup (uzly s místními osami, CTRIA6, smíšený model s CTETRA za skořepinami, PSHELL / PCOMP / MAT8 a osa materiálu,
   posunutí, podpory, FORCE / MOMENT = zatížení FEAB); porovnání s OP2 v místních osách uzlů
   (`tests/test_nastran_shell.py`). V Nastranu nespuštěno (zde žádný řešič, MYSTRAN nemá CTRIA6).
+- Nosníky smíšeného modelu: dva CBAR na prvek B32R na jeho uzlech, PBAR = hodnoty průřezu FEAB na 1e-9 (velké pole),
+  K1 K2 = smykové plochy, CROD + PROD příhradového prutu, vazba MPC uvolněného konce, uzly zakřiveného prutu na oblouku
+  (`tests/test_nastran_shell.py`).
 
-Zatím ne: prutové konstrukce, nativní karty RBE2 / CBAR / CONM2 (části mimo síť jsou přesné MPC a pružiny
+Zatím ne: rámové analýzy (frame_static, ...) jako vstup, nativní karty RBE2 / CONM2 (části mimo síť jsou přesné MPC a pružiny
 a hmoty tvarů), SOL 105 (vzpěr), SOL 111 / 112 (odezva), SOL 200, volby výstupu napětí v PSOLID.
 
 ## Zdroje

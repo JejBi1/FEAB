@@ -41,7 +41,8 @@ def capabilities_of(kind: str) -> frozenset[str]:
 discrete.CAPABILITIES.update({kind: capabilities_of(kind) for kind in TYPES})      # `feab.discrete` knows no analysis type
 
 # groups of the "add analysis" picker (the window translates the titles)
-GROUPS = {"statics_heat": ("Statics and heat", ("static", "heat", "transient_heat", "buckling", "nonlinear_static")),
+GROUPS = {"statics_heat": ("Statics and heat", ("static", "heat", "transient_heat", "buckling", "nonlinear_static",
+                                                "arc_length", "topology")),
           "dynamics": ("Dynamics and vibration", ("modal", "harmonic", "random_vibration", "response_spectrum", "transient",
                                                   "explicit_dynamics")),
           "frames": ("Frames and bars", ("frame_static", "frame_modal", "frame_buckling")),

@@ -3,6 +3,7 @@ the tangent = the linear stiffness at U = 0 and = the derivative of the internal
 Venant-Kirchhoff bar in compression through its limit point; a cantilever with large deflection against CalculiX NLGEOM."""
 import numpy as np
 import pytest
+pytestmark = pytest.mark.slow
 import scipy.sparse as sp
 
 from feab.analyses.arc_length import ArcLengthError

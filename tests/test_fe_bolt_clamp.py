@@ -9,6 +9,7 @@ import dataclasses as dc
 
 import numpy as np
 import pytest
+pytestmark = pytest.mark.slow
 
 from feab.analyses import harmonic, random_vibration, response_spectrum, static, transient
 from feab.analyses._space import Space

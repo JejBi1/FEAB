@@ -16,12 +16,14 @@ from feab.report.data import Doc, Options, build_document
 from feab.report.labels import LANGS, tr
 from feab.report import pdf as _pdf
 from feab.report.html import render_html
+from feab.report.docx import write_docx
 
 
-def make_report(session, analyses: list[str], path: str | Path, *, pdf: bool = False, options: Options | None = None, **kw) -> dict:
-    """Write the report of `analyses` to `path` (.html; with `pdf` also the same name with .pdf). Options: `Options` fields as
-    keywords (lang, fields, cases, images, max_cases, max_images, title, checks, progress). Returns
-    {"html", "pdf", "analyses", "images", "problems"}."""
+def make_report(session, analyses: list[str], path: str | Path, *, pdf: bool = False, docx: bool = False,
+                options: Options | None = None, **kw) -> dict:
+    """Write the report of `analyses` to `path` (.html; with `pdf` also the same name with .pdf, with `docx` a Word
+    document .docx). Options: `Options` fields as keywords (lang, fields, cases, images, max_cases, max_images, title,
+    checks, verification, progress). Returns {"html", "pdf", "docx", "analyses", "images", "problems"}."""
     o = options or Options(**kw)
     if o.lang not in LANGS:
         raise ValueError(f"unknown language {o.lang!r} (known: {', '.join(LANGS)})")
@@ -30,7 +32,11 @@ def make_report(session, analyses: list[str], path: str | Path, *, pdf: bool = F
     doc = build_document(session, list(analyses), o)
     title = o.title or tr(o.lang, "title")
     path.write_text(render_html(doc, title), encoding="utf-8")
-    out = {"html": str(path), "pdf": "", "analyses": list(analyses), "images": doc.images, "problems": list(doc.problems)}
+    out = {"html": str(path), "pdf": "", "docx": "", "analyses": list(analyses), "images": doc.images,
+           "problems": list(doc.problems)}
+    if docx:
+        write_docx(doc, path.with_suffix(".docx"), title)
+        out["docx"] = str(path.with_suffix(".docx"))
     if pdf:
         pdf_path = path.with_suffix(".pdf")
         why = _pdf.write_pdf(doc, pdf_path, title)

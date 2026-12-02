@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
+pytestmark = pytest.mark.slow
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets")
@@ -192,10 +193,31 @@ def test_step_faces_can_be_picked_before_meshing(win, tmp_path):
     cyl = next(f for f in win._preview.faces if f["type"] == "Cylinder")
     win._on_face_picked(cyl["id"], "p", False)
     assert "Cylinder" in win.lbl_pick.text() and win.btn_pick_sel.isEnabled()
+    curves, points = set(win._surf["curve_id"].tolist()), set(win._surf["vertex_id"].tolist())
+    assert curves and points                                      # edges and points can be picked before meshing too
     assert win.session.cached_mesh() is None
     win.run_mesh()
     win.wait_idle()
     assert win._surf_src[0] == "mesh" and sorted(set(win._surf["face_id"].tolist())) == sorted(f["id"] for f in win._preview.faces)
+    mesh = win.session.cached_mesh()                              # the preview numbers the curves and points as the mesh
+    assert set(mesh.edge_id.tolist()) == curves == set(win._surf["curve_id"].tolist())
+    assert set(mesh.vertex_id.tolist()) == points == set(win._surf["vertex_id"].tolist())
+    # a selection of picked edges and points (and the face): the form gets them all, the view marks them
+    c, v = sorted(curves)[:2], sorted(points)[0]
+    win.set_pick_mode("edge")
+    assert win.viewer.pick_mode == "edge" and win.cmb_pick.currentData() == "edge"
+    win._on_item_picked("edge", c[0], False)
+    win._on_item_picked("edge", c[1], True)
+    win._on_item_picked("point", v, False)
+    assert win.viewer.scene._chl_pd.GetNumberOfLines() > 0 and win.viewer.scene._vhl_pd.GetNumberOfVerts() == 1
+    assert str(c[1]) in win.lbl_pick.text() and win.btn_pick_sel.isEnabled()
+    win.add_selection_from_picked()
+    win.inspector.form.set_values({"name": "Picked"})
+    vals = win.inspector.form.values()
+    assert vals["edges"] == c and vals["points"] == [v] and vals["faces"] == [cyl["id"]]
+    assert win.inspector.apply()
+    sel = win.session.project.selection("Picked")
+    assert sel.edges == c and sel.points == [v]
 
 
 @pytest.fixture

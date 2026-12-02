@@ -8,6 +8,7 @@ import dataclasses as dc
 
 import numpy as np
 import pytest
+pytestmark = pytest.mark.slow
 
 from feab.analyses import nonlinear_static as nls
 from feab.backends import calculix

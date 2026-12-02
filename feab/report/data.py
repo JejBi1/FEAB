@@ -111,6 +111,7 @@ class Options:
     max_images: int = 24                     # pictures of the whole report
     title: str = ""
     checks: bool = True                      # the check of the setup of every analysis at the end
+    verification: bool = False               # the table of the verification benchmarks (`feab.app.verification`)
     progress: Callable[[str], None] | None = None
 
 
@@ -483,6 +484,36 @@ def build_document(session, names: list[str], o: Options) -> Doc:
                 doc.note(it["level"], f"{a.name} - {it['item']}: {it['message']}")
         if not any_item:
             doc.p(doc.t("no_warnings"))
+    if o.verification:
+        _verification(doc, session)
+    _reproducibility(doc, session)
     for msg in doc.problems:
         doc.note("warning", msg)
     return doc
+
+
+def _verification(doc: Doc, session) -> None:
+    """The verification gate: per benchmark quantity the reference, the FEAB value, the deviation and the tolerance."""
+    r = session.run("verification")
+    doc.h(1, doc.t("verification"))
+    doc.p(doc.t("verification_note").format(passed=r["passed"], total=r["total"]))
+    doc.table([doc.t("benchmark"), doc.t("quantity"), doc.t("reference"), "FEAB", doc.t("deviation"), doc.t("tolerance"),
+               doc.t("source")],
+              [[x["title"], f"{x.get('quantity', '')} [{x.get('unit', '')}]", fmt(x.get("reference")), fmt(x.get("feab")),
+                f"{100 * x['deviation']:.3g} %" if x.get("deviation") is not None else x.get("error", ""),
+                f"{100 * x['tolerance']:.3g} %" if x.get("tolerance") is not None else "", x.get("source", "")]
+               for x in r["rows"]])
+
+
+def _reproducibility(doc: Doc, session) -> None:
+    """The versions, the project hash and the mesh settings (`feab.app.environment`): what the results depend on."""
+    r = session.run("reproducibility")
+    doc.h(1, doc.t("reproducibility"))
+    rows = [("FEAB", r["feab"] + (f" (git {r['feab_commit']})" if r["feab_commit"] else "")), ("Python", r["python"]),
+            (doc.t("system"), r["platform"])]
+    rows += [(k, v) for k, v in r["packages"].items() if v]
+    rows.append(("CalculiX", r["calculix"]["version"] if r["calculix"] else doc.t("not_found")))
+    rows.append((doc.t("project_hash"), r["project_sha256"]))
+    doc.kv(rows)
+    doc.table([doc.t("mesh"), doc.t("mesh_settings_col")], [[name, ", ".join(f"{k} {fmt(v)}" for k, v in st.items() if v not in (None, [], {}, ""))]
+                                                    for name, st in r["meshes"].items()])

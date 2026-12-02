@@ -3,6 +3,8 @@ nothing (`readonly`). Registered from this module (`@command` free functions: th
 method)."""
 from __future__ import annotations
 
+import re
+
 from feab.analytic import registry
 from feab.app.session import CommandError, Session, command
 from feab.model import SchemaError
@@ -18,9 +20,16 @@ def analysis_types(self: Session) -> dict:
                  "choices": {a: list(b) for a, b in getattr(m, "CHOICES", {}).items()}, "text": list(getattr(m, "TEXT_SETTINGS", ())),
                  "inputs": dict(getattr(m, "INPUTS", {})),
                  "needs_mesh": not getattr(m, "SOLVES_PROJECT", False), "excitations": sorted(getattr(m, "EXCITATIONS", ())),
-                 "help": (m.__doc__ or "").strip().splitlines()[0]}
+                 "help": _first_sentence(m.__doc__)}
              for k, m in TYPES.items()}
     return {"groups": {g: {"title": t, "types": list(kinds)} for g, (t, kinds) in GROUPS.items()}, "types": types}
+
+
+def _first_sentence(doc: str | None) -> str:
+    """The first sentence of the first paragraph of a docstring, on one line."""
+    para = " ".join((doc or "").strip().split("\n\n")[0].split())
+    m = re.search(r"\.(\s|$)", para)
+    return para[:m.start() + 1] if m else para
 
 
 @command(readonly=True)

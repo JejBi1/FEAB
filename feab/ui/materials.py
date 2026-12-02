@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
 from feab.model import Material, SchemaError, describe, dump, load
 from feab.model.library import library_groups, library_material, library_materials, library_note
 from feab.ui.forms import SchemaForm, default_for
+from feab.ui.i18n import tr
 
 GROUPS: list[tuple[str, list[str]]] = [
     ("Identification", ["name"]),
@@ -168,7 +169,7 @@ class MaterialDialog(QDialog):
     def __init__(self, *, existing: list[str] = (), initial: dict | None = None, editing: bool = False,
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Edit material" if editing else "Add material")
+        self.setWindowTitle(tr("Edit material") if editing else tr("Add material"))
         self.resize(520, 640)
         lay = QVBoxLayout(self)
         self.editor = MaterialEditor(initial, existing=existing, editing=editing)

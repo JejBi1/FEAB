@@ -10,6 +10,7 @@ import dataclasses as dc
 
 import numpy as np
 import pytest
+pytestmark = pytest.mark.slow
 
 from feab.analyses import static
 from feab.analytic.frame import beam_k

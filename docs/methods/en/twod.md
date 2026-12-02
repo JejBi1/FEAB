@@ -1,7 +1,8 @@
 # 2D sections
 
-Axisymmetric, plane stress and plane strain models of a section drawn in CAD, solved by CalculiX with the quadratic
-triangles CAX6, CPS6 and CPE6. Code: `feab/analyses/_twod.py`, `twod_static.py`, `twod_modal.py`, the deck
+Axisymmetric, plane stress and plane strain models of a section drawn in CAD, solved with quadratic triangles by the
+own solver of FEAB (setting `solver` feab, the default: `feab/analyses/_twod_own.py`) or by CalculiX (`solver` calculix:
+CAX6, CPS6 and CPE6). Code: `feab/analyses/_twod.py`, `twod_static.py`, `twod_modal.py`, the deck
 `feab/backends/calculix/twod.py`, the features `feab_plugins/twod.py`, the surface mesh `feab/mesh/worker.py`
 (`shell_mesh`, the same mesh as the shells).
 
@@ -16,9 +17,15 @@ strain). The model is much smaller than a tet10 model of the same body.
 - Geometry: planar faces of the STEP file without a solid, in the global x-y plane (z = 0). Draw the section in CAD on
   the XY plane and export the faces (a sketch region or a face, not a solid). Each face name is a part.
 - Setting `kind`: `axisymmetric` (CAX6), `plane_stress` (CPS6) or `plane_strain` (CPE6). There is no default.
+- Setting `solver`: `feab` (default) = the own six-node triangles: stiffness, consistent mass and thermal forces by the
+  6-point Dunavant rule (axisymmetric: strains r z theta rz, eps_theta = u_r / r, times 2 pi r; on the axis the limit
+  du_r / dr), nodal stresses evaluated at the nodes of every element and averaged, reactions = K u - F (axisymmetric:
+  the axial ones; a radial ring force balances itself, 0 as CalculiX); `calculix` = the CalculiX deck described below.
 - Axisymmetric: x = the radius r (x >= 0), y = the axis of symmetry. Draw the r-z half-section on the right of the
   y axis. The nodes on the axis (x = 0) are held radially (support label `axis (r = 0)`).
-- Plane stress and plane strain: the setting `thickness` (default 1 mm) is the size out of the plane.
+- Plane stress and plane strain: the setting `thickness` (default 1 mm) is the size out of the plane. Plane stress
+  (CPS6) is a slab of this thickness, free through it (see the internal procedure): keep it thin against the in-plane
+  features whose stresses matter.
 - Element: CalculiX expands every 2D element into a 3D wedge and solves the 3D model [1].
 - Supports (`twod_support`): `fixed` = ux and uy, `symmetry` = the displacement normal to the plane rule of the
   selection, `roller` = the displacement along `direction`. The held direction must be x or y.
@@ -28,7 +35,9 @@ strain). The model is much smaller than a tet10 model of the same body.
   - `twod_acceleration`: rho a (default gravity (0, -9810, 0) mm/s^2); axisymmetric: along y only;
   - `twod_rotation`: rho omega^2 r of a steady rotation, axisymmetric about the y axis, plane about the z axis through
     the origin;
-  - `twod_temperature`: a uniform temperature change dT of all parts (thermal strain alpha dT).
+  - `twod_temperature`: a uniform temperature change dT of all parts, or of the named `parts` only (thermal strain
+    alpha dT in them, none in the others: the strain steps at their boundary, a hot spot). All the temperature loads of
+    an analysis heat the same parts.
 - All forces are consistent nodal forces (`*CLOAD`): 3-point Gauss on the quadratic edges, the 6-point rule of degree 4
   [2] on the tri6 area, with the weight 2 pi r or the thickness.
 - Results (`StaticResults`): U (ux, uy; uz = 0), stresses xx yy zz xy xz yz in global axes. Axisymmetric: xx = sigma_r,
@@ -36,7 +45,8 @@ strain). The model is much smaller than a tet10 model of the same body.
   [Fx Fy 0] per support.
 
 ### Why this option
-- The owner decided that CalculiX solves the 2D sections. FEAB has no own 2D element.
+- The own solver is the default (the owner: CalculiX only for what FEAB cannot solve); CalculiX stays selectable for
+  the comparison. Both use the same tri6 mesh, loads and supports.
 - Quadratic triangles: the same Gmsh tri6 surface mesh as the shells, no new mesher.
 - Separate types (not an option of `static`): a 2D model has other elements, other loads and other DOFs than the own
   tet10 solver.
@@ -54,7 +64,9 @@ strain). The model is much smaller than a tet10 model of the same body.
 - Deck: `*NODE` (z = 0), one `*ELEMENT` + `*MATERIAL` + `*SOLID SECTION` per material (the thickness on the line after
   `*SOLID SECTION` for CPS6 and CPE6), `*BOUNDARY` DOF 1-2 in the model data, one `*STEP` / `*STATIC, SOLVER=SPOOLES`
   per load case with `*CLOAD, OP=NEW`, with a temperature change `*EXPANSION, ZERO=0`, `*INITIAL CONDITIONS` 0 and
-  `*TEMPERATURE, OP=NEW` NALL dT. Outputs: `*NODE PRINT` U, RF (.dat, 7 significant digits), `*EL FILE` S (.frd, 6
+  `*TEMPERATURE, OP=NEW` NALL dT. With heated `parts` the elements of the other parts get their own element set and a
+  copy of the material with `*EXPANSION` 0: a nodal temperature cannot step at the shared nodes, the expansion of an
+  element set can. Outputs: `*NODE PRINT` U, RF (.dat, 7 significant digits), `*EL FILE` S (.frd, 6
   significant digits, nodal values of the 2D nodes).
 - CalculiX conventions found by trial (CalculiX 2.23, FEAB build `ccx_spooles`):
   - a `*CLOAD` of CAX6 is the force over the whole circumference; a `*CLOAD` of CPS6 / CPE6 is over the whole thickness;
@@ -64,7 +76,10 @@ strain). The model is much smaller than a tet10 model of the same body.
   - the radial RF of CAX6 (in the .dat and in the .frd) is not the residual of the axisymmetric equations: a free
     interior node of the Lame ring has -29 N. FEAB therefore reports no radial reaction for axisymmetric models (Fx = 0)
     and checks the axial DOFs only;
-  - CPS6 does not give szz = 0 exactly: at the hole of the plate test |szz| is 5 MPa against a peak of 327 MPa;
+  - CPS6 does not give szz = 0 exactly: at the hole of the plate test |szz| is 5 MPa against a peak of 327 MPa. The
+    expanded wedges form a slab free through its thickness, so a thickness like the size of an in-plane feature is not
+    plane stress: a heated spot of radius 1 mm in a plate 1 mm thick moves its edge 7 % more than plane stress and has
+    szz -6 MPa inside; 0.01 mm thick: the edge to 2e-4, szz 0.01 MPa (measured);
   - a uniform temperature change of a held ring gives u_r 1.53e-4 above the exact value, the same as 1 - cos(1 degree)
     (probably the 2-degree segment; not confirmed). The Lame displacements agree to 1e-5.
 - Mass (`info["mass_t"]`) and volume (`info["volume_mm3"]`) are integrals of rho w and w over the section.
@@ -80,10 +95,16 @@ strain). The model is much smaller than a tet10 model of the same body.
 - Refused: a geometry with solids, nodes with z not 0 (|z| > 1e-9 x the model size: a shell geometry), an axisymmetric
   section at x < 0, a missing or unknown `kind`, a plane kind without a thickness > 0, a structural or shell feature in
   a 2D analysis (and a 2D feature in a shell analysis), an inclined support, a z component of a load, a radial body force
-  in an axisymmetric model, a temperature change without alpha, an analysis without a support.
+  in an axisymmetric model, a temperature change without alpha (of a heated part), temperature loads of one analysis
+  that heat different parts, an unknown heated part, an analysis without a support.
 
 ### Validation
-`tests/test_twod.py` (CalculiX 2.23 build of FEA Studio; skipped without ccx). E 210 000 MPa, nu 0.3:
+`tests/test_twod_own.py`: the own solver against CalculiX on the same mesh (quarter ring a 10, b 20 under inner
+pressure, gravity and a temperature change in the three kinds): U to 2e-3 (measured 5e-8 ... 1.4e-3: the integration of
+the curved elements), nodal stresses to 3 % of the peak off the axis (CalculiX extrapolates from its integration points),
+reactions 1e-5; rod frequencies and effective masses 1e-6; a free plate: 3 rigid modes, the elastic ones equal.
+`tests/test_twod.py` (the closed forms below, run by the own solver, the default; the values were measured with the
+CalculiX 2.23 build of FEA Studio). E 210 000 MPa, nu 0.3:
 - Lame thick cylinder a 10, b 20 mm, p 10 MPa, axisymmetric section 10 x 5 mm with both ends held axially (plane
   strain), element size 0.5 mm [3]: u_r at r = 10, 15, 20 mm 1.4e-6, 5.1e-5, 9.9e-5; sigma_theta 6.9e-4, 4.2e-4,
   2.2e-4; sigma_r within 0.015 MPa; sigma_z = 2 nu A within 0.0023 MPa; axial reaction 1e-8; weight under gravity 3e-8;
@@ -100,6 +121,12 @@ strain). The model is much smaller than a tet10 model of the same body.
 - Ring held axially under dT = 100 K, alpha 1.2e-5: sigma_z = -E alpha dT to 1.2e-5, sigma_r = sigma_theta = 0 to
   2e-11 MPa, u_r = (1 + nu) alpha dT r to 1.53e-4 (see the internal procedure), axial reaction to 7e-8. The same strip in
   plane strain with a symmetry plane: sigma_y = sigma_z = -E alpha dT / (1 - nu) to 1.1e-5.
+- Heated spot (`parts`): a disc a 1 mm heated by dT 100 K (alpha 1.2e-5) in a cold ring to b 4 mm, plane stress
+  0.01 mm thick, quarter with two symmetry planes, element size 0.15 mm. Closed form of a shrink fit of the free thermal
+  strain eps: p = E eps (b^2 - a^2) / (2 b^2), u(a) = eps a - (1 - nu) p a / E, u(b) = eps a^2 / b, the spot at
+  sigma = -p: u(a) 0.43 %, u(b) below 0.6 %, the spot stresses 0.9 % (mean 0.07 %); the nodal dT only in the spot;
+  refused: a second temperature load of all parts, an unknown part. NAFEMS T1 (membrane with a hot spot) and FV32
+  (tapered membrane) are in the verification gate (`feab/app/verification.py`).
 - Refusals: a box (solid), a tilted face, a missing `kind`, an unknown `kind`, an axisymmetric section at x < 0, a
   structural feature in a 2D analysis, a 2D feature in a shell analysis.
 
