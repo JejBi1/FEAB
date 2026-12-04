@@ -10,7 +10,7 @@ import pytest
 from feab.analytic import profiles, shapes
 from feab.analytic.buckling import euler_buckling
 from feab.app import Session
-from feab.post.steel_check import buckling_curves, check_member, section_class
+from feab.post.steel_check import buckling_curves, check_member, effective_section, section_class
 from tests.helpers import FRAME_E, frame_project
 
 FY = 235.0
@@ -70,4 +70,24 @@ def test_section_classes_and_curves():
     assert section_class(chs, 235.0, True)[0] == 2
     assert section_class(chs, 355.0, True)[0] == 4                               # S355: 90 eps^2 = 59.6 < 62.5
     r = check_member(slender, 235.0, 210000.0, 80769.0, 5000.0, 0.0, (1e6, 1e6, 1e6), (0, 0, 0), 0.0)
-    assert r["class"] == 4 and not r["ok"] and "class 4" in r["note"]
+    assert r["class"] == 4 and r["ok"] and r["W_eff_y"] < slender.Wel_y and "note" not in r
+    r_chs = check_member(chs, 355.0, 210000.0, 80769.0, 2000.0, 1000.0, (0, 0, 0), (0, 0, 0), 0.0)
+    assert r_chs["class"] == 4 and not r_chs["ok"] and "class 4" in r_chs["note"]
+
+
+def test_class4_effective_section_en1993_1_5():
+    slender = shapes.i_shape(800.0, 200.0, 5.0, 12.0)                            # bw = 776, tw = 5, cf = 97.5, tf = 12
+    A_eff, W_eff_y, W_eff_z = effective_section(slender, 235.0)
+    # Pure compression (eps = 1): flange cf/tf = 8.125 -> lam_p = 8.125 / (28.4 * sqrt(0.43)) = 0.436 < 0.748 -> rho_f = 1.0
+    # Web bw/tw = 155.2 -> lam_p = 155.2 / (28.4 * 2.0) = 2.73239 -> rho_w = (lam_p - 0.22) / lam_p^2
+    lam_w = 776.0 / 5.0 / (28.4 * 2.0)
+    rho_w = (lam_w - 0.22) / lam_w ** 2
+    assert A_eff == pytest.approx(slender.A - (1.0 - rho_w) * 776.0 * 5.0, rel=1e-9)
+    assert W_eff_y < slender.Wel_y and W_eff_z == pytest.approx(slender.Wel_z, rel=1e-9)
+    r = check_member(slender, 235.0, 210000.0, 80769.0, 5000.0, 1.0e5, (1e6, 1e6, 1e6), (0, 0, 0), 0.0)
+    assert r["N_Rk"] == pytest.approx(A_eff * 235.0, rel=1e-9)
+    assert r["My_Rk"] == pytest.approx(W_eff_y * 235.0, rel=1e-9)
+
+    rhs = shapes.rhs(300.0, 4.0, 200.0)                                          # Class 4 walls at S355
+    A_r, Wy_r, Wz_r = effective_section(rhs, 355.0)
+    assert A_r < rhs.A and Wy_r < rhs.Wel_y and Wz_r < rhs.Wel_z

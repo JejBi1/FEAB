@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from feab.app.session import CommandError, Session, command
+from feab.app.session import STATIC_RESULTS, CommandError, Session, command
 from feab.model import Combination, SchemaError, dump, load
 
 
@@ -67,7 +67,7 @@ def remove_combination(self: Session, analysis: str, name: str = "") -> dict:
     return {"removed": before - len(a.combinations), "left": len(a.combinations)}
 
 
-@command
+@command(results=STATIC_RESULTS)
 def en1990_combinations(self: Session, analysis: str, sets: str = "uls,characteristic,frequent,quasi_permanent",
                         expression: str = "6.10", gamma_G_sup: float = 1.35, gamma_G_inf: float = 1.0, gamma_Q: float = 1.5,
                         xi: float = 0.85, accidental_psi: str = "psi1", replace: bool = True) -> dict:
@@ -95,7 +95,7 @@ def en1990_combinations(self: Session, analysis: str, sets: str = "uls,character
     return {"added": len(new), "by_kind": counts, "combinations": [dump(c) for c in new]}
 
 
-@command(readonly=True)
+@command(readonly=True, results=STATIC_RESULTS)
 def envelope(self: Session, analysis: str, field: str = "", over: str = "combinations", kind: str = "", largest: bool = True,
              top: int = 5) -> dict:
     """The envelope of a nodal field of a solved static analysis: per node the largest (or smallest) value over the cases

@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 pytest.importorskip("vtkmodules.vtkRenderingCore")
-pytest.importorskip("PySide6.QtCharts")
+pytest.importorskip("PySide6.QtWidgets")
 
 from PySide6.QtWidgets import QApplication
 
@@ -176,9 +176,9 @@ def test_curve_plot_series_points(app):
     cp.set_series([1.0, 10.0, 100.0], {"a": [1.0, 4.0, 9.0], "b": [0.0, 1.0, 2.0]}, "f [Hz]", "u [mm]", "T", logx=True, logy=True)
     assert cp.series_names() == ["a", "b"] and np.array_equal(cp.series_points("a"), [[1, 1], [10, 4], [100, 9]])
     assert np.array_equal(cp.series_points("b"), [[10, 1], [100, 2]])               # y = 0 does not exist on a log axis
-    assert cp.chart.title() == "T"
+    assert cp.title() == "T"
     cp.set_series([0.0, 1.0], {"c": [3.0, 3.0]})
-    assert cp.series_names() == ["c"] and len(cp.chart.axes()) == 2
+    assert cp.series_names() == ["c"]
     cp.set_series([], {})
     assert cp.series_names() == []
     cp.resize(500, 300)
@@ -191,15 +191,15 @@ def test_plots_widget_probe_and_history(app, sess, tmp_path):
     w.set_session(sess, "H")
     assert w.sources == ["Probe"] and w.cmb_item.currentText() == "Tip" and w.plot.series_names()
     r = sess.results("H")
-    assert w.plot.chart.title() == "Probe Tip: u_mm"
+    assert w.plot.title() == "Probe Tip: u_mm"
     mag = sess.run("probe_curves", analysis="H", probe="Tip", quantity="u_mm")["curves"]["u_mm"]["cases"]["Sine"]["magnitude"]
     assert np.allclose(w.plot.series_points("y")[:, 1], np.asarray(mag)[:, 1])
     assert np.allclose(w.plot.series_points("y")[:, 0], r.frequencies)
     w.cmb_qty.setCurrentText("acc_g")
     w.refresh()
-    assert w.plot.chart.title() == "Probe Tip: acc_g"
+    assert w.plot.title() == "Probe Tip: acc_g"
     w.chk_phase.setChecked(True)
-    assert w.plot.chart.axes()[1].titleText() == "phase [deg]"
+    assert w.plot.ylabel() == "phase [deg]"
     w.chk_phase.setChecked(False)
     titles = []
     w.plotted.connect(titles.append)

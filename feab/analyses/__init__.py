@@ -46,8 +46,8 @@ GROUPS = {"statics_heat": ("Statics and heat", ("static", "heat", "transient_hea
           "dynamics": ("Dynamics and vibration", ("modal", "harmonic", "random_vibration", "response_spectrum", "transient",
                                                   "explicit_dynamics")),
           "frames": ("Frames and bars", ("frame_static", "frame_modal", "frame_buckling")),
-          "shells": ("Shells (CalculiX)", ("shell_static", "shell_modal")),
-          "twod": ("2D sections (CalculiX)", ("twod_static", "twod_modal")),
+          "shells": ("Shells", ("shell_static", "shell_modal")),
+          "twod": ("2D sections", ("twod_static", "twod_modal")),
           "checks": ("Model checks", ("model_check",)),
           "fatigue": ("Fatigue", ("fatigue",))}
 

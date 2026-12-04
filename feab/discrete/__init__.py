@@ -22,9 +22,6 @@ from pathlib import Path
 
 import numpy as np
 
-from feab.kernel import heat as hk
-from feab.kernel import integrate
-from feab.kernel.elements import iso_C, ortho_C, rotate_C
 from feab.mesh import Mesh
 from feab.mesh.rules import satisfies
 from feab.model import Analysis, Project, SchemaError, Selection
@@ -94,6 +91,7 @@ class DiscreteModel:
 def elasticity(project: Project, m) -> np.ndarray:
     """6 x 6 elasticity of a material in global axes: isotropic from E, nu; orthotropic from its constants in the axes of its
     `orientation` (a rectangular coordinate system, '' = global)."""
+    from feab.kernel.elements import iso_C, ortho_C, rotate_C
     if m.model != "orthotropic":
         return iso_C(m.E, m.nu)
     try:
@@ -703,6 +701,7 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
     sup = {lab: np.nonzero(ctx.owner == i)[0] for i, lab in enumerate(ctx.labels)}
     for lab, dofs in ctx.reaction_dofs.items():             # supports by equations (local axes, rigid faces): their tied DOFs
         sup[lab] = np.union1d(sup.get(lab, np.zeros(0, np.int64)), np.fromiter(dofs, np.int64)).astype(np.int64)
+    from feab.kernel import integrate
     names = [c.name for c in cases] or ["(no load)"]
     info = {"physics": physics, "type": analysis.type, "settings": dict(settings or {}), "mesh": mesh.summary(),
             "materials": [m.name for m in mats], "volume": float(integrate.tet_volumes(mesh.nodes, mesh.tets).sum()),
@@ -770,6 +769,7 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
             else:
                 F = F + integrate.face_scalar(mesh.nodes, arrays["film_tris"], arrays["film_h"] * arrays["film_T"])[:, None]
         if ctx.conductances:
+            from feab.kernel import heat as hk
             pts = [hk.gap_conductance(mesh.nodes, s, m, h) for _, s, m, h in ctx.conductances]
             arrays["tc_conn"], arrays["tc_v"], arrays["tc_w"] = (np.concatenate([p[i] for p in pts]) for i in range(3))
             arrays["tc_label"] = np.concatenate([np.full(len(p[2]), i) for i, p in enumerate(pts)]).astype(np.int32)
@@ -884,6 +884,7 @@ def _open_contacts(project: Project, mesh: Mesh, analysis: Analysis, physics: st
 def _thermal_histories(ctx: Context, arrays: dict, info: dict, F: np.ndarray) -> np.ndarray:
     """Thermal load-time curves (transient_heat) -> F_step + curve_F (heat loads, and the ambient heat h T_a of a convection
     with a curve, one column per case), g_curve / g_curves (prescribed temperatures); returns F at factor 1 (with all films)."""
+    from feab.kernel import integrate
     nodes, nc = ctx.mesh.nodes, F.shape[1]
     F_step = (ctx.F if ctx.F_step is None else ctx.F_step).copy()
     vecs, cases = [c[1] for c in ctx.curved], [c[0] for c in ctx.curved]

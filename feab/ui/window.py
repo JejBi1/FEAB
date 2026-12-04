@@ -10,27 +10,31 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QDockWidget,
-    QDoubleSpinBox,
     QFileDialog,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMenu,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
-    QSpinBox,
+    QSlider,
+    QSplitter,
+    QStackedWidget,
     QTabWidget,
     QToolBar,
     QToolButton,
@@ -40,53 +44,122 @@ from PySide6.QtWidgets import (
 
 from feab.app.checks import worst_level
 from feab.app.preview import cached_preview_of
-from feab.app.results_api import describe
+from feab.app.results_api import describe, with_csys
 from feab.app.session import CommandError, Session
 from feab.mesh.preview import preview_key
 from feab.model import DEFAULT_MESH, SchemaError, dump
 from feab.ui.animation import AnimationBar, ResultAnimation
 from feab.ui.checks_dialog import CheckDialog
+from feab.ui.compare import CompareView, common_range
+from feab.ui.display_panel import ResultDisplay
 from feab.ui.forms import SchemaForm
 from feab.ui.inspector import FEATURE_KINDS, Inspector
 from feab.ui.jobs import Job, JobBar, JobResult
+from feab.ui.movie import write_animation
 from feab.ui.materials import MaterialDialog
 from feab.ui.plots import PlotsWidget
 from feab.ui.projectfile import RecentFiles, project_signature
 from feab.ui.report_dialog import ReportDialog
 from feab.ui.results_panel import ResultsPanel
-from feab.ui import i18n
+from feab.ui.ribbon import Item, Ribbon, availability
+from feab.ui import i18n, theme
+from feab.ui.calc_diagrams import render_diagram
 from feab.ui.scene import frame_lines, probe_text, selection_faces, setup_markers, surface_triangles
+from feab.ui.schematic import SchematicWidget
 from feab.ui.tree import ModelTree
 from feab.ui.viewer import VtkViewer
 
+RIBBON_TEXT = 62                # px of the ribbon besides its icons (label, group caption, scroll bar)
 ANALYSIS_KEYED = {"analysis", "supports", "loads", "connections", "probes", "links", "results"}       # key = the analysis name
 
 
 class CalculatorDialog(QDialog):
-    """An analytic calculator (command `calculate`): the form of its kind, the result as JSON under it."""
+    """Standalone analytic calculator hub (`calculate`): searchable list of calculators on the left, form + result on the right."""
 
-    def __init__(self, session: Session, kinds: dict, kind: str, parent: QWidget | None = None) -> None:
+    def __init__(self, session: Session, kinds: dict, kind: str = "", parent: QWidget | None = None,
+                 theme_name: str = "dark") -> None:
         super().__init__(parent)
-        self.session, self.kind = session, kind
-        self.setWindowTitle(i18n.tr("Calculator: {kind}", kind=kind))
-        self.resize(520, 640)
-        lay = QVBoxLayout(self)
-        self.form = SchemaForm(kinds[kind])
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(self.form)
-        lay.addWidget(scroll, 3)
-        self.btn = QPushButton("Calculate", self)
+        self.session, self.kinds, self._theme_name = session, kinds, theme_name
+        self.kind = kind or (sorted(kinds)[0] if kinds else "")
+        self.setWindowTitle(i18n.tr("Analytic Calculator"))
+        self.resize(840, 680)
+        root = QHBoxLayout(self)
+
+        left = QWidget(self)
+        left.setFixedWidth(250)
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        self.flt = QLineEdit(left)
+        self.flt.setPlaceholderText(i18n.tr("Filter..."))
+        self.flt.textChanged.connect(self._filter_list)
+        ll.addWidget(self.flt)
+        self.lst = QListWidget(left)
+        for k in sorted(kinds):
+            sc = i18n.schema(kinds[k])
+            title = str(sc.get("title") or k)
+            it = QListWidgetItem(title, self.lst)
+            it.setData(Qt.ItemDataRole.UserRole, k)
+            it.setToolTip(str(sc.get("description") or k))
+        self.lst.currentItemChanged.connect(self._on_selected)
+        ll.addWidget(self.lst, 1)
+        root.addWidget(left)
+
+        right = QWidget(self)
+        lay = QVBoxLayout(right)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.lbl_title = QLabel("", right)
+        self.lbl_title.setStyleSheet("font-weight: 600; font-size: 11pt;")
+        lay.addWidget(self.lbl_title)
+        self.lbl_diagram = QLabel(right)
+        self.lbl_diagram.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_diagram.setFixedHeight(128)
+        lay.addWidget(self.lbl_diagram)
+        self.scroll = QScrollArea(right)
+        self.scroll.setWidgetResizable(True)
+        lay.addWidget(self.scroll, 3)
+        self.btn = QPushButton(i18n.tr("Calculate"), right)
+        self.btn.setObjectName("primaryAction")
         self.btn.clicked.connect(lambda _=False: self.calculate())
         lay.addWidget(self.btn)
-        self.out = QPlainTextEdit(self)
+        self.out = QPlainTextEdit(right)
         self.out.setReadOnly(True)
         lay.addWidget(self.out, 2)
-        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
+        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, right)
         box.rejected.connect(self.reject)
         lay.addWidget(box)
+        root.addWidget(right, 1)
+
+        self.form: SchemaForm | None = None
+        if self.kind:
+            self._select_kind(self.kind)
+
+    def _filter_list(self, text: str) -> None:
+        q = text.strip().lower()
+        for i in range(self.lst.count()):
+            it = self.lst.item(i)
+            k = str(it.data(Qt.ItemDataRole.UserRole) or "")
+            it.setHidden(bool(q) and q not in it.text().lower() and q not in k.lower())
+
+    def _select_kind(self, kind: str) -> None:
+        for i in range(self.lst.count()):
+            if self.lst.item(i).data(Qt.ItemDataRole.UserRole) == kind:
+                self.lst.setCurrentRow(i)
+                return
+
+    def _on_selected(self, cur: QListWidgetItem | None, _prev: QListWidgetItem | None) -> None:
+        if cur is None:
+            return
+        self.kind = str(cur.data(Qt.ItemDataRole.UserRole))
+        sc = i18n.schema(self.kinds[self.kind])
+        self.lbl_title.setText(str(sc.get("title") or self.kind))
+        self.lbl_diagram.setPixmap(render_diagram(self.kind, self._theme_name))
+        self.form = SchemaForm(sc)
+        self.scroll.setWidget(self.form)
+        self.out.clear()
 
     def calculate(self) -> dict | None:
+        if self.form is None or not self.kind:
+            return None
         try:
             out = self.session.run("calculate", kind=self.kind, **self.form.values())
         except (CommandError, SchemaError, ValueError) as e:
@@ -125,33 +198,49 @@ class MainWindow(QMainWindow):
         self._active_analysis: str = ""
         self._active_mesh: str = DEFAULT_MESH
         self._analysis_names: list[str] = [a.name for a in self.session.project_data().analyses]
-        self._calcs = self.session.run("calculator_kinds")
+        self._calcs: dict | None = None
+        saved_theme = str(self.recent.settings.value("theme", "dark") or "dark")
+        self._theme = saved_theme if saved_theme in theme.THEMES else "dark"
+        saved_size = str(self.recent.settings.value("icon_size", "medium") or "medium")
+        self._icon_size = saved_size if saved_size in theme.ICON_SIZES else "medium"
+        self._phase = "model"
+        self._open_windows: list[QWidget] = []
+        self._undo_stack: list[dict] = []
+        self._redo_stack: list[dict] = []
+        self._last_snapshot: dict = json.loads(self.session.project_data().to_json())
+        self._restoring = False
 
         self.setWindowTitle("FEAB")
+        self.setWindowIcon(theme.app_icon())
         self.resize(1280, 800)
         self._build_ui()
         self._build_menu()
+        self.set_icon_size(self._icon_size)                       # also draws the icons in the colours of the theme
         self.refresh_all()
-        self._title_timer = QTimer(self)                      # edits made by forms and commands: the '*' follows within a second
-        self._title_timer.setInterval(1000)
+        self._title_timer = QTimer(self)                      # fallback refresh for external edits
+        self._title_timer.setInterval(5000)
         self._title_timer.timeout.connect(self._update_title)
         self._title_timer.start()
 
     # -------------------------------------------------------------------------------- layout
     def _button(self, bar: QToolBar, label: str, slot: Callable[[], Any], *, busy: bool = True, tip: str = "",
-                menu: QMenu | None = None, checkable: bool = False) -> QToolButton:
-        """A text button of a toolbar (a QToolButton is as wide as its text); with `menu` it opens that menu."""
+                menu: QMenu | None = None, checkable: bool = False, icon_name: str = "", icon_only: bool = False) -> QToolButton:
+        """A button of a toolbar; with `menu` it opens that menu."""
         btn = QToolButton()
         btn.setText(label)
-        btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        style = (Qt.ToolButtonStyle.ToolButtonIconOnly if (icon_only and icon_name)
+                 else Qt.ToolButtonStyle.ToolButtonTextBesideIcon if icon_name
+                 else Qt.ToolButtonStyle.ToolButtonTextOnly)
+        btn.setToolButtonStyle(style)
+        if icon_name:
+            btn.setProperty("icon_name", icon_name)
         btn.setCheckable(checkable)
         if menu is not None:
             btn.setMenu(menu)
             btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         else:
             btn.clicked.connect(lambda _=False, f=slot: f())
-        if tip:
-            btn.setToolTip(tip)
+        btn.setToolTip(tip or label)
         bar.addWidget(btn)
         if busy:
             self._busy_widgets.append(btn)
@@ -165,106 +254,74 @@ class MainWindow(QMainWindow):
         tb = QToolBar("Project", self)
         tb.setObjectName("tb_project")
         self.addToolBar(tb)
-        self._button(tb, "New", self.new_project)
-        self._button(tb, "Open", self.open_dialog)
-        self._button(tb, "Save", self.save_project)
-        self._button(tb, "Import STEP", self.import_step_dialog)
+        self._button(tb, "New", self.new_project, icon_name="new", icon_only=True)
+        self._button(tb, "Open", self.open_dialog, icon_name="open", icon_only=True)
+        self._button(tb, "Save", self.save_project, icon_name="save", icon_only=True)
+        self._button(tb, "Import STEP", self.import_step_dialog, icon_name="step")
         tb.addSeparator()
         self.menu_add = QMenu("&Add", self)
-        self.btn_add = self._button(tb, "Add", lambda: None, menu=self.menu_add,
+        self.btn_add = self._button(tb, "Add", lambda: None, menu=self.menu_add, icon_name="add",
                                     tip="Add a material, selection, mesh, analysis, support, load, ...")
         self._build_add_menu()
         tb.addSeparator()
-        self.btn_mesh = self._button(tb, "Mesh", self.run_mesh)
-        self.btn_mesh_all = self._button(tb, "Mesh all", self.run_mesh_all)
-        self._button(tb, "Check", self.run_check, tip="Check the setup of the analysis (no solve)")
-        self._button(tb, "Solve", self.run_solve)
-        self._button(tb, "Report", self.run_report)
+        self.btn_mesh = self._button(tb, "Mesh", self.run_mesh, icon_name="mesh")
+        self.btn_mesh_all = self._button(tb, "Mesh all", self.run_mesh_all, icon_name="mesh")
+        self._button(tb, "Check", self.run_check, icon_name="check", tip="Check the setup of the analysis (no solve)")
+        btn_solve = self._button(tb, "Solve", self.run_solve, icon_name="solve")
+        btn_solve.setObjectName("primaryAction")
+        self._button(tb, "Report", self.run_report, icon_name="report")
+        tb.hide()
 
-        # --- toolbar 2: view, probe, export
+        # --- toolbar 2: view, probe, export (controls live in the viewport header bar)
         self.addToolBarBreak()
         tv = QToolBar("View", self)
         tv.setObjectName("tb_view")
         self.addToolBar(tv)
-        for label, orient in (("Fit", "fit"), ("Iso", "iso"), ("X", "x"), ("Y", "y"), ("Z", "z")):
-            self._button(tv, label, lambda o=orient: self._set_view(o), busy=False)
         self.chk_edges = QCheckBox("Edges")
         self.chk_edges.setChecked(True)
         self.chk_edges.toggled.connect(self._on_edges)
-        tv.addWidget(self.chk_edges)
         self.chk_setup = QCheckBox("Setup")
         self.chk_setup.setChecked(True)
         self.chk_setup.setToolTip("Show the supports, loads and connections of the analysis on the model")
         self.chk_setup.toggled.connect(lambda _on: self._update_setup())
-        tv.addWidget(self.chk_setup)
         self.cmb_color = QComboBox()
         for mode in ("Part", "Face", "Result"):                  # shown translated, the data is the mode
             self.cmb_color.addItem(i18n.tr(mode), mode)
         self.cmb_color.currentIndexChanged.connect(lambda _i: self._on_color_mode(self.cmb_color.currentData()))
-        tv.addWidget(QLabel(" Color "))
-        tv.addWidget(self.cmb_color)
-        tv.addSeparator()
-        self.btn_probe = self._button(tv, "Probe", lambda: None, busy=False, checkable=True,
-                                      tip="Click a point of the model to read the result there")
+        self.btn_probe = QToolButton()
+        self.btn_probe.setText("Probe")
+        self.btn_probe.setProperty("icon_name", "probe")
+        self.btn_probe.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.btn_probe.setCheckable(True)
+        self.btn_probe.setToolTip("Click a point of the model to read the result there")
         self.btn_probe.toggled.connect(self._on_probe_toggled)
         self.menu_export = QMenu("&Export", self)
         self.act_shot = self.menu_export.addAction("Screenshot (PNG)...", lambda: self.export_screenshot())
+        self.act_anim = self.menu_export.addAction("Animation (GIF)...", lambda: self.export_animation())
         self.act_csv = self.menu_export.addAction("Results (CSV)...", lambda: self.export_results("csv"))
         self.act_vtu = self.menu_export.addAction("Results (VTU, ParaView)...", lambda: self.export_results("vtu"))
         self.btn_export = self._button(tv, "Export", lambda: None, menu=self.menu_export)
+        tv.hide()
 
-        # --- toolbar 3: what the result shows (field, case, scale) and the legend
-        self.addToolBarBreak()
-        tr = QToolBar("Result", self)
-        tr.setObjectName("tb_result")
-        self.addToolBar(tr)
-        self.cmb_field = QComboBox()
-        self.cmb_field.setFixedWidth(150)
+        # --- the result display: field, case, axes, deformation, colour scale, legend, value filter (a dock beside the view)
+        self.display = ResultDisplay()
+        d = self.display
+        for name in ("cmb_field", "cmb_case", "cmb_csys", "spn_scale", "chk_undef", "chk_auto", "spn_lo", "spn_hi", "chk_sym",
+                     "chk_surface", "spn_bands", "cmb_cmap", "chk_minmax", "cmb_place", "chk_filter", "spn_flo", "spn_fhi"):
+            setattr(self, name, getattr(d, name))                 # the window reads and drives them by these names
         self.cmb_field.currentTextChanged.connect(self._on_field_changed)
-        self.cmb_case = QComboBox()
-        self.cmb_case.setFixedWidth(130)
         self.cmb_case.currentIndexChanged.connect(lambda _i: self.update_scene())
-        self.spn_scale = QDoubleSpinBox()
-        self.spn_scale.setRange(0.0, 100.0)
-        self.spn_scale.setSingleStep(0.5)
-        self.spn_scale.setValue(1.0)
-        self.spn_scale.setPrefix(i18n.tr("deform x "))
-        self.spn_scale.setFixedWidth(138)
-        self.spn_scale.setToolTip("Deformation scale: multiple of the automatic one (10 % of the model size); 0 = undeformed")
+        self.cmb_csys.currentIndexChanged.connect(lambda _i: self._on_csys_changed())
         self.spn_scale.valueChanged.connect(lambda _v: self.update_scene())
-        self.cmb_field.setToolTip("The field the surface is coloured with")
-        self.cmb_case.setToolTip("The load case, mode or combination that is shown")
-        for w in (self.cmb_field, self.cmb_case, self.spn_scale):
-            tr.addWidget(w)
-        tr.addSeparator()
-        self.chk_auto = QCheckBox("Auto range")
-        self.chk_auto.setChecked(True)
-        self.spn_lo, self.spn_hi = QDoubleSpinBox(), QDoubleSpinBox()
-        for s in (self.spn_lo, self.spn_hi):
-            s.setRange(-1e15, 1e15)
-            s.setDecimals(6)
-            s.setKeyboardTracking(False)
-            s.setFixedWidth(132)
-            s.setEnabled(False)
-            s.valueChanged.connect(lambda _v: self._on_legend_changed())
-        self.spn_bands = QSpinBox()
-        self.spn_bands.setRange(0, 32)
-        self.spn_bands.setSpecialValueText(i18n.tr("smooth"))
-        self.spn_bands.setFixedWidth(104)
-        self.spn_bands.setPrefix(i18n.tr("bands "))
-        self.spn_bands.setToolTip("Number of colour bands (smooth = continuous)")
-        self.chk_minmax = QCheckBox("Min/Max")
-        self.chk_undef = QCheckBox("Undeformed")
-        self.chk_auto.toggled.connect(lambda _on: self._on_legend_changed())
-        self.spn_bands.valueChanged.connect(lambda _v: self._on_legend_changed())
-        self.chk_minmax.toggled.connect(lambda _on: self._on_legend_changed())
         self.chk_undef.toggled.connect(lambda on: self.viewer.set_undeformed(on))
-        self.spn_lo.setPrefix(i18n.tr("min "))
-        self.spn_hi.setPrefix(i18n.tr("max "))
-        for w in (self.chk_auto, self.spn_lo, self.spn_hi, self.spn_bands, self.chk_minmax, self.chk_undef):
-            tr.addWidget(w)
-        self._result_widgets = [self.cmb_field, self.cmb_case, self.spn_scale, self.chk_auto, self.spn_bands, self.chk_minmax,
-                                self.chk_undef]
+        for s in (self.spn_lo, self.spn_hi, self.spn_flo, self.spn_fhi):
+            s.valueChanged.connect(lambda _v: self._on_legend_changed())
+        for c in (self.chk_auto, self.chk_sym, self.chk_surface, self.chk_minmax, self.chk_filter):
+            c.toggled.connect(lambda _on: self._on_legend_changed())
+        self.spn_bands.valueChanged.connect(lambda _v: self._on_legend_changed())
+        for c in (self.cmb_cmap, self.cmb_place):
+            c.currentIndexChanged.connect(lambda _i: self._on_legend_changed())
+        self._result_widgets = d.widgets
 
         self.jobbar = JobBar(self)
         self.jobbar.cancelRequested.connect(self.cancel_job)
@@ -272,24 +329,30 @@ class MainWindow(QMainWindow):
 
         # --- the model tree and the inspector
         self.tree = ModelTree(self.session)
+        self.tree.setMinimumWidth(280)
         self.tree.activated.connect(self._on_tree_activated)
         self.tree.editRequested.connect(self._on_edit_requested)
         self.tree.addRequested.connect(self.add_item)
         self.tree.modified.connect(self._on_tree_modified)
         self.tree.error.connect(lambda msg: self.statusBar().showMessage(msg, 8000))
         self.inspector = Inspector(self.session)
+        self.inspector.setMinimumWidth(300)
         self.inspector.modified.connect(self._on_inspector_modified)
         self.inspector.status.connect(lambda msg: self.statusBar().showMessage(msg, 5000))
         self.inspector.error.connect(lambda msg: self.statusBar().showMessage(msg, 8000))
 
-        # --- the view with the pick bar and the animation bar
+        # --- the phase bar, left contextual rail, schematic and 3D view
         self.viewer = VtkViewer(self)
         self.viewer.facePicked.connect(self._on_face_picked)
         self.viewer.edgePicked.connect(lambda c, shift: self._on_item_picked("edge", c, shift))
         self.viewer.vertexPicked.connect(lambda v, shift: self._on_item_picked("point", v, shift))
         self.viewer.pointProbed.connect(self._on_point_probed)
+        self.viewer.distanceMeasured.connect(self._on_distance_measured)
         self.anim = ResultAnimation(self.viewer, self)
         self.anim_bar = AnimationBar(self.anim)
+        self.anim_bar.exportRequested.connect(lambda: self.export_animation())
+        self.anim.stepChosen.connect(self._on_step_chosen)
+        self.anim.configured.connect(lambda: self._update_ribbon() if "animation" in self.ribbon.buttons else None)
         self.btn_pick_sel = QPushButton("Selection from the picked")
         self.btn_pick_sel.setEnabled(False)
         self.btn_pick_sel.clicked.connect(self._selection_from_picked)
@@ -299,17 +362,151 @@ class MainWindow(QMainWindow):
             self.cmb_pick.addItem(i18n.tr(text), mode)
         self.cmb_pick.setToolTip(i18n.tr("What a click in the view picks: faces, geometry edges (curves) or geometry points"))
         self.cmb_pick.currentIndexChanged.connect(lambda _i: self.set_pick_mode(self.cmb_pick.currentData()))
-        pick_bar = QHBoxLayout()
-        pick_bar.setContentsMargins(4, 2, 4, 2)
-        pick_bar.addWidget(self.cmb_pick)
-        pick_bar.addWidget(self.lbl_pick, 1)
-        pick_bar.addWidget(self.btn_pick_sel)
+        vp_head = QWidget()
+        vp_head.setObjectName("vpHeader")
+        vh = QHBoxLayout(vp_head)
+        vh.setContentsMargins(6, 3, 6, 3)
+        vh.setSpacing(6)
+        vh.addWidget(self.cmb_pick)
+        vh.addWidget(self.lbl_pick, 1)
+        vh.addWidget(self.btn_pick_sel)
+        vh.addWidget(self.cmb_color)
+        vh.addWidget(self.chk_edges)
+        vh.addWidget(self.chk_setup)
+        btn_fit = QToolButton()
+        btn_fit.setText("Fit")
+        btn_fit.setProperty("icon_name", "fit")
+        btn_fit.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        btn_fit.clicked.connect(lambda _=False: self._set_view("fit"))
+        vh.addWidget(btn_fit)
+        vh.addWidget(self.btn_probe)
+        self.btn_measure = QToolButton()
+        self.btn_measure.setText("Measure")
+        self.btn_measure.setCheckable(True)
+        self.btn_measure.setProperty("icon_name", "measure")
+        self.btn_measure.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.btn_measure.setToolTip(i18n.tr("Click two points on the model to measure distance"))
+        self.btn_measure.toggled.connect(self._on_measure_toggled)
+        vh.addWidget(self.btn_measure)
+        self.btn_clip = QToolButton()
+        self.btn_clip.setText("Section")
+        self.btn_clip.setProperty("icon_name", "section")
+        self.btn_clip.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.btn_clip.setCheckable(True)
+        self.btn_clip.setToolTip(i18n.tr("Cut the 3D view with a section plane"))
+        self.btn_clip.toggled.connect(self._on_clip_toggled)
+        vh.addWidget(self.btn_clip)
+        self.btn_compare = QToolButton()
+        self.btn_compare.setText("Compare")
+        self.btn_compare.setProperty("icon_name", "compare")
+        self.btn_compare.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.btn_compare.setCheckable(True)
+        self.btn_compare.setToolTip(i18n.tr("A second view beside this one: another analysis or case, the same camera and colours"))
+        self.btn_compare.toggled.connect(self._on_compare_toggled)
+        vh.addWidget(self.btn_compare)
+
+        self.clip_bar = QWidget()
+        self.clip_bar.setObjectName("vpHeader")
+        ch = QHBoxLayout(self.clip_bar)
+        ch.setContentsMargins(6, 2, 6, 2)
+        ch.setSpacing(6)
+        ch.addWidget(QLabel(i18n.tr("Section plane:")))
+        self.cmb_clip_axis = QComboBox()
+        self.cmb_clip_axis.addItems(["X", "Y", "Z"])
+        self.cmb_clip_axis.currentTextChanged.connect(lambda _t: self._update_clip_plane())
+        ch.addWidget(self.cmb_clip_axis)
+        self.chk_clip_flip = QCheckBox(i18n.tr("Flip"))
+        self.chk_clip_flip.toggled.connect(lambda _b: self._update_clip_plane())
+        ch.addWidget(self.chk_clip_flip)
+        self.sld_clip = QSlider(Qt.Orientation.Horizontal)
+        self.sld_clip.setRange(0, 100)
+        self.sld_clip.setValue(50)
+        self.sld_clip.valueChanged.connect(lambda _v: self._update_clip_plane())
+        ch.addWidget(self.sld_clip, 1)
+        self.clip_bar.hide()
+
+        view_page = QWidget()
+        vp_lay = QVBoxLayout(view_page)
+        vp_lay.setContentsMargins(0, 0, 0, 0)
+        vp_lay.setSpacing(0)
+        vp_lay.addWidget(vp_head)
+        vp_lay.addWidget(self.clip_bar)
+        self.compare = CompareView(self.session)
+        self.compare.changed.connect(lambda: self.update_scene())
+        self.compare.hide()
+        self.view_split = QSplitter(Qt.Orientation.Horizontal)
+        self.view_split.addWidget(self.viewer)
+        self.view_split.addWidget(self.compare)
+        vp_lay.addWidget(self.view_split, 1)
+        vp_lay.addWidget(self.anim_bar)
+
+        self.schematic = SchematicWidget(self)
+        self.schematic.stepActivated.connect(self._on_schematic_step)
+        self.schematic.linkRequested.connect(self._on_schematic_link)
+        self.schematic.solveRequested.connect(lambda n: (setattr(self, "_active_analysis", n), self.run_solve()))
+        self.schematic.checkRequested.connect(lambda n: (setattr(self, "_active_analysis", n), self.run_check()))
+        self.schematic.duplicateRequested.connect(self._on_schematic_duplicate)
+        self.schematic.deleteRequested.connect(self._on_schematic_delete)
+        self.schematic.addRequested.connect(lambda: self.add_item("analysis"))
+        self.schematic.statusMessage.connect(lambda msg: self.statusBar().showMessage(msg, 5000))
+        self.central_stack = QStackedWidget()
+        self.central_stack.addWidget(self.schematic)
+        self.central_stack.addWidget(view_page)
+        self.central_stack.setCurrentIndex(1)
+
+        self.phase_bar = QWidget()
+        self.phase_bar.setObjectName("phaseBar")
+        pb_lay = QHBoxLayout(self.phase_bar)
+        pb_lay.setContentsMargins(6, 0, 6, 0)
+        pb_lay.setSpacing(2)
+        self._phase_group = QButtonGroup(self)
+        self._phase_group.setExclusive(True)
+        self._phase_btns: dict[str, QPushButton] = {}
+        for key, label, icon_name in (
+            ("schematic", "Analysis Schematic", "schematic"),
+            ("model", "Model", "model"),
+            ("assembly", "Assembly", "assembly"),
+            ("setup", "Setup", "setup"),
+            ("results", "Results", "results"),
+        ):
+            b = QPushButton(i18n.tr(label))
+            b.setObjectName("phaseTab")
+            b.setProperty("icon_name", icon_name)
+            b.setCheckable(True)
+            b.clicked.connect(lambda _=False, k=key: self.set_phase(k))
+            self._phase_group.addButton(b)
+            self._phase_btns[key] = b
+            pb_lay.addWidget(b)
+        self._phase_btns["model"].setChecked(True)
+        pb_lay.addStretch(1)
+        btn_calc = QPushButton(i18n.tr("Calculators"))
+        btn_calc.setProperty("icon_name", "calc")
+        btn_calc.clicked.connect(lambda _=False: self.open_calculator_form())
+        pb_lay.addWidget(btn_calc)
+        btn_run = QPushButton(i18n.tr("Solve"))
+        btn_run.setObjectName("primaryAction")
+        btn_run.setProperty("icon_name", "solve")
+        btn_run.clicked.connect(lambda _=False: self.run_solve())
+        self._busy_widgets.append(btn_run)
+        pb_lay.addWidget(btn_run)
+
+        self.ribbon = Ribbon()
+        self._commands_meta = self.session.commands()
+        self.ribbon_area = ribbon_area = QScrollArea()            # a narrow window scrolls the ribbon instead of squeezing it
+        ribbon_area.setObjectName("ribbonArea")
+        ribbon_area.setWidget(self.ribbon)
+        ribbon_area.setWidgetResizable(True)
+        ribbon_area.setFrameShape(QScrollArea.Shape.NoFrame)
+        ribbon_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._populate_rail("model")
+
         center = QWidget()
         cv = QVBoxLayout(center)
         cv.setContentsMargins(0, 0, 0, 0)
-        cv.addWidget(self.viewer, 1)
-        cv.addWidget(self.anim_bar)
-        cv.addLayout(pick_bar)
+        cv.setSpacing(0)
+        cv.addWidget(self.phase_bar)
+        cv.addWidget(ribbon_area)
+        cv.addWidget(self.central_stack, 1)
         self.setCentralWidget(center)
 
         # --- the result tables, the plots and the raw summary
@@ -325,13 +522,23 @@ class MainWindow(QMainWindow):
         self.tabs_bottom.addTab(self.plots, "Plots")
         self.tabs_bottom.addTab(self.txt_summary, "Raw JSON")
 
-        self.dock_tree = self._dock("Model", self.tree, Qt.DockWidgetArea.LeftDockWidgetArea, "dock_tree")
+        self.setDockOptions(
+            QMainWindow.DockOption.AllowNestedDocks
+            | QMainWindow.DockOption.AllowTabbedDocks
+            | QMainWindow.DockOption.AnimatedDocks
+        )
+        self.dock_tree = self._dock("Model", self.tree, Qt.DockWidgetArea.RightDockWidgetArea, "dock_tree")
         self.dock_inspector = self._dock("Inspector", self.inspector, Qt.DockWidgetArea.RightDockWidgetArea, "dock_inspector")
+        self.splitDockWidget(self.dock_tree, self.dock_inspector, Qt.Orientation.Vertical)
+        self.dock_display = self._dock("Result display", self.display, Qt.DockWidgetArea.RightDockWidgetArea, "dock_display")
+        self.tabifyDockWidget(self.dock_inspector, self.dock_display)
+        self.dock_display.hide()
         self.dock_results = self._dock("Results", self.tabs_bottom, Qt.DockWidgetArea.BottomDockWidgetArea, "dock_results")
         self.setCorner(Qt.Corner.BottomLeftCorner, Qt.DockWidgetArea.LeftDockWidgetArea)
         self.setCorner(Qt.Corner.BottomRightCorner, Qt.DockWidgetArea.RightDockWidgetArea)
-        self.resizeDocks([self.dock_tree, self.dock_inspector], [270, 360], Qt.Orientation.Horizontal)
-        self.resizeDocks([self.dock_results], [250], Qt.Orientation.Vertical)
+        self.resizeDocks([self.dock_tree], [340], Qt.Orientation.Horizontal)
+        self.resizeDocks([self.dock_tree, self.dock_inspector], [260, 320], Qt.Orientation.Vertical)
+        self.resizeDocks([self.dock_results], [220], Qt.Orientation.Vertical)
 
     def _dock(self, title: str, widget: QWidget, area: Qt.DockWidgetArea, name: str) -> QDockWidget:
         d = QDockWidget(title, self)
@@ -339,8 +546,165 @@ class MainWindow(QMainWindow):
         d.setWidget(widget)
         d.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable | QDockWidget.DockWidgetFeature.DockWidgetFloatable
                       | QDockWidget.DockWidgetFeature.DockWidgetClosable)
+        bar = QWidget(d)
+        lay = QHBoxLayout(bar)
+        lay.setContentsMargins(6, 2, 4, 2)
+        lay.setSpacing(4)
+        lbl = QLabel(title, bar)
+        lbl.setStyleSheet("font-weight: 600;")
+        bar.setCursor(Qt.CursorShape.OpenHandCursor)
+        lay.addWidget(lbl, 1)
+        pop = QToolButton(bar)
+        pop.setProperty("icon_name", "popout")
+        pop.setToolTip(i18n.tr("Detach or dock this panel"))
+        pop.setAutoRaise(True)
+        pop.clicked.connect(lambda _=False, dock=d: dock.setFloating(not dock.isFloating()))
+        lay.addWidget(pop)
+        cls_btn = QToolButton(bar)
+        cls_btn.setText("×")
+        cls_btn.setAutoRaise(True)
+        cls_btn.clicked.connect(d.close)
+        lay.addWidget(cls_btn)
+        d.setTitleBarWidget(bar)
         self.addDockWidget(area, d)
         return d
+
+    def set_theme(self, name: str) -> None:
+        """Apply SolidWorks Light (`light`) or Graphite Dark (`dark`) stylesheet, palette, icons and viewport gradient."""
+        self._theme = name if name in theme.THEMES else "dark"
+        self.recent.settings.setValue("theme", self._theme)
+        pal = theme.qt_palette(self._theme)
+        app = QApplication.instance()
+        if app is not None:
+            app.setPalette(pal)
+        self.setPalette(pal)
+        self.setStyleSheet(theme.stylesheet(self._theme))
+        icon_color, ribbon_color = theme.palette(self._theme)["icon"], theme.palette(self._theme)["ribbon_icon"]
+        for btn in self.findChildren(QToolButton) + self.findChildren(QPushButton):
+            iname = btn.property("icon_name")
+            if iname:
+                c = "#ffffff" if btn.objectName() == "primaryAction" else ribbon_color if btn.objectName() == "ribbonBtn"                     else icon_color
+                btn.setIcon(theme.svg_icon(iname, color=c, size=max(btn.iconSize().width(), 16)))
+        if hasattr(self, "viewer"):
+            self.viewer.set_theme(self._theme)
+        if hasattr(self, "schematic"):
+            self.schematic.set_theme(self._theme)
+
+    def set_icon_size(self, name: str) -> None:
+        """Small, medium or large icons (View > Icon size, kept in the settings): the ribbon and its height, the toolbars, the
+        view header and the animation bar; the icons are drawn again at that size."""
+        self._icon_size = name if name in theme.ICON_SIZES else "medium"
+        self.recent.settings.setValue("icon_size", self._icon_size)
+        px = theme.ICON_SIZES[self._icon_size]
+        bar = theme.bar_icon_px(px)
+        for tb in self.findChildren(QToolBar):
+            tb.setIconSize(QSize(bar, bar))
+        for b in self.findChildren(QToolButton) + self.findChildren(QPushButton):
+            if b.property("icon_name") and b.objectName() != "ribbonBtn":
+                b.setIconSize(QSize(bar, bar))
+        self.ribbon.icon_px = px
+        self.ribbon_area.setFixedHeight(px + RIBBON_TEXT)
+        for act in getattr(self, "_icon_size_actions", {}).values():
+            act.setChecked(act.data() == self._icon_size)
+        self.set_theme(self._theme)
+        self._populate_rail(self._phase)                          # after the style sheet: it sizes the labels
+
+    def set_phase(self, phase: str) -> None:
+        """Switch between Analysis Schematic (`schematic`) and 3D model/setup/results phases."""
+        self._phase = phase
+        if phase in self._phase_btns:
+            self._phase_btns[phase].setChecked(True)
+        self.central_stack.setCurrentIndex(0 if phase == "schematic" else 1)
+        if hasattr(self, "dock_display"):
+            self.dock_display.setVisible(phase == "results")
+            if phase == "results":
+                self.dock_display.raise_()
+        self._populate_rail(phase)
+        if phase == "schematic":
+            self.schematic.set_analysis_types(self.inspector.analysis_types()["types"])
+            self.schematic.set_graph(self.session.run("project_graph"))
+
+    def _populate_rail(self, phase: str) -> None:
+        """The ribbon of a phase: groups of actions; in the result phase the evaluations of the session commands, offered by
+        the result kinds they declare (`@command(results=...)`)."""
+        tool = self._ribbon_tool
+        groups = {
+            "schematic": [("Analysis", [Item("analysis", "Analysis", "add", lambda: self.add_item("analysis")),
+                                        Item("mesh_all", "Mesh all", "mesh", self.run_mesh_all),
+                                        Item("check", "Check", "check", self.run_check),
+                                        Item("solve", "Solve", "solve", self.run_solve)])],
+            "model": [("Geometry", [Item("step", "STEP", "step", self.import_step_dialog),
+                                    Item("material", "Material", "add", self.add_material_dialog)]),
+                      ("Selection", [Item("selection", "Selection", "add", self.add_selection_from_picked),
+                                     Item("csys", "CSYS", "csys", lambda: self.add_item("csys"))]),
+                      ("Mesh", [Item("mesh", "Mesh", "mesh", self.run_mesh),
+                                Item("mesh_all", "Mesh all", "mesh", self.run_mesh_all)])],
+            "assembly": [("Assembly", [Item("csys", "CSYS", "csys", lambda: self.add_item("csys")),
+                                       Item("connection", "Connection", "bolt", lambda: self.add_item("connection")),
+                                       Item("fit", "Fit", "fit", lambda: self._set_view("iso"))])],
+            "setup": [("Analysis", [Item("analysis", "Analysis", "add", lambda: self.add_item("analysis")),
+                                    Item("support", "Support", "setup", lambda: self.add_item("support")),
+                                    Item("load", "Load", "export", lambda: self.add_item("load")),
+                                    Item("probe", "Probe", "probe", lambda: self.add_item("probe"))]),
+                      ("Run", [Item("check", "Check", "check", self.run_check),
+                               Item("solve", "Solve", "solve", self.run_solve)])],
+            "results": [("Tools", [Item("probe_point", "Probe", "probe", lambda: self.btn_probe.toggle(),
+                                        "Click a point of the model to read the result there"),
+                                   tool("hotspots", "Hot spots", "hotspot"), tool("path_results", "Path", "path"),
+                                   tool("section_force", "Section force", "cut")]),
+                        ("Refine", [tool("error_estimate", "Error", "estimate"), tool("refine_hot_spots", "Refine", "refine"),
+                                    tool("convergence", "Convergence", "convergence")]),
+                        ("Assess", [tool("margins", "Margins", "margin"), tool("plasticity_assessment", "Plasticity", "plasticity"),
+                                    tool("en1990_combinations", "EN 1990", "combine"), tool("envelope", "Envelope", "envelope"),
+                                    tool("assess_bolts", "Bolts", "bolt"), tool("assess_welds", "Welds", "weld"),
+                                    tool("steel_check", "Steel", "steel"), tool("sine_assessment", "Sine", "sine")]),
+                        ("Output", [Item("report", "Report", "report", self.run_report),
+                                    Item("screenshot", "PNG", "camera", lambda: self.export_screenshot(), "Screenshot (PNG)..."),
+                                    Item("animation", "Animation", "film", lambda: self.export_animation()),
+                                    Item("export_csv", "CSV", "table", lambda: self.export_results("csv")),
+                                    Item("export_vtu", "VTU", "export", lambda: self.export_results("vtu"))])],
+        }.get(phase, [])
+        self.ribbon.set_groups(groups, theme.palette(self._theme)["ribbon_icon"])
+        if phase == "results":
+            self._update_ribbon()
+
+    def _ribbon_tool(self, cmd: str, label: str, icon: str) -> Item:
+        """A ribbon button that opens the dialog of a session command (its help is the tool tip)."""
+        return Item(cmd, label, icon, lambda: self.open_tool_dialog(cmd), self._tool_title(cmd))
+
+    def _update_ribbon(self) -> None:
+        """Grey the result tools that the shown result cannot take, with the reason (`ribbon.availability`)."""
+        kind = self.results_panel.kind if self._shown is not None else ""
+        solved = self._shown is not None and not self._result_stale
+        busy = self._job is not None
+        for key in self.ribbon.buttons:
+            cmd = {"probe_point": "probe_point", "export_csv": "export_results", "export_vtu": "export_results"}.get(key, key)
+            meta = self._commands_meta.get(cmd)
+            reason = availability(meta, kind, solved) if meta is not None else ""
+            if key == "animation" and not reason and self.anim.mode is None:
+                reason = i18n.tr("The shown result cannot be animated")
+            self.ribbon.set_available(key, i18n.tr("Wait for the running job") if busy and not reason else reason)
+
+    def _on_schematic_step(self, analysis_name: str, phase: str) -> None:
+        self._active_analysis = analysis_name
+        self.set_phase(phase)
+        self._update_results_panel()
+        self.update_scene()
+
+    def _on_schematic_link(self, source: str, target: str, role: str) -> None:
+        if self._run_cmd(lambda: self.session.run("link_analysis", analysis=target, role=role, source=source),
+                         i18n.tr("Linked {src} -> {dst} ({role})", src=source, dst=target, role=role)):
+            self.refresh_all()
+
+    def _on_schematic_duplicate(self, name: str) -> None:
+        if self._run_cmd(lambda: self.session.run("duplicate_analysis", name=name),
+                         i18n.tr("Duplicated {name}", name=name)):
+            self.refresh_all()
+
+    def _on_schematic_delete(self, name: str) -> None:
+        if self._run_cmd(lambda: self.session.run("remove_analysis", name=name),
+                         i18n.tr("Removed {name}", name=name)):
+            self.refresh_all()
 
     def _build_add_menu(self) -> None:
         m = self.menu_add
@@ -450,7 +814,8 @@ class MainWindow(QMainWindow):
         self.menu_recent = m.addMenu("Open &Recent")
         m.addSeparator()
         for text, key, slot in (("&Save", "Ctrl+S", self.save_project), ("Save &As...", "Ctrl+Shift+S", self.save_as_dialog),
-                                ("&Import STEP...", "", self.import_step_dialog)):
+                                ("&Import STEP...", "", self.import_step_dialog),
+                                ("Replace &Geometry (STEP)...", "", self.replace_geometry_dialog)):
             act = QAction(text, self)
             if key:
                 act.setShortcut(QKeySequence(key))
@@ -459,6 +824,7 @@ class MainWindow(QMainWindow):
             self._busy_actions.append(act)
         m.addSeparator()
         m.addAction(self.act_shot)
+        m.addAction(self.act_anim)
         m.addAction(self.act_csv)
         m.addAction(self.act_vtu)
         m.addSeparator()
@@ -466,11 +832,37 @@ class MainWindow(QMainWindow):
         quit_.triggered.connect(self.close)
         m.addAction(quit_)
         self._rebuild_recent_menu()
+        em = self.menuBar().addMenu("&Edit")
+        self.act_undo = QAction("&Undo", self)
+        self.act_undo.setShortcut(QKeySequence("Ctrl+Z"))
+        self.act_undo.triggered.connect(lambda _=False: self.undo())
+        self.act_redo = QAction("&Redo", self)
+        self.act_redo.setShortcut(QKeySequence("Ctrl+Y"))
+        self.act_redo.triggered.connect(lambda _=False: self.redo())
+        em.addAction(self.act_undo)
+        em.addAction(self.act_redo)
         self.menuBar().addMenu(self.menu_add)
         v = self.menuBar().addMenu("&View")
         for d in (self.dock_tree, self.dock_inspector, self.dock_results):
             v.addAction(d.toggleViewAction())
         v.addSeparator()
+        th = v.addMenu(i18n.tr("&Theme"))
+        for code, label in (("light", "SolidWorks Light"), ("dark", "Graphite Dark")):
+            act = QAction(i18n.tr(label), self, checkable=True)
+            act.setChecked(code == self._theme)
+            act.triggered.connect(lambda _=False, c=code: self.set_theme(c))
+            th.addAction(act)
+        sz = v.addMenu(i18n.tr("&Icon size"))
+        group = QActionGroup(self)
+        self._icon_size_actions = {}
+        for code, label in (("small", "Small"), ("medium", "Medium"), ("large", "Large")):
+            act = QAction(i18n.tr(label), self, checkable=True)
+            act.setData(code)
+            act.setChecked(code == self._icon_size)
+            act.triggered.connect(lambda _=False, c=code: self.set_icon_size(c))
+            group.addAction(act)
+            sz.addAction(act)
+            self._icon_size_actions[code] = act
         lang = v.addMenu("&Language")
         for code, name in i18n.LANGUAGES.items():
             act = QAction(name, self, checkable=True)
@@ -479,6 +871,24 @@ class MainWindow(QMainWindow):
             lang.addAction(act)
         t = self.menuBar().addMenu("&Tools")
         t.addAction("&Calculators...", self.open_calculator_form)
+        t.addSeparator()
+        mod_m = t.addMenu("&Model Setup")
+        for cmd in ("set_frame", "set_shell_layup", "set_case_category", "add_combination", "remove_combination", "set_memory_budget"):
+            mod_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
+        post_m = t.addMenu("&Post-processing")
+        for cmd in ("path_results", "section_force", "hotspots", "error_estimate", "plasticity_assessment", "en1990_combinations", "envelope"):
+            post_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
+        ass_m = t.addMenu("&Assessments")
+        for cmd in ("margins", "assess_bolts", "bolt_margins", "assess_welds", "steel_check", "sine_assessment"):
+            ass_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
+        ver_m = t.addMenu("&Verification && Study")
+        ver_cmds = ["cross_check", "verification", "reproducibility", "convergence", "refine_hot_spots", "parametric_study"]
+        avail = self.session.commands()
+        for cmd in ("export_bdf", "compare_op2"):
+            if cmd in avail:
+                ver_cmds.append(cmd)
+        for cmd in ver_cmds:
+            ver_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
 
     def set_language(self, code: str) -> None:
         """Save the language of the window; it applies from the next start (the texts are made when the window is built)."""
@@ -512,6 +922,34 @@ class MainWindow(QMainWindow):
             self._run_cmd(lambda: self.session.run("set_geometry", kind="step", path=p), i18n.tr("Geometry: {name}", name=Path(p).name))
             self._clear_picks()
             self.refresh_all(reset_view=True, forget=True)
+
+    def replace_geometry_dialog(self) -> None:
+        p, _ = QFileDialog.getOpenFileName(self, i18n.tr("Replace Geometry (STEP)"), "", "STEP (*.step *.stp)")
+        if p and self._run_cmd(lambda: self.session.run("replace_geometry", path=p), i18n.tr("Geometry replaced: {name}", name=Path(p).name)):
+            self._clear_picks()
+            self.refresh_all(reset_view=True, forget=True)
+
+    def _on_measure_toggled(self, on: bool) -> None:
+        if on and self.btn_probe.isChecked():
+            self.btn_probe.setChecked(False)
+        self.viewer.set_measure_mode(on)
+        if on:
+            self.statusBar().showMessage(i18n.tr("Measure: click two points on the model"), 4000)
+
+    def _on_distance_measured(self, p0: list[float], p1: list[float], d: float) -> None:
+        dx, dy, dz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+        self.statusBar().showMessage(i18n.tr("Distance: {d:.3f} mm (dx={dx:.3f}, dy={dy:.3f}, dz={dz:.3f})",
+                                             d=d, dx=dx, dy=dy, dz=dz), 10000)
+
+    def _on_clip_toggled(self, on: bool) -> None:
+        self.clip_bar.setVisible(on)
+        self._update_clip_plane()
+
+    def _update_clip_plane(self) -> None:
+        if self.btn_clip.isChecked():
+            self.viewer.set_clip_plane(self.cmb_clip_axis.currentText(), self.sld_clip.value() / 100.0, self.chk_clip_flip.isChecked())
+        else:
+            self.viewer.set_clip_plane(None)
 
     def run_mesh(self, name: str = "") -> None:
         """Mesh ONE named mesh: `name`, or the active mesh (the one of the selected analysis / mesh in the tree)."""
@@ -678,7 +1116,13 @@ class MainWindow(QMainWindow):
         for a in (self.act_csv, self.act_vtu):
             a.setEnabled(not busy and self._live)
         self.act_shot.setEnabled(not busy)
+        self.act_anim.setEnabled(not busy)
+        if hasattr(self, "act_undo"):
+            self.act_undo.setEnabled(not busy and bool(self._undo_stack))
+            self.act_redo.setEnabled(not busy and bool(self._redo_stack))
         has_view = self._shown is not None and bool(self._shown["view"].cases) and self._shown["view"].kind != "none"
+        if "probe_point" in self.ribbon.buttons:
+            self._update_ribbon()
         for w in self._result_widgets:
             w.setEnabled(has_view)
         for w in (self.spn_lo, self.spn_hi):
@@ -837,6 +1281,17 @@ class MainWindow(QMainWindow):
     def refresh_all(self, *, reset_view: bool = False, show_result: bool = False, forget: bool = False) -> None:
         """Bring the tree, the view, the tables and the buttons up to date with the session. `forget` = drop the picture of
         the old model (a new project / geometry); otherwise a mesh or result that went out of date stays, marked as such."""
+        cur_snap = json.loads(self.session.project_data().to_json())
+        if forget:
+            self._undo_stack.clear()
+            self._redo_stack.clear()
+            self._last_snapshot = cur_snap
+        elif not self._restoring and cur_snap != self._last_snapshot:
+            self._undo_stack.append(self._last_snapshot)
+            if len(self._undo_stack) > 30:
+                self._undo_stack.pop(0)
+            self._redo_stack.clear()
+            self._last_snapshot = cur_snap
         if forget:
             self._surf, self._surf_src, self._surf_mesh, self._surf_mesh_name = None, None, None, ""
             self._shown, self._result_stale, self._panel_key = None, False, None
@@ -844,6 +1299,9 @@ class MainWindow(QMainWindow):
         self._fix_active()
         self._update_mesh_buttons()
         self.tree.refresh()
+        self.display.set_csys_names([c.name for c in self.session.project_data().coordinate_systems])
+        if self.btn_compare.isChecked():
+            self._update_compare_sources()
         self._load_results_if_ready(switch_color=show_result)
         self.update_scene(reset_view=reset_view)
         self._update_setup()
@@ -855,6 +1313,9 @@ class MainWindow(QMainWindow):
         self._update_title()
         self._update_enabled()
         self._ensure_preview()
+        if hasattr(self, "schematic") and self.central_stack.currentWidget() is self.schematic:
+            self.schematic.set_analysis_types(self.inspector.analysis_types()["types"])
+            self.schematic.set_graph(self.session.run("project_graph"))
 
     def _update_mesh_buttons(self) -> None:
         """"Mesh" works on the active mesh (named on the button), "Mesh all" on every named mesh."""
@@ -885,8 +1346,11 @@ class MainWindow(QMainWindow):
             mesh = self.session.cached_mesh(a.mesh)
             if self._shown is None or self._shown["res"] is not res:
                 view = describe(res, mesh.n_nodes) if mesh is not None else describe(res)
-                self._shown = {"analysis": name, "res": res, "view": view, "mesh_key": (mesh.key, mesh.n_nodes) if mesh is not None else None}
+                self._shown = {"analysis": name, "res": res, "base": view, "view": view,
+                               "mesh_key": (mesh.key, mesh.n_nodes) if mesh is not None else None,
+                               "nodes": None if mesh is None else mesh.nodes[:mesh.n_nodes]}
                 new_result = True
+            self._apply_csys()
             self._result_stale = False
         elif self._shown is not None and self._shown["analysis"] == name and self._mesh_matches(self._shown, name):
             self._result_stale = True
@@ -916,6 +1380,28 @@ class MainWindow(QMainWindow):
             self._set_color("Result")
         elif sh is None and self.cmb_color.currentData() == "Result":
             self._set_color("Part")
+
+    def _apply_csys(self) -> None:
+        """The shown view with the components in the axes chosen in the display (`results_api.with_csys`)."""
+        sh = self._shown
+        if sh is None:
+            return
+        cs_name = self.cmb_csys.currentData()
+        cs = next((c for c in self.session.project_data().coordinate_systems if c.name == cs_name), None) if cs_name else None
+        sh["view"] = sh["base"] if cs is None or sh["nodes"] is None or not sh["base"].cases else             with_csys(sh["base"], sh["nodes"], cs)
+
+    def _on_csys_changed(self) -> None:
+        """Other axes: the field list grows or shrinks by their components; the chosen field stays when it still exists."""
+        if self._shown is None:
+            return
+        self._apply_csys()
+        field = self.cmb_field.currentText()
+        self.cmb_field.blockSignals(True)
+        self.cmb_field.clear()
+        self.cmb_field.addItems(list(self._shown["view"].fields))
+        self.cmb_field.setCurrentText(field if field in self._shown["view"].fields else self._shown["view"].default_field)
+        self.cmb_field.blockSignals(False)
+        self.update_scene()
 
     def _set_color(self, mode: str) -> None:
         """Choose the colouring without drawing; the setup markers go with it (shown without a result, hidden over one)."""
@@ -1011,6 +1497,16 @@ class MainWindow(QMainWindow):
         if reset_view:
             sc.set_view("iso")
         self.viewer.set_stale(stale_mesh or self._result_stale)
+        if self.btn_clip.isChecked():
+            self._update_clip_plane()
+
+    def _on_step_chosen(self, j: int) -> None:
+        """A state of a load path chosen by the slider or the step buttons: it is the shown case (the case box follows
+        without drawing again)."""
+        if self.anim.mode == "sequence" and 0 <= j < self.cmb_case.count() and self.cmb_case.currentIndex() != j:
+            self.cmb_case.blockSignals(True)
+            self.cmb_case.setCurrentIndex(j)
+            self.cmb_case.blockSignals(False)
 
     def _show_result(self) -> None:
         """Colour the surface with the chosen field of the chosen case (deformed by the chosen scale) and tell the animation."""
@@ -1021,14 +1517,39 @@ class MainWindow(QMainWindow):
             field = v.default_field
         step = self.anim.step if (v.times is not None and self.anim.view is v) else -1
         mult = self.spn_scale.value()
+        comparing = self.btn_compare.isChecked()
+        if comparing and self.chk_auto.isChecked():
+            self.viewer.scene.set_legend(range=None)            # the common range of the last picture is not this one's
         info = self.viewer.show_result(v, k, field, step, mult)
         self.anim.set_result(v, k, field, mult, step)
+        if comparing:
+            legend = dict(self.viewer.scene.legend_opts)
+            if self.chk_auto.isChecked():
+                legend["range"] = common_range(info["range"], self.compare.data_range(field))
+                self.viewer.scene.set_legend(range=legend["range"])
+                self.viewer.render()
+            self.compare.show(field, mult, legend)
         if self.chk_auto.isChecked():
             lo, hi = info["range"]
             for s, x in ((self.spn_lo, lo), (self.spn_hi, hi)):
                 s.blockSignals(True)
                 s.setValue(x)
                 s.blockSignals(False)
+
+    def _on_compare_toggled(self, on: bool) -> None:
+        """The second view: the solved analyses to choose from, the camera of this view; off = the legend as set again."""
+        self.compare.setVisible(on)
+        if on:
+            self.compare.follow_camera(self.viewer.scene.renderer.GetActiveCamera())
+            self._update_compare_sources()
+            self.view_split.setSizes([1, 1])
+        else:
+            self._on_legend_changed()
+        self.update_scene()
+
+    def _update_compare_sources(self) -> None:
+        solved = [a.name for a in self.session.project_data().analyses if self.session.state(a.name) == "up_to_date"]
+        self.compare.set_analyses(solved, self._current_analysis_name())
 
     def _update_setup(self) -> None:
         """Supports, loads and connections of the active analysis on the model (when the toggle is on and a mesh is shown)."""
@@ -1112,7 +1633,12 @@ class MainWindow(QMainWindow):
         for s in (self.spn_lo, self.spn_hi):
             s.setEnabled(not auto and self._shown is not None)
         rng = None if auto else (self.spn_lo.value(), self.spn_hi.value())
-        self.viewer.set_legend(range=rng, bands=self.spn_bands.value(), minmax=self.chk_minmax.isChecked())
+        for s in (self.spn_flo, self.spn_fhi):
+            s.setEnabled(self.chk_filter.isChecked() and self._shown is not None)
+        flt = (self.spn_flo.value(), self.spn_fhi.value()) if self.chk_filter.isChecked() else None
+        self.viewer.set_legend(range=rng, bands=self.spn_bands.value(), minmax=self.chk_minmax.isChecked(),
+                               colormap=self.cmb_cmap.currentData(), symmetric=self.chk_sym.isChecked(),
+                               surface=self.chk_surface.isChecked(), filter=flt, place=self.cmb_place.currentData())
 
     # -------------------------------------------------------------------------------- picking and probing
     def _clear_picks(self) -> None:
@@ -1241,6 +1767,27 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(i18n.tr("Screenshot: {path}", path=out), 6000)
         return out
 
+    def export_animation(self, path: str | None = None) -> str | None:
+        """The animation of the shown result (one cycle: every output time / state, or the frames of a vibration) to an
+        animated GIF or to numbered PNG frames, drawn as the view shows it (legend, labels)."""
+        if self.anim.mode is None:
+            self.statusBar().showMessage(i18n.tr("The shown result cannot be animated"), 5000)
+            return None
+        if not path:
+            path, _ = QFileDialog.getSaveFileName(self, i18n.tr("Export animation"), self._default_path(".gif"),
+                                                  i18n.tr("Animated GIF (*.gif);;PNG frames (*.png)"))
+            if not path:
+                return None
+        try:
+            frames = self.anim.record(self.viewer.grab_image)
+            fps = len(frames) * self.anim.speed / self.anim.cycle()
+            out = str(write_animation(frames, path, fps))
+        except (OSError, RuntimeError, ValueError) as e:
+            QMessageBox.warning(self, "FEAB", str(e))
+            return None
+        self.statusBar().showMessage(i18n.tr("Animation: {path} ({n} frames)", path=out, n=len(frames)), 8000)
+        return out
+
     def export_results(self, fmt: str, path: str | None = None) -> dict | None:
         """The nodal values of the shown analysis to a CSV file or a VTU file (ParaView), command `export_results`."""
         name = self._current_analysis_name()
@@ -1258,11 +1805,64 @@ class MainWindow(QMainWindow):
             return None
         return out
 
+    @staticmethod
+    def _tool_title(cmd: str) -> str:
+        from feab.ui.tools_dialog import TOOL_TITLES
+        return TOOL_TITLES.get(cmd, cmd)
+
+    def undo(self) -> bool:
+        if self._job is not None or not self._undo_stack:
+            return False
+        prev = self._undo_stack.pop()
+        self._redo_stack.append(self._last_snapshot)
+        return self._apply_snapshot(prev, i18n.tr("Undo"))
+
+    def redo(self) -> bool:
+        if self._job is not None or not self._redo_stack:
+            return False
+        nxt = self._redo_stack.pop()
+        self._undo_stack.append(self._last_snapshot)
+        return self._apply_snapshot(nxt, i18n.tr("Redo"))
+
+    def _apply_snapshot(self, snap: dict, msg: str) -> bool:
+        self._restoring = True
+        try:
+            if not self._run_cmd(lambda: self.session.run("restore_project", data=snap), msg):
+                return False
+            self._last_snapshot = snap
+            self._clear_inspector()
+            self.refresh_all()
+            return True
+        finally:
+            self._restoring = False
+
+    def open_tool_dialog(self, cmd: str) -> None:
+        if cmd == "set_frame":
+            from feab.ui.editors import FrameEditorDialog
+            dlg: QDialog = FrameEditorDialog(self.session, parent=self)
+        elif cmd == "set_shell_layup":
+            from feab.ui.editors import LayupEditorDialog
+            dlg = LayupEditorDialog(self.session, parent=self)
+        else:
+            from feab.ui.tools_dialog import CommandRunnerDialog
+            dlg = CommandRunnerDialog(self.session, cmd, self._current_analysis_name(), parent=self)
+        dlg.setWindowFlag(Qt.WindowType.Window, True)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        dlg.executed.connect(lambda _c: self.refresh_all())
+        self._open_windows.append(dlg)
+        dlg.destroyed.connect(lambda _obj=None, w=dlg: self._open_windows.remove(w) if w in self._open_windows else None)
+        dlg.show()
+
     # -------------------------------------------------------------------------------- calculators
     def open_calculator_form(self) -> None:
-        kind, ok = QInputDialog.getItem(self, i18n.tr("Analytic Calculator"), i18n.tr("Kind:"), sorted(self._calcs), 0, False)
-        if ok:
-            CalculatorDialog(self.session, self._calcs, kind, self).exec()
+        if self._calcs is None:
+            self._calcs = self.session.run("calculator_kinds")
+        dlg = CalculatorDialog(self.session, self._calcs, parent=self, theme_name=self._theme)
+        dlg.setWindowFlag(Qt.WindowType.Window, True)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self._open_windows.append(dlg)
+        dlg.destroyed.connect(lambda _obj=None, w=dlg: self._open_windows.remove(w) if w in self._open_windows else None)
+        dlg.show()
 
     def closeEvent(self, event) -> None:
         job = self._job
@@ -1284,4 +1884,5 @@ class MainWindow(QMainWindow):
         self.anim.stop()
         self.session.stop_worker(timeout=2)
         self.viewer.close()
+        self.compare.viewer.close()
         super().closeEvent(event)

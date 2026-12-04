@@ -78,7 +78,7 @@ elements); a modal `basis`, a fatigue `source` and states with bolts are refused
 | Discrete model and the plugin context | `feab/discrete/` |
 | Analysis types (static, heat, transient_heat), compute worker process | `feab/analyses/` |
 | Results, reactions, equilibrium | `feab/post/` |
-| Analytic calculators: sections (EN profiles in `data/profiles_en.json`, parametric shapes), beams (Macaulay, continuous), curved bars (Winkler-Bach), arcs and rings (Castigliano), column buckling; bolted joints (VDI 2230-1:2015 + EN 1993-1-8:2005, fastener tables in `data/fasteners.json`), bolt groups, fillet weld lines / groups (EN 1993-1-8 directional method, EN 1993-1-9 / IIW fatigue); plates, vessels, press fit (with the press-in force), rotating discs, buckling of plates and shells, natural frequencies, torsion, notches, Hertz contact, springs, impact, bonded joints; snap-fit hook, friction (plane, screw, belt), damping conversions and Rayleigh, drop shock, convection film coefficient (Nusselt correlations), FDM printed part as an orthotropic material (`fdm_print`) | `feab/analytic/` (commands `calculator_kinds`, `calculate`) |
+| Analytic calculators: sections (EN profiles in `data/profiles_en.json`, parametric shapes), beams (Macaulay, continuous), curved bars (Winkler-Bach), rings (Castigliano), column buckling; bolted joints (VDI 2230-1:2015 + EN 1993-1-8:2005, fastener tables in `data/fasteners.json`), bolt groups, fillet weld lines / groups (EN 1993-1-8 directional method, EN 1993-1-9 / IIW fatigue); plates, press fit (with the press-in force), natural frequencies, torsion, springs, bonded joints; snap-fit hook, friction (plane, screw, belt), damping conversions and Rayleigh | `feab/analytic/` (commands `calculator_kinds`, `calculate`) |
 | Frame element, assembly, loads, diagrams | `feab/analytic/frame.py`; model `feab/model/frame.py`; eigen driver shared with `modal` `feab/analyses/_eigen.py` |
 | Session commands (shared by window, MCP, CLI): the core (project file, geometry, materials, analyses, features, cache of meshes and results, solve, the verification and export commands) | `feab/app/session.py` |
 | Commands that edit the model (`new_project`, `remove_*`, `update_feature`, `rename`, `duplicate_analysis`, `add_library_material`) and find what refers to an object | `feab/app/edit.py` |
@@ -154,12 +154,31 @@ shows what MCP and the CLI would do.
 - **Run**: Mesh / Mesh all, Check (errors, warnings and notes about the setup; the same check runs before every solve), Solve,
   Report (self-contained HTML, PDF through Qt). Meshing and solving run in the background with progress and Cancel; the tree,
   the inspector and the file commands are locked meanwhile.
+- **Ribbon** (under the phase bar, `feab/ui/ribbon.py`): the actions of the phase in groups. In the result phase the
+  evaluations (hot spots, path, section force; error estimate, refinement, convergence; margins, plasticity, EN 1990,
+  envelope, bolts, welds, steel, sine; report, PNG, animation, CSV, VTU) open their command dialog. A command declares the
+  result kinds it takes (`@command(results=...)`, listed by `Session.commands()`); a button that the shown result cannot
+  use is greyed with the reason.
+- **Result display** (dock beside the view, `feab/ui/display_panel.py`): field, case / mode / state, the axes of the
+  components (global or a coordinate system of the project: `results_api.with_csys`, cylindrical r t z), deformation scale
+  and undeformed outline, the colour scale (automatic or fixed range, symmetric about 0, range and min / max of the
+  surface only, bands, colour map rainbow / jet / turbo / viridis / blue-white-red / grey: `feab/ui/colormaps.py`), the
+  legend card (right, left, hidden) with min / max markers, a value filter (only the surface that reaches into a range is
+  drawn) and Reset. Static results also have the principal stresses S1, S2, S3 and Tresca.
+- **Compare** (button over the view, `feab/ui/compare.py`): a second view beside the main one with another analysis or case,
+  the same camera and, with an automatic range, one colour range for both.
 - **Results** (bottom dock): tables of the extremes, reactions with the equilibrium check, safety against Re / Rm per part,
-  modes with the effective masses, solver warnings; curve plots (probes, FE bolts, history of a point); the raw JSON summary.
-  The result toolbar chooses the field, the case or mode, the deformation scale, the legend range (automatic or fixed), the
-  number of colour bands, min / max markers and the undeformed outline. Static, modal / buckling, time and response results
-  animate (play, speed, time slider).
-- **Export**: PNG of the view, results as CSV or VTU (ParaView, with the displacement vector). **Tools**: the analytic calculators.
+  modes with the effective masses, the load path of an arc-length or nonlinear static analysis (load factor, largest |u|,
+  convergence, limit points; a row shows that state), solver warnings; curve plots (probes, FE bolts, history of a point);
+  the raw JSON summary. Static, modal / buckling, time, load-path and response results animate
+  (`feab/ui/animation.py`): play, step buttons (first, back, forward, last) and the step slider for output times and
+  load-path states with the step in the view, repeat on / off, speed.
+- **Export**: PNG of the view, the animation (one cycle) as an animated GIF or PNG frames (`feab/ui/movie.py`, Pillow),
+  results as CSV or VTU (ParaView, with the displacement vector). **Tools**: the analytic calculators.
+- **Icons**: an own outline set on a 24 x 24 grid in `feab/ui/theme.py` (`_ICONS`), drawn in the colour of the theme and
+  sharp on high-DPI screens; every name a button asks for must be in the set (`tests/test_ui_animation.py`).
+  The application icon (windows, taskbar with its own AppUserModelID, Start menu shortcuts) is the picture of FEA Studio,
+  copied to `feab/ui/data/app.ico` / `app.png` (`theme.app_icon`).
 - **Language**: English or Czech (`--lang cs`, FEAB_LANG, View > Language): the window texts in `feab/ui/i18n.py`, the help
   texts of every form (features, analysis types and settings, materials, calculators) in `feab/ui/data/cs.json`; a test
   fails when a new help text has no Czech text. Messages of the engine stay in English.

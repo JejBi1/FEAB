@@ -23,8 +23,7 @@ try:  # vtkLookupTable lives in vtkCommonCore (VTK >= 9.0; vtkRenderingCore re-e
     from vtkmodules.vtkCommonCore import vtkLookupTable  # noqa: E402
 except ImportError:  # pragma: no cover
     from vtkmodules.vtkRenderingCore import vtkLookupTable  # noqa: E402
-from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData  # noqa: E402
-from vtkmodules.vtkIOImage import vtkPNGWriter  # noqa: E402
+from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPlane, vtkPolyData  # noqa: E402
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera  # noqa: F402
 from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget  # noqa: F402
 from vtkmodules.vtkRenderingAnnotation import vtkAxesActor, vtkLegendBoxActor, vtkScalarBarActor  # noqa: E402
@@ -39,7 +38,8 @@ from vtkmodules.vtkRenderingCore import (  # noqa: E402
     vtkWindowToImageFilter,
 )
 
-from feab.ui.scene import arrow_mesh, auto_scale, legend_entries, legend_range, reference_point, value_extrema  # noqa: E402
+from feab.ui.colormaps import COLORMAPS, DEFAULT as DEFAULT_COLORMAP, colormap_rgb  # noqa: E402
+from feab.ui.scene import arrow_mesh, auto_scale, legend_entries, legend_range, on_surface, value_filter, reference_point, value_extrema  # noqa: E402
 
 _KEEP = object()          # "leave this legend option as it is" (None means automatic for the range)
 PICK_PX = 8.0             # edge and point picking: the largest distance of the click from the curve / point [device pixels]
@@ -80,6 +80,18 @@ def _direct_colors(pd: vtkPolyData, mapper: vtkPolyDataMapper, rgb: np.ndarray, 
     mapper.ScalarVisibilityOn()
 
 
+LEGEND_PLACES = {"right": (0.88, 0.22), "left": (0.02, 0.22)}      # lower left corner of the legend card in the view
+
+
+def _fill_lut(lut: vtkLookupTable, colormap: str, n: int) -> None:
+    """The colours of a lookup table: n entries of a colour map (n = the number of bands, 256 = smooth)."""
+    rgb = colormap_rgb(colormap, n)
+    lut.SetNumberOfTableValues(len(rgb))
+    for i, (r, g, b) in enumerate(rgb):
+        lut.SetTableValue(i, float(r), float(g), float(b), 1.0)
+    lut.Modified()
+
+
 def _empty_polys() -> vtkCellArray:
     return _cells(np.zeros((0, 3), np.int64))
 
@@ -95,9 +107,7 @@ class VtkScene:
         self.renderer.SetBackground2(0.169, 0.192, 0.235)
 
         self.lut = vtkLookupTable()
-        self.lut.SetNumberOfTableValues(256)
-        self.lut.SetHueRange(0.667, 0.0)
-        self.lut.Build()
+        _fill_lut(self.lut, DEFAULT_COLORMAP, 256)
 
         self.scalar_bar = vtkScalarBarActor()
         self.scalar_bar.SetLookupTable(self.lut)
@@ -109,6 +119,10 @@ class VtkScene:
         self.scalar_bar.GetLabelTextProperty().SetFontSize(13)
         self.scalar_bar.GetTitleTextProperty().SetFontSize(14)
         self.scalar_bar.SetVerticalTitleSeparation(14)
+        self.scalar_bar.DrawBackgroundOn()                      # a card: a half transparent panel with a frame
+        self.scalar_bar.DrawFrameOn()
+        self.scalar_bar.GetBackgroundProperty().SetOpacity(0.72)
+        self.scalar_bar.SetPosition(*LEGEND_PLACES["right"])
         self.scalar_bar.VisibilityOff()
         self.renderer.AddViewProp(self.scalar_bar)
 
@@ -156,7 +170,9 @@ class VtkScene:
         self._surf: dict = _empty_surface()
 
         # legend / result display state
-        self.legend_opts: dict = {"range": None, "bands": 0, "minmax": False}
+        self.legend_opts: dict = {"range": None, "bands": 0, "minmax": False, "colormap": DEFAULT_COLORMAP, "symmetric": False,
+                                  "surface": False, "filter": None, "place": "right"}
+        self._cells_shown: np.ndarray | None = None      # triangles drawn under a value filter (None = all)
         self.stale = False
         self.deform_scale = 0.0                 # the factor the shown geometry is deformed with (0 = not deformed)
         self._surf_values: np.ndarray | None = None
@@ -217,11 +233,57 @@ class VtkScene:
         self.probe_actor.GetProperty().SetPointSize(14.0)
         self.probe_actor.GetProperty().RenderPointsAsSpheresOn()
         self.probe_actor.VisibilityOff()
+        self._clip_plane = vtkPlane()
+        self._clipped_maps = (self._surf_map, self._edge_map, self._hl_map, self._frame_map, self._setup_map)
         self.stale_actor = self._text(0.5, 0.94, 22, (1.0, 1.0, 1.0), centered=True, bold=True, bg=(0.78, 0.12, 0.10))
         self.scale_actor = self._text(0.20, 0.025, 13, (0.85, 0.88, 0.95))
         self.probe_label = self._text(0.20, 0.075, 14, (1.0, 0.95, 0.6), bold=True, bg=(0.10, 0.11, 0.14))
         self.time_actor = self._text(0.5, 0.88, 16, (0.9, 0.93, 1.0), centered=True, bold=True)
         self.stale_actor.SetInput("OUT OF DATE")
+        self.set_theme("light")
+
+    def set_clip_plane(self, axis: str | None, fraction: float = 0.5, flip: bool = False) -> None:
+        """Enable or disable a section clipping plane along X, Y or Z at `fraction` (0..1) of the model bounds."""
+        if not axis:
+            for mp in self._clipped_maps:
+                mp.RemoveAllClippingPlanes()
+            return
+        b = self._surf_pd.GetBounds()
+        if b[1] <= b[0] and b[3] <= b[2] and b[5] <= b[4]:
+            b = self.renderer.ComputeVisiblePropBounds()
+        idx = {"X": 0, "Y": 2, "Z": 4}.get(axis.upper(), 0)
+        lo, hi = b[idx], b[idx + 1]
+        pos = lo + max(0.0, min(1.0, float(fraction))) * (hi - lo) if hi > lo else lo
+        origin = [0.5 * (b[0] + b[1]), 0.5 * (b[2] + b[3]), 0.5 * (b[4] + b[5])]
+        origin[idx // 2] = pos
+        sgn = -1.0 if flip else 1.0
+        normal = [0.0, 0.0, 0.0]
+        normal[idx // 2] = sgn
+        self._clip_plane.SetOrigin(*origin)
+        self._clip_plane.SetNormal(*normal)
+        for mp in self._clipped_maps:
+            if mp.GetNumberOfClippingPlanes() == 0:
+                mp.AddClippingPlane(self._clip_plane)
+
+    def set_theme(self, name: str = "light") -> None:
+        """Update viewport gradient and overlay text colors for the SolidWorks light or Graphite dark theme."""
+        if name == "dark":
+            self.renderer.SetBackground(0.118, 0.133, 0.165)
+            self.renderer.SetBackground2(0.169, 0.192, 0.235)
+            fg = (0.92, 0.94, 0.97)
+            self.undef_actor.GetProperty().SetColor(0.82, 0.84, 0.90)
+        else:
+            self.renderer.SetBackground(0.812, 0.878, 0.961)
+            self.renderer.SetBackground2(0.973, 0.980, 0.988)
+            fg = (0.07, 0.09, 0.13)
+            self.undef_actor.GetProperty().SetColor(0.35, 0.40, 0.48)
+        self.scalar_bar.GetLabelTextProperty().SetColor(*fg)
+        self.scalar_bar.GetTitleTextProperty().SetColor(*fg)
+        card, edge = ((0.16, 0.18, 0.22), (0.30, 0.34, 0.41)) if name == "dark" else ((0.97, 0.98, 0.99), (0.72, 0.75, 0.79))
+        self.scalar_bar.GetBackgroundProperty().SetColor(*card)
+        self.scalar_bar.GetFrameProperty().SetColor(*edge)
+        self.scale_actor.GetTextProperty().SetColor(*fg)
+        self.time_actor.GetTextProperty().SetColor(*fg)
 
     # ------------------------------------------------------------------------------------------------ construction
     def _add_actor(self, mapper: vtkPolyDataMapper, *, color=None, line_width: float | None = None,
@@ -291,6 +353,7 @@ class VtkScene:
         self._set_extrema(None)
         self.update_geometry(surf["nodes"])
         self._surf_pd.SetPolys(_cells(surf["triangles"]))
+        self._cells_shown = None
         self._edge_pd.SetLines(_cells(surf["edges"]))
         self._undef_pd.SetLines(_cells(surf["edges"]))
         self._hl_pd.SetPolys(_empty_polys())
@@ -358,6 +421,7 @@ class VtkScene:
             return
         self._surf_values, self._surf_title = None, ""
         self._set_extrema(None)
+        self._show_cells(None)
         self._surf_pd.GetPointData().SetScalars(None)
         if not len(self._surf["triangles"]):
             self._surf_pd.GetCellData().SetScalars(None)
@@ -382,12 +446,28 @@ class VtkScene:
         vals = view.field(name, case, step)
         self.set_coloring("Result", vals, name)
         return {"field": name, "case": case, "step": view.step_index(step), "scale": scale,
-                "range": legend_range(vals, self.legend_opts["range"])}
+                "range": legend_range(vals, self.legend_opts["range"], self.legend_opts["symmetric"])}
 
     # ------------------------------------------------------------------------------------------------ legend
-    def set_legend(self, *, range=_KEEP, bands=_KEEP, minmax=_KEEP) -> None:
+    def set_legend(self, *, range=_KEEP, bands=_KEEP, minmax=_KEEP, colormap=_KEEP, symmetric=_KEEP, surface=_KEEP,
+                   filter=_KEEP, place=_KEEP) -> None:
         """Colour legend: `range` = (lo, hi) fixed colour scale or None for the data range, `bands` = number of colour
-        bands (0 = continuous), `minmax` = markers with labels at the nodes of the smallest and largest value."""
+        bands (0 = continuous), `minmax` = markers with labels at the nodes of the smallest and largest value, `colormap`
+        = a name of `feab.ui.colormaps.COLORMAPS`, `symmetric` = the data range symmetric about 0, `surface` = the range
+        and the min / max of the surface nodes only (what can be seen), `filter` = (lo, hi): only the triangles that reach
+        into that value range are drawn (None = all), `place` = where the legend card stands: right, left or hidden."""
+        if place is not _KEEP:
+            self.legend_opts["place"] = place if place in LEGEND_PLACES or place == "hidden" else "right"
+            if place in LEGEND_PLACES:
+                self.scalar_bar.SetPosition(*LEGEND_PLACES[place])
+        if surface is not _KEEP:
+            self.legend_opts["surface"] = bool(surface)
+        if filter is not _KEEP:
+            self.legend_opts["filter"] = None if filter is None else (float(min(filter)), float(max(filter)))
+        if colormap is not _KEEP:
+            self.legend_opts["colormap"] = colormap if colormap in COLORMAPS else DEFAULT_COLORMAP
+        if symmetric is not _KEEP:
+            self.legend_opts["symmetric"] = bool(symmetric)
         if range is not _KEEP:
             self.legend_opts["range"] = None if range is None else (float(min(range)), float(max(range)))
         if bands is not _KEEP:
@@ -400,11 +480,11 @@ class VtkScene:
     def _apply_scalars(self, pd: vtkPolyData, mapper: vtkPolyDataMapper, values: np.ndarray, title: str, *,
                        surface: bool = False) -> None:
         vals = np.asarray(values, dtype=np.float64)
-        lo, hi = legend_range(vals, self.legend_opts["range"])
+        seen = on_surface(vals, self._surf["triangles"]) if surface and self.legend_opts["surface"] else vals
+        lo, hi = legend_range(seen, self.legend_opts["range"], self.legend_opts["symmetric"])
         bands = int(self.legend_opts["bands"])
-        self.lut.SetNumberOfTableValues(bands if bands >= 2 else 256)
+        _fill_lut(self.lut, self.legend_opts["colormap"], bands if bands >= 2 else 256)
         self.lut.SetTableRange(lo, hi)
-        self.lut.Build()
         sarr = numpy_to_vtk(np.ascontiguousarray(vals), deep=True)
         sarr.SetName("field")
         pd.GetPointData().SetScalars(sarr)
@@ -417,9 +497,28 @@ class VtkScene:
         mapper.ScalarVisibilityOn()
         self.scalar_bar.SetNumberOfLabels(min(bands + 1, 11) if bands >= 2 else 5)
         self.scalar_bar.SetTitle(title)
-        self.scalar_bar.VisibilityOn()
+        self.scalar_bar.SetVisibility(self.legend_opts["place"] != "hidden")
         if surface:
-            self._set_extrema(value_extrema(vals) if self.legend_opts["minmax"] else None)
+            self._set_extrema(value_extrema(seen) if self.legend_opts["minmax"] else None)
+            flt = self.legend_opts["filter"]
+            self._show_cells(None if flt is None else value_filter(vals, self._surf["triangles"], *flt))
+
+    def _show_cells(self, mask: np.ndarray | None) -> None:
+        """Draw only the triangles of `mask` (None = all); picking maps the drawn cells back (`_triangle`)."""
+        if mask is None and self._cells_shown is None:
+            return
+        tris = self._surf["triangles"]
+        self._surf_pd.SetPolys(_cells(tris if mask is None else tris[mask]))
+        self._cells_shown = None if mask is None else np.flatnonzero(mask)
+        self._surf_pd.Modified()
+
+    def _triangle(self, cid: int) -> int:
+        """The surface triangle of a drawn cell (cells are a subset under a value filter); -1 for none."""
+        if cid < 0:
+            return -1
+        if self._cells_shown is None:
+            return cid if cid < len(self._surf["triangles"]) else -1
+        return int(self._cells_shown[cid]) if cid < len(self._cells_shown) else -1
 
     def _set_extrema(self, ex: dict | None) -> None:
         self._extrema = ex
@@ -581,8 +680,8 @@ class VtkScene:
         if not len(self._surf["triangles"]):
             return None
         self.picker.Pick(float(x), float(y), 0.0, self.renderer)
-        cid = self.picker.GetCellId()
-        if cid < 0 or cid >= len(self._surf["face_id"]):
+        cid = self._triangle(self.picker.GetCellId())
+        if cid < 0:
             return None
         pid = int(self._surf["part_id"][cid])
         pnames = self._surf["part_names"]
@@ -662,8 +761,8 @@ class VtkScene:
         if not len(self._surf["triangles"]):
             return None
         self.picker.Pick(float(x), float(y), 0.0, self.renderer)
-        cid = self.picker.GetCellId()
-        if cid < 0 or cid >= len(self._surf["triangles"]):
+        cid = self._triangle(self.picker.GetCellId())
+        if cid < 0:
             return None
         shown = np.array(self.picker.GetPickPosition(), float)
         tri = self._surf["triangles"][cid]
@@ -672,8 +771,8 @@ class VtkScene:
         return {"xyz": [float(v) for v in xyz], "shown": [float(v) for v in shown], "cell": int(cid),
                 "face": int(self._surf["face_id"][cid])}
 
-    def save_png(self, path: str | Path, render_window: vtkRenderWindow | None = None,
-                 size: tuple[int, int] = (800, 600)) -> None:
+    def grab(self, render_window: vtkRenderWindow | None = None, size: tuple[int, int] = (800, 600)) -> np.ndarray:
+        """What the renderer draws as an (h, w, 3) uint8 image, top row first: in `render_window`, or offscreen at `size`."""
         own = render_window is None
         rw = render_window
         if own:
@@ -685,15 +784,22 @@ class VtkScene:
             rw.Render()
             w2i = vtkWindowToImageFilter()
             w2i.SetInput(rw)
+            w2i.SetInputBufferTypeToRGB()
+            w2i.ReadFrontBufferOff()
             w2i.Update()
-            wr = vtkPNGWriter()
-            wr.SetFileName(str(path))
-            wr.SetInputConnection(w2i.GetOutputPort())
-            wr.Write()
+            img = w2i.GetOutput()
+            w, h, _ = img.GetDimensions()
+            rgb = vtk_to_numpy(img.GetPointData().GetScalars()).reshape(h, w, -1)[:, :, :3]
+            return np.ascontiguousarray(rgb[::-1]).astype(np.uint8)
         finally:
             if own:
                 rw.RemoveRenderer(self.renderer)
                 rw.Finalize()
+
+    def save_png(self, path: str | Path, render_window: vtkRenderWindow | None = None,
+                 size: tuple[int, int] = (800, 600)) -> None:
+        from feab.ui.movie import write_png
+        write_png(self.grab(render_window, size), path)
 
 
 def _empty_surface() -> dict:
@@ -716,6 +822,7 @@ class VtkViewer(QWidget):
     edgePicked = Signal(int, bool)
     vertexPicked = Signal(int, bool)
     pointProbed = Signal(object)
+    distanceMeasured = Signal(object, object, float)
     PICK_MODES = ("face", "edge", "point")
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -739,6 +846,8 @@ class VtkViewer(QWidget):
         self._press_pos: QPoint | None = None
         self._initialized = False
         self._probe_mode = False
+        self._measure_mode = False
+        self._measure_pts: list[list[float]] = []
         self._pick_mode = "face"
         self.last_probe: dict | None = None       # the last click of the probe mode: {'xyz', 'shown', 'cell', 'face'}
 
@@ -805,10 +914,23 @@ class VtkViewer(QWidget):
 
     def set_probe_mode(self, on: bool) -> None:
         """Probe mode: a click on the surface emits `pointProbed` (no face picking). The cursor is a cross."""
+        if on and self._measure_mode:
+            self.set_measure_mode(False)
         self._probe_mode = bool(on)
-        self.iren.setCursor(Qt.CursorShape.CrossCursor if on else Qt.CursorShape.ArrowCursor)
+        self.iren.setCursor(Qt.CursorShape.CrossCursor if (on or self._measure_mode) else Qt.CursorShape.ArrowCursor)
         if not on:
             self.last_probe = None
+            self.scene.clear_probe()
+            self.render()
+
+    def set_measure_mode(self, on: bool) -> None:
+        """Measure mode: two surface clicks measure the Euclidean distance between them."""
+        if on and self._probe_mode:
+            self.set_probe_mode(False)
+        self._measure_mode = bool(on)
+        self._measure_pts.clear()
+        self.iren.setCursor(Qt.CursorShape.CrossCursor if (on or self._probe_mode) else Qt.CursorShape.ArrowCursor)
+        if not on:
             self.scene.clear_probe()
             self.render()
 
@@ -822,24 +944,35 @@ class VtkViewer(QWidget):
             raise ValueError(f"pick mode {mode!r} (face, edge, point)")
         self._pick_mode = mode
 
+    def set_clip_plane(self, axis: str | None, fraction: float = 0.5, flip: bool = False) -> None:
+        self.scene.set_clip_plane(axis, fraction, flip)
+        self.render()
+
+    def set_theme(self, name: str = "light") -> None:
+        self.scene.set_theme(name)
+        self.render()
+
     @property
     def pick_mode(self) -> str:
         return self._pick_mode
 
     def save_screenshot(self, path: str | Path, size: tuple[int, int] | None = None) -> str:
-        """Write what the view shows (result, legend, overlays) to a PNG; returns the path. Without a shown window the scene
-        is rendered offscreen at `size` (default the widget size, at least 400 x 300)."""
-        path = str(path)
+        """Write what the view shows (result, legend, overlays) to a PNG; returns the path (`grab_image`)."""
+        from feab.ui.movie import write_png
+        return str(write_png(self.grab_image(size), path))
+
+    def grab_image(self, size: tuple[int, int] | None = None) -> np.ndarray:
+        """What the view shows as an (h, w, 3) uint8 image (screenshot, the frames of an exported animation). Without a
+        shown window the scene is rendered offscreen at `size` (default the widget size, at least 400 x 300)."""
         self.scene.renderer.ResetCameraClippingRange()
         if self._initialized and size is None:
-            self.scene.save_png(path, self.iren.GetRenderWindow())
-            return path
+            return self.scene.grab(self.iren.GetRenderWindow())
         rw = self.iren.GetRenderWindow()
         w, h = size or (max(self.iren.width(), 400), max(self.iren.height(), 300))
-        self.scene.save_png(path, None, (int(w), int(h)))
+        img = self.scene.grab(None, (int(w), int(h)))
         rw.RemoveRenderer(self.scene.renderer)                  # the offscreen window took the renderer: give it back
         rw.AddRenderer(self.scene.renderer)
-        return path
+        return img
 
     # ------------------------------------------------------------------------------------------------ events
     def eventFilter(self, obj, event) -> bool:
@@ -851,7 +984,21 @@ class VtkViewer(QWidget):
                     p = event.position()
                     dpr = self.iren.devicePixelRatioF()
                     x, y = p.x() * dpr, (self.iren.height() - p.y() - 1) * dpr
-                    if self._probe_mode:
+                    if self._measure_mode:
+                        hit = self.scene.pick_point(x, y)
+                        if hit is not None:
+                            pt = [float(v) for v in hit["xyz"]]
+                            if not self._measure_pts:
+                                self._measure_pts.append(pt)
+                                self.scene.set_probe_marker(hit["shown"], "A")
+                                self.render()
+                            else:
+                                p0 = self._measure_pts.pop(0)
+                                d = float(np.linalg.norm(np.asarray(pt) - np.asarray(p0)))
+                                self.scene.set_probe_marker(hit["shown"], f"d = {d:.3f} mm")
+                                self.render()
+                                self.distanceMeasured.emit(p0, pt, d)
+                    elif self._probe_mode:
                         hit = self.scene.pick_point(x, y)
                         if hit is not None:
                             self.last_probe = hit

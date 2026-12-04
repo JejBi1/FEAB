@@ -1,7 +1,8 @@
 """Result panel: the numbers of a solved analysis as tables (instead of the raw JSON summary).
 
 Tabs: Extremes (min / max of every field per case), Reactions (reactions of the supports and the equilibrium check), Safety
-(largest von Mises stress per part against Re / Rm of its material), Modes (frequencies / load factors and effective masses)
+(largest von Mises stress per part against Re / Rm of its material), Modes (frequencies / load factors and effective masses),
+Load path (the states of an arc-length or nonlinear static analysis: load factor, largest |u|, convergence, limit points)
 and Warnings (the solver warnings). Tabs without content are hidden. The data come from the session command
 `result_overview` (`feab.app.results_api`); `ResultsPanel.load(session, analysis)` runs it, `set_overview(dict)` shows any
 such dict.
@@ -18,6 +19,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QLabel, QPlainTex
 from feab.ui.i18n import tr
 
 _RED, _AMBER, _GREEN = QColor(200, 60, 50), QColor(205, 150, 30), QColor(60, 150, 80)
+PATH_HEADERS = {"arc": ["State", "Load factor", "Max |u| [mm]", "Negative pivots", "Limit point"],
+                "steps": ["Step", "Load case", "Load factor", "Max |u| [mm]", "Increments", "Iterations", "Cutbacks"]}
 SAFETY_WARN = 1.5            # a safety factor below this is amber, below 1 red
 SINGULARITY_NOTE = ("Peak stresses at supports, sharp inner corners and point loads are singularities: they grow with the mesh "
                     "refinement. Judge the safety on the stress away from them (hot spots / refined mesh).")
@@ -106,11 +109,14 @@ class ResultsPanel(QWidget):
 
         self.tbl_modes = _table(["Mode", "f [Hz] / factor", "Rigid", "Eff. mass x [%]", "y [%]", "z [%]", "Cum. x [%]", "y [%]", "z [%]"])
         self.tbl_modes.itemSelectionChanged.connect(self._on_modes)
+        self.tbl_path = _table(PATH_HEADERS["arc"])
+        self.tbl_path.itemSelectionChanged.connect(lambda: self._emit_case(self.tbl_path))
         self.txt_warnings = QPlainTextEdit()
         self.txt_warnings.setReadOnly(True)
 
         self._tabs = {"extremes": self.tabs.addTab(self.tbl_extremes, "Extremes"), "reactions": self.tabs.addTab(rx, "Reactions"),
                       "safety": self.tabs.addTab(sf, "Safety"), "modes": self.tabs.addTab(self.tbl_modes, "Modes"),
+                      "path": self.tabs.addTab(self.tbl_path, "Load path"),
                       "warnings": self.tabs.addTab(self.txt_warnings, "Warnings")}
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -119,6 +125,11 @@ class ResultsPanel(QWidget):
         self.clear()
 
     # ------------------------------------------------------------------------------------------------ data
+    @property
+    def kind(self) -> str:
+        """The result kind of the shown overview ('' without one)."""
+        return str(self._overview.get("kind", "")) if self._overview else ""
+
     def load(self, session, analysis: str) -> bool:
         """Fill the tables from the session (command `result_overview`); False (panel cleared) when it has no result."""
         from feab.app import CommandError
@@ -131,7 +142,7 @@ class ResultsPanel(QWidget):
 
     def clear(self) -> None:
         self._cases, self._overview = [], {}
-        for t in (self.tbl_extremes, self.tbl_reactions, self.tbl_balance, self.tbl_safety, self.tbl_modes):
+        for t in (self.tbl_extremes, self.tbl_reactions, self.tbl_balance, self.tbl_safety, self.tbl_modes, self.tbl_path):
             t.setRowCount(0)
         self.txt_warnings.clear()
         for i in self._tabs.values():
@@ -177,13 +188,29 @@ class ResultsPanel(QWidget):
         self.tabs.setTabVisible(self._tabs["modes"], bool(mrows))
         self.tbl_modes.horizontalHeaderItem(1).setText(tr("Load factor") if str(ov.get("kind", "")).endswith("buckling") else "f [Hz]")
 
+        path = ov.get("path") or []
+        arc = bool(path) and "negative_pivots" in path[0]
+        heads = PATH_HEADERS["arc" if arc else "steps"]
+        self.tbl_path.setColumnCount(len(heads))
+        self.tbl_path.setHorizontalHeaderLabels([tr(h) for h in heads])
+        if arc:
+            prows = [[r["case"], fmt(r["load_factor"]), fmt(r["max_u_mm"]), str(r["negative_pivots"]),
+                      (tr(r["limit"]), _AMBER) if r.get("limit") else ""] for r in path]
+        else:
+            prows = [[r["case"], str(r.get("load_case", "")), fmt(r["load_factor"]), fmt(r["max_u_mm"]),
+                      *["-" if r.get(k) is None else str(r[k]) for k in ("increments", "iterations")],
+                      ("-", None) if r.get("cutbacks") is None else (str(r["cutbacks"]), _AMBER if r["cutbacks"] else None)]
+                     for r in path]
+        _fill(self.tbl_path, prows)
+        self.tabs.setTabVisible(self._tabs["path"], bool(prows))
+
         warns = ov.get("warnings", [])
         self.txt_warnings.setPlainText("\n".join(warns))
         self.tabs.setTabVisible(self._tabs["warnings"], bool(warns))
         self.tabs.setTabText(self._tabs["warnings"], tr("Warnings ({n})", n=len(warns)) if warns else tr("Warnings"))
         self._set_status(ov, warns)
         first = next((i for i in self._tabs.values() if self.tabs.isTabVisible(i)), 0)
-        self.tabs.setCurrentIndex(self._tabs["modes"] if mrows else first)
+        self.tabs.setCurrentIndex(self._tabs["modes"] if mrows else self._tabs["path"] if prows else first)
 
     @staticmethod
     def _safety_cell(n):

@@ -123,7 +123,7 @@ deformace). Model je mnohem menší než model tet10 téhož tělesa.
 1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (prvky CAX6, CPS6, CPE6 a jejich rozvinutí do 3D prvků, *SOLID SECTION, *CLOAD, *BOUNDARY, *EXPANSION, *INITIAL CONDITIONS, *TEMPERATURE, *NODE PRINT, *EL FILE). https://www.dhondt.de/ccx_2.23.pdf
 2. D. A. Dunavant: High degree efficient symmetrical Gaussian quadrature rules for the triangle. International Journal for Numerical Methods in Engineering 21 (1985) 1129-1148.
 3. S. P. Timoshenko, J. N. Goodier: Theory of Elasticity, 3rd edition. McGraw-Hill, New York, 1970 (tlustostěnný válec; rotující kotouč stálé tloušťky; deska s kruhovým otvorem v tahu (Kirsch); tlustostěnná koule). (čísla oddílů neověřena)
-4. W. D. Pilkey: Peterson's Stress Concentration Factors, 2nd edition. Wiley, New York, 1997. Diagram 4.1 (deska konečné šířky se středovým kruhovým otvorem v tahu), náhrada `feab.analytic.notch.kt_plate_hole`.
+4. W. D. Pilkey: Peterson's Stress Concentration Factors, 2nd edition. Wiley, New York, 1997. Diagram 4.1 (deska konečné šířky se středovým kruhovým otvorem v tahu), náhrada `kt_plate_hole` v `tests/test_twod.py`.
 
 ## twod_modal
 

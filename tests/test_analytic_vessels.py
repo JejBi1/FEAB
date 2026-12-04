@@ -1,11 +1,11 @@
-"""Lame cylinders and spheres, interference fits and rotating discs against textbook formulas; one FE cross-check of a
-thick cylinder (structured tet10 sector mapped to polar coordinates, no Gmsh)."""
+"""Interference fits against textbook formulas; one FE cross-check of a thick cylinder against Lame (`vessels.cylinder`;
+structured tet10 sector mapped to polar coordinates, no Gmsh)."""
 import math
 
 import numpy as np
 import pytest
 
-from feab.analytic import registry
+from feab.analytic import registry, vessels
 from feab.model import SchemaError
 
 E, NU = 210000.0, 0.3
@@ -15,40 +15,6 @@ def calc(kind, **f):
     r = registry.calculate(kind, f)
     assert r["ok"], [c for c in r["self_check"] if not c["ok"]]
     return r
-
-
-def test_thick_cylinder_lame_textbook():
-    """r_i = 50, r_o = 100, p_i = 100: sigma_theta(r_i) = p (r_o^2 + r_i^2) / (r_o^2 - r_i^2) = 166.67, sigma_theta(r_o) = 66.67,
-    closed ends sigma_z = p r_i^2 / (r_o^2 - r_i^2) = 33.33; mean hoop stress = p r_i / t (equilibrium)."""
-    r = calc("pressure_cylinder", r_i=50, r_o=100, E=E, p_i=100, ends="closed")["results"]
-    assert r["sigma_theta_inner"] == pytest.approx(100 * (1e4 + 2500) / 7500, rel=1e-12)
-    assert r["sigma_theta_outer"] == pytest.approx(200 * 2500 / 7500, rel=1e-12)
-    assert r["sigma_z"][0] == pytest.approx(100 * 2500 / 7500, rel=1e-12)
-    assert r["sigma_theta_mean"] == pytest.approx(100 * 50 / 50, rel=1e-12)
-    # u_r(r_i) = r_i / E (sigma_t - nu (sigma_r + sigma_z)) with sigma_r = -p
-    assert r["u_r_inner"] == pytest.approx(50 / E * (166.6666667 - NU * (-100 + 33.3333333)), rel=1e-8)
-    assert r["r_vm_max"] == 50.0
-
-
-def test_external_pressure_and_plane_strain():
-    r = calc("pressure_cylinder", r_i=50, r_o=100, E=E, p_o=10, ends="plane_strain")["results"]
-    assert r["sigma_theta_inner"] == pytest.approx(-2 * 10 * 1e4 / 7500, rel=1e-12)       # -2 p_o r_o^2 / (r_o^2 - r_i^2)
-    assert r["eps_z"] == 0.0 and r["sigma_z"][0] == pytest.approx(NU * (r["sigma_r"][0] + r["sigma_theta"][0]), rel=1e-12)
-
-
-def test_thin_wall_limit_of_lame():
-    """r / t = 1000: the Lame hoop stress tends to the boiler formula p r_m / t (difference ~ t / (2 r))."""
-    r = calc("pressure_cylinder", r_i=1000, r_o=1001, E=E, p_i=1.0)["results"]
-    assert r["sigma_theta_inner"] == pytest.approx(r["sigma_theta_thin"], rel=1e-3)
-    assert r["sigma_z"][0] == pytest.approx(r["sigma_z_thin"], rel=1e-3)
-    s = calc("pressure_cylinder", r_i=1000, r_o=1001, E=E, p_i=1.0, shape="sphere")["results"]
-    assert s["sigma_theta_inner"] == pytest.approx(1000.5 / 2, rel=1e-3)
-
-
-def test_thick_sphere():
-    """sigma_t(r_i) = p (r_o^3 + 2 r_i^3) / (2 (r_o^3 - r_i^3)) (Timoshenko & Goodier)."""
-    r = calc("pressure_cylinder", r_i=50, r_o=100, E=E, p_i=100, shape="sphere")["results"]
-    assert r["sigma_theta_inner"] == pytest.approx(100 * (1e6 + 2 * 125000) / (2 * 875000), rel=1e-12)
 
 
 def test_press_fit_equal_materials_and_temperature():
@@ -72,32 +38,17 @@ def test_press_fit_equal_materials_and_temperature():
 
 
 def test_press_fit_hollow_shaft_and_loss_speed():
-    """At the loss speed the operating pressure is zero (rotating_disc and press_fit agree)."""
+    """At the loss speed the operating pressure is zero."""
     st = {"E": E, "alpha": 0.0}
-    d = calc("rotating_disc", r_o=100, r_i=25, E=E, rpm=1000, interference=0.04)["results"]
-    f = calc("press_fit", D_F=50, D_a=200, L=40, U_max=0.04, shaft=st, hub=st, speed_rpm=d["loss_speed_rpm"])["results"]
-    assert f["loss_speed_rpm"] == pytest.approx(d["loss_speed_rpm"], rel=1e-12)
+    n0 = calc("press_fit", D_F=50, D_a=200, L=40, U_max=0.04, shaft=st, hub=st)["results"]["loss_speed_rpm"]
+    f = calc("press_fit", D_F=50, D_a=200, L=40, U_max=0.04, shaft=st, hub=st, speed_rpm=n0)["results"]
+    assert f["loss_speed_rpm"] == pytest.approx(n0, rel=1e-12)
     assert f["states"]["operation_max"]["p"] == pytest.approx(0.0, abs=1e-9)
     h = calc("press_fit", D_F=50, D_a=100, D_i=20, L=50, U_max=0.05, shaft=st, hub=st)["results"]["states"]["assembly_max"]
     Qi = 0.4
     assert h["shaft_sigma_theta_bore"] == pytest.approx(-2 * h["p"] / (1 - Qi ** 2), rel=1e-12)
     with pytest.raises(SchemaError):
         registry.calculate("press_fit", {"D_F": 50, "D_a": 40, "L": 5, "U_max": 0.01, "shaft": st, "hub": st})
-
-
-def test_rotating_disc_textbook():
-    """Solid disc: centre sigma_r = sigma_t = (3 + nu)/8 rho w^2 r_o^2; small bore: sigma_t(r_i) -> (3 + nu)/4 rho w^2 r_o^2
-    (twice the solid centre); bore: sigma_r,max = (3 + nu)/8 rho w^2 (r_o - r_i)^2 at sqrt(r_i r_o) (Timoshenko & Goodier)."""
-    rho, om = 7.85e-9, 1000.0
-    w = rho * om ** 2
-    s = calc("rotating_disc", r_o=200, E=E, rho=rho, omega=om)["results"]
-    assert s["sigma_r"][0] == pytest.approx((3 + NU) / 8 * w * 200 ** 2, rel=1e-12)
-    small = calc("rotating_disc", r_o=200, r_i=0.01, E=E, rho=rho, omega=om)["results"]
-    assert small["sigma_theta_max"] == pytest.approx((3 + NU) / 4 * w * 200 ** 2, rel=1e-6)
-    b = calc("rotating_disc", r_o=200, r_i=50, E=E, rho=rho, omega=om)["results"]
-    assert b["sigma_r_max"] == pytest.approx((3 + NU) / 8 * w * 150 ** 2, rel=1e-12) and b["r_sigma_r_max"] == pytest.approx(100.0)
-    ring = calc("rotating_disc", r_o=200, r_i=199.9, E=E, rho=rho, omega=om)["results"]
-    assert ring["sigma_theta_max"] == pytest.approx(w * 200 ** 2, rel=1e-3)                  # thin ring: rho w^2 r^2
 
 
 def _ring_sector(r_i, r_o, h, n=(4, 6, 1)):
@@ -127,7 +78,9 @@ def test_fe_thick_cylinder_matches_lame():
     p.analyses = [Analysis(name="S", supports=[load_feature(s) for s in sup],
                            cases=[LoadCase("P", [load_feature({"kind": "pressure", "selection": "F1", "value": 100.0})])])]
     res = static.solve(build(p, m, p.analyses[0]))
-    lame = calc("pressure_cylinder", r_i=50, r_o=100, E=E, p_i=100, ends="open")["results"]
+    a, _, u, _ = vessels.cylinder(50.0, 100.0, 100.0, 0.0, E, NU, ends="open")              # Lame
+    lame = {"u_r_inner": float(u(50.0)), "u_r_outer": float(u(100.0)), "sigma_theta_inner": float(a.st(50.0)),
+            "sigma_theta_outer": float(a.st(100.0))}
     x = m.nodes
     r = np.hypot(x[:, 0], x[:, 1])
     U = res.U[:, :, 0]

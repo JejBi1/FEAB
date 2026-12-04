@@ -206,6 +206,11 @@ class MeshSettings:
     min_size: float = field(0.0, unit="mm", min=0.0, help="Smallest element size (0 = no limit)")
     part_sizes: dict[str, float] = field(default_factory=dict, unit="mm", help="Element size per part")
     algorithm: int = field(10, choices=(1, 4, 10), help="Gmsh 3D algorithm: 1 Delaunay, 4 Frontal, 10 HXT")
+    algorithm_2d: int = field(6, choices=(1, 5, 6, 8), help="Gmsh 2D algorithm: 1 MeshAdapt, 5 Delaunay, 6 Frontal, 8 Frontal-Quads")
+    threads: int = field(1, min=1, help="Gmsh threads (1 = deterministic mesh; >1 = faster 3D meshing)")
+    curvature_elements: int = field(0, min=0, help="Curvature refinement: elements per 2 pi radians (0 = off)")
+    high_order_optimize: int = field(0, choices=(0, 1, 2), help="High-order curved node optimizer: 0 off, 1 elastic, 2 fast elastic")
+    second_order_linear: bool = field(False, help="Straight mid-side nodes (True) or curved on CAD geometry (False)")
     spheres: list[RefineSphere] = field(default_factory=list, help="Local refinement spheres {center, radius, size, transition}")
     face_sizes: list[RefineFaces] = field(default_factory=list, help="Element size on selections {selection, size, transition}")
     parts: list[str] = field(default_factory=list, help="Mesh only these parts (empty = all; a submodel of one part)")
@@ -214,7 +219,8 @@ class MeshSettings:
 
 
 # keys written only when they are used (a project without them is saved as before)
-OPTIONAL_MESH_KEYS = ("spheres", "face_sizes", "parts", "imprints", "geometry")
+OPTIONAL_MESH_KEYS = ("algorithm_2d", "threads", "curvature_elements", "high_order_optimize", "second_order_linear",
+                      "spheres", "face_sizes", "parts", "imprints", "geometry")
 
 
 @dc.dataclass

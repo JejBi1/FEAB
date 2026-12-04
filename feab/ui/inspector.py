@@ -42,7 +42,7 @@ class Inspector(QWidget):
         self.session = session
         self.edit_new = edit_new                         # after an add, show the new item for editing
         self._fschemas: dict = session.run("feature_kinds")
-        self._atypes: dict = session.run("analysis_types")
+        self._atypes: dict | None = None
         self._apply: Callable[[], tuple[str, str, Any]] | None = None
         self.form: SchemaForm | None = None
         self.editor: MaterialEditor | None = None
@@ -344,9 +344,14 @@ class Inspector(QWidget):
     def _new_mesh(self, kind: str, key: Any, initial: dict | None) -> None:
         self._mesh_page(None, initial)
 
+    def analysis_types(self) -> dict:
+        if self._atypes is None:
+            self._atypes = self.session.run("analysis_types")
+        return self._atypes
+
     def _edit_analysis(self, kind: str, key: Any) -> None:
         a = self.session.project_data().analysis(key)
-        meta = self._atypes["types"][a.type]
+        meta = self.analysis_types()["types"][a.type]
 
         def build():
             p = self.session.project_data()
@@ -371,7 +376,7 @@ class Inspector(QWidget):
         def build():
             p = self.session.project_data()
             schema = {"properties": {"name": {"type": "string", "default": f"Analysis_{len(p.analyses) + 1}"},
-                                     "type": {"type": "string", "enum": list(self._atypes["types"]), "default": "static"},
+                                     "type": {"type": "string", "enum": list(self.analysis_types()["types"]), "default": "static"},
                                      "mesh": {"type": "string", "enum": p.mesh_names(), "default": DEFAULT_MESH}}}
             return SchemaForm(schema, initial=initial)
 
@@ -409,8 +414,9 @@ class Inspector(QWidget):
 
     def _kinds_for(self, analysis: str, domain: str) -> list[str]:
         a = self.session.project_data().analysis(analysis)
-        meta = self._atypes["types"][a.type]
-        all_exc = {e for t in self._atypes["types"].values() for e in t["excitations"]}
+        atypes = self.analysis_types()["types"]
+        meta = atypes[a.type]
+        all_exc = {e for t in atypes.values() for e in t["excitations"]}
         if domain == "probe":
             return ["probe"]
         return [k for k, s in self._fschemas.items()

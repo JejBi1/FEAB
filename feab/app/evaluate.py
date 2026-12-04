@@ -10,10 +10,10 @@ import dataclasses as dc
 import numpy as np
 
 from feab.app.results_api import STRESS_3D, _case_index, _field_name, unit_of, view_and_mesh
-from feab.app.session import CommandError, Session, command
+from feab.app.session import NODAL_RESULTS, STATIC_RESULTS, CommandError, Session, command
 
 
-@command(readonly=True)
+@command(readonly=True, results=NODAL_RESULTS)
 def path_results(self: Session, analysis: str, start: list[float], end: list[float], points: int = 41, case: str = "",
                  fields: list[str] | None = None, step: int = -1, linearize: bool = True, tolerance: float = 0.0) -> dict:
     """The nodal fields of a solved analysis on the straight path from `start` to `end` (mm), `points` equally spaced
@@ -55,7 +55,7 @@ def path_results(self: Session, analysis: str, start: list[float], end: list[flo
     return out
 
 
-@command(readonly=True)
+@command(readonly=True, results=STATIC_RESULTS)
 def section_force(self: Session, analysis: str, point: list[float], normal: list[float] | None = None,
                   parts: list[str] | None = None, cases: str = "") -> dict:
     """Force and moment through a cut of a solved static analysis: the plane through `point` with the `normal` (the
@@ -80,7 +80,7 @@ def section_force(self: Session, analysis: str, point: list[float], normal: list
         raise CommandError(f"section_force: {e}") from None
 
 
-@command(readonly=True)
+@command(readonly=True, results=STATIC_RESULTS)
 def error_estimate(self: Session, analysis: str, cases: str = "", top: int = 10) -> dict:
     """Zienkiewicz-Zhu estimate of the discretization error of a solved static analysis (energy norm): per case the
     global relative error eta (sqrt of error energy / (strain energy + error energy)) and the `top` elements with the
@@ -110,7 +110,7 @@ def error_estimate(self: Session, analysis: str, cases: str = "", top: int = 10)
     return {"analysis": analysis, "elements": int(len(mesh.tets)), "cases": out}
 
 
-@command(readonly=True)
+@command(readonly=True, results=STATIC_RESULTS)
 def plasticity_assessment(self: Session, analysis: str, case: str = "", n: int = 5, radius: float = 0.0,
                           strain_limit: float = 0.0, plastic_zone_limit: float = 0.05) -> dict:
     """Local elastic-plastic stress and strain at the von Mises peaks of a linear static result above the yield: the
@@ -143,7 +143,7 @@ def plasticity_assessment(self: Session, analysis: str, case: str = "", n: int =
     return {"analysis": analysis, "radius_mm": r, "cases": out, "warnings": warn}
 
 
-@command(readonly=True)
+@command(readonly=True, results=STATIC_RESULTS)
 def margins(self: Session, analysis: str, cases: str = "", FOSY: float = 1.1, FOSU: float = 1.25, KM: float = 1.0,
             KP: float = 1.0, KQ: float = 1.0, unit_cases: dict | None = None, axial_g: float = 0.0, lateral_g: float = 0.0,
             axis: str = "z", directions: int = 8, exclude: list[str] | None = None, exclude_radius: float = 0.0,
@@ -226,7 +226,7 @@ def margins(self: Session, analysis: str, cases: str = "", FOSY: float = 1.1, FO
             "nodes_not_counted": int((~keep).sum())}
 
 
-@command(readonly=True)
+@command(readonly=True, results=("response",))
 def sine_assessment(self: Session, analysis: str, probe: str, case: str = "", key: str = "acc_g", component: str = "",
                     limit: float | list | None = None, min_amplification: float = 1.5, max_peaks: int = 10) -> dict:
     """Sine vibration at a probe of a solved harmonic analysis (sine base input): the resonance search on the probe
@@ -269,7 +269,7 @@ def sine_assessment(self: Session, analysis: str, probe: str, case: str = "", ke
     return out
 
 
-@command(readonly=True)
+@command(readonly=True, results=("frame",))
 def steel_check(self: Session, analysis: str, cases: str = "", members: list[str] | None = None,
                 buckling: dict | None = None, restrained: list[str] | None = None, gamma_M0: float = 1.0,
                 gamma_M1: float = 1.0) -> dict:

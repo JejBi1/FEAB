@@ -20,7 +20,6 @@ import numpy as np
 from feab.discrete import Context, DiscretizationError
 from feab.discrete import PointMass as PointMassRecord
 from feab.kernel import integrate
-from feab.kernel.constraints import rigid_mass
 from feab.model.schema import Feature, SchemaError, Vec3, feature, field
 
 BEHAVIORS = ("rigid", "deformable")
@@ -72,6 +71,7 @@ class PointMass(Feature):
             raise SchemaError(f"point_mass on {self.selection!r}: the inertia tensor is not positive semi-definite")
 
     def discretize(self, ctx: Context) -> None:
+        from feab.kernel.constraints import rigid_mass
         label = f"point_mass on {self.selection!r}"
         tris = ctx.faces(self.selection)
         p = integrate.area_properties(ctx.mesh.nodes, tris)[1] if self.point is None else np.asarray(self.point, float)

@@ -72,11 +72,18 @@ def _result_checks(res) -> dict:
 _COMMANDS: dict[str, Callable] = {}
 
 
-def command(fn: Callable | None = None, *, readonly: bool = False):
+NODAL_RESULTS = ("static", "thermal", "transient", "modal", "buckling", "response", "fatigue", "check")   # ResultView kinds
+STATIC_RESULTS = ("static",)
+
+
+def command(fn: Callable | None = None, *, readonly: bool = False, results: tuple[str, ...] = ()):
     """Register a session command. `@command(readonly=True)` = the command only reads the session (no change, no
-    long calculation), so a server may answer it while another command runs (attribute `readonly` of the function)."""
+    long calculation), so a server may answer it while another command runs (attribute `readonly` of the function).
+    `results` = the kinds of result the command evaluates (`result_overview` kind: a `ResultView` kind such as 'static',
+    or 'frame'); empty = it does not need a result. The window offers the command only for those results."""
     def register(f: Callable) -> Callable:
         f.readonly = readonly                       # type: ignore[attr-defined]  # read by is_readonly
+        f.results = tuple(results)                  # type: ignore[attr-defined]  # read by Session.commands
         old = _COMMANDS.get(f.__name__)
         if old is not None and (old.__module__, old.__qualname__) != (f.__module__, f.__qualname__):
             raise RuntimeError(f"command {f.__name__!r} is defined twice ({old.__module__} and {f.__module__})")
@@ -222,7 +229,7 @@ class Session:
             params = {p: {"required": a.default is inspect.Parameter.empty,
                           **({} if a.default is inspect.Parameter.empty else {"default": a.default})}
                       for p, a in sig.parameters.items() if p != "self" and a.kind != a.VAR_KEYWORD}
-            out[name] = {"help": inspect.getdoc(fn) or "", "params": params}
+            out[name] = {"help": inspect.getdoc(fn) or "", "params": params, "results": list(getattr(fn, "results", ()))}
         return out
 
     def run(self, name: str, /, **args) -> Any:
@@ -926,7 +933,7 @@ class Session:
         except (calculix.CcxError, calculix.DeckError) as e:
             raise CommandError(f"cross_check: {e}") from None
 
-    @command
+    @command(results=STATIC_RESULTS)
     @_on_snapshot
     def assess_bolts(self, analysis: str, cases: str = "", per_bolt: dict | None = None,
                      preload_meaning: str = "after_settlement", pairs: list | None = None, **overrides) -> dict:
@@ -949,7 +956,7 @@ class Session:
         except BoltAssessmentError as e:
             raise CommandError(f"assess_bolts: {e}") from None
 
-    @command
+    @command(results=STATIC_RESULTS)
     @_on_snapshot
     def bolt_margins(self, analysis: str, cases: str = "", scatter: float = 0.25, F_Z: float | None = None,
                      dF_th: float = 0.0, FOSY: float = 1.1, FOSU: float = 1.25, FOS_sep: float = 1.2, FOS_slip: float = 1.1,
@@ -998,7 +1005,7 @@ class Session:
                 "minimum": {"bolt": worst[0], "MoS_min": worst[1]} if worst else None,
                 "pass": worst is None or worst[1] >= 0.0}
 
-    @command
+    @command(results=STATIC_RESULTS)
     @_on_snapshot
     def assess_welds(self, analysis: str, cases: str = "", pairs: list | None = None) -> dict:
         """Assess every FE weld (connection 'weld') of a static analysis: per weld and case the segment table (line

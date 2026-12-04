@@ -35,9 +35,7 @@ from feab.analytic.bolt_vdi2230 import bolt_compliance
 from feab.analytic.frame import Elements, beam_k, beam_kg, beam_m
 from feab.discrete import Context, DiscretizationError
 from feab.kernel import integrate
-from feab.kernel.constraints import axes, rigid_mass, to_global
 from feab.model.schema import Feature, SchemaError, feature, field
-from feab.post import bolt_clamp
 
 SHEAR_COEFFICIENT = 0.9                  # shear area kappa A of the round section (Timoshenko)
 PRELOAD_CASE = "Bolt preload"
@@ -213,6 +211,7 @@ class Bolt(Feature):
         G = E / (2.0 * (1.0 + 0.3))
         A = L / (E * delta)
         I = A * A / (4.0 * np.pi)                                      # pi d_eq^4 / 64 with pi d_eq^2 / 4 = A
+        from feab.kernel.constraints import axes, rigid_mass, to_global
         R = axes(pb - pa)
         K = to_global(beam_k(L, E, G, A, I, I, 2.0 * I, SHEAR_COEFFICIENT * A, SHEAR_COEFFICIENT * A)[0], R)
         l_free = L - sum(ln for ln, _ in self.shank)
@@ -255,6 +254,7 @@ class Bolt(Feature):
     def finalize(cls, ctx: Context, analysis, arrays: dict, info: dict) -> None:
         """After the constraints are in `arrays`: the interface regions of the clamp force F_K (`feab/post/bolt_clamp.py`) for
         the analysis types that report it."""
+        from feab.post import bolt_clamp
         if "constraints" in info and analysis.type in bolt_clamp.TYPES:
             carr, cinfo = bolt_clamp.regions(ctx, analysis, info["constraints"]["beams"])
             arrays.update(carr)

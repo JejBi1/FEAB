@@ -76,6 +76,14 @@ def test_bar_in_compression_passes_its_limit_point(tmp_path):
     assert p["load_factor"][-1] < lim[0]["load_factor"] and p["negative_pivots"][-1] > 0    # past it: indefinite tangent
     assert st.min() < 1 / np.sqrt(3) and r.info["arc_length"]["stopped_by"] == "max_displacement"
     assert max(r.equilibrium.values()) < 1e-8
+    # the states are one load path: a table row per case (window: the Load path tab) and the sequence animation
+    rows = s.run("result_overview", analysis="R")["path"]
+    keep = r.info["arc_length"]["saved_steps"]
+    assert [x["case"] for x in rows] == list(r.case_names) and [x["step"] for x in rows] == keep
+    assert [x["load_factor"] for x in rows] == pytest.approx(p["load_factor"][keep])
+    assert [x["limit"] for x in rows if x["limit"]] == ["maximum"] and rows[-1]["negative_pivots"] > 0
+    from feab.app.results_api import describe
+    assert describe(r).animation == "sequence"
 
 
 def test_refusals(tmp_path):

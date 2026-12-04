@@ -10,7 +10,10 @@ import numpy as np
 
 from feab.discrete import Context, DiscretizationError
 from feab.model.schema import Feature, SchemaError, Vec3, feature, field
-from feab.post.probes import DEFAULT_QUANTITIES, LOCATIONS, QUANTITIES, ProbeError, locate
+
+DEFAULT_QUANTITIES = ("displacement", "acceleration", "von_mises")
+QUANTITIES = ("displacement", "acceleration", "von_mises", "stress")
+LOCATIONS = ("interpolate", "node")
 
 
 @feature("probe", "tool", "Probe")
@@ -38,6 +41,7 @@ class Probe(Feature):
             raise SchemaError(f"probe {self.name!r}: unknown quantity {', '.join(bad)} (known: {', '.join(QUANTITIES)})")
 
     def discretize(self, ctx: Context) -> None:
+        from feab.post.probes import ProbeError, locate
         quantities = list(dict.fromkeys(self.quantities))
         if self.point is not None:
             try:

@@ -13,6 +13,7 @@ refinement limit is accepted with a warning in its info; above `ACCEPT_BE` it is
 from __future__ import annotations
 
 import dataclasses as dc
+import os
 import time
 
 import numpy as np
@@ -149,11 +150,13 @@ class Factorization:
         import scipy.sparse as sp
         t0 = time.perf_counter()
 
+        nth = threads if threads > 0 else (min(os.cpu_count() or 4, 8) if n >= 20_000 else 0)
+
         def analyze():                                     # the pattern only (shared in the worker: feab.kernel.cache)
-            A = sp.csc_matrix((np.asarray(data, np.float32), indices, indptr), shape=(n, n))
+            A = sp.csc_matrix((np.asarray(data, np.float64), indices, indptr), shape=(n, n))
             A.has_canonical_format = True
-            return rslab.analyze(A, path="ldlt", threads=threads) if threads else rslab.analyze(A, path="ldlt")
-        sym = memo("analysis", (indptr, indices, threads), analyze)
+            return rslab.analyze(A, path="ldlt", threads=nth) if nth else rslab.analyze(A, path="ldlt")
+        sym = memo("analysis", (indptr, indices, nth), analyze)
         self.times["analysis"] = time.perf_counter() - t0
         plan = {p: sym.memory_plan(p, nrhs=max(nrhs, 1))["peak_bytes"] / GB for p in ("float64", "float32")}
         budget_gb = _budget_after_release(budget_gb, own_budget, plan["float64"] if precision in ("auto", "float64") else plan[precision])
@@ -177,7 +180,10 @@ class Factorization:
         t0 = time.perf_counter()
         f, failure, singular, inertia = None, "", False, (0, 0, 0)
         try:
-            f = self._sym.factor(np.ascontiguousarray(data, dtype=dtype))
+            if dtype == np.float32:
+                f = self._sym.factor(np.ascontiguousarray(data, dtype=np.float64), factor_dtype="float32")
+            else:
+                f = self._sym.factor(np.ascontiguousarray(data, dtype=np.float64))
         except RuntimeError as e:
             failure, singular = f"the factorization failed ({e})", True
         if f is not None:
@@ -245,7 +251,7 @@ class Factorization:
             X = self._lu.solve(B)
             info = {"refinements": 0}
         else:
-            X = np.asarray(self._f.solve_many(np.ascontiguousarray(B, self._dtype)), np.float64).reshape(B.shape)
+            X = np.asarray(self._f.solve_many(B), np.float64).reshape(B.shape)
             A, nA = self._operator()
             it = 0
             while True:
@@ -253,7 +259,7 @@ class Factorization:
                 be = float(np.max(np.abs(R).max(axis=0) / (nA * np.abs(X).max(axis=0) + np.abs(B).max(axis=0) + 1e-300)))
                 if be <= tol or it >= max_refine:
                     break
-                X += np.asarray(self._f.solve_many(np.ascontiguousarray(R, self._dtype)), np.float64).reshape(B.shape)
+                X += np.asarray(self._f.solve_many(np.ascontiguousarray(R, np.float64)), np.float64).reshape(B.shape)
                 it += 1
             info = {"refinements": it, "backward_error": be}
             if be > ACCEPT_BE:
@@ -275,7 +281,7 @@ class Factorization:
         if self.plan.engine == "scipy-splu":
             X = self._lu.solve(B2)
         else:
-            X = np.asarray(self._f.solve_many(np.ascontiguousarray(B2, self._dtype)), np.float64).reshape(B2.shape)
+            X = np.asarray(self._f.solve_many(B2), np.float64).reshape(B2.shape)
         self.times["solve"] = self.times.get("solve", 0.0) + time.perf_counter() - t0
         return X[:, 0] if one else X
 
@@ -339,7 +345,8 @@ class SymmetricSweep:
         if self.rslab:
             A = sp.csc_matrix((np.ones(len(indices), self.dtype), indices, indptr), shape=(n, n))
             A.has_canonical_format = True
-            self._sym = rslab.analyze(A, path="ldlt", threads=threads) if threads else rslab.analyze(A, path="ldlt")
+            nth = threads if threads > 0 else (min(os.cpu_count() or 4, 8) if n >= 20_000 else 0)
+            self._sym = rslab.analyze(A, path="ldlt", threads=nth) if nth else rslab.analyze(A, path="ldlt")
             need = self._sym.memory_plan(self.dtype.name, nrhs=max(nrhs, 1))["peak_bytes"] / GB
             budget_gb = _budget_after_release(budget_gb, own_budget, need)
             if budget_gb is not None and need > budget_gb:

@@ -1,0 +1,433 @@
+"""SolidWorks-inspired Light (default) and Graphite Dark QSS themes plus crisp monochrome SVG icons."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtCore import QByteArray, QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtSvg import QSvgRenderer
+
+THEMES = ("light", "dark")
+APP_ID = "FEAB.FEAB"            # Windows AppUserModelID: the taskbar shows the icon of FEAB, not that of python.exe
+APP_ICON_FILES = tuple(Path(__file__).resolve().parent / "data" / n for n in ("app.ico", "app.png"))   # the FEA Studio icon
+
+
+def app_icon() -> QIcon:
+    """The icon of the application (windows, taskbar): the ICO (sharp 16 ... 128 px) and the PNG (256 px); the same picture
+    as FEA Studio (its installer/icons/fea_studio.ico / .png, copied: FEAB imports nothing of FEA Studio). Empty when the
+    files are missing."""
+    icon = QIcon()
+    for p in APP_ICON_FILES:
+        if p.is_file():
+            icon.addFile(str(p))
+    return icon
+
+# Own icon set: outline strokes on a 24 x 24 grid (round caps and joins, no fill), drawn in the colour of the theme by
+# `svg_icon`. Every name a button asks for must be a key here (tests/test_ui_icons.py); an unknown name is drawn as "model".
+_ICONS: dict[str, str] = {
+    # phases and project
+    "schematic": '<rect x="3" y="3" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/>'
+                 '<rect x="14" y="3" width="7" height="6" rx="1.5"/><path d="M10 6h4M6.5 9v6a3 3 0 0 0 3 3H14"/>',
+    "model": '<path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/>',
+    "assembly": '<path d="M12 3 21 7.5 12 12 3 7.5z"/><path d="M3 12l9 4.5 9-4.5"/><path d="M3 16.5 12 21l9-4.5"/>',
+    "setup": '<path d="M12 3v10"/><path d="m8 9 4 4 4-4"/><path d="M4 17h16"/><path d="m6 17-2 3m6-3-2 3m6-3-2 3m6-3-2 3"/>',
+    "results": '<rect x="4" y="3" width="5" height="18" rx="1"/><path d="M4 9h5M4 15h5"/><path d="M13 19l3-5 2.5 2L21 8"/>',
+    "open": '<path d="M3 18V6a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v2"/><path d="M3 18l3-8h15l-3 8z"/>',
+    "new": '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M12 11v6M9 14h6"/>',
+    "save": '<path d="M5 3h11l4 4v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M8 3v5h7V3"/>'
+            '<rect x="7" y="13" width="10" height="8" rx=".5"/>',
+    "step": '<path d="M12 9 19 12.5v6L12 22l-7-3.5v-6z"/><path d="M5 12.5 12 16l7-3.5M12 16v6"/><path d="M12 2v5m-2.5-2.5L12 7l2.5-2.5"/>',
+    "add": '<path d="M12 5v14M5 12h14"/>',
+    "mesh": '<path d="M3 20 12 4l9 16z"/><path d="M7.5 12h9M12 20l-4.5-8M12 20l4.5-8"/>',
+    "check": '<path d="m5 12.5 4.5 4.5L19 7"/>',
+    "solve": '<path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12z"/>',
+    "report": '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M9 18v-3m3 3v-6m3 6v-2"/>',
+    "calc": '<rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8 6.5h8"/>'
+            '<path d="M8.5 11h.01M12 11h.01M15.5 11h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01M8.5 18h.01M12 18h.01M15.5 18h.01"/>',
+    "export": '<path d="M12 15V3M7.5 7.5 12 3l4.5 4.5"/><path d="M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>',
+    "popout": '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
+    "hide": '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    "replace": '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/>'
+               '<path d="M20 21v-5h-5"/>',
+    # the view
+    "fit": '<path d="M3 8V4a1 1 0 0 1 1-1h4m8 0h4a1 1 0 0 1 1 1v4m0 8v4a1 1 0 0 1-1 1h-4m-8 0H4a1 1 0 0 1-1-1v-4"/>'
+           '<rect x="8" y="8" width="8" height="8" rx="1"/>',
+    "probe": '<circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.5"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/>',
+    "measure": '<path d="M3 16.5 16.5 3 21 7.5 7.5 21z"/><path d="m7 12.5 2 2m1-5 2 2m1-5 2 2"/>',
+    "section": '<path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M2 15 22 9" stroke-dasharray="3 2.5"/>',
+    "palette": '<rect x="4" y="3" width="6" height="18" rx="1"/><path d="M4 9h6M4 15h6"/><path d="M14 4h3m-3 8h6m-6 8h3"/>',
+    # the animation
+    "play": '<path d="M7 4.6v14.8a.6.6 0 0 0 .9.5l11.2-7.4a.6.6 0 0 0 0-1L7.9 4.1a.6.6 0 0 0-.9.5z"/>',
+    "pause": '<path d="M8 5v14M16 5v14"/>',
+    "first": '<path d="M6 5v14"/><path d="M18 5.5 9 12l9 6.5z"/>',
+    "prev": '<path d="m15 5-7 7 7 7"/>',
+    "next": '<path d="m9 5 7 7-7 7"/>',
+    "last": '<path d="M18 5v14"/><path d="M6 5.5 15 12l-9 6.5z"/>',
+    "loop": '<path d="m17 2.5 3 3-3 3"/><path d="M4 11.5v-2a4 4 0 0 1 4-4h12"/><path d="m7 21.5-3-3 3-3"/>'
+            '<path d="M20 12.5v2a4 4 0 0 1-4 4H4"/>',
+    "film": '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14M17 5v14M3 9.5h4m-4 5h4m10-5h4m-4 5h4"/>',
+    "camera": '<path d="M4 7h3l2-3h6l2 3h3a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/>'
+              '<circle cx="12" cy="13" r="4"/>',
+    "table": '<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 9h18M3 14.5h18M9 4v16m6-16v16"/>',
+    "compare": '<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M12 4v16"/><path d="m6 10 2 2-2 2m12-4-2 2 2 2"/>',
+    "filter": '<path d="M3 4h18l-7 8.5V19l-4 2v-8.5z"/>',
+    "csys": '<path d="M5 19V5m0 14h14M5 19l9-6"/><path d="m3 7 2-2 2 2m10 10 2 2-2 2"/>',
+    # result tools and assessments
+    "hotspot": '<path d="M12 3c1 4 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1.5-4 2.5-5 .5 2 1.5 3 2.5 3 0-3-1-5 0-8z"/>',
+    "path": '<circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/><path d="M6.4 17.6 17.6 6.4" stroke-dasharray="2.5 2.5"/>',
+    "cut": '<path d="M4 8h16v8H4z"/><path d="M12 2v6m0 8v6"/><path d="m9.5 4.5 2.5-2.5 2.5 2.5m-5 15 2.5 2.5 2.5-2.5"/>',
+    "estimate": '<path d="M12 3 22 20H2z"/><path d="M12 10v4m0 3h.01"/>',
+    "refine": '<rect x="3" y="3" width="18" height="18" rx="1"/><path d="M12 3v18M3 12h18m-13.5 0v9M3 16.5h9"/>',
+    "convergence": '<path d="M3 20h18M3 4v16"/><path d="M5 18c3-9 7-11 15-11"/><path d="M5 7h15" stroke-dasharray="2 2.5"/>',
+    "margin": '<path d="M12 3 20 6v6c0 4.5-3.5 8-8 9-4.5-1-8-4.5-8-9V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',
+    "plasticity": '<path d="M3 21V3m0 18h18"/><path d="M3 21 9 9c3-2 7-2.5 12-2.5"/>',
+    "combine": '<path d="M18 4H6l7 8-7 8h12"/>',
+    "envelope": '<path d="M3 8c4-4 8 2 12-1s4-2 6-2M3 16c4 4 8-2 12 1s4 2 6 2"/><path d="M3 12h18" stroke-dasharray="2 2.5"/>',
+    "bolt": '<path d="M7 3h10l2 3.5-2 3.5H7L5 6.5z"/><path d="M9 10v11h6V10m-6 3.5h6M9 17h6"/>',
+    "weld": '<path d="M3 20h18M10 20V5"/><path d="M10 20v-6l6 6z"/>',
+    "steel": '<path d="M5 4h14M5 20h14M12 4v16"/>',
+    "sine": '<path d="M2 12c2.7-8 5.3-8 8 0s5.3 8 8 0c1-3 2.5-4 4-4"/>',
+}
+ICON_NAMES = frozenset(_ICONS)
+ICON_SIZES = {"small": 16, "medium": 22, "large": 32}     # px of the ribbon icons (View > Icon size); bars: `bar_icon_px`
+
+
+def bar_icon_px(ribbon_px: int) -> int:
+    """px of the icons of the toolbars, the view header and the animation bar for a ribbon icon size."""
+    return max(14, round(0.8 * ribbon_px))
+
+_PALETTES = {
+    "light": {
+        "chrome": "#e6e8eb",
+        "panel": "#f7f8fa",
+        "head": "#eceef1",
+        "input": "#ffffff",
+        "border": "#b8bfc9",
+        "border_soft": "#dfe3e8",
+        "text": "#111827",
+        "muted": "#4b5563",
+        "ribbon_text": "#2d3748",        # labels of the ribbon buttons: a touch softer than the text
+        "caption": "#8b95a5",            # group captions of the ribbon: small, quiet
+        "ribbon_icon": "#2f5f98",        # icons of the ribbon: a muted engineering blue, set off from the labels
+        "sel_bg": "#2b6cb0",
+        "sel_fg": "#ffffff",
+        "accent": "#d97706",
+        "btn_bg": "#ffffff",
+        "btn_hover": "#eef2f7",
+        "btn_border": "#b5bcc7",
+        "icon": "#1f2937",
+        "vp_bot": (0.812, 0.878, 0.961),
+        "vp_top": (0.973, 0.980, 0.988),
+    },
+    "dark": {
+        "chrome": "#1b1d22",
+        "panel": "#23262d",
+        "head": "#2b2f38",
+        "input": "#16181d",
+        "border": "#3f4654",
+        "border_soft": "#2f343f",
+        "text": "#eef1f5",
+        "muted": "#aeb6c4",
+        "ribbon_text": "#cfd5de",
+        "caption": "#737d8e",
+        "ribbon_icon": "#8fb3e3",
+        "sel_bg": "#2b6cb0",
+        "sel_fg": "#ffffff",
+        "accent": "#f59e0b",
+        "btn_bg": "#2f343e",
+        "btn_hover": "#3a404c",
+        "btn_border": "#4a5262",
+        "icon": "#e5e7eb",
+        "vp_bot": (0.141, 0.161, 0.200),
+        "vp_top": (0.200, 0.227, 0.278),
+    },
+}
+
+
+def palette(name: str = "light") -> dict:
+    return _PALETTES.get(name, _PALETTES["light"])
+
+
+def qt_palette(name: str = "light") -> QPalette:
+    """Explicit QPalette so OS dark mode never leaks white text into the light theme (or vice versa)."""
+    c = palette(name)
+    pal = QPalette()
+    for role, key in (
+        (QPalette.ColorRole.Window, "panel"),
+        (QPalette.ColorRole.WindowText, "text"),
+        (QPalette.ColorRole.Base, "input"),
+        (QPalette.ColorRole.AlternateBase, "head"),
+        (QPalette.ColorRole.Text, "text"),
+        (QPalette.ColorRole.Button, "btn_bg"),
+        (QPalette.ColorRole.ButtonText, "text"),
+        (QPalette.ColorRole.Highlight, "sel_bg"),
+        (QPalette.ColorRole.HighlightedText, "sel_fg"),
+        (QPalette.ColorRole.ToolTipBase, "input"),
+        (QPalette.ColorRole.ToolTipText, "text"),
+        (QPalette.ColorRole.PlaceholderText, "muted"),
+    ):
+        pal.setColor(role, QColor(c[key]))
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor(c["muted"]))
+    pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.ButtonText, QColor(c["muted"]))
+    return pal
+
+
+ICON_STROKE = 1.75          # line width on the 24-unit grid (1.2 px at 16 px, 1.75 px at 24 px)
+
+
+def icon_svg(name: str, color: str = "#1f2937") -> str:
+    """The SVG document of an icon of `_ICONS` in one colour."""
+    body = _ICONS.get(name, _ICONS["model"])
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" '
+            f'stroke-width="{ICON_STROKE}" stroke-linecap="round" stroke-linejoin="round">{body}</svg>')
+
+
+def svg_icon(name: str, color: str = "#1f2937", size: int = 16) -> QIcon:
+    """Render a monochrome SVG icon from `_ICONS` into a crisp QIcon: the size asked for and twice it (high-DPI screens)."""
+    renderer = QSvgRenderer(QByteArray(icon_svg(name, color).encode("utf-8")))
+    icon = QIcon()
+    for px in (size, 2 * size):
+        pm = QPixmap(QSize(px, px))
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        renderer.render(p)
+        p.end()
+        icon.addPixmap(pm)
+    return icon
+
+
+def stylesheet(name: str = "light") -> str:
+    c = palette(name)
+    return f"""
+QMainWindow, QDialog, QWidget {{
+    background: {c["panel"]};
+    color: {c["text"]};
+}}
+QLabel, QCheckBox, QRadioButton, QGroupBox {{
+    background: transparent;
+    color: {c["text"]};
+}}
+QCheckBox::indicator {{
+    width: 14px;
+    height: 14px;
+    border: 1px solid {c["btn_border"]};
+    border-radius: 2px;
+    background: {c["input"]};
+}}
+QCheckBox::indicator:hover {{
+    border-color: {c["sel_bg"]};
+}}
+QCheckBox::indicator:checked {{
+    background: {c["sel_bg"]};
+    border-color: {c["sel_bg"]};
+}}
+QMenuBar {{
+    background: {c["chrome"]};
+    color: {c["text"]};
+    border-bottom: 1px solid {c["border"]};
+    padding: 2px 4px;
+}}
+QMenuBar::item {{
+    background: transparent;
+    color: {c["text"]};
+    padding: 3px 8px;
+}}
+QMenuBar::item:selected {{
+    background: {c["sel_bg"]};
+    color: {c["sel_fg"]};
+}}
+QMenu {{
+    background: {c["panel"]};
+    color: {c["text"]};
+    border: 1px solid {c["border"]};
+}}
+QMenu::item {{
+    color: {c["text"]};
+    padding: 4px 18px;
+}}
+QMenu::item:selected {{
+    background: {c["sel_bg"]};
+    color: {c["sel_fg"]};
+}}
+QToolBar {{
+    background: {c["head"]};
+    border-bottom: 1px solid {c["border"]};
+    spacing: 2px;
+    padding: 2px 4px;
+}}
+QToolBar QToolButton {{
+    padding: 2px 5px;
+}}
+QToolButton, QPushButton {{
+    background: {c["btn_bg"]};
+    color: {c["text"]};
+    border: 1px solid {c["btn_border"]};
+    border-radius: 3px;
+    padding: 3px 8px;
+}}
+QToolButton:hover, QPushButton:hover {{
+    background: {c["btn_hover"]};
+    border-color: {c["sel_bg"]};
+}}
+QToolButton:checked, QPushButton:checked {{
+    background: {c["sel_bg"]};
+    color: {c["sel_fg"]};
+    border-color: {c["sel_bg"]};
+}}
+QPushButton#primaryAction, QToolButton#primaryAction {{
+    background: {c["sel_bg"]};
+    color: {c["sel_fg"]};
+    border: 1px solid {c["sel_bg"]};
+    font-weight: 600;
+}}
+QWidget#phaseBar {{
+    background: {c["chrome"]};
+    border-bottom: 1px solid {c["border"]};
+}}
+QPushButton#phaseTab {{
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0px;
+    padding: 5px 10px;
+    color: {c["muted"]};
+}}
+QPushButton#phaseTab:hover {{
+    color: {c["text"]};
+}}
+QPushButton#phaseTab:checked {{
+    background: {c["panel"]};
+    color: {c["text"]};
+    border-bottom: 2px solid {c["accent"]};
+    font-weight: 600;
+}}
+QWidget#vpHeader {{
+    background: {c["head"]};
+    border-bottom: 1px solid {c["border"]};
+}}
+QScrollArea#ribbonArea, QWidget#ribbon {{
+    background: {c["chrome"]};
+    border-bottom: 1px solid {c["border"]};
+}}
+QToolButton#ribbonBtn {{
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    padding: 2px 3px;
+    font-size: 8pt;
+    color: {c["ribbon_text"]};
+}}
+QToolButton#ribbonBtn:hover {{
+    background: {c["btn_bg"]};
+    border-color: {c["border_soft"]};
+    color: {c["text"]};
+}}
+QToolButton#ribbonBtn:pressed {{
+    background: {c["btn_hover"]};
+    border-color: {c["sel_bg"]};
+}}
+QToolButton#ribbonBtn:checked {{
+    background: {c["sel_bg"]};
+    color: {c["sel_fg"]};
+}}
+QToolButton#ribbonBtn:disabled {{
+    color: {c["muted"]};
+}}
+QLabel#ribbonCaption {{
+    color: {c["caption"]};
+    font-size: 6.5pt;
+    font-weight: 600;
+    letter-spacing: 1.5px;
+    padding-bottom: 1px;
+}}
+QFrame#ribbonSep {{
+    color: {c["border_soft"]};
+}}
+QDockWidget {{
+    color: {c["text"]};
+}}
+QTreeWidget, QTableWidget, QPlainTextEdit, QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QAbstractItemView {{
+    background: {c["input"]};
+    color: {c["text"]};
+    border: 1px solid {c["border"]};
+    selection-background-color: {c["sel_bg"]};
+    selection-color: {c["sel_fg"]};
+}}
+QComboBox QAbstractItemView {{
+    background: {c["input"]};
+    color: {c["text"]};
+    border: 1px solid {c["border"]};
+    selection-background-color: {c["sel_bg"]};
+    selection-color: {c["sel_fg"]};
+}}
+QHeaderView::section {{
+    background: {c["head"]};
+    color: {c["muted"]};
+    border: none;
+    border-right: 1px solid {c["border_soft"]};
+    border-bottom: 1px solid {c["border"]};
+    padding: 3px 6px;
+    font-weight: 600;
+}}
+QTabWidget::pane {{
+    border: 1px solid {c["border"]};
+    background: {c["panel"]};
+}}
+QTabBar::tab {{
+    background: {c["head"]};
+    color: {c["muted"]};
+    border: 1px solid {c["border"]};
+    border-bottom: none;
+    padding: 4px 10px;
+    margin-right: 2px;
+}}
+QTabBar::tab:selected {{
+    background: {c["panel"]};
+    color: {c["text"]};
+    border-top: 2px solid {c["accent"]};
+    font-weight: 600;
+}}
+QStatusBar {{
+    background: {c["chrome"]};
+    color: {c["muted"]};
+    border-top: 1px solid {c["border"]};
+}}
+QScrollBar:vertical {{
+    background: {c["chrome"]};
+    width: 10px;
+    margin: 0px;
+}}
+QScrollBar::handle:vertical {{
+    background: {c["btn_border"]};
+    min-height: 24px;
+    border-radius: 3px;
+    margin: 2px;
+}}
+QScrollBar::handle:vertical:hover {{
+    background: {c["sel_bg"]};
+}}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+    height: 0px;
+}}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+    background: none;
+}}
+QScrollBar:horizontal {{
+    background: {c["chrome"]};
+    height: 10px;
+    margin: 0px;
+}}
+QScrollBar::handle:horizontal {{
+    background: {c["btn_border"]};
+    min-width: 24px;
+    border-radius: 3px;
+    margin: 2px;
+}}
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
+    width: 0px;
+}}
+QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
+    background: none;
+}}
+"""

@@ -115,3 +115,30 @@ def frame_solve(p, type_: str, supports: list, cases: dict | None = None, **sett
                  cases=[LoadCase(n, [load_feature(ld) for ld in lds]) for n, lds in (cases or {}).items()])
     mod = TYPES[type_]
     return mod.solve_project(p, a, {**mod.SETTINGS, **{k: float(v) for k, v in settings.items()}}, {})
+
+
+def arc_cantilever(R: float, theta: float, *, Fr: float = 0.0, Ft: float = 0.0, M: float = 0.0, E: float, I: float,
+                   A: float | None = None, A_s: float | None = None, nu: float = 0.3, n: int = 64) -> dict:
+    """Reference for tests: circular arc of radius R and angle theta, clamped at angle 0 (point (R, 0)), anticlockwise; at
+    the free end F_r (radially out), F_t (towards increasing angle), M. Castigliano with bending, the axial term with A and
+    the shear term with A_s (G = E / 2 (1 + nu)); Gauss quadrature (exact for the trigonometric integrand). Returns u_r,
+    u_t, rot and the global ux, uy (centre at the origin)."""
+    gx, gw = np.polynomial.legendre.leggauss(n)
+    phi = 0.5 * theta * (gx + 1)
+    w = gw * 0.5 * theta * R
+    rx, ry = R * (np.cos(theta) - np.cos(phi)), R * (np.sin(theta) - np.sin(phi))
+    t, nrm = np.array([-np.sin(phi), np.cos(phi)]), np.array([np.cos(phi), np.sin(phi)])
+    m, ax, sh = [], [], []
+    for F in (np.array([np.cos(theta), np.sin(theta)]), np.array([-np.sin(theta), np.cos(theta)])):
+        m.append(rx * F[1] - ry * F[0])
+        ax.append(F @ t)
+        sh.append(F @ nrm)
+    m, ax, sh = np.array(m + [np.ones_like(phi)]), np.array(ax + [0 * phi]), np.array(sh + [0 * phi])
+    C = (m * w) @ m.T / (E * I)
+    if A:
+        C += (ax * w) @ ax.T / (E * A)
+    if A_s:
+        C += (sh * w) @ sh.T / (E / (2 * (1 + nu)) * A_s)
+    ur, ut, rot = C @ np.array([Fr, Ft, M])
+    c, s = np.cos(theta), np.sin(theta)
+    return {"u_r": ur, "u_t": ut, "rot": rot, "ux": ur * c - ut * s, "uy": ur * s + ut * c}

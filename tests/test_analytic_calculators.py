@@ -25,11 +25,9 @@ def test_curved_tube_counts_the_hole():
 def test_calculator_kinds_describe_their_fields():
     s = Session()
     k = s.run("calculator_kinds")
-    assert set(k) == {"section", "beam", "continuous_beam", "curved_beam", "column", "arc", "ring", "bolt_joint", "bolt_group",
-                      "weld", "plate", "pressure_cylinder", "press_fit", "rotating_disc", "thermal_mismatch",
-                      "plate_buckling", "shell_buckling", "natural_frequency", "torsion_section",
-                      "stress_concentration", "hertz_contact", "helical_spring", "impact", "bonded_lap", "snap_fit", "friction",
-                      "damping", "drop", "convection", "fdm_print"}
+    assert set(k) == {"section", "beam", "continuous_beam", "curved_beam", "column", "ring", "bolt_joint", "bolt_group",
+                      "weld", "plate", "press_fit", "natural_frequency", "torsion_section", "helical_spring", "bonded_lap",
+                      "snap_fit", "friction", "damping"}
     assert k["beam"]["properties"]["E"]["unit"] == "MPa"
     assert k["beam"]["required"] == ["length", "E"]
     assert k["column"]["properties"]["curve"]["enum"] == ["a0", "a", "b", "c", "d"]
@@ -88,12 +86,9 @@ def test_calculate_refuses_bad_input():
               loads=[{"kind": "force", "value": 1, "x": 10}])
 
 
-def test_calculate_arc_and_ring():
+def test_calculate_ring():
     E, I, R, F = 210000.0, 1e4, 200.0, 100.0
     EI = E * I
-    out = registry.calculate("arc", {"R": R, "theta": 90, "Fr": F, "E": E, "I": I})
-    assert out["ok"] and out["results"]["u_r"] == pytest.approx(math.pi * F * R ** 3 / (4 * EI), rel=1e-12)
-    assert out["units"]["rot"] == "rad"
     out = registry.calculate("ring", {"R": R, "F": F, "E": E, "I": I})
     assert out["ok"] and out["results"]["dD_perp"] == pytest.approx((2 / math.pi - 0.5) * F * R ** 3 / EI, rel=1e-12)
     out = registry.calculate("ring", {"R": R, "F": F, "E": E, "section": {"profile": "CHS 60.3x4"}, "axial": True, "shear": True})

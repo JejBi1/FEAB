@@ -1,4 +1,4 @@
-"""Built-in calculators: section, beam, continuous_beam, curved_beam, column, arc, ring; the joint calculators (bolt_joint,
+"""Built-in calculators: section, beam, continuous_beam, curved_beam, column, ring; the joint calculators (bolt_joint,
 bolt_group, weld) are in `joint_calculators`."""
 from __future__ import annotations
 
@@ -282,30 +282,6 @@ class _CurvedStiffness:
         return {"theory": "linear elastic thin curved bar (R >> section height), " + " + ".join(terms) + " energy"}
 
 
-@calculator("arc", "Circular arc cantilever (Castigliano)")
-class ArcCalc(_CurvedStiffness):
-    """Circular arc of radius R and angle theta, clamped at angle 0 (point (R, 0)) and running anticlockwise; at the free end
-    a radial force F_r (outwards), a tangential force F_t (towards increasing angle) and a moment M (anticlockwise)."""
-    R: float = field(unit="mm", min=0.0, help="radius of the centroidal axis")
-    theta: float = field(unit="deg", min=0.0, max=360.0, help="angle of the arc")
-    Fr: float = field(0.0, unit="N")
-    Ft: float = field(0.0, unit="N")
-    M: float = field(0.0, unit="N mm")
-
-    def run(self) -> dict:
-        a = curved.arc_cantilever(self.R, math.radians(self.theta), Fr=self.Fr, Ft=self.Ft, M=self.M, **self._kw())
-        keys = ("u_r", "u_t", "rot", "ux", "uy", "M_fixed", "M_absmax")
-        units = {"rot": "rad", "M_fixed": "N mm", "M_absmax": "N mm", "compliance": "mm/N, 1/N, rad/(N mm)"}
-        C = a.compliance
-        return {"results": {**{k: getattr(a, k) for k in keys}, "compliance": C},
-                "units": {k: units.get(k, "mm") for k in (*keys, "compliance")},
-                "method": ["Castigliano: u_i = sum_j C_ij P_j, C_ij = int (m_i m_j / EI + n_i n_j / EA + v_i v_j / GA_s) ds",
-                           "Gauss-Legendre quadrature (exact for the trigonometric integrand)"],
-                "validity": self._validity(),
-                "self_check": [check_item("compliance asymmetry max|C - C^T| / max|C| (Maxwell)",
-                                          float(abs(C - C.T).max() / abs(C).max()), 1e-12)]}
-
-
 @calculator("ring", "Ring pinched by two forces (Castigliano)")
 class RingCalc(_CurvedStiffness):
     """Closed thin ring of mid-line radius R pinched by two opposite forces F (Roark table 9.2, case 1)."""
@@ -331,7 +307,5 @@ class RingCalc(_CurvedStiffness):
 
 
 from feab.analytic import joint_calculators  # noqa: E402,F401  (registers bolt_joint, bolt_group, weld)
-from feab.analytic import frequencies, plate_buckling, shell_buckling, torsion  # noqa: E402,F401  (stability, vibration, torsion)
-from feab.analytic import plates, thermal_stress, vessels  # noqa: E402,F401  (plate, pressure_cylinder, press_fit, rotating_disc, thermal_mismatch)
-from feab.analytic import bonded, contact, impact, notch, springs  # noqa: E402,F401  (stress_concentration, hertz_contact, helical_spring, impact, bonded_lap)
-from feab.analytic import convection, machine, printing  # noqa: E402,F401  (convection, snap_fit, friction, damping, drop, fdm_print)
+from feab.analytic import frequencies, plates, torsion, vessels  # noqa: E402,F401  (natural_frequency, plate, torsion_section, press_fit)
+from feab.analytic import bonded, machine, springs  # noqa: E402,F401  (bonded_lap, snap_fit, friction, damping, helical_spring)

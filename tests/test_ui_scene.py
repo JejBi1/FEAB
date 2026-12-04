@@ -250,7 +250,7 @@ def test_png_pixels(sess, scene, tmp_path):
     scene.clear()
     scene.save_png(tmp_path / "empty.png", size=(480, 360))
     em = np.asarray(Image.open(tmp_path / "empty.png").convert("RGB")).astype(int)
-    assert (np.abs(em - em[2, 2]).sum(axis=2) > 60).mean() < 0.01                                  # nothing left on the screen
+    assert (np.abs(em - em[:, 2:3]).sum(axis=2) > 60).mean() < 0.01                                # nothing left on the screen (vertical gradient)
 
 
 def test_probe_text_and_click_probe(sess, tmp_path):

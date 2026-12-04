@@ -303,7 +303,7 @@ def main(job_path: str) -> int:
     gmsh.initialize(["-noenv"], readConfigFiles=False)
     try:
         gmsh.option.setNumber("General.Terminal", 1)
-        gmsh.option.setNumber("General.NumThreads", 1)       # one thread = the same mesh every time
+        gmsh.option.setNumber("General.NumThreads", max(1, int(s.get("threads", 1))))
         gmsh.model.add("feab")
         import_geometry(gmsh, g)
         vols = gmsh.model.getEntities(3)
@@ -331,9 +331,13 @@ def main(job_path: str) -> int:
         if s.get("min_size"):
             gmsh.option.setNumber("Mesh.MeshSizeMin", float(s["min_size"]))
         gmsh.option.setNumber("Mesh.ElementOrder", 2)
-        gmsh.option.setNumber("Mesh.SecondOrderLinear", 0)
-        gmsh.option.setNumber("Mesh.HighOrderOptimize", 0)
+        gmsh.option.setNumber("Mesh.SecondOrderLinear", 1 if s.get("second_order_linear") else 0)
+        gmsh.option.setNumber("Mesh.HighOrderOptimize", int(s.get("high_order_optimize", 0)))
+        gmsh.option.setNumber("Mesh.Algorithm", int(s.get("algorithm_2d", 6)))
         gmsh.option.setNumber("Mesh.Algorithm3D", int(s.get("algorithm", 10)))
+        curv = int(s.get("curvature_elements", 0) or 0)
+        if curv > 0:
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", curv)
         for part, h in (s.get("part_sizes") or {}).items():   # a part cut into several volumes (Part, Part_2, ...) by the
             ts = [(3, t) for t, i in vol_part.items() if part in (part_names[i], vol_base[t])]    # fragmentation: all of them
             if ts:                                            # combined=False: the common face of two volumes keeps its points

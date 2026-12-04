@@ -1,5 +1,5 @@
 """Machine-element calculators: snap-fit hook, friction (inclined plane, power screw, belt), damping conversions and
-Rayleigh coefficients, drop shock. Units mm, N, t, s, MPa, degrees for angles.
+Rayleigh coefficients. Units mm, N, t, s, MPa, degrees for angles.
 
 Snap-fit (cantilever hook of a rectangular section, Bayer "Snap-Fit Joints for Plastics"): the allowed deflection of a
 constant section y = 2/3 eps L^2 / h, of a section tapered to h/2 at the tip y = 1.09 eps L^2 / h (the same root strain
@@ -12,16 +12,12 @@ lead angle, efficiency tan phi / tan(phi + rho'); belt (Euler-Eytelwein): T1 / T
 for a V-belt.
 Damping: zeta = eta / 2 = 1 / (2 Q), the half-power bandwidth zeta = (f2 - f1) / (2 f_n) (small damping), logarithmic
 decrement delta = 2 pi zeta / sqrt(1 - zeta^2); Rayleigh zeta(w) = alpha / (2 w) + beta w / 2 through two points.
-Drop: v = sqrt(2 g h); a linear cushion of stiffness k: the half-sine shock of `impact.linear_impact` (no gravity):
-peak a = v omega, duration pi / omega; a stopping distance d with constant deceleration: a = v^2 / (2 d); with the
-rebound coefficient e the velocity change is (1 + e) v; the equivalent static load = m a_peak.
 """
 from __future__ import annotations
 
 import math
 
 from feab.analytic.checks import Row, check_item
-from feab.analytic.impact import G_ACC, linear_impact
 from feab.analytic.registry import calculator
 from feab.model.schema import SchemaError
 from feab.model.schema import field as sfield
@@ -184,42 +180,3 @@ class DampingCalc:
                 "validity": {"theory": "viscous single-mode damping; eta = 2 zeta and the bandwidth hold at resonance for "
                                        "small damping"}, "self_check": checks}
 
-
-@calculator("drop", "Drop shock (impact velocity, half-sine pulse, equivalent static load)")
-class DropCalc:
-    """A packed or mounted mass dropped from a height: impact velocity and energy, and the shock on a linear cushion
-    (half-sine pulse: peak acceleration, duration) or over a stopping distance (constant deceleration), the velocity
-    change with rebound and the equivalent static load."""
-    m: float = sfield(unit="t", min=0.0, help="mass")
-    h: float = sfield(unit="mm", min=0.0, help="drop height")
-    k: float | None = sfield(None, unit="N/mm", min=0.0, help="stiffness of the cushion / mount (half-sine pulse)")
-    d: float | None = sfield(None, unit="mm", min=0.0, help="or: stopping distance (constant deceleration)")
-    e: float = sfield(0.0, min=0.0, max=1.0, help="stopping distance: rebound coefficient (0 = none, 1 = elastic)")
-
-    def run(self) -> dict:
-        if (self.k is None) == (self.d is None):
-            raise SchemaError("give k (a linear cushion) or d (a stopping distance)")
-        v = math.sqrt(2 * G_ACC * self.h)
-        dv = (2.0 if self.k is not None else 1 + self.e) * v         # a linear cushion returns the energy: e = 1
-        res = {"v_impact": v, "energy": 0.5 * self.m * v * v, "delta_v": dv}
-        checks, warns = [], []
-        if self.k is not None and self.e != 0.0:
-            warns.append("a linear cushion is elastic: the rebound coefficient is 1 (e is used with d only)")
-        if self.k is not None:
-            r = linear_impact(self.m, self.k, self.h, gravity=False)           # the same model as `impact` (no gravity)
-            T = r["t_contact"]
-            a = v * r["omega"]
-            res.update({"a_peak": a, "duration": T, "pulse": "half-sine", "deflection": r["delta_max"]})
-            checks.append(check_item("half-sine: delta_v / (2 a T / pi) - 1 (e = 1)", 2 * v / (2 * a * T / math.pi) - 1, 1e-12))
-        else:
-            a = v * v / (2 * self.d)
-            res.update({"a_peak": a, "duration": 2 * self.d / v, "pulse": "rectangular"})
-            checks.append(check_item("energy: m a d / (m v^2 / 2) - 1", a * self.d / (0.5 * v * v) - 1, 1e-12))
-        res["g_peak"] = res["a_peak"] / G_ACC
-        res["F_equivalent"] = self.m * res["a_peak"]
-        return {"results": res, "units": {"v_impact": "mm/s", "energy": "N mm", "delta_v": "mm/s", "a_peak": "mm/s^2",
-                                          "duration": "s", "deflection": "mm", "g_peak": "g", "F_equivalent": "N"},
-                "method": ["v = sqrt(2 g h), delta_v = (1 + e) v", "linear cushion: a = v sqrt(k / m), T = pi sqrt(m / k)",
-                           "stopping distance: a = v^2 / (2 d)", "F_equivalent = m a_peak (rigid body on the cushion)"],
-                "validity": {"theory": "rigid body on a massless cushion; the structure's own response to the pulse "
-                                       "(shock response spectrum) is not included"}, "warnings": warns, "self_check": checks}

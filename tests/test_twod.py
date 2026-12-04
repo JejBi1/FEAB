@@ -1,7 +1,7 @@
 """2D sections (twod_static, twod_modal; CalculiX CAX6 / CPS6 / CPE6) against closed forms (Timoshenko & Goodier,
 Theory of Elasticity): the Lame thick cylinder under internal pressure (axisymmetric with ends held axially = plane
 strain, and plane strain on a quarter ring), the thick sphere (axisymmetric quarter), the plate with a central hole in
-tension (plane stress, finite-width K_t of `feab.analytic.notch.kt_plate_hole`), the rotating thin disc (axisymmetric),
+tension (plane stress, finite-width K_t of Pilkey chart 4.1: `kt_plate_hole` below), the rotating thin disc (axisymmetric),
 the held ring under a uniform temperature change, the weight under gravity, the axial natural frequency of a rod, and
 the refusals. The geometry is written as STEP by Gmsh (planar faces in the x-y plane). The ccx tests are skipped when
 ccx is not found."""
@@ -13,7 +13,6 @@ import numpy as np
 import pytest
 pytestmark = pytest.mark.slow
 
-from feab.analytic.notch import kt_plate_hole
 from feab.app.session import CommandError, Session
 from feab.backends import calculix
 from feab.discrete import DiscretizationError
@@ -34,6 +33,12 @@ gmsh.finalize()
 QUARTER_RING = ("q, _ = occ.intersect([(2, occ.addDisk(0, 0, 0, {b}, {b}))], [(2, occ.addRectangle(0, 0, 0, {b}, {b}))]); "
                 "occ.cut(q, [(2, occ.addDisk(0, 0, 0, {a}, {a}))])")
 
+
+
+def kt_plate_hole(d: float, H: float) -> float:
+    """Reference: finite-width plate, central circular hole, tension, net-section basis (Pilkey chart 4.1 fit)."""
+    x = d / H
+    return 3.0 - 3.140 * x + 3.667 * x ** 2 - 1.527 * x ** 3
 
 def session(tmp_path, code, size, nu=NU, spheres=()):
     tmp_path.mkdir(parents=True, exist_ok=True)

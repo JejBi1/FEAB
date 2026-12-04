@@ -207,12 +207,12 @@ def element_K(X6: np.ndarray, ABD: np.ndarray, G_t: np.ndarray, ref: np.ndarray 
             Bfull = np.zeros((n, 6, 36))
             Bfull[:, :3, TRANS] = membrane_B(Xp, r, s, Rb)
             Bfull[:, 3:, corner] += _bending_B(dkt_B(xy, l2, l3), R)
-            K += (w * area)[:, None, None] * np.einsum("nai,nab,nbj->nij", Bfull, ABD, Bfull)
+            K += (w * area)[:, None, None] * np.matmul(Bfull.swapaxes(1, 2), np.matmul(ABD, Bfull))
         p = np.zeros((n, 36))
         p[:, TRANS] = -_rotation_row(Xp, *(pr.mean(axis=0)), Rb)
         for c in range(3):
             p[:, 6 * sub[c] + 3:6 * sub[c] + 6] += Rb[:, 2] / 3.0
-        K += (DRILL_PENALTY * G_t * area)[:, None, None] * np.einsum("ni,nj->nij", p, p)
+        K += (DRILL_PENALTY * G_t * area)[:, None, None] * (p[:, :, None] * p[:, None, :])
     return K, axes
 
 

@@ -128,14 +128,35 @@ def value_extrema(values: np.ndarray) -> dict | None:
     return {"min": (i, float(v[i])), "max": (j, float(v[j]))}
 
 
-def legend_range(values: np.ndarray, manual: tuple[float, float] | None = None) -> tuple[float, float]:
-    """The (lo, hi) of the colour scale: the manual range (swapped / widened when degenerate) or the finite data range."""
+def on_surface(values: np.ndarray, triangles: np.ndarray) -> np.ndarray:
+    """The values with NaN at the nodes that no surface triangle uses (interior nodes): the legend range and the min / max
+    markers of what can be seen."""
+    v = np.asarray(values, float)
+    keep = np.zeros(len(v), bool)
+    keep[np.asarray(triangles, np.int64).ravel()] = True
+    return np.where(keep, v, np.nan)
+
+
+def value_filter(values: np.ndarray, triangles: np.ndarray, lo: float, hi: float) -> np.ndarray:
+    """(m,) bool: the triangles that reach into [lo, hi] (some of their node values above lo and some below hi); the rest
+    is hidden by the value filter of the view."""
+    t = np.asarray(values, float)[np.asarray(triangles, np.int64)]
+    return (np.nanmax(t, axis=1) >= lo) & (np.nanmin(t, axis=1) <= hi)
+
+
+def legend_range(values: np.ndarray, manual: tuple[float, float] | None = None, symmetric: bool = False) -> tuple[float, float]:
+    """The (lo, hi) of the colour scale: the manual range (swapped / widened when degenerate) or the finite data range;
+    `symmetric` makes the data range (-m, m) with m the largest magnitude (signed fields: 0 in the middle of the scale;
+    a manual range is kept as it is)."""
     if manual is not None:
         lo, hi = float(min(manual)), float(max(manual))
     else:
         f = np.asarray(values, float)
         f = f[np.isfinite(f)]
         lo, hi = (float(f.min()), float(f.max())) if len(f) else (0.0, 1.0)
+        if symmetric:
+            m = max(abs(lo), abs(hi))
+            lo, hi = -m, m
     return (lo, hi if hi > lo else lo + max(abs(lo) * 1e-9, 1e-12))
 
 

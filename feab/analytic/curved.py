@@ -1,4 +1,4 @@
-"""Curved bars: Winkler-Bach stress in a bar curved in its plane; circular arcs and a pinched ring by Castigliano.
+"""Curved bars: Winkler-Bach stress in a bar curved in its plane; a pinched ring by Castigliano.
 
 The section of a curved bar is its outline (all rings: holes count), read along the radial direction: the signed width
 b(s) at the radial coordinate s (outwards from the centre of curvature) is the sum over the edges of the oriented rings
@@ -201,45 +201,7 @@ def _self_check(res: CurvedBeamResult, p: Profile, shift: float, n: int = 20000)
             check_item("(int sigma (r - R) dA - M) / load scale", ((sig * (r - res.R) * dA).sum() - res.M) / sM, 1e-4)]
 
 
-# ------------------------------------------------------------------------------------------------ arcs and rings
-@dataclass
-class ArcResult:
-    u_r: float               # radial end displacement (outwards) [mm]
-    u_t: float               # tangential end displacement (towards increasing angle) [mm]
-    rot: float               # end rotation [rad], anticlockwise
-    ux: float                # global (centre at the origin, clamp at (R, 0))
-    uy: float
-    M_fixed: float           # moment at the clamp [N mm]
-    M_absmax: float
-    compliance: np.ndarray   # 3 x 3 end compliance in (F_r, F_t, M)
-    phi: np.ndarray = field(repr=False, default=None)
-    M: np.ndarray = field(repr=False, default=None)
-    N: np.ndarray = field(repr=False, default=None)     # tension +
-    V: np.ndarray = field(repr=False, default=None)
-
-
-def _arc_flex(EI, EA, kGA, w, m, nn, v):
-    """C_ij = int (m_i m_j / EI + n_i n_j / EA + v_i v_j / kappa G A) ds."""
-    C = (m * w) @ m.T / EI
-    if EA:
-        C += (nn * w) @ nn.T / EA
-    if kGA:
-        C += (v * w) @ v.T / kGA
-    return C
-
-
-def _arc_unit(R, th, phi):
-    """Section forces at the angles phi from unit end loads F_r, F_t (end axes) and M."""
-    rx, ry = R * (np.cos(th) - np.cos(phi)), R * (np.sin(th) - np.sin(phi))
-    t, n_ = np.array([-np.sin(phi), np.cos(phi)]), np.array([np.cos(phi), np.sin(phi)])
-    m, nn, v = [], [], []
-    for F in (np.array([np.cos(th), np.sin(th)]), np.array([-np.sin(th), np.cos(th)])):
-        m.append(rx * F[1] - ry * F[0])
-        nn.append(F @ t)
-        v.append(F @ n_)
-    return np.array(m + [np.ones_like(phi)]), np.array(nn + [np.zeros_like(phi)]), np.array(v + [np.zeros_like(phi)])
-
-
+# ------------------------------------------------------------------------------------------------ rings
 def _arc_props(E, I, section, axis, axial, shear, G, nu, A, A_s, kappa):
     EI, cs = stiffness(E, I, section, axis, shear, G, nu, A, A_s, kappa)
     EA = None
@@ -249,27 +211,6 @@ def _arc_props(E, I, section, axis, axial, shear, G, nu, A, A_s, kappa):
             raise ValueError("give A or a section for the axial compliance")
         EA = E * area
     return EI, EA, (1 / cs if cs else None)
-
-
-def arc_cantilever(R: float, theta: float, *, Fr: float = 0.0, Ft: float = 0.0, M: float = 0.0, E: float,
-                   I: float | None = None, section=None, axis: str = "y", axial: bool = False, shear: bool = False,
-                   G=None, nu: float = 0.3, A=None, A_s=None, kappa: float = 5 / 6, n: int = 64) -> ArcResult:
-    """Circular arc of radius R and angle theta [rad], clamped at angle 0 (point (R, 0)), running anticlockwise; at the free
-    end the force F_r (radially out), F_t (towards increasing angle) and the moment M (anticlockwise). Castigliano with
-    bending, optionally axial and shear terms; Gauss quadrature with n points (exact for this trigonometric integrand).
-    """
-    EI, EA, kGA = _arc_props(E, I, section, axis, axial, shear, G, nu, A, A_s, kappa)
-    gx, gw = np.polynomial.legendre.leggauss(n)
-    phi = 0.5 * theta * (gx + 1)
-    C = _arc_flex(EI, EA, kGA, gw * 0.5 * theta * R, *_arc_unit(R, theta, phi))
-    P = np.array([Fr, Ft, M])
-    ur, ut, rot = C @ P
-    c, s = np.cos(theta), np.sin(theta)
-    ph = np.linspace(0, theta, 181)
-    mm, n2, v2 = _arc_unit(R, theta, ph)
-    Mp = P @ mm
-    return ArcResult(ur, ut, rot, ur * c - ut * s, ur * s + ut * c, float(Mp[0]), float(np.abs(Mp).max()), C, ph, Mp,
-                     P @ n2, P @ v2)
 
 
 @dataclass

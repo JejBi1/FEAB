@@ -377,10 +377,10 @@ def test_docks_and_toolbars_fit_1280_px(qapp, tmp_path, messages):
     w = MainWindow(sess, settings=_settings(tmp_path))
     w.resize(1280, 800)
     w.show()
-    assert {d.windowTitle() for d in w.findChildren(QDockWidget)} == {"Model", "Inspector", "Results"}
+    assert {d.windowTitle() for d in w.findChildren(QDockWidget)} == {"Model", "Inspector", "Results", "Result display"}
     assert w.dock_tree.widget() is w.tree and w.dock_inspector.widget() is w.inspector
     bars = w.findChildren(QToolBar)
-    assert {b.windowTitle() for b in bars} == {"Project", "View", "Result"}
+    assert {b.windowTitle() for b in bars} == {"Project", "View"}                          # the result options: a dock
     for b in bars:
         assert b.sizeHint().width() <= 1280, f"toolbar {b.windowTitle()} overflows: {b.sizeHint().width()} px"
     w.close()
@@ -430,6 +430,44 @@ def test_legend_controls_reach_the_view(quick):
     w.chk_minmax.setChecked(True)
     w.chk_undef.setChecked(True)
     assert sc.legend_opts["bands"] == 6 and sc.legend_opts["minmax"] is True and sc.undef_actor.GetVisibility()
+    w.set_phase("results")                                                   # the ribbon offers what a static result takes
+    rb = w.ribbon.buttons
+    assert rb["margins"].isEnabled() and rb["hotspots"].isEnabled() and rb["animation"].isEnabled()
+    assert not rb["steel_check"].isEnabled() and "frame" in rb["steel_check"].toolTip()
+    assert not rb["sine_assessment"].isEnabled()
+    w.cmb_cmap.setCurrentIndex(w.cmb_cmap.findData("viridis"))
+    w.chk_sym.setChecked(True)
+    assert sc.legend_opts["colormap"] == "viridis" and sc.legend_opts["symmetric"] is True
+    w.chk_surface.setChecked(True)
+    w.cmb_place.setCurrentIndex(w.cmb_place.findData("left"))
+    w.spn_flo.setValue(1.0)
+    w.spn_fhi.setValue(5.0)
+    w.chk_filter.setChecked(True)
+    assert sc.legend_opts["surface"] and sc.legend_opts["place"] == "left" and sc.legend_opts["filter"] == (1.0, 5.0)
+    w.display.reset()
+    assert sc.legend_opts["filter"] is None and sc.legend_opts["colormap"] == "rainbow" and sc.legend_opts["place"] == "right"
+    assert "S1 [MPa]" in [w.cmb_field.itemText(i) for i in range(w.cmb_field.count())]
+    w.session.run("add_coordinate_system", name="cyl", kind="cylindrical")              # the axes of the components
+    w.refresh_all()
+    w.cmb_csys.setCurrentIndex(w.cmb_csys.findData("cyl"))
+    names = [w.cmb_field.itemText(i) for i in range(w.cmb_field.count())]
+    assert "Ur [mm] (cyl)" in names and "Stt [MPa] (cyl)" in names
+    w.cmb_field.setCurrentText("Ur [mm] (cyl)")
+    assert sc._surf_title == "Ur [mm] (cyl)"
+    w.cmb_csys.setCurrentIndex(0)
+    assert "Ur [mm] (cyl)" not in [w.cmb_field.itemText(i) for i in range(w.cmb_field.count())]
+    # compare: the second view shows the other case with the same camera and one colour range
+    w.cmb_field.setCurrentText("von Mises [MPa]")
+    w.btn_compare.setChecked(True)
+    cv = w.compare
+    assert cv.cmb_analysis.currentText() == "Static" and cv.viewer.scene.renderer.GetActiveCamera() is         sc.renderer.GetActiveCamera()
+    cv.cmb_case.setCurrentIndex(1)
+    lo2, hi2 = cv.data_range("von Mises [MPa]")
+    rng = sc.legend_opts["range"]
+    assert rng is not None and rng[1] >= hi2 and cv.viewer.scene.legend_opts["range"] == rng
+    assert cv.viewer.scene._surf_title == "von Mises [MPa]"
+    w.btn_compare.setChecked(False)
+    assert sc.legend_opts["range"] is None and cv.isHidden()
     w.cmb_field.setCurrentIndex(2)                                           # another field: another unit, the range is automatic again
     assert w.chk_auto.isChecked() and sc.legend_opts["range"] is None
     w.spn_scale.setValue(0.0)
@@ -458,6 +496,11 @@ def test_probe_animation_and_export(quick, tmp_path):
     assert w.export_results("vtu", str(tmp_path / "r.vtu"))["format"] == "vtu" and (tmp_path / "r.vtu").stat().st_size > 1000
     png = w.export_screenshot(str(tmp_path / "s.png"))
     assert png and Path(png).stat().st_size > 500
+    gif = w.export_animation(str(tmp_path / "a.gif"))                        # one ramp cycle of the deformation
+    from PIL import Image
+    with Image.open(gif) as im:
+        assert im.n_frames == 36
+    assert w.anim.mode == "static" and w.viewer.scene.legend_opts["range"] is None
 
 
 def test_an_edit_in_the_inspector_keeps_the_result_marked_out_of_date(quick):
@@ -572,3 +615,32 @@ def test_a_modal_result_has_modes_and_animates(quick):
     assert not w.anim.playing
     w._on_tree_activated("analysis", "Static")                               # another analysis: its (missing) result is not shown
     assert w._shown is None and w.cmb_field.count() == 0 and w.cmb_color.currentText() == "Part"
+
+
+def test_phases_schematic_theme_and_floating_docks(qapp, tmp_path, messages):
+    sess = Session(workdir=tmp_path / "work", in_process=True)
+    w = MainWindow(sess, settings=_settings(tmp_path))
+    w.resize(1280, 800)
+    w.show()
+    assert list(w._phase_btns) == ["schematic", "model", "assembly", "setup", "results"]
+    w.set_phase("schematic")
+    assert w.central_stack.currentWidget() is w.schematic
+    w.schematic.repaint()
+    w.set_phase("model")
+    assert w.central_stack.currentIndex() == 1
+    w.set_theme("dark")
+    w.set_theme("light")
+    w.dock_tree.setFloating(True)
+    assert w.dock_tree.isFloating()
+    w.dock_tree.setFloating(False)
+    sess.run("add_analysis", name="M", type="modal")
+    sess.run("add_analysis", name="H", type="harmonic")
+    w.set_phase("schematic")
+    w.schematic.repaint()
+    w.schematic.linkRequested.emit("M", "H", "basis")
+    assert sess.project_data().analysis("H").links == {"basis": "M"}
+    w.open_calculator_form()
+    assert w._open_windows and not w._open_windows[0].lbl_diagram.pixmap().isNull()
+    w._open_windows[0].close()
+    w.close()
+    sess.close()

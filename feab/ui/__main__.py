@@ -30,11 +30,19 @@ def main(argv: list[str] | None = None) -> int:
     from feab.app import Session
     from feab.ui.window import MainWindow
 
+    from feab.ui import theme
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(theme.APP_ID)
+        except (AttributeError, OSError):                     # without the ID the taskbar shows the icon of Python
+            pass
     app = QApplication.instance() or QApplication(["feab"])
     app.setApplicationName("FEAB")
+    app.setWindowIcon(theme.app_icon())
     from feab.ui import i18n
     from feab.ui.projectfile import LANGUAGE_KEY, default_settings
-    i18n.install(app, a.lang or i18n.choose(default_settings().value(LANGUAGE_KEY, "")))
+    i18n.install(app, a.lang or i18n.choose(default_settings().value(LANGUAGE_KEY, "cs")))
     if a.check_view:
         import json
         from feab.ui.viewcheck import check_view

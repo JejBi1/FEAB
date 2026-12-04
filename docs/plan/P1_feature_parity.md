@@ -56,7 +56,6 @@ step (examples/colab/FEAB_Colab.ipynb). Order = value for the effort; every item
 - [x] EN 1993-1-1 member checks (frames): `steel_check` (class, 6.2, 6.3.1, 6.3.2 with C1, 6.3.3 Annex B; not class 4)
 - [x] margins of safety (ECSS-E-ST-32-10) table over parts and cases (command `margins`, S7)
 - [x] topology optimization (SIMP on the own kernel): analysis type `topology`
-- [x] 3D printing (FDM wall / infill model): calculator `fdm_print` -> orthotropic material
 - [x] geometry replacement that keeps the set-up (faces matched by position, normal and area: `replace_geometry`)
 - [x] Czech user interface (window texts: menus, toolbars, docks, tree, dialogs, status messages; the help texts of every
       form in `feab/ui/data/cs.json`, checked by a test; `feab/ui/i18n.py`; the method docs exist in cs)
@@ -66,9 +65,7 @@ step (examples/colab/FEAB_Colab.ipynb). Order = value for the effort; every item
 - [x] snap-fit (cantilever hook: deflection, strain, mating and release force)
 - [x] press fit as a calculator check of the FE interference fit (exists as `press_fit`; add the assembly force, temperature)
 - [x] friction (inclined plane, wedge, screw, belt: Euler-Eytelwein)
-- [x] convection (film coefficient of plates, cylinders and channels: Nusselt correlations)
 - [x] damping (loss factor, Q, half-power bandwidth, Rayleigh alpha / beta from two frequencies)
-- [x] drop (drop height -> impact velocity, energy, the equivalent static load and the half-sine shock)
 
 ## 7. Geometry handling
 - [x] imprints (a circle / rectangle embedded in a face, `MeshSettings.imprints`, selection rule `sphere`)

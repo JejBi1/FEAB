@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import json
 from typing import Any, Callable
 
 from feab.app.session import CommandError, Session, command
@@ -406,3 +407,15 @@ def add_library_material(self: Session, key: str, name: str = "") -> dict:
         raise CommandError(f"add_library_material: {e.args[0]}") from None
     self.project.put_material(m)
     return dump(m)
+
+
+@command
+def restore_project(self: Session, data: dict) -> dict:
+    """Replace the current project in memory with a validated project snapshot (used for Undo/Redo)."""
+    try:
+        p = Project.from_json(json.dumps(data))
+    except (SchemaError, ValueError) as e:
+        raise CommandError(f"restore_project: {e}") from None
+    self.project = p
+    self._failed.clear()
+    return {"restored": True}

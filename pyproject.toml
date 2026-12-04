@@ -14,7 +14,7 @@ dependencies = [
 [project.optional-dependencies]
 direct = ["rslab"]
 mcp = ["mcp>=2.3", "uvicorn"]
-ui = ["PySide6", "vtk"]
+ui = ["PySide6-Essentials", "vtk", "Pillow"]
 dev = ["pytest", "psutil", "rainflow", "vulture"]
 
 [project.scripts]
@@ -26,7 +26,7 @@ include = ["feab*", "feab_plugins*"]
 [tool.setuptools.package-data]
 "feab.analytic" = ["data/*.json"]
 "feab.model" = ["data/*.json"]
-"feab.ui" = ["data/*.json"]
+"feab.ui" = ["data/*.json", "data/*.ico", "data/*.png"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

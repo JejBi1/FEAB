@@ -77,3 +77,20 @@ def test_extreme_principal_stresses_are_exact_also_for_double_values():
         ev = np.linalg.eigvalsh(S)
         lo, hi = _extreme_principal(S[0, 0], S[1, 1], S[2, 2], S[0, 1], S[0, 2], S[1, 2])
         assert max(abs(lo - ev[0]), abs(hi - ev[2])) <= 1e-14 * max(np.abs(ev).max(), 1e-300)
+
+
+def test_parallel_batch_assembly_matches_sequential_bit_for_bit():
+    from feab.kernel.elements import TET_DN4, TET_W4, iso_C
+    m = box_mesh((10.0, 10.0, 10.0), (10, 10, 10))          # 6000 tet10 elements (> chunk 4096)
+    Ctab = np.stack([iso_C(210000.0, 0.3)])
+    mat_of = np.zeros(len(m.tets), np.int64)
+    fixed = np.zeros(3 * len(m.nodes), bool)
+    fixed[:6] = True
+    g = np.zeros(3 * len(m.nodes))
+    g[0] = 0.05
+    free, indptr, indices, data_par, rhs_par = asm._assemble(m.nodes, m.tets, mat_of, Ctab, fixed, g)
+    data_seq = np.zeros_like(data_par)
+    rhs_seq = np.zeros_like(rhs_par)
+    asm.assemble_K(m.nodes, m.tets.astype(np.int64), mat_of, Ctab, free, g, indptr, indices, data_seq, rhs_seq, TET_DN4, TET_W4)
+    assert np.array_equal(data_par, data_seq)
+    assert np.array_equal(rhs_par, rhs_seq)

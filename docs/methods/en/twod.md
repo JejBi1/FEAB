@@ -134,7 +134,7 @@ CalculiX 2.23 build of FEA Studio). E 210 000 MPa, nu 0.3:
 1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (elements CAX6, CPS6, CPE6 and their expansion into 3D elements, *SOLID SECTION, *CLOAD, *BOUNDARY, *EXPANSION, *INITIAL CONDITIONS, *TEMPERATURE, *NODE PRINT, *EL FILE). https://www.dhondt.de/ccx_2.23.pdf
 2. D. A. Dunavant: High degree efficient symmetrical Gaussian quadrature rules for the triangle. International Journal for Numerical Methods in Engineering 21 (1985) 1129-1148.
 3. S. P. Timoshenko, J. N. Goodier: Theory of Elasticity, 3rd edition. McGraw-Hill, New York, 1970 (thick-walled cylinder; rotating disc of uniform thickness; plate with a circular hole in tension (Kirsch); thick-walled sphere). (section numbers not verified)
-4. W. D. Pilkey: Peterson's Stress Concentration Factors, 2nd edition. Wiley, New York, 1997. Chart 4.1 (finite-width plate with a central circular hole in tension), the fit of `feab.analytic.notch.kt_plate_hole`.
+4. W. D. Pilkey: Peterson's Stress Concentration Factors, 2nd edition. Wiley, New York, 1997. Chart 4.1 (finite-width plate with a central circular hole in tension), the fit of `kt_plate_hole` of `tests/test_twod.py`.
 
 ## twod_modal
 

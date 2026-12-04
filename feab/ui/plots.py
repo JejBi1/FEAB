@@ -1,4 +1,4 @@
-"""Curve plots (Qt Charts): probe curves, bolt section forces and the time history of a field at a point.
+"""Curve plots (QPainter): probe curves, bolt section forces and the time history of a field at a point.
 
 `CurvePlot` plots named series; the pure functions `probe_series`, `bolt_series` and `history_series` turn the JSON of the
 session commands (`probe_curves`, `bolt_curves`, `probe_point(history=True)`) into series. `PlotsWidget` adds the choice of
@@ -6,9 +6,8 @@ the source and quantity and runs the commands on a session."""
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCharts import QChart, QChartView, QLineSeries, QLogValueAxis, QValueAxis
-from PySide6.QtCore import QPointF, Qt, Signal
-from PySide6.QtGui import QPainter
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from feab.app.results_api import describe
@@ -98,27 +97,43 @@ def history_series(out: dict, field: str = "") -> dict:
 
 
 # ------------------------------------------------------------------------------------------------ the chart
+_CURVE_COLORS = ("#3b82f6", "#ef4444", "#10b981", "#f59e0b", "#8b5cf6", "#06b6d4", "#ec4899", "#84cc16")
+
+
 class CurvePlot(QWidget):
-    """A line chart of named series with axis titles; `series_points(name)` reads back what is plotted."""
+    """A line chart of named series with axis titles drawn with QPainter; `series_points(name)` reads back what is plotted."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.chart = QChart()
-        self.chart.legend().setVisible(True)
-        self.chart.legend().setAlignment(Qt.AlignmentFlag.AlignBottom)
-        self.view = QChartView(self.chart)
-        self.view.setRenderHint(QPainter.RenderHint.Antialiasing)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.view)
-        self._series: dict[str, QLineSeries] = {}
+        self.setMinimumHeight(140)
+        self._series: dict[str, np.ndarray] = {}
+        self._xlabel = ""
+        self._ylabel = ""
+        self._title = ""
+        self._logx = False
+        self._logy = False
+        self._xrange: tuple[float, float] = (0.0, 1.0)
+        self._yrange: tuple[float, float] = (0.0, 1.0)
+
+    def title(self) -> str:
+        return self._title
+
+    def xlabel(self) -> str:
+        return self._xlabel
+
+    def ylabel(self) -> str:
+        return self._ylabel
 
     def clear(self) -> None:
-        self.chart.removeAllSeries()
-        for ax in self.chart.axes():
-            self.chart.removeAxis(ax)
         self._series.clear()
-        self.chart.setTitle("")
+        self._xlabel = ""
+        self._ylabel = ""
+        self._title = ""
+        self._logx = False
+        self._logy = False
+        self._xrange = (0.0, 1.0)
+        self._yrange = (0.0, 1.0)
+        self.update()
 
     def set_series(self, x, series: dict[str, np.ndarray], xlabel: str = "", ylabel: str = "", title: str = "",
                    logx: bool = False, logy: bool = False) -> None:
@@ -128,50 +143,166 @@ class CurvePlot(QWidget):
         xs, ys = [], []
         for name, y in series.items():
             y = np.asarray(y, float)
-            s = QLineSeries()
-            s.setName(name)
-            ok = np.isfinite(x[:len(y)]) & np.isfinite(y) & ((x[:len(y)] > 0) if logx else True) & ((y > 0) if logy else True)
-            s.replace([QPointF(float(a), float(b)) for a, b in zip(x[:len(y)][ok], y[ok])])
-            self.chart.addSeries(s)
-            self._series[name] = s
-            xs.append(x[:len(y)][ok])
-            ys.append(y[ok])
-        ax = QLogValueAxis() if logx else QValueAxis()
-        ay = QLogValueAxis() if logy else QValueAxis()
-        ax.setTitleText(xlabel)
-        ay.setTitleText(ylabel)
-        if not logx:
-            ax.setLabelFormat("%.4g")
-        if not logy:
-            ay.setLabelFormat("%.4g")
-        self.chart.addAxis(ax, Qt.AlignmentFlag.AlignBottom)
-        self.chart.addAxis(ay, Qt.AlignmentFlag.AlignLeft)
-        for s in self._series.values():
-            s.attachAxis(ax)
-            s.attachAxis(ay)
+            xv = x[:len(y)]
+            ok = np.isfinite(xv) & np.isfinite(y) & ((xv > 0) if logx else True) & ((y > 0) if logy else True)
+            pts = np.column_stack([xv[ok], y[ok]]) if ok.any() else np.zeros((0, 2), float)
+            self._series[name] = pts
+            if len(pts):
+                xs.append(pts[:, 0])
+                ys.append(pts[:, 1])
+        self._xlabel, self._ylabel, self._title = xlabel, ylabel, title
+        self._logx, self._logy = logx, logy
         allx = np.concatenate(xs) if xs else np.zeros(0)
         ally = np.concatenate(ys) if ys else np.zeros(0)
         if len(allx):
-            ax.setRange(float(allx.min()), float(allx.max()) if allx.max() > allx.min() else float(allx.min()) + 1.0)
+            xlo, xhi = float(allx.min()), float(allx.max())
+            if logx:
+                self._xrange = (xlo, xhi if xhi > xlo else xlo * 10.0)
+            else:
+                self._xrange = (xlo, xhi if xhi > xlo else xlo + 1.0)
+        elif logx:
+            self._xrange = (1.0, 10.0)
         if len(ally):
             lo, hi = float(ally.min()), float(ally.max())
-            pad = 0.05 * (hi - lo) if hi > lo else (abs(lo) * 0.05 or 1.0)
-            ay.setRange(lo if logy else lo - pad, hi if logy else hi + pad)
-        self.chart.setTitle(title)
+            if logy:
+                self._yrange = (lo, hi if hi > lo else lo * 10.0)
+            else:
+                pad = 0.05 * (hi - lo) if hi > lo else (abs(lo) * 0.05 or 1.0)
+                self._yrange = (lo - pad, hi + pad)
+        elif logy:
+            self._yrange = (1.0, 10.0)
+        self.update()
 
     def series_names(self) -> list[str]:
         return list(self._series)
 
     def series_points(self, name: str) -> np.ndarray:
         """(n, 2) points of a plotted series."""
-        return np.array([[p.x(), p.y()] for p in self._series[name].points()]).reshape(-1, 2)
+        return self._series[name].copy()
 
     def show_data(self, d: dict, **kw) -> None:
         """Plot the dict of `probe_series` / `bolt_series` / `history_series`."""
         self.set_series(d["x"], d["series"], d["xlabel"], d["ylabel"], d["title"], **kw)
 
     def save_png(self, path: str) -> bool:
-        return self.view.grab().save(str(path), "PNG")
+        return self.grab().save(str(path), "PNG")
+
+    def _map_x(self, v: np.ndarray, rect: QRectF) -> np.ndarray:
+        lo, hi = self._xrange
+        if self._logx:
+            lo, hi = np.log10(lo), np.log10(hi)
+            val = np.log10(v)
+        else:
+            val = v
+        span = hi - lo or 1.0
+        return rect.left() + (val - lo) / span * rect.width()
+
+    def _map_y(self, v: np.ndarray, rect: QRectF) -> np.ndarray:
+        lo, hi = self._yrange
+        if self._logy:
+            lo, hi = np.log10(lo), np.log10(hi)
+            val = np.log10(v)
+        else:
+            val = v
+        span = hi - lo or 1.0
+        return rect.bottom() - (val - lo) / span * rect.height()
+
+    def paintEvent(self, event) -> None:                      # noqa: N802 (Qt name)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pal = self.palette()
+        bg = pal.color(QPalette.ColorRole.Base)
+        fg = pal.color(QPalette.ColorRole.Text)
+        grid_col = QColor(fg)
+        grid_col.setAlpha(35)
+        axis_col = QColor(fg)
+        axis_col.setAlpha(140)
+        p.fillRect(self.rect(), bg)
+
+        fm = QFontMetrics(self.font())
+        top_pad = (fm.height() + 10) if self._title else 12
+        leg_h = (fm.height() + 10) if self._series else 0
+        bot_pad = fm.height() * 2 + 12 + leg_h
+        left_pad = 68
+        right_pad = 16
+        plot = QRectF(left_pad, top_pad, max(40.0, self.width() - left_pad - right_pad),
+                      max(30.0, self.height() - top_pad - bot_pad))
+
+        if self._title:
+            p.setPen(fg)
+            f = p.font()
+            f.setBold(True)
+            p.setFont(f)
+            p.drawText(QRectF(left_pad, 2, plot.width(), fm.height() + 6), Qt.AlignmentFlag.AlignCenter, self._title)
+            f.setBold(False)
+            p.setFont(f)
+
+        # grid and ticks
+        has_pts = any(len(pts) for pts in self._series.values())
+        n_ticks = 5
+        for i in range(n_ticks + 1):
+            t = i / n_ticks
+            gx = plot.left() + t * plot.width()
+            gy = plot.bottom() - t * plot.height()
+            p.setPen(QPen(grid_col, 1.0))
+            p.drawLine(QPointF(gx, plot.top()), QPointF(gx, plot.bottom()))
+            p.drawLine(QPointF(plot.left(), gy), QPointF(plot.right(), gy))
+            if has_pts:
+                xv = (10 ** (np.log10(self._xrange[0]) + t * (np.log10(self._xrange[1]) - np.log10(self._xrange[0])))
+                      if self._logx else self._xrange[0] + t * (self._xrange[1] - self._xrange[0]))
+                yv = (10 ** (np.log10(self._yrange[0]) + t * (np.log10(self._yrange[1]) - np.log10(self._yrange[0])))
+                      if self._logy else self._yrange[0] + t * (self._yrange[1] - self._yrange[0]))
+                p.setPen(fg)
+                p.drawText(QRectF(gx - 34, plot.bottom() + 2, 68, fm.height()), Qt.AlignmentFlag.AlignCenter, f"{xv:.4g}")
+                p.drawText(QRectF(4, gy - fm.height() / 2, left_pad - 10, fm.height()),
+                           Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{yv:.4g}")
+
+        p.setPen(QPen(axis_col, 1.0))
+        p.drawRect(plot)
+
+        p.setPen(fg)
+        if self._xlabel:
+            p.drawText(QRectF(plot.left(), plot.bottom() + fm.height() + 4, plot.width(), fm.height()),
+                       Qt.AlignmentFlag.AlignCenter, self._xlabel)
+        if self._ylabel:
+            p.save()
+            p.translate(14, plot.center().y())
+            p.rotate(-90)
+            p.drawText(QRectF(-plot.height() / 2, -fm.height() / 2, plot.height(), fm.height()),
+                       Qt.AlignmentFlag.AlignCenter, self._ylabel)
+            p.restore()
+
+        p.save()
+        p.setClipRect(plot.adjusted(-1, -1, 1, 1))
+        for idx, (name, pts) in enumerate(self._series.items()):
+            if not len(pts):
+                continue
+            col = QColor(_CURVE_COLORS[idx % len(_CURVE_COLORS)])
+            p.setPen(QPen(col, 1.8))
+            xs = self._map_x(pts[:, 0], plot)
+            ys = self._map_y(pts[:, 1], plot)
+            if len(pts) == 1:
+                p.drawEllipse(QPointF(float(xs[0]), float(ys[0])), 3.0, 3.0)
+            else:
+                path = QPainterPath(QPointF(float(xs[0]), float(ys[0])))
+                for px, py in zip(xs[1:], ys[1:]):
+                    path.lineTo(float(px), float(py))
+                p.drawPath(path)
+        p.restore()
+
+        if self._series:
+            lx = plot.left()
+            ly = self.height() - fm.height() - 4
+            for idx, name in enumerate(self._series):
+                col = QColor(_CURVE_COLORS[idx % len(_CURVE_COLORS)])
+                p.setPen(QPen(col, 2.5))
+                p.drawLine(QPointF(lx, ly + fm.height() / 2), QPointF(lx + 14, ly + fm.height() / 2))
+                p.setPen(fg)
+                tw = fm.horizontalAdvance(name) + 12
+                p.drawText(QRectF(lx + 18, ly, tw, fm.height()), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, name)
+                lx += 18 + tw
+                if lx > self.width() - 40:
+                    break
 
 
 class PlotsWidget(QWidget):

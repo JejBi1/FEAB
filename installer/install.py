@@ -1,6 +1,6 @@
 """FEAB installer for Windows (standard library only; no admin rights, everything in one folder).
 
-    python installer/install.py [--target DIR] [--extras ui,mcp] [--modules nastran] [--no-shortcuts] [--dry-run]
+    python installer/install.py [--target DIR] [--extras ui,mcp,direct] [--modules nastran] [--no-shortcuts] [--dry-run]
     python installer/install.py --uninstall [--target DIR] [--dry-run]
 
 Steps: a virtual environment `.venv` in the target folder (the FEAB folder by default), `pip install` of FEAB with the
@@ -24,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]               # the FEAB folder (pyproject.toml, feab/, modules/)
 EXTRAS = ("ui", "mcp", "direct")
+APP_ICON = Path("feab/ui/data/app.ico")                   # icon of the shortcuts, in the FEAB folder (ROOT)
 LAUNCHERS = {
     "FEAB.bat": 'start "" "%~dp0.venv\\Scripts\\pythonw.exe" -E -m feab.ui %*',
     "FEAB MCP.bat": '"%~dp0.venv\\Scripts\\python.exe" -E -m feab.mcp %*',
@@ -70,7 +71,8 @@ def write_launchers(target: Path) -> list[str]:
 
 
 def make_shortcuts(target: Path) -> list[str]:
-    """Start menu shortcuts to the launchers (PowerShell WScript.Shell); [] when PowerShell is not there."""
+    """Start menu shortcuts to the launchers (PowerShell WScript.Shell) with the icon of FEAB (`APP_ICON`, the picture of
+    FEA Studio); [] when PowerShell is not there."""
     ps = shutil.which("powershell")
     if ps is None:
         return []
@@ -80,7 +82,8 @@ def make_shortcuts(target: Path) -> list[str]:
     for name in ("FEAB.bat", "FEAB MCP.bat"):
         lnk = menu / (Path(name).stem + ".lnk")
         script = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{lnk}');"
-                  f"$s.TargetPath='{target / name}';$s.WorkingDirectory='{target}';$s.Save()")
+                  f"$s.TargetPath='{target / name}';$s.WorkingDirectory='{target}';"
+                  + (f"$s.IconLocation='{ROOT / APP_ICON},0';" if (ROOT / APP_ICON).is_file() else "") + "$s.Save()")
         if subprocess.run([ps, "-NoProfile", "-Command", script], capture_output=True).returncode == 0:
             made.append(str(lnk))
     return made
@@ -131,7 +134,7 @@ def doctor(target: Path) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="install.py", description="Install FEAB into a virtual environment.")
     ap.add_argument("--target", default=str(ROOT), help="folder of the installation (default: the FEAB folder)")
-    ap.add_argument("--extras", default="ui,mcp", help=f"comma separated: {', '.join(EXTRAS)} ('' = core only)")
+    ap.add_argument("--extras", default="ui,mcp,direct", help=f"comma separated: {', '.join(EXTRAS)} ('' = core only)")
     ap.add_argument("--modules", default="", help="optional modules of modules/ (e.g. nastran)")
     ap.add_argument("--no-shortcuts", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="print the plan and change nothing")

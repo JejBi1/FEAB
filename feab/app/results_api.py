@@ -24,7 +24,7 @@ from typing import Callable
 
 import numpy as np
 
-from feab.app.session import CommandError, command
+from feab.app.session import NODAL_RESULTS, CommandError, command
 
 STRESS_3D = ("Sxx [MPa]", "Syy [MPa]", "Szz [MPa]", "Sxy [MPa]", "Sxz [MPa]", "Syz [MPa]")   # FEAB order (kernel, CalculiX C3D10)
 STRESS_AXI = ("sigma_r [MPa]", "sigma_z [MPa]", "sigma_theta [MPa]", "tau_rz [MPa]")
@@ -42,6 +42,7 @@ class ResultView:
     disp: Callable[[int, int], np.ndarray] | None = None                                    # f(case, step) -> (n, 3)
     default_field: str = ""
     times: np.ndarray | None = None    # output times [s] of a time-dependent result (the steps of the getters), else None
+    path: list[dict] | None = None     # the cases are the states of one load path (arc length, nonlinear steps): a row per case
 
     @property
     def n_steps(self) -> int:
@@ -49,10 +50,13 @@ class ResultView:
 
     @property
     def animation(self) -> str | None:
-        """How the result can be animated: mode (sine cycle of a shape), time (the output times), static (ramp of the
-        deformation), pulse (breathing of an amplitude field: response analyses keep envelopes, no phase) or None."""
+        """How the result can be animated: mode (sine cycle of a shape), time (the output times), sequence (the states of a
+        load path one after another: the cases), static (ramp of the deformation), pulse (breathing of an amplitude field:
+        response analyses keep envelopes, no phase) or None."""
         if not self.cases:
             return None
+        if self.kind == "static" and self.path and len(self.cases) > 1:
+            return "sequence"
         return {"modal": "mode", "buckling": "mode", "transient": "time", "thermal": "time" if self.times is not None else None,
                 "static": "static", "check": "static", "response": "pulse"}.get(self.kind)
 
@@ -78,6 +82,58 @@ class ResultView:
         return (lo, hi) if lo <= hi else (0.0, 0.0)
 
 
+def stress_tensors(S6: np.ndarray) -> np.ndarray:
+    """(n, 3, 3) symmetric tensors of stresses in the FEAB order Sxx Syy Szz Sxy Sxz Syz (n, 6)."""
+    S6 = np.asarray(S6, float)
+    T = np.empty((len(S6), 3, 3))
+    for c, (i, j) in enumerate(((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))):
+        T[:, i, j] = T[:, j, i] = S6[:, c]
+    return T
+
+
+def principal_stresses(S6: np.ndarray) -> np.ndarray:
+    """(n, 3) principal stresses S1 >= S2 >= S3 of stresses (n, 6) in the FEAB order."""
+    return np.linalg.eigvalsh(stress_tensors(S6))[:, ::-1]
+
+
+def _principal_fields(f: dict, S6_of) -> None:
+    """S1, S2, S3 and Tresca (S1 - S3) of a stress getter S6_of(case, step) -> (n, 6); the eigenvalues of the last case /
+    step asked for are kept (the four fields of one picture are one eigen solution)."""
+    memo: dict = {}
+
+    def ps(k: int, j: int) -> np.ndarray:
+        if memo.get("key") != (k, j):
+            memo.update(key=(k, j), val=principal_stresses(S6_of(k, j)))
+        return memo["val"]
+    for c, name in enumerate(("S1 [MPa]", "S2 [MPa]", "S3 [MPa]")):
+        f[name] = lambda k, j, c=c: ps(k, j)[:, c]
+    f["Tresca [MPa]"] = lambda k, j: ps(k, j)[:, 0] - ps(k, j)[:, 2]
+
+
+def with_csys(view: ResultView, nodes: np.ndarray, cs) -> ResultView:
+    """The view with the displacements and stresses also in the axes of a coordinate system (`feab.model.CoordinateSystem`):
+    cylindrical r, t (theta), z or rectangular 1, 2, 3 at every node, as the fields 'Ur [mm] (name)' ... and
+    'Srr [MPa] (name)' ... (Srt = the shear r-theta). The global fields stay; the getters rotate on demand."""
+    from feab.kernel.csys import local_axes
+    A, _ = local_axes(cs, np.asarray(nodes, float)[:, :3])
+    ax = ("r", "t", "z") if cs.kind == "cylindrical" else ("1", "2", "3")
+    f = dict(view.fields)
+    if view.disp is not None:
+        for c in range(3):
+            f[f"U{ax[c]} [mm] ({cs.name})"] = lambda k, j, c=c: np.einsum("ni,ni->n", A[:, c], view.disp(k, j))
+    if all(n in view.fields for n in STRESS_3D):
+        memo: dict = {}
+
+        def local(k: int, j: int) -> np.ndarray:
+            if memo.get("key") != (k, j):
+                S = stress_tensors(np.stack([view.fields[n](k, j) for n in STRESS_3D], axis=1))
+                memo.update(key=(k, j), val=np.einsum("nai,nij,nbj->nab", A, S, A))
+            return memo["val"]
+        for a, b in ((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)):
+            f[f"S{ax[a]}{ax[b]} [MPa] ({cs.name})"] = lambda k, j, a=a, b=b: local(k, j)[:, a, b]
+    return dc.replace(view, fields=f)
+
+
 def _vec(fields: dict, prefix: str, unit: str, getter) -> None:
     suf = f" [{unit}]" if unit else ""
     fields[f"|{prefix}|{suf}"] = lambda k, j, g=getter: np.linalg.norm(g(k, j), axis=1)
@@ -98,6 +154,8 @@ def describe(res, n_nodes: int | None = None) -> ResultView:
         names = STRESS_AXI if (getattr(res, "info", None) or {}).get("kind") == "axisymmetric" else STRESS_3D
         for c, name in enumerate(names):
             f[name] = lambda k, j, c=c: res.S[n, c, k]
+        if names is STRESS_3D:
+            _principal_fields(f, lambda k, j: res.S[n, :, k])
         if getattr(res, "dT", None) is not None:
             f["dT [K]"] = lambda k, j: res.dT[n, k]
         if getattr(res, "peeq", None) is not None:
@@ -106,7 +164,8 @@ def describe(res, n_nodes: int | None = None) -> ResultView:
             f["density [-]"] = lambda k, j: res.density[n]
         for cname, arr in (getattr(res, "contact", None) or {}).items():
             f[cname] = lambda k, j, arr=arr: arr[n, k]
-        return ResultView("static", list(res.case_names), f, lambda k, j: res.U[n, :, k], "von Mises [MPa]")
+        return ResultView("static", list(res.case_names), f, lambda k, j: res.U[n, :, k], "von Mises [MPa]",
+                          path=load_path_rows(res))
 
     if isinstance(res, ModalResults):
         cases = [f"Mode {i + 1} ({v:.4g} Hz)" for i, v in enumerate(res.frequencies)]
@@ -143,6 +202,35 @@ def describe(res, n_nodes: int | None = None) -> ResultView:
         return ResultView("check", list(res.case_names), f, lambda k, j: res.U_1g[n, :, k], "|U| [mm]")
 
     return ResultView()
+
+
+def load_path_rows(res) -> list[dict] | None:
+    """The cases of a static result that are the states of one load path, a row per case in their order, or None:
+
+    - arc length (`path` of the converged steps, `info.arc_length.saved_steps` = the step of every case): step, load factor,
+      largest |u|, negative pivots of the tangent, limit point (maximum / minimum of the load factor) or '';
+    - nonlinear statics (`info.steps` = the CalculiX steps, `info.increments` their convergence): load case, load factor,
+      converged increments, Newton iterations, cutbacks, largest |u| of the end of the step."""
+    names = list(getattr(res, "case_names", []))
+    info = getattr(res, "info", None) or {}
+    path, al = getattr(res, "path", None), info.get("arc_length")
+    if isinstance(path, dict) and isinstance(al, dict) and len(al.get("saved_steps", [])) == len(names):
+        lf, um, neg = (np.asarray(path[k]) for k in ("load_factor", "max_u_mm", "negative_pivots"))
+        limits = {int(d["step"]): d["kind"] for d in al.get("limit_points", [])}
+        return [{"case": nm, "step": int(i), "load_factor": float(lf[i]), "max_u_mm": float(um[i]),
+                 "negative_pivots": int(neg[i]), "limit": limits.get(int(i), "")} for nm, i in zip(names, al["saved_steps"])]
+    steps = info.get("steps")
+    if isinstance(steps, list) and len(steps) == len(names) and steps and all(isinstance(d, dict) for d in steps):
+        inc = info.get("increments") or []
+        U = np.asarray(res.U)
+        rows = []
+        for k, d in enumerate(steps):
+            st = inc[k] if k < len(inc) and isinstance(inc[k], dict) else {}
+            rows.append({"case": names[k], "load_case": d.get("case", ""), "load_factor": float(d.get("factor", 0.0)),
+                         "increments": st.get("increments"), "iterations": st.get("iterations"), "cutbacks": st.get("cutbacks"),
+                         "max_u_mm": float(np.linalg.norm(U[:, :, k], axis=1).max()) if U.size else 0.0})
+        return rows
+    return None
 
 
 def unit_of(field: str) -> str:
@@ -266,7 +354,7 @@ def locate_point(mesh, point, tolerance: float = 0.0) -> tuple[np.ndarray, np.nd
     return mesh.tets[e].copy(), tr.N[0].copy(), meta
 
 
-@command(readonly=True)
+@command(readonly=True, results=NODAL_RESULTS)
 def probe_point(self, analysis: str, point: list[float], case: str = "", field: str = "", history: bool = False,
                 step: int = -1, tolerance: float = 0.0) -> dict:
     """Values of the nodal fields of a solved analysis at a point (x, y, z in mm): interpolated with the tet10 shape
@@ -321,7 +409,7 @@ def pick_hotspots(values: np.ndarray, xyz: np.ndarray, n: int, radius: float, la
     return out
 
 
-@command(readonly=True)
+@command(readonly=True, results=NODAL_RESULTS)
 def hotspots(self, analysis: str, case: str = "", field: str = "", n: int = 5, radius: float = 0.0, largest: bool = True,
              step: int = -1) -> dict:
     """The n largest (largest=False: smallest) local extrema of a nodal field: nodes at least `radius` mm apart (0 = 5 % of
@@ -398,7 +486,7 @@ def export_columns(view: ResultView, case, step: int) -> tuple[list[str], list[n
     return names, cols
 
 
-@command
+@command(results=NODAL_RESULTS)
 def export_results(self, analysis: str, path: str, format: str = "", case: str = "", step: int = -1) -> dict:
     """Write the nodal values of a solved analysis to a file: format csv (node, x, y, z and one column per field and
     case) or vtu (quadratic tetrahedra / triangles with the fields as point data and the displacement vector, for
@@ -487,8 +575,9 @@ def safety_rows(res, mesh, project) -> list[dict]:
 def result_overview(self, analysis: str) -> dict:
     """The tables of the result panel of a solved analysis: extremes (min / max of every field per case), reactions with
     the equilibrium check (sum of the reactions and the imbalance), warnings of the solver, safety factors against Re and
-    Rm per part (static results with a material strength) and the modal / buckling table. Frame results give reactions,
-    the equilibrium check and (modal / buckling) the modes."""
+    Rm per part (static results with a material strength), the modal / buckling table and the load path (the states of an
+    arc-length or nonlinear static analysis: `load_path_rows`). Frame results give reactions, the equilibrium check and
+    (modal / buckling) the modes."""
     view, mesh, res = view_and_mesh(self, analysis, nodal=False)
     extremes = [{"field": f, "unit": unit_of(f), **row} for f, rows in field_table(view).items() for row in rows]
     reactions, balance = [], []
@@ -525,7 +614,7 @@ def result_overview(self, analysis: str) -> dict:
     return {"analysis": analysis, "kind": kind, "cases": list(view.cases) or list(getattr(res, "case_names", [])),
             "extremes": extremes, "reactions": reactions, "balance": balance, "warnings": warnings,
             "safety": safety_rows(res, mesh, self.project), "modes": modal_rows(res) if modes else [],
-            "times": None if view.times is None else [float(t) for t in view.times]}
+            "times": None if view.times is None else [float(t) for t in view.times], "path": view.path or []}
 
 
 # ------------------------------------------------------------------------------------------------ curves of probes and bolts

@@ -276,6 +276,54 @@ def _find(indices, lo, hi, col):
     return lo
 
 
+@nb.njit(parallel=True, cache=True)
+def _batch_K(nodes, tets, start, count, mat_of, Ctab, DN4, w, Ke_all, dmins):
+    """Compute `count` element stiffness matrices in parallel into `Ke_all[:count]`."""
+    for k in nb.prange(count):
+        e = start + k
+        X = np.empty((10, 3))
+        G = np.empty((3, 10))
+        CBt = np.empty((30, 6))
+        for i in range(10):
+            n = tets[e, i]
+            for c in range(3):
+                X[i, c] = nodes[n, c]
+        dmins[k] = element_K(X, Ctab[mat_of[e]], DN4, w, Ke_all[k], G, CBt)
+
+
+@nb.njit(cache=True)
+def _scatter_K(tets, start, count, free, g, indptr, indices, data, rhs_g, Ke_all):
+    """Scatter precomputed `Ke_all[:count]` into upper CSR `data` and `rhs_g` in deterministic element order."""
+    dof = np.empty(30, np.int64)
+    fr = np.empty(30, np.int64)
+    for k in range(count):
+        e = start + k
+        Ke = Ke_all[k]
+        for i in range(10):
+            n = tets[e, i]
+            for c in range(3):
+                dof[3 * i + c] = 3 * n + c
+                fr[3 * i + c] = free[3 * n + c]
+        for i in range(30):
+            fi = fr[i]
+            if fi < 0:
+                continue
+            for j in range(10):
+                p = -1
+                for c in range(3):
+                    fj = fr[3 * j + c]
+                    if fj < 0:
+                        gv = g[dof[3 * j + c]]
+                        if gv != 0.0:
+                            rhs_g[fi] -= Ke[i, 3 * j + c] * gv
+                    elif fj >= fi:
+                        if p < 0:
+                            p = _find(indices, indptr[fi], indptr[fi + 1], fj)
+                        else:
+                            p += 1
+                        data[p] += Ke[i, 3 * j + c]
+
+
 @nb.njit(cache=True)
 def assemble_K(nodes, tets, mat_of, Ctab, free, g, indptr, indices, data, rhs_g, DN4, w):
     """Add every element into `data` (upper CSR of the free DOFs); rhs_g -= K_fc g. Returns the smallest det J.
@@ -404,7 +452,22 @@ def _assemble(nodes, tets, mat_of, Ctab, fixed, g, pairs=None):
     del nptr, ncol
     data = np.zeros(len(indices))
     rhs_g = np.zeros(int((free >= 0).sum()))
-    dmin = assemble_K(nodes, tets.astype(np.int64), mat_of.astype(np.int64), Ctab, free, g, indptr, indices, data, rhs_g, TET_DN4, TET_W4)
+    tets64 = tets.astype(np.int64)
+    mat64 = mat_of.astype(np.int64)
+    if len(tets64) >= 1024:
+        chunk = 4096
+        Ke_all = np.empty((chunk, 30, 30))
+        dmins = np.empty(chunk)
+        dmin = 1e300
+        for start in range(0, len(tets64), chunk):
+            cnt = min(chunk, len(tets64) - start)
+            _batch_K(nodes, tets64, start, cnt, mat64, Ctab, TET_DN4, TET_W4, Ke_all, dmins)
+            dm_c = float(dmins[:cnt].min())
+            if dm_c < dmin:
+                dmin = dm_c
+            _scatter_K(tets64, start, cnt, free, g, indptr, indices, data, rhs_g, Ke_all)
+    else:
+        dmin = assemble_K(nodes, tets64, mat64, Ctab, free, g, indptr, indices, data, rhs_g, TET_DN4, TET_W4)
     if not dmin > 0:
         raise ElementError(f"inverted or degenerate element (smallest Jacobian {dmin:.3g})")
     return free, indptr, indices, data, rhs_g

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import contextlib
 
-from feab.app.session import CommandError, Session, command
+from feab.app.session import STATIC_RESULTS, CommandError, Session, command
 from feab.model import MeshSettings, SchemaError, dump, load
 
 
@@ -19,7 +19,7 @@ def _command_errors():
         raise CommandError(str(e)) from None
 
 
-@command
+@command(results=STATIC_RESULTS)
 def refine_hot_spots(self: Session, analysis: str, count: int = 3, radius: float = 0.0, size: float = 0.0, case: str = "",
                      mesh: str = "", replace: bool = False) -> dict:
     """Add refinement spheres at the von Mises peaks of a solved static analysis: the `count` highest nodes (of the

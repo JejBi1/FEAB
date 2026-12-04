@@ -2,6 +2,7 @@
 the doctor that finds CalculiX with the installed FEAB code. Nothing is installed (dry run / tmp folders)."""
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -34,7 +35,9 @@ def test_refusals_and_core_only(tmp_path):
 def test_dry_run_changes_nothing(tmp_path, capsys):
     target = tmp_path / "x"
     assert inst.main(["--target", str(target), "--dry-run", "--modules", "nastran"]) == 0
-    assert json.loads(capsys.readouterr().out)["target"] == str(target) and not target.exists()
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["target"] == str(target) and not target.exists()
+    assert f"{ROOT}[ui,mcp,direct]" in plan["commands"][2]
 
 
 def test_launchers(tmp_path):
@@ -77,6 +80,23 @@ def test_package_leaves_out_books_binaries_and_environments(tmp_path):
     assert not tmp_path.joinpath(Path(d["zip"]).name).exists()
 
 
+def test_bundle_excludes_static_libs_headers_and_unused_vtk(tmp_path):
+    sys.path.insert(0, str(ROOT / "installer"))
+    try:
+        bspec = importlib.util.spec_from_file_location("feab_bundle", ROOT / "installer" / "bundle.py")
+        bnd = importlib.util.module_from_spec(bspec)
+        bspec.loader.exec_module(bnd)
+    finally:
+        sys.path.pop(0)
+    for rel in ("Lib/gmsh.dll.lib", "Include/gmsh.h", "Lib/site-packages/PySide6/QtCore.pyi",
+                "Lib/site-packages/pytest/__init__.py", "Lib/site-packages/vtkmodules/vtkTestingCore.cp311-win_amd64.pyd"):
+        assert bnd.venv_excluded(rel), rel
+    for rel in ("Scripts/python.exe", "Lib/gmsh-4.15.dll", "Lib/site-packages/PySide6/Qt6Core.dll"):
+        assert not bnd.venv_excluded(rel), rel
+    d = bnd.build(tmp_path, dry_run=True)
+    assert d["source_files"] > 0 and d["venv_saved_mb"] >= 0.0
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Start menu shortcuts are made on Windows")
 def test_uninstall_keeps_the_shortcuts_of_another_copy(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
@@ -87,6 +107,11 @@ def test_uninstall_keeps_the_shortcuts_of_another_copy(tmp_path, monkeypatch):
     if not inst.make_shortcuts(here):
         pytest.skip("no PowerShell")
     assert inst._menu_points_to(here) and not inst._menu_points_to(other)
+    lnk = inst.start_menu() / "FEAB.lnk"                      # the shortcut shows the icon of FEAB
+    got = subprocess.run(["powershell", "-NoProfile", "-Command",
+                          f"(New-Object -ComObject WScript.Shell).CreateShortcut('{lnk}').IconLocation"],
+                         capture_output=True, text=True).stdout
+    assert got.strip().lower().startswith(str(inst.ROOT / inst.APP_ICON).lower())
     inst.uninstall(other)
     assert inst.start_menu().is_dir()                         # the shortcuts of `here` stay
     inst.uninstall(here)

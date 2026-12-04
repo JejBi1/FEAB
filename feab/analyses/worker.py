@@ -37,6 +37,22 @@ def run(d: Path) -> None:
         cache.end_job()
 
 
+def _warmup() -> None:
+    """Load cached Numba kernels before the first job arrives (overlaps with meshing in the UI)."""
+    import numpy as np
+    from feab.kernel.assembly import assemble
+    from feab.kernel.recovery import recover
+    nodes = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1],
+                      [0.5, 0, 0], [0.5, 0.5, 0], [0, 0.5, 0], [0, 0, 0.5], [0.5, 0, 0.5], [0, 0.5, 0.5]], float)
+    tets = np.arange(10, dtype=np.int64).reshape(1, 10)
+    mat_of = np.zeros(1, dtype=np.int64)
+    Ctab = np.eye(6)[None, :, :]
+    free = np.ones(30, bool)
+    free[:3] = False
+    assemble(nodes, tets, mat_of, Ctab, free, np.zeros(30))
+    recover(nodes, tets, mat_of, Ctab, np.zeros((30, 1)))
+
+
 def main() -> int:
     from feab.kernel import cache
     cache.enabled = True
@@ -44,6 +60,7 @@ def main() -> int:
     os.dup2(2, 1)
     sys.stdout = sys.stderr
     import feab.analyses  # noqa: F401  (imported before the first job: started at the first mesh, this overlaps it)
+    _warmup()
     for line in sys.stdin:
         run(Path(line.strip()))
         print("done", file=reply, flush=True)

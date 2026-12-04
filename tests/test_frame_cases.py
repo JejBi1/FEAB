@@ -7,9 +7,9 @@ import math
 import numpy as np
 import pytest
 
-from feab.analytic import curved, profiles
+from feab.analytic import profiles
 from feab.analytic import frame as F
-from tests.helpers import FRAME_ALPHA as ALPHA, FRAME_E as E, FRAME_NU as NU, FRAME_RHO as RHO, frame_project, frame_solve
+from tests.helpers import arc_cantilever, FRAME_ALPHA as ALPHA, FRAME_E as E, FRAME_NU as NU, FRAME_RHO as RHO, frame_project, frame_solve
 from tests.test_frame import tim_ss_freq
 
 G = E / (2 * (1 + NU))
@@ -86,11 +86,11 @@ def test_f4_quarter_arc_against_castigliano(arc_angle, tol):
     # at the end (90 deg) the tangent towards increasing angle = -x, radially out = +y
     r = frame_solve(p, "frame_static", [{"node": "A"}], {"Ft": [node_load("B", (-100.0, 0, 0))], "Fr": [node_load("B", (0, 100.0, 0))]})
     for case, kw in (("Ft", {"Ft": 100.0}), ("Fr", {"Fr": 100.0})):
-        a = curved.arc_cantilever(R, math.pi / 2, E=E, I=sec.Iz, A=sec.A, A_s=sec.shear_area("z"), nu=NU, axial=True, shear=True, **kw)
+        a = arc_cantilever(R, math.pi / 2, E=E, I=sec.Iz, A=sec.A, A_s=sec.shear_area("z"), nu=NU, **kw)
         u = r.node("B", case)
-        assert rel(u[1], a.uy) < tol
+        assert rel(u[1], a["uy"]) < tol
         if arc_angle < 1:
-            assert rel(u[0], a.ux) < tol
+            assert rel(u[0], a["ux"]) < tol
 
 
 def test_f5_truss_pair_axial_forces():

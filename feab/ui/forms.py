@@ -154,14 +154,22 @@ class BoolEditor(Editor):
         self.box.setChecked(bool(value))
 
 
+_ENUM_LABELS = {
+    (1, 4, 10): {1: "1 – Delaunay (tet10)", 4: "4 – Frontal (tet10)", 10: "10 – HXT (tet10)"},
+    (1, 5, 6, 8): {1: "1 – MeshAdapt (tri6)", 5: "5 – Delaunay (tri6)", 6: "6 – Frontal-Delaunay (tri6)", 8: "8 – Frontal-Quads"},
+    (0, 1, 2): {0: "0 – vypnuto", 1: "1 – elastická optimalizace", 2: "2 – rychlá elastická"},
+}
+
+
 class EnumEditor(Editor):
     def __init__(self, spec: dict, parent=None) -> None:
         super().__init__(parent)
         self.combo = QComboBox(self)
         if spec.get("nullable"):
             self.combo.addItem("", None)
+        labels = _ENUM_LABELS.get(tuple(spec["enum"]), {})
         for c in spec["enum"]:
-            self.combo.addItem(str(c), c)
+            self.combo.addItem(labels.get(c, str(c)), c)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.combo, 1)
@@ -378,7 +386,7 @@ class _TextListBase(Editor):
         super().__init__(parent)
         self.spec = spec
         self.edit = QLineEdit(self)
-        self.edit.setPlaceholderText(self.PLACEHOLDER)
+        self.edit.setPlaceholderText(i18n.tr(self.PLACEHOLDER) if self.PLACEHOLDER else "")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.edit)
