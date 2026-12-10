@@ -446,6 +446,18 @@ def test_legend_controls_reach_the_view(quick):
     assert sc.legend_opts["surface"] and sc.legend_opts["place"] == "left" and sc.legend_opts["filter"] == (1.0, 5.0)
     w.display.reset()
     assert sc.legend_opts["filter"] is None and sc.legend_opts["colormap"] == "rainbow" and sc.legend_opts["place"] == "right"
+    d = w.display                                                            # peaks cut off, then a slider over the data range
+    d.cmb_clip.setCurrentIndex(d.cmb_clip.findData(99.0))
+    assert sc.legend_opts["clip"] == 99.0 and sc.shown_range[1] < sc.data_range[1]
+    assert w.spn_hi.value() == pytest.approx(sc.shown_range[1], rel=1e-5)
+    d.sld_hi.setValue(500)
+    lo, hi = sc.data_range
+    assert not w.chk_auto.isChecked() and sc.legend_opts["range"][1] == pytest.approx(lo + 0.5 * (hi - lo), rel=1e-4)
+    assert sc.lut.GetUseAboveRangeColor() and sc.scalar_bar.GetDrawAboveRangeSwatch()           # the peak grey
+    d.chk_reverse.setChecked(True)
+    assert sc.legend_opts["reverse"] is True
+    d.reset()
+    assert w.chk_auto.isChecked() and sc.legend_opts["clip"] == 0.0 and not sc.legend_opts["reverse"]
     assert "S1 [MPa]" in [w.cmb_field.itemText(i) for i in range(w.cmb_field.count())]
     w.session.run("add_coordinate_system", name="cyl", kind="cylindrical")              # the axes of the components
     w.refresh_all()
@@ -462,7 +474,7 @@ def test_legend_controls_reach_the_view(quick):
     cv = w.compare
     assert cv.cmb_analysis.currentText() == "Static" and cv.viewer.scene.renderer.GetActiveCamera() is         sc.renderer.GetActiveCamera()
     cv.cmb_case.setCurrentIndex(1)
-    lo2, hi2 = cv.data_range("von Mises [MPa]")
+    lo2, hi2 = cv.data_range("von Mises [MPa]", sc.legend_opts)
     rng = sc.legend_opts["range"]
     assert rng is not None and rng[1] >= hi2 and cv.viewer.scene.legend_opts["range"] == rng
     assert cv.viewer.scene._surf_title == "von Mises [MPa]"
@@ -639,8 +651,77 @@ def test_phases_schematic_theme_and_floating_docks(qapp, tmp_path, messages):
     w.schematic.repaint()
     w.schematic.linkRequested.emit("M", "H", "basis")
     assert sess.project_data().analysis("H").links == {"basis": "M"}
+    # the model card: the meshes are rows of it, an analysis gets another mesh by a drag (signal), a new one on a mesh
+    sess.run("add_mesh", name="fine", size=2.0)
+    w.refresh_all()
+    w.schematic.repaint()
+    assert set(w.schematic._mesh_rows) == {"default", "fine"} and w.schematic._model_rect.width() > 0
+    w.schematic.meshAssignRequested.emit("M", "fine")
+    assert sess.project_data().analysis("M").mesh == "fine"
+    w.schematic.modelRequested.emit("analysis", "fine")
+    assert w.inspector.form is not None and w.inspector.form.values()["mesh"] == "fine"
+    w.schematic.modelRequested.emit("mesh", "fine")
+    assert w._active_mesh == "fine"
     w.open_calculator_form()
-    assert w._open_windows and not w._open_windows[0].lbl_diagram.pixmap().isNull()
+    assert w._open_windows and w._open_windows[0].kind and w._open_windows[0].diagram.renderer().isValid()
     w._open_windows[0].close()
     w.close()
     sess.close()
+
+
+def test_material_library_window(qapp, tmp_path, messages):
+    from feab.ui.material_library import MaterialLibrary
+    sess = Session(workdir=tmp_path / "work", in_process=True)
+    dlg = MaterialLibrary(sess, compare=True)
+    assert dlg.table.rowCount() == len(sess.run("list_materials")["materials"]) and dlg.tabs.currentIndex() == 1
+    dlg.edit.setText("SS400")                                                # a JIS designation finds the EN grade
+    assert dlg.apply_filter() >= 1
+    shown = [dlg.table.item(r, 0).data(Qt.ItemDataRole.UserRole) for r in range(dlg.table.rowCount()) if not dlg.table.isRowHidden(r)]
+    assert "S235JR" in shown and "1.4301" not in shown
+    dlg.edit.clear()
+    dlg.select(["S235JR", "1.4301"])
+    assert sorted(dlg.selected()) == ["1.4301", "S235JR"] and dlg.compare.columnCount() == 3
+    labels = [dlg.compare.item(r, 0).text() for r in range(dlg.compare.rowCount())]
+    assert "JIS" in labels and "R_e [MPa]" in labels
+    dlg.tabs.setCurrentIndex(0)
+    assert "SUS304" in dlg.details.toPlainText() or "SS400" in dlg.details.toPlainText()
+    assert sorted(dlg.add_selected()) == ["1.4301", "S235JR"]
+    assert {"S235JR", "1.4301"} <= {m.name for m in sess.project_data().materials}
+    dlg.close()
+    sess.close()
+
+
+def test_results_solved_elsewhere_open_with_the_project(win, tmp_path, messages, monkeypatch):
+    """File > Pack for Another Computer, a solve in another session (the server), the results file beside the project:
+    opening the project loads it and shows the results; File > Load Results asks before a file of another version."""
+    import json
+    import zipfile
+    from PySide6.QtWidgets import QFileDialog
+    proj = _project(tmp_path, size=10.0)
+    assert win.open_project(proj) and win._phase == "model"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (a[2], "")))
+    infos = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: infos.append(a[2])))
+    packed = win.pack_project_dialog()
+    assert packed["path"] == str(tmp_path / "cantilever.feabpack.zip") and "--save-results" in infos[0]
+    with Session(workdir=tmp_path / "server", in_process=True) as srv:               # the other computer
+        srv.run("open", path=str(proj))
+        name = srv.project.analyses[0].name
+        srv.run("solve", analysis=name)
+        srv.run("save_results")
+    assert win.open_project(proj)
+    assert win._phase == "results" and win.session.run("state", analysis=name) == "up_to_date"
+    assert "Loaded results" in win.statusBar().currentMessage()
+    f = tmp_path / "cantilever.feabres"
+    with zipfile.ZipFile(f) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+    man = json.loads(files["manifest.json"])
+    man["code_digest"] = "0" * 20
+    files["manifest.json"] = json.dumps(man).encode()
+    with zipfile.ZipFile(f, "w") as z:
+        for n, b in files.items():
+            z.writestr(n, b)
+    assert win.open_project(proj) and win._phase == "model"                          # another version: not loaded on open
+    assert "not loaded" in win.statusBar().currentMessage()
+    out = win.load_results_dialog(str(f))                                            # the question is answered Yes
+    assert out["analyses"] == [name] and any("Load it anyway" in m for m in messages) and win._phase == "results"

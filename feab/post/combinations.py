@@ -198,8 +198,11 @@ def append_static(res, combinations: list):
         reactions[c.name] = {lab: [float(x) for x in r] for lab, r in sup.items()}
         equilibrium[c.name] = max(res.equilibrium[k] for k in c.factors)
     info = {**res.info, "combinations": [{"name": c.name, "factors": dict(c.factors), "kind": c.kind} for c in combinations]}
+    extra = {}
+    if getattr(res, "side_S", None) is not None:          # the per-part stresses at the shared nodes: superposed as well
+        extra["side_S"] = np.concatenate([res.side_S, np.einsum("ijc,ck->ijk", res.side_S, W)], axis=2)
     return dc.replace(res, case_names=[*res.case_names, *(c.name for c in combinations)], U=U, S=S, vm=vm,
-                      reactions=reactions, equilibrium=equilibrium, info=info, dT=dT)
+                      reactions=reactions, equilibrium=equilibrium, info=info, dT=dT, **extra)
 
 
 def envelope(values: np.ndarray, largest: bool = True) -> tuple[np.ndarray, np.ndarray]:

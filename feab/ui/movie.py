@@ -2,8 +2,8 @@
 
 - `write_gif(frames, path, fps)`: one palette of 256 colours for all frames (taken from samples of every frame, so the
   colours of the legend do not flicker between frames), endless loop. Needs Pillow (the extra `feab[ui]`).
-- `write_png_frames(frames, folder, stem)`: `stem_0001.png` ... (for a video tool, or Pillow is missing); VTK writes them
-  (`write_png`: one image, also the screenshot of the view).
+- `write_png_frames(frames, folder, stem)`: `stem_0001.png` ... (for a video tool, or Pillow is missing); `png_bytes`
+  encodes them (Pillow, VTK without it; `write_png`: one image, also the screenshot of the view and the report pictures).
 
 `write_animation(frames, path, fps)` chooses by the suffix: `.gif`, else a folder of PNGs named after the path.
 """
@@ -44,12 +44,23 @@ def write_gif(frames, path: str | Path, fps: float = 12.0) -> Path:
     return path
 
 
-def write_png(image: np.ndarray, path: str | Path) -> Path:
-    """One (h, w, 3) uint8 image (top row first) to a PNG file (VTK writes it: no extra package)."""
+def png_bytes(image: np.ndarray) -> bytes:
+    """One (h, w, 3) uint8 image (top row first) as the bytes of a PNG file, encoded in memory: by Pillow (about 4x faster
+    than VTK at the same compression level 5), by VTK without it."""
+    f = _frames([image])[0]
+    try:
+        import io
+
+        from PIL import Image
+    except ImportError:                                       # pragma: no cover - Pillow comes with feab[ui]
+        pass
+    else:
+        buf = io.BytesIO()
+        Image.fromarray(f).save(buf, "PNG", compress_level=5)
+        return buf.getvalue()
     from vtkmodules.util.numpy_support import numpy_to_vtk
     from vtkmodules.vtkCommonDataModel import vtkImageData
     from vtkmodules.vtkIOImage import vtkPNGWriter
-    f = _frames([image])[0]
     h, w, _ = f.shape
     im = vtkImageData()
     im.SetDimensions(w, h, 1)
@@ -57,10 +68,17 @@ def write_png(image: np.ndarray, path: str | Path) -> Path:
     arr.SetNumberOfComponents(3)
     im.GetPointData().SetScalars(arr)
     wr = vtkPNGWriter()
-    wr.SetFileName(str(path))
+    wr.WriteToMemoryOn()
     wr.SetInputData(im)
     wr.Write()
-    return Path(path)
+    return bytes(memoryview(wr.GetResult()))
+
+
+def write_png(image: np.ndarray, path: str | Path) -> Path:
+    """One (h, w, 3) uint8 image (top row first) to a PNG file (`png_bytes`)."""
+    path = Path(path)
+    path.write_bytes(png_bytes(image))
+    return path
 
 
 def write_png_frames(frames, folder: str | Path, stem: str = "frame") -> list[Path]:

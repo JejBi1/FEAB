@@ -135,15 +135,16 @@ def selection_tris(sel: Selection, mesh: Mesh, *, outer: bool = True, rules: boo
     """Mask of the mesh triangles that a selection takes: its `faces` and `parts` rules, the outer faces only (`outer`; not the
     interfaces between parts) and, with `rules`, the `plane` / `box` rule at all 6 nodes of the triangle. `rules=False` leaves
     the geometric rules to the caller (the shell supports apply them node by node)."""
-    ok = mesh.tri_parts[:, 1] < 0 if outer else np.ones(len(mesh.tris), bool)
+    tris, face_id, tri_parts = mesh.surface                   # the quad8 / tri6 faces of a hex mesh (-1 = padding)
+    ok = tri_parts[:, 1] < 0 if outer else np.ones(len(tris), bool)
     if (sel.edges or sel.points) and not sel.faces:            # an edge or point selection: no faces
-        return np.zeros(len(mesh.tris), bool)
+        return np.zeros(len(tris), bool)
     if sel.faces:
-        ok &= np.isin(mesh.tri_face, np.asarray(sel.faces, np.int32))
+        ok &= np.isin(face_id, np.asarray(sel.faces, np.int32))
     if sel.parts:
-        ok &= np.isin(mesh.tri_parts[:, 0], [mesh.part_index(p) for p in sel.parts])
-    if rules and sel.has_point_rules and len(mesh.tris):
-        ok &= point_rules(sel, mesh.nodes[mesh.tris]).all(axis=1)
+        ok &= np.isin(tri_parts[:, 0], [mesh.part_index(p) for p in sel.parts])
+    if rules and sel.has_point_rules and len(tris):
+        ok &= (point_rules(sel, mesh.nodes[tris]) | (tris < 0)).all(axis=1)
     return ok
 
 
@@ -168,7 +169,7 @@ def selection_points(sel: Selection, mesh: Mesh) -> np.ndarray:
 
 
 def resolve_selection(sel: Selection, mesh: Mesh) -> np.ndarray:
-    """Indices of the mesh faces (tris) of a selection; an error when it takes none."""
+    """Indices of the mesh faces (`Mesh.surface`: tris, or the quads of a hex mesh) of a selection; an error when it takes none."""
     out = np.nonzero(selection_tris(sel, mesh))[0]
     if not len(out):
         raise DiscretizationError(f"selection {sel.name!r} has no face in the mesh")
@@ -177,7 +178,8 @@ def resolve_selection(sel: Selection, mesh: Mesh) -> np.ndarray:
 
 def selection_face_ids(sel: Selection, mesh: Mesh) -> list[int]:
     """The geometry face numbers of a selection on a mesh, sorted ([] when it takes none)."""
-    return sorted({int(f) for f in mesh.tri_face[selection_tris(sel, mesh)]}) if len(mesh.tris) else []
+    face_id = mesh.surface[1]
+    return sorted({int(f) for f in face_id[selection_tris(sel, mesh)]}) if len(face_id) else []
 
 
 @dc.dataclass
@@ -211,6 +213,7 @@ class Context:
         self.radiations: list[tuple[str, np.ndarray, float, float, dict | None]] = []   # (label, tris, eps, ambient, curve)
         self.cavities: list[dict] = []          # cavity radiation: settings + (selection, tris, emissivity) per surface
         self.dT: np.ndarray | None = None
+        self.T_refs: set = set()                 # strain-free reference temperatures of the temperature loads (None = not given)
         self.excitation: dict[int, list[dict]] = {}
         self.curved: list[tuple[int, np.ndarray, dict, str]] = []   # (case, load vector, curve, label) of the loads with a curve
         self.F_step: np.ndarray | None = None                  # the loads without a curve, made when the first curve comes
@@ -226,6 +229,7 @@ class Context:
         self.accel_curved: list[tuple[int, np.ndarray, dict]] = []   # (case, a, curve) of the accelerations with a curve
         self.probes: list[tuple[str, np.ndarray, np.ndarray, dict]] = []   # (name, nodes, weights, description) of the probes
         self.contacts: list[dict] = []       # contact pairs (feab_plugins/contact.py; nonlinear_static only)
+        self.analysis_type = ""              # type of the analysis being discretized (set by `build`)
         self.split_alias: np.ndarray | None = None   # open weld roots, contacts: original node of every extra node (feab.mesh.split)
         self.split_part: np.ndarray | None = None    # part whose elements use every extra node
         self.split_share: np.ndarray | None = None   # rows (extra node i, part q): part q uses that copy too
@@ -255,13 +259,13 @@ class Context:
 
     # geometry access
     def faces(self, selection: str) -> np.ndarray:
-        """Mesh faces (tri6 connectivity) of a selection."""
+        """Mesh faces of a selection: tri6 connectivity, or (k, 8) quad8 / padded tri6 on a hex mesh (`Mesh.surface`)."""
         if selection not in self._sel:
             sel = self.selection_of(selection)
             if (sel.edges or sel.points) and not sel.faces:
                 raise DiscretizationError(f"selection {selection!r} holds curves or points; this feature needs faces")
             self._sel[selection] = resolve_selection(sel, self.mesh)
-        return self.mesh.tris[self._sel[selection]]
+        return self.mesh.surface[0][self._sel[selection]]
 
     def selection_of(self, selection: str):
         """The Selection of a name (a DiscretizationError when it does not exist)."""
@@ -298,23 +302,24 @@ class Context:
             parts.append(self.edges(selection).ravel())
         if sel.points:
             parts.append(self.points(selection))
-        return np.unique(np.concatenate(parts))
+        out = np.unique(np.concatenate(parts))
+        return out[1:] if len(out) and out[0] < 0 else out             # the padding of the faces of a hex mesh
 
     def elements_of(self, parts: list[str]) -> np.ndarray:
         """Element indices of parts (all elements for an empty list)."""
         if not parts:
-            return np.arange(len(self.mesh.tets))
+            return np.arange(len(self.mesh.elements))
         try:
             idx = [self.mesh.part_index(p) for p in parts]
         except Exception as e:
             raise DiscretizationError(str(e)) from None
-        return np.nonzero(np.isin(self.mesh.tet_part, idx))[0]
+        return np.nonzero(np.isin(self.mesh.element_part, idx))[0]
 
     @property
     def density(self) -> np.ndarray:
         if self._density is None:
             rho = np.array([self.project.material_of(p).rho for p in self.mesh.part_names])
-            self._density = rho[self.mesh.tet_part]
+            self._density = rho[self.mesh.element_part]
         return self._density
 
     def input(self, analysis: str):
@@ -623,12 +628,15 @@ class Context:
             raise DiscretizationError(f"probe name {name!r} used twice")
         self.probes.append((name, np.asarray(nodes, np.int64), np.asarray(weights, float), dict(meta)))
 
-    def add_temperature_change(self, dT: np.ndarray, curve: dict | None = None, follow: tuple | None = None) -> None:
+    def add_temperature_change(self, dT: np.ndarray, curve: dict | None = None, follow: tuple | None = None,
+                               T_ref: float | None = None) -> None:
         """Structural: nodal temperature change T - T_ref of the current load case (adds up). The time integrations take
         `curve` = a(t) dT, or `follow` = (times (nt,), dT frames (n, nt)) linear between the frames, end frame after the
-        last; `dT` (what the other analyses use) is the change at factor 1 / at the time of the feature."""
+        last; `dT` (what the other analyses use) is the change at factor 1 / at the time of the feature. `T_ref` = the
+        strain-free temperature of the load: the absolute temperature T_ref + dT reaches temperature-dependent materials."""
         if self.physics != "structural" or self.case < 0:
             raise DiscretizationError("a temperature change belongs to a load case of a structural analysis")
+        self.T_refs.add(None if T_ref is None else float(T_ref))
         if self.dT is None:
             self.dT = np.zeros((len(self.mesh.nodes), self.F.shape[1]))
         if curve is not None or follow is not None:
@@ -674,8 +682,11 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
             raise DiscretizationError(f"analysis {analysis.name!r} ({analysis.type}): the mesh has shell parts (faces without "
                                       f"a solid: {', '.join(mesh.part_names[i] for i in sorted(loose))}); a model of solids "
                                       "and shells is solved by shell_static / shell_modal")
+    if mesh.is_hex:
+        _check_hex(project, mesh, analysis, caps)
     mesh, split = _open_contacts(project, mesh, analysis, physics)      # weld roots, contacts: copy nodes first
     ctx = Context(project, mesh, len(cases), physics, inputs)
+    ctx.analysis_type = analysis.type
     ctx.split_alias = None if split is None else split["alias"]
     ctx.split_part = None if split is None else split["part"]
     ctx.split_share = None if split is None else split["share"]
@@ -697,14 +708,16 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
         _check_physics(pr, physics, analysis)
         pr.discretize(ctx)
     mats, mat_of_part = part_materials(project, mesh.part_names)
-    mat_of = np.asarray(mat_of_part, np.int32)[mesh.tet_part]
+    mat_of = np.asarray(mat_of_part, np.int32)[mesh.element_part]
     sup = {lab: np.nonzero(ctx.owner == i)[0] for i, lab in enumerate(ctx.labels)}
     for lab, dofs in ctx.reaction_dofs.items():             # supports by equations (local axes, rigid faces): their tied DOFs
         sup[lab] = np.union1d(sup.get(lab, np.zeros(0, np.int64)), np.fromiter(dofs, np.int64)).astype(np.int64)
     from feab.kernel import integrate
     names = [c.name for c in cases] or ["(no load)"]
     info = {"physics": physics, "type": analysis.type, "settings": dict(settings or {}), "mesh": mesh.summary(),
-            "materials": [m.name for m in mats], "volume": float(integrate.tet_volumes(mesh.nodes, mesh.tets).sum()),
+            "materials": [m.name for m in mats],
+            "volume": float((integrate.cell_volumes(mesh.nodes, mesh.cells) if mesh.is_hex else
+                             integrate.tet_volumes(mesh.nodes, mesh.tets)).sum()),
             "load_totals": {names[k]: v for k, v in ctx.totals.items()},
             "excitation": {names[k]: v for k, v in ctx.excitation.items()}}
     if getattr(analysis, "combinations", None):          # superposed after the solution (`feab.post.combinations`)
@@ -741,6 +754,8 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
             arrays.update(dT=ctx.dT, alpha=np.array([m.alpha for m in mats]))
             if ctx.dT_step is not None:                        # temperature-time curves (transient, explicit_dynamics)
                 _temperature_histories(ctx, arrays, info)
+        if any(m.temperature_table for m in mats):
+            Ctab = _temperature_tables(ctx if ctx.dT is not None else None, mats, arrays, info, Ctab, analysis, caps)
         if ctx.constraints is not None:
             _add_constraints(ctx, analysis, caps, names, arrays, info)
         if ctx.blocks is not None:
@@ -748,6 +763,8 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
         if ctx.probes:
             _add_probes(ctx, analysis, caps, arrays, info)
         if ctx.contacts:
+            if mesh.is_hex:                            # the contact faces and ground elements are tet10 ones
+                _check_hex(project, mesh, analysis, frozenset(), "a contact (compression-only support)")
             _add_contacts(ctx, analysis, arrays, info)
     else:
         transient = analysis.type == "transient_heat"
@@ -758,6 +775,8 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
                 raise DiscretizationError(f"material {m.name!r} needs a density and a specific heat (cp) for a transient analysis")
         Ctab = np.stack([conductivity(project, m) for m in mats])
         arrays["capacity"] = np.array([m.rho * m.cp * J_KGK for m in mats])[mat_of]
+        if any(given(m.temperature_table, "k") or (transient and given(m.temperature_table, "cp")) for m in mats):
+            _temperature_tables(None, mats, arrays, info)
         if ctx.films:
             arrays["film_tris"] = np.concatenate([f[1] for f in ctx.films]).astype(np.int64)
             arrays["film_h"] = np.concatenate([np.full(len(f[1]), f[2]) for f in ctx.films])
@@ -799,12 +818,72 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
                                       "open cavity: "
                                       "the temperature level is not defined")
     _finalize(ctx, analysis, arrays, info)
+    if physics == "structural" and len(mesh.part_names) > 1:   # the part of every element: stresses averaged per part too
+        arrays["elem_part"] = np.asarray(mesh.element_part, np.int32)
+    if mesh.is_hex:                                        # the elements of the CalculiX deck (`backends.calculix.deck`)
+        arrays["cells"] = mesh.cells
+        info["element"] = "C3D20" if project.mesh_settings(analysis.mesh).hex_full_integration else "C3D20R"
     if split is not None:                                  # the extra nodes of the open weld roots (feab.mesh.split)
         arrays.update(split_alias=split["alias"], split_part=split["part"])
         if len(split["share"]):
             arrays["split_share"] = split["share"]
         info["open_root"] = split["info"]
     return DiscreteModel(mesh.nodes, mesh.tets, mat_of, Ctab, ctx.density, ctx.fixed, ctx.g, F, names, sup, info, ctx.ncomp, arrays)
+
+
+def given(table, name: str) -> bool:
+    return any(getattr(r, name) is not None for r in table or ())
+
+
+def _temperature_tables(ctx: Context | None, mats: list, arrays: dict, info: dict, Ctab: np.ndarray | None = None,
+                        analysis: Analysis | None = None, caps: frozenset[str] = frozenset()) -> np.ndarray | None:
+    """The temperature tables of the materials (`feab.kernel.temperature`) and their constants into the info. Structural
+    (`analysis` given): with a temperature load (`ctx` given) the one strain-free reference temperature T_ref of the temperature
+    loads (`arrays["T_ref"]`): the absolute temperature T_ref + dT evaluates the tables and is the ZERO of the secant alpha.
+    A type without a temperature field of its own (no capability "temperature_field": transient, explicit_dynamics) gets
+    Ctab and alpha at T_ref; a model without a temperature load keeps the constants. Both say so in the warnings, unless the
+    type evaluates the tables itself (capability "temperature_own"). Returns Ctab (evaluated or not)."""
+    from feab.model import dump
+    info["temperature_tables"] = [[{k: v for k, v in dump(r).items() if v is not None} for r in m.temperature_table] for m in mats]
+    info["material_constants"] = [{k: float(getattr(m, k)) for k in ("E", "nu", "alpha", "k", "cp", "rho", "Re", "Rm")} for m in mats]
+    if analysis is None:
+        return Ctab
+    T_ref = None
+    if ctx is not None:
+        refs = ctx.T_refs
+        if None in refs or len(refs) != 1:
+            raise DiscretizationError("temperature-dependent materials need one reference temperature T_ref of all temperature "
+                                      f"loads of the analysis (got {', '.join('none' if r is None else f'{r:g}' for r in refs)})")
+        arrays["T_ref"] = np.array([next(iter(refs))])
+        if "temperature_field" in caps:
+            return Ctab
+        T_ref = float(arrays["T_ref"][0])
+        from feab.kernel.temperature import uniform_elasticity
+        Ctab, arrays["alpha"] = uniform_elasticity(Ctab, arrays["alpha"], info["temperature_tables"], info["material_constants"], T_ref)
+        info["temperature_dependent"] = {"T_uniform": T_ref, "source": "T_ref of the temperature loads",
+                                         "rule": "E, nu, alpha of every material at T_ref (the field is not evaluated)"}
+    if "temperature_own" not in caps:
+        from feab.kernel.temperature import table_warning
+        why = ("the analysis type does not evaluate a temperature field; the thermal strain uses alpha(T_ref)" if T_ref is not None
+               else "no temperature state: no temperature load, no temperature-dependent linked result, no setting "
+                  "material_temperature")
+        info.setdefault("warnings", []).append(table_warning([m.name for m in mats], info["temperature_tables"],
+                                                                   f"analysis {analysis.name!r} ({analysis.type})", why, T_ref))
+    return Ctab
+
+
+def _check_hex(project: Project, mesh: Mesh, analysis: Analysis, caps: frozenset[str], feature: str = "") -> None:
+    """A hex20 / wedge15 mesh: only the analysis types that run in CalculiX (capability "hex20"), without connections
+    (bolts, welds, contacts, tied faces: they work on tet10 faces and elements); `feature` = refuse it for this feature."""
+    from feab.mesh import MeshError
+    if not feature and "hex20" in caps:
+        if not (getattr(analysis, "connections", None) or split_features(project, analysis)):
+            return
+        feature = "a connection (bolt, weld, contact, tied faces)"
+    try:
+        mesh.require_tet10(f"analysis {analysis.name!r} ({analysis.type})" + (f": {feature}" if feature else ""))
+    except MeshError as e:
+        raise DiscretizationError(str(e)) from None
 
 
 def _finalize(ctx: Context, analysis: Analysis, arrays: dict, info: dict) -> None:
@@ -928,25 +1007,35 @@ def _temperature_histories(ctx: Context, arrays: dict, info: dict) -> None:
 
 def _add_contacts(ctx: Context, analysis: Analysis, arrays: dict, info: dict) -> None:
     """Contact pairs -> `ct{i}_s` / `ct{i}_m` = (element, face number 1..4 of the C3D10 / FEAB tet10 face order) of the slave
-    and master faces and `info["contacts"]`; only the analysis type nonlinear_static (CalculiX) takes them."""
-    if analysis.type != "nonlinear_static":
-        raise DiscretizationError(f"analysis {analysis.name!r} ({analysis.type}): contact pairs need the analysis type nonlinear_static")
+    and master faces and `info["contacts"]`; only the analysis types with the capability "contacts" (CalculiX:
+    nonlinear_static, nonlinear_dynamic) take them."""
+    if "contacts" not in CAPABILITIES.get(analysis.type, frozenset()):
+        users = ", ".join(k for k, c in CAPABILITIES.items() if "contacts" in c) or "nonlinear_static"
+        raise DiscretizationError(f"analysis {analysis.name!r} ({analysis.type}): contact pairs need the analysis type {users}")
     from feab.mesh.worker import TET_FACES
     tets = ctx.mesh.tets
-    keys = np.sort(tets[:, :4][:, TET_FACES].reshape(-1, 3), axis=1)
-    index = {tuple(k): j for j, k in enumerate(keys.tolist())}
+    nn = np.int64(len(ctx.mesh.nodes))
+
+    def face_keys(corners):                                    # a face = its 3 sorted corner nodes as one key
+        s = np.sort(corners, axis=1).astype(np.int64)
+        if nn < 2_000_000:                                     # nn^3 < 2^63
+            return (s[:, 0] * nn + s[:, 1]) * nn + s[:, 2]
+        return np.ascontiguousarray(s).view(np.dtype((np.void, 24))).ravel()
+
+    keys = face_keys(tets[:, :4][:, TET_FACES].reshape(-1, 3))
+    order = np.argsort(keys, kind="stable")
+    keys = keys[order]
     out = []
     for i, c in enumerate(ctx.contacts):
         for side in ("slave", "master"):
             if c[f"{side}_tris"] is None:                     # a compression-only support: the deck writes the ground
                 continue
-            rows = []
-            for t in np.sort(c[f"{side}_tris"][:, :3], axis=1).tolist():
-                j = index.get(tuple(t))
-                if j is None:
-                    raise DiscretizationError(f"contact {c['name']!r}: a {side} face is not a face of an element")
-                rows.append((j // 4, j % 4 + 1))
-            arrays[f"ct{i}_{side[0]}"] = np.asarray(rows, np.int64).reshape(-1, 2)
+            q = face_keys(c[f"{side}_tris"][:, :3])
+            pos = np.searchsorted(keys, q, side="right") - 1     # the last element face with the key (as a dict of them)
+            if len(q) and (not len(keys) or not ((pos >= 0) & (keys[np.maximum(pos, 0)] == q)).all()):
+                raise DiscretizationError(f"contact {c['name']!r}: a {side} face is not a face of an element")
+            j = order[pos]
+            arrays[f"ct{i}_{side[0]}"] = np.column_stack([j // 4, j % 4 + 1]).astype(np.int64).reshape(-1, 2)
         arrays[f"ct{i}_n"] = np.unique(c["slave_tris"]).astype(np.int64)      # all slave nodes (corners + mid-sides)
         out.append({k: v for k, v in c.items() if not k.endswith("_tris")})
     info["contacts"] = out

@@ -7,7 +7,7 @@ Funkce jádra se překládají pomocí numba (`cache=True`) a běží v jednom v
 ## tet10
 
 ### Účel
-Prvek tet10 je jediný objemový prvek FEAB. Nese strukturální analýzy (3 stupně volnosti v uzlu)
+Prvek tet10 je jediný objemový prvek vlastního jádra (sítě hex20 / wedge15 počítá CalculiX, viz `hex20`). Nese strukturální analýzy (3 stupně volnosti v uzlu)
 a tepelné analýzy (1 stupeň volnosti v uzlu).
 
 ### Metoda
@@ -53,6 +53,73 @@ Nejmenší det J <= 0 v Gaussově bodě: `ElementError` „inverted or degenerat
 4. M. G. Duffy: Quadrature over a pyramid or cube of integrands with a singularity at a vertex. SIAM Journal on Numerical Analysis 19 (6), 1260-1262, 1982.
 5. A. H. Stroud: Approximate Calculation of Multiple Integrals. Prentice-Hall, Englewood Cliffs NJ, 1971 (kónická součinová pravidla).
 6. D. A. Dunavant: High degree efficient symmetrical Gaussian quadrature rules for the triangle. International Journal for Numerical Methods in Engineering 21, 1129-1148, 1985.
+
+## hex20
+
+### Účel
+Kvadratické šestistěny (CalculiX C3D20R nebo C3D20) a klíny (C3D15) pro díly, které lze síťovat strukturovaně (bloky,
+vysunutí, rotace bloku). Berou je jen analýzy, které počítá CalculiX: `static` a `modal` (řešené v CalculiXu místo
+vlastního jádra) a `nonlinear_static`. Vlastní jádro zůstává jen tet10.
+
+### Metoda
+Nastavení sítě `element` = "hex20" (výchozí "tet10"; `hex_full_integration` true = C3D20). Podproces Gmsh
+(`feab/mesh/worker.py`, `structure`) udělá každý objem transfinitní: 6 čtyřstranných stěn dá šestistěny, 2 trojstranné
+a 3 čtyřstranné stěny dají klíny (trojúhelník má zdegenerovaný roh, jeho dvě křivky v tom rohu a v odpovídajícím rohu
+druhého trojúhelníku dostanou stejný počet uzlů). Počet uzlů křivky plyne z velikosti prvku (`size`, `part_sizes`);
+protilehlé křivky čtyřstranné stěny mají jeden počet (union-find, vyhrává největší). Druhý řád neúplný (serendipity):
+20uzlové šestistěny a 15uzlové klíny, na stěnách 8uzlové čtyřúhelníky.
+
+Pořadí uzlů: středové uzly 8..19 hex20 v Gmsh leží na hranách 01 03 04 12 15 23 26 37 45 47 56 67, v CalculiX C3D20 na
+01 12 23 30 45 56 67 74 04 15 26 37; prism15 v Gmsh má 01 02 03 12 14 25 34 35 45, C3D15 01 12 20 34 45 53 03 14 25.
+Síť ukládá pořadí CalculiX (`GMSH_TO_CCX_HEX`, `GMSH_TO_CCX_WEDGE`); rohy jsou stejné. Pořadí CalculiX je i pořadí VTK
+(typy 25, 26), které používá `export_results`.
+
+Zatížení zůstávají konzistentní uzlové síly FEAB (*CLOAD): stěny quad8 Gaussovým pravidlem 3 x 3, trojúhelníkové konce
+klínů pravidlem 6 bodů, objemové síly Gaussem 3 x 3 x 3 (hex20) a 6 x 3 body (wedge15) (`feab/kernel/integrate.py`,
+tvarové funkce v `feab/kernel/elements.py`, derivace komplexním krokem).
+
+### Proč tato volba
+- Strukturovaná síť hex20 nese ohyb s menším počtem uzlů než tet10 a dává hladká napětí v tenkých stěnách.
+- Prvky má CalculiX, takže FEAB nepíše vlastní tuhost šestistěnu; vstupní soubor, zatížení, reakce a kontrola rovnováhy
+  jsou stejné jako u tet10.
+- Žádná smíšená síť tet / hex: stěna quad8 nenaváže na stěnu tet10 bez pyramid a ty CalculiX nemá.
+- Vlastní transfinitní nastavení (místo `setTransfiniteAutomatic` z Gmsh, které 5stěnné objemy přeskočí) dá i klíny
+  a pojmenuje objem, který strukturovat nejde.
+
+### Vnitřní postup
+- `Mesh.cells` (c, 20): řádky hex20, řádky wedge15 doplněné -1; `Mesh.quads` (k, 8): stěny quad8 orientované ven, konce tri6
+  doplněné -1; tets a tris jsou prázdné. `Mesh.surface` dává stěny obou druhů výběrům, zatížením i zobrazení (quad8 se kreslí
+  jako 6 lineárních trojúhelníků).
+- `static.solve` / `modal.solve` sítě hex jdou do `feab/analyses/_hex.py`: lineární vstup
+  `feab/backends/calculix/deck.py`, U a RF z .dat, uzlová napětí z .frd, vlastní kontrola rovnováhy. Participační faktory
+  a efektivní hmoty modální analýzy používají soustředěné uzlové hmoty (odhad; frekvence a tvary jsou z ccx).
+- Odmítnutí vždy na jednom místě: typy analýz bez `HEX20` (`feab.discrete.build`, schopnost "hex20") a příkazy
+  registrované s `@command(tet10=True)` (odhad chyby, adaptivní a lokální zjemnění, konvergence, cesty, síly v řezu,
+  posouzení trhliny, šroubů a svarů, křížová kontrola) hlásí chybu, která říká, ať se použije síť tet10. Spoje (šrouby,
+  svary, kontakty, slepené plochy), zjemňovací koule, velikosti na plochách a otisky se na síti hex odmítnou.
+
+### Kontroly
+- Objem, který není 6stěnný ani 5stěnný blok: síťování skončí chybou "hex20 cannot structure volume N (part P)".
+- Jiný typ prvku v objemu po síťování: stejný druh chyby.
+- `Mesh.check`: doplnění jen ve doplňovaných sloupcích, čísla uzlů v rozsahu.
+
+### Ověření
+- `tests/test_hex20.py::test_node_orders_faces_and_measures_of_a_mixed_hex_wedge_mesh`: každý středový uzel v půli mezi
+  rohy, se kterými ho páruje CalculiX, kladné objemy, objem a plocha povrchu na 1e-12, uzavřený povrch orientovaný ven,
+  výslednice síly a tíhy přesně.
+- `test_patch_test_of_a_distorted_hex20_block` (2 x 2 x 2 hex20, posunutý prostřední uzel) a `test_patch_test_of_wedge15_prism`:
+  lineární posuv jednoosého tlaku na 1e-6, rovnoměrné napětí na 1e-4 (napětí ccx z .frd).
+- `test_cantilever_box_hex20_vs_tet10_vs_beam_theory`: průhyb konce C3D20R a C3D20 proti tet10 do 2e-3 (naměřeno 1e-4),
+  proti Timošenkovi do 2 % (naměřeno 0,8 %, vetknutý konec).
+- `test_prism_of_wedges_vs_tet10`: trojboký hranol pod silou, tlakem a tíhou, do 5e-3 od tet10 (naměřeno 1,7e-4).
+- `test_first_frequency_of_the_box_hex20_vs_tet10`: první čtyři frekvence do 2e-3 od tet10 (naměřeno 1e-4).
+
+### Zdroje
+1. G. Dhondt: CalculiX CrunchiX User's Manual, verze 2.22, oddíly "Twenty-node brick element (C3D20)" a
+   "Fifteen-node wedge element (C3D15)". https://www.dhondt.de/ccx_2.22.pdf
+2. C. Geuzaine, J.-F. Remacle: Gmsh Reference Manual, oddíly "Node ordering" a "Transfinite meshes". https://gmsh.info/doc/texinfo/gmsh.html
+3. O. C. Zienkiewicz, R. L. Taylor, J. Z. Zhu: The Finite Element Method: Its Basis and Fundamentals, 7. vydání. Butterworth-Heinemann, 2013 (prvky serendipity). (neověřeno)
+4. J. R. R. A. Martins, P. Sturdza, J. J. Alonso: The complex-step derivative approximation. ACM Transactions on Mathematical Software 29 (3), 245-262, 2003.
 
 ## orthotropic_material
 
@@ -100,6 +167,137 @@ osách stejná [2]. Vodivost: K_globální = R^T diag(k, k2, k3) R (0 = k).
 1. R. M. Jones: Mechanics of Composite Materials, 2. vydání. Taylor & Francis, 1999, kapitola 2. (neověřeno)
 2. T. C. T. Ting: Anisotropic Elasticity. Oxford University Press, 1996, kapitola 2 (transformace matice pružnosti). (neověřeno)
 3. G. Dhondt: CalculiX CrunchiX User's Manual, verze 2.22, *ELASTIC (TYPE=ANISO). https://www.dhondt.de/ccx_2.22.pdf
+
+## temperature_dependent_material
+
+### Účel
+Vlastnosti materiálu, které se mění s teplotou (oceli nad 300 °C, hliník, plasty): E, nu, teplotní roztažnost, vodivost,
+měrná tepelná kapacita a pevnosti Re, Rm jako tabulky v T, použité všude, kde analýza teplotu zná.
+
+### Metoda
+`Material.temperature_table` = řádky {T, E, nu, alpha, k, cp, Re, Rm}; prázdná buňka = vlastnost při té teplotě není zadaná.
+Každá vlastnost má své vlastní body (řádky, které ji zadávají): mezi nimi lineárně, pod prvním a nad posledním konstantně
+(konvence CalculiX a Abaqus [1]); vlastnost, kterou nezadává žádný řádek, je konstanta materiálu. Prázdná tabulka =
+všude konstanty, stejný soubor projektu, klíč cache i postup řešení jako dřív (nic se neinterpoluje).
+
+Teplotní roztažnost je sečnový součinitel od teploty bez napětí T_ref teplotního zatížení: eps_th = alpha(T) (T - T_ref)
+(CalculiX `*EXPANSION, ZERO = T_ref` s počáteční teplotou T_ref [1]); hodnoty tabulky musí být sečnové od tohoto T_ref
+(příručky je uvádějí od 20 °C).
+
+Na prvku se vlastnosti vyhodnotí jednou pro každé teplotní pole při jeho objemové střední teplotě
+T_e = -1/20 sum T_roh + 1/5 sum T_střed (přesně pro přímý tet10: int N_roh dV = -V/20, int N_střed dV = V/5).
+- Statika (`static` na tet10): T = T_ref + dT zatěžovacího stavu; E(T_e), nu(T_e) dají C každého prvku, alpha(T_e) teplotní
+  síly a napětí C (eps - alpha dT). Stavy jednoho teplotního pole sdílejí jednu tuhost; stav bez teplotního zatížení je při
+  T_ref; další pole se řeší jedno po druhém.
+- Ustálené vedení tepla: k(T_e) dělá vedení nelineárním. Picardova iterace se sečnovou maticí K(T) + H (filmy): T_n+1 =
+  K(T_n)^-1 F, zapsaná jako Newtonova smyčka radiace (reziduum F - K(T) T, oprava K(T)^-1 r, zkracování kroku, stejné
+  tolerance); s radiací si radiační část ponechá Newtonovu tečnou matici.
+- Nestacionární vedení (implicitní): K(T) a rho cp každého prvku v každém kroku, cp jako entalpická sečna
+  (H(T_n+1) - H(T_n)) / (T_n+1 - T_n), H = int cp dT přesně pro po částech lineární cp: každý krok uloží přesně změnu
+  entalpie každého prvku (energetická bilance); Picard v každém kroku a stavu na M(T)/dt + theta K(T).
+- Nestacionární vedení (explicitní, theta = 0): K(T), soustředěné rho cp(T) a -K_fc(T) g při teplotách prvků na začátku
+  každého kroku, platné po všechny jeho dílčí kroky; stabilní krok z největšího k a nejmenšího cp každého materiálu v jeho
+  tabulce (mez pro jakoukoli teplotu, které řešení dosáhne).
+- CalculiX (lineární statika hex20 sítě, křížová kontrola, nonlinear_static): `*ELASTIC` (E, nu, T) a `*EXPANSION, ZERO=T_ref`
+  (alpha, T) v bodech tabulky, `*INITIAL CONDITIONS` T_ref, `*TEMPERATURE` T_ref + dT; nonlinear_static: `*PLASTIC`
+  (izotropní, kinematické i kombinované zpevnění, s `*CYCLIC HARDENING`) pro každý bod sloupce Re, tabulky přeškálované na
+  Re(T) (CalculiX interpoluje data zpevnění v T [1]).
+- Modální analýza, vzpěr (`_temperature.at_nodes`): připojený statický základní stav řešený s teplotně závislými materiály
+  dá E(T), nu(T), alpha(T) každého prvku při teplotě jeho zatěžovacího stavu: K, M, K_G i napětí předpětí jako ve statice.
+  Tvary kmitů nesou teplotu uzlů (`ModalResults.T`) do harmonic, random_vibration a response_spectrum, které sestaví K
+  (statickou opravu) i napětí se stejným E(T). Modální analýza bez základního stavu: nastavení `material_temperature`
+  (všechny díly při jedné teplotě, `_temperature.uniform`: Ctab po materiálech, i pro hex20 v CalculiX).
+- Skořepiny (`shell_static`, `shell_modal`, vlastní řešič i CalculiX) a `twod_modal`: nastavení `material_temperature` [°C]
+  (Ctab po materiálech při této teplotě, bez teplotního přetvoření: skořepiny teplotní zatížení nemají). Vrstvy laminátů a
+  pruty rámu si ponechají konstanty (varování).
+- `twod_static` s `twod_temperature`: ohřáté díly při T_ref + dT, ostatní při T_ref (nastavení `T_ref`, výchozí 20 °C); pro
+  každé různé dT jedno řešení se zdvojenými materiály (neohřáté / ohřáté), E, nu a sečnové alpha z tabulek; oba řešiče
+  (`_twod.by_temperature`).
+- transient, explicit_dynamics s teplotním zatížením: E, nu, alpha každého materiálu při T_ref (pole se mění v čase a
+  nevyhodnocuje se), s varováním.
+- Posudky při teplotách uzlů výsledku (`results_api.node_temperatures`: T_ref + dT, nebo jednotná teplota materiálu):
+  `safety_rows` (panel výsledků, zpráva, MCP), `plasticity_assessment` (E(T) pro křivku Neuber / Glinka), `margins` (Re(T),
+  Rm(T) každého uzlu, řádek v uzlu nejmenší rezervy; skládané jednotkové stavy a kombinace: nejteplejší z jejich stavů),
+  `assess_welds` (f_u, f_y = nejmenší Rm(T), Re(T) na liniích svaru přes posuzované stavy; zadané f_u, f_y a třída
+  přídavného materiálu zůstávají), únava ze statického zdroje (Rm(T) nejteplejšího posuzovaného stavu v uzlu: korekce
+  středního napětí, odhad S-N S_D = 0,5 Rm(T), odhad deformační životnosti z Rm(T), E(T)).
+- Uzlové síly a napětí, které z U znovu sestaví posudky šroubů a svarů, vnitřní síly řezu a odhad ZZ, používají C a alpha
+  řešení (`temperature.result_elasticity`).
+
+Pokrytí (kde je teplota známa, tabulky se vyhodnotí; jinak varuje výsledek i `check_setup`):
+
+| Analýza / posudek | Teplota | Vlastnosti |
+|---|---|---|
+| static, nonlinear_static (tet10, hex20) | teplotní zatížení T_ref + dT | E, nu, alpha po prvcích / CalculiX po T; zpevnění Re(T) |
+| heat, transient_heat (implicitní, explicitní) | řešení | k(T), cp(T) |
+| modal, buckling | připojený statický základní stav; modal: nastavení material_temperature | E, nu, alpha po prvcích |
+| harmonic, random_vibration, response_spectrum | modální báze (`ModalResults.T`) | E, nu po prvcích |
+| shell_static, shell_modal, twod_modal | nastavení material_temperature | E, nu po materiálech |
+| twod_static | twod_temperature + nastavení T_ref | E, nu, alpha po stavech a dílech |
+| transient, explicit_dynamics | T_ref teplotního zatížení | E, nu, alpha při T_ref (varování) |
+| řádky bezpečnosti, plasticita, margins, svary, únava (statický zdroj) | teploty uzlů výsledku | Re(T), Rm(T), E(T) |
+| bez teplotního stavu, topology, arc_length, rámy, třídy pevnosti šroubů, vrstvy, pruty | žádná | konstanty (varování) |
+
+### Proč tato volba
+- Střední hodnota prvku místo Gaussových bodů: jedno C na prvek zapadá do stávajících jader (`Ctab` indexované po prvcích,
+  teplotní síly a dopočet napětí beze změny), chyba je chybou po prvcích konstantní vlastnosti a klesá s velikostí prvku
+  (Kirchhoffova deska: 0,6 % se 4, 0,16 % s 10 prvky).
+- Picard místo Newtona pro k(T): přesná tečná matice k(T_e) přidá nesymetrické členy, řešič rozkládá symetrické matice.
+  Picard zachová strukturu i symbolickou analýzu; konverguje lineárně (asi 10 iterací pro k, které se v rozsahu zdvojnásobí).
+- Entalpická sečna pro cp(T): kapacita jen při T_n+1 by energii kroku nezachovala.
+
+### Vnitřní postup
+- `feab/kernel/temperature.py`: `property_at`, `enthalpy`, `secant_cp`, `element_mean`, `element_elasticity`,
+  `element_conductivity` (čistý NumPy).
+- `feab.discrete.build` vloží tabulky a konstanty do `dm.info` (`temperature_tables`, `material_constants`), když má materiál
+  tabulku: strukturní analýza vždy (s teplotním zatížením i `arrays["T_ref"]`, jedno T_ref všech teplotních zatížení
+  analýzy; typ bez schopnosti "temperature_field" dostane Ctab při T_ref; bez teplotního zatížení varování o konstantách,
+  které `feab/analyses/_temperature.py` odstraní, když stav přijde), vedení tepla se sloupcem k, nestacionární vedení s k
+  nebo cp. Bez tabulky se nepřidá nic (stejný model, soubor i klíč cache).
+- `feab/analyses/static.py` (`_by_temperature`), `heat.py` (`Conduction`, `_solve_radiation` s `cond`),
+  `transient_heat.py` (`_implicit_radiation` s `cond`), `feab/backends/calculix/deck.py` (`temperature_cards`,
+  `reference_temperature`), `nonlinear.py` (`plastic_temperatures`), `feab/app/results_api.py` (`node_temperatures`,
+  `safety_rows`), `feab/post/plasticity.py` (`at_temperature`), `feab/analyses/_temperature.py` (`at_nodes`, `uniform`,
+  `settle`, `coverage`), `buckling.attach`, `modal.attach`, `_response.attach`, `_twod.by_temperature`, `heat.Conduction`
+  (`bounds`, `explicit`), `fatigue._at_temperature`, `feab/post/margins.py` (`part_margins` s `at_nodes`),
+  `weld_assessment.strengths`, `bolt_assessment.CaseState`, `feab/app/checks.py` (kód `temperature_table`).
+- Nepokryto (s varováním): předepsané teploty s časovou křivkou a explicitní schéma s radiací k(T) / cp(T) odmítnou (chyba);
+  více teplotních polí se šrouby, pružinami nebo kombinacemi zatížení (chyba); pole v nestacionární / explicitní dynamice
+  (hodnoty při T_ref); pevnosti tříd šroubů, vrstev laminátu a prutů rámu; smykové parametry kritické roviny deformační
+  životnosti (sigma_y = Re); deck CalculiX pro vedení tepla neexistuje (*CONDUCTIVITY / *SPECIFIC HEAT se nepíší);
+  knihovna materiálů má jen konstanty.
+
+### Kontroly
+- `SchemaError`: teploty nerostou, E, k nebo cp nejsou kladné, nu mimo -0,99 .. 0,4999, řádek bez vlastnosti, E nebo nu
+  ortotropního materiálu, sloupec k / cp bez kladné konstanty k / cp.
+- `DiscretizationError`: teplotní zatížení s různými T_ref v jedné analýze; více teplotních polí zároveň se šrouby,
+  pružinami nebo kombinacemi zatížení; nastavení material_temperature, které není číslo. Modální analýza: nastavení spolu se
+  základním stavem s teplotně závislými materiály. Posudky šroubů a svarů odmítnou posuzované stavy různých teplotních polí.
+- Varování (info výsledku a `check_setup` s kódem `temperature_table`): materiál s tabulkou tam, kde analýza bere konstanty
+  nebo hodnoty při T_ref, i s důvodem.
+- Kontroly rovnováhy a tepelné bilance analýz platí pro vyhodnocené vlastnosti (relativně 1e-6 / 1e-10).
+
+### Ověření
+- `tests/test_temperature_dependent.py`: interpolace po sloupcích a za konci, přesná entalpie a střední hodnota prvku;
+  prázdná tabulka = stejný soubor, klíč cache i postup; tabulka rovná konstantám dá výsledky konstant; ustálená deska
+  s k = k0 (1 + beta T) proti Kirchhoffovu řešení (0,16 % s 10 prvky, tok 1 %); nestacionární úloha s cp(T) proti
+  entalpické bilanci zpětného Eulera (1e-4); volná tyč alpha_sec(T) (T - T_ref) L přesně, sevřená tyč -E(T) alpha(T) dT
+  přesně pro každé pole; tyč s lineární teplotou proti 1D integrálu (1 %); týž model v CalculiX (U 1e-7, von Mises 1e-5);
+  Re(T), Rm(T) v řádcích bezpečnosti a v posudku plasticity.
+- `tests/test_temperature_coverage.py`: ohřátá tyč na rovinách symetrie - modální frekvence ze základního stavu = frekvence
+  konstantního E(320) (1e-6), poměr sqrt(E(T) / E) (1e-6), nastavení material_temperature totéž (1e-9); ohřátý sloup se
+  sevřenou patou - součinitel vzpěru = součinitel E(320) (1e-6); harmonická analýza nad ohřátou bází = nad bází konstantního
+  E(320) (von Mises 1e-5); explicitní dynamika při T_ref; konzolový skořepinový pás (vlastní řešič i CalculiX) při 320 °C =
+  E(320) (1e-6), Re(T) v řádcích bezpečnosti; sevřený 2D pás (oba řešiče) sigma = -E(T) alpha(T) dT / (1 - nu) pro každý
+  stav (1e-4), twod_modal poměr sqrt(E(T) / E) (1e-6); margins s Re(T), Rm(T) přesně, ZZ eta < 1e-6 pro rovnoměrné
+  teplotní napětí (C řešení); pevnosti svaru při teplotách svaru; odhad S-N únavy z Rm(T); explicitní proti Crank-Nicolsonovu
+  nestacionárnímu vedení s k(T), cp(T) (1 % ohřátí); kombinované zpevnění po teplotách v decku; varování a prázdná tabulka =
+  tytéž výsledky bit po bitu.
+
+### Zdroje
+1. G. Dhondt: CalculiX CrunchiX User's Manual, verze 2.22, *ELASTIC, *EXPANSION (ZERO), *PLASTIC, *INITIAL CONDITIONS. https://www.dhondt.de/ccx_2.22.pdf
+2. M. N. Ozisik: Heat Conduction, 2. vydání. Wiley, 1993, kapitola 11 (Kirchhoffova transformace). (neověřeno)
+3. EN 1993-1-2: Navrhování ocelových konstrukcí, navrhování konstrukcí na účinky požáru, 3.2 (teplotně závislé E, fy, alpha, k, cp oceli). (neověřeno)
 
 ## constraint_elimination
 
@@ -263,7 +461,11 @@ Napětí podle von Misese je sqrt(0.5 ((sx - sy)^2 + (sy - sz)^2 + (sz - sx)^2) 
 
 ### Vnitřní postup
 - Všechny zatěžovací stavy (sloupce) se dopočítají společně.
-- Prostý průměr neváží objemem. Na rozhraní materiálů je uzlové napětí průměrem obou materiálů.
+- Prostý průměr neváží objemem. V uzlu sdíleném dvěma díly je průměrem obou dílů; statická analýza proto v takových
+  uzlech uloží i hodnotu každého dílu zvlášť (`part_sides` / `recover_sides`: stejné dopočtení jen přes prvky daného
+  dílu, `StaticResults.side_node`, `side_part`, `side_S`). `probe_point`, tabulky polí, extrémy přehledu a řádky
+  bezpečnosti berou hodnotu dílu, takže skok napětí na rozhraní se nerozmaže. Pohled barví prostý průměr. Výsledky
+  CalculiXu strany nemají (CalculiX průměruje přes všechny prvky).
 - U tepla se stejnou extrapolací dopočte tok q = -k grad T (`feab.kernel.heat.recover`).
 
 ### Kontroly
@@ -542,7 +744,9 @@ Stejné body jako u tuhosti a dopočtu udrží kontrolu rovnováhy přesnou.
 Je to také pravidlo CalculiX, takže výsledky lze porovnat uzel po uzlu.
 
 ### Vnitřní postup
-- Uzlové dT pochází z `uniform_temperature` nebo z `temperature_field` (tepelná analýza, viz [vazby](links.md#temperature_field)).
+- Uzlové dT pochází z `uniform_temperature`, z `temperature_expression` (T(x, y, z, r) - T_ref, r = sqrt(x^2 + y^2),
+  vyčíslí bezpečný vyhodnocovač `feab.kernel.expression`: čísla, proměnné, + - * / ** %, porovnání a pevný seznam
+  funkcí, žádný `eval`) nebo z `temperature_field` (tepelná analýza, viz [vazby](links.md#temperature_field)).
 - dT uzlu je součet všech teplotních zatížení stavu.
 - alpha je izotropní, po materiálech. Materiál bez alpha se odmítne, má-li stav změnu teploty.
 - Integrand B^T C N dT má na přímém prvku stupeň 3; čtyřbodové pravidlo (stupeň 2) pro něj není přesné, je ale
@@ -646,9 +850,28 @@ Pravidlo přesnosti (`Factorization`, přesnost „auto“):
 2. float32 s iteračním zpřesněním ve float64, když se vejde jen float32,
 3. jinak `MemoryPlanError` s čísly. Výpočet, který by stránkoval, se nikdy nespustí.
 
+Volající, který velký model řeší jen několikrát, si float32 vyžádá už tehdy, když plán float64 potřebuje aspoň
+`mixed_above_gb` (vejde se, ale float32 je levnější): statická analýza od `MIXED_GB` = 2 GB, iterace topologické
+optimalizace od 0,5 GB (`topology.ITERATION_MIXED_GB`; konečný návrh se řeší podle základního pravidla).
+Analýzy s mnoha řešeními na jeden rozklad (časové kroky, Newtonovy iterace) a řešiče vlastních čísel ponechávají
+základní pravidlo. Změřeno (kvádr 100 x 100 x 300 mm, 313 632 stupňů volnosti, 2 zatěžovací stavy): float64 špička 4,3 GB,
+rozklad 21,6 s, řešení 1,1 s; float32 špička 2,3 GB, rozklad 12,3 s, řešení s 5 zpřesněními 2,9 s, řešení shodné na 2,5e-12.
+Při 79 380 stupních volnosti (plán 0,8 GB) ušetří float32 jen 0,4 s z 2,1 s, proto tam statika zůstává ve float64.
+
 Iterační zpřesnění [1]: X <- X + A^-1 (B - A X) pomocí rozkladu, dokud normová zpětná chyba
 max_k ||r_k||_inf / (||A||_1 ||x_k||_inf + ||b_k||_inf) <= 1e-12, nejvýše 50 kroků.
 Pro symetrickou matici je 1-norma rovna normě nekonečno.
+
+Rozklad float32 potřebuje víc: samotná zpětná chyba neomezuje chybu X. Chyba X je zhruba cond(A) krát zpětná chyba
+a s rozkladem float32 se zpřesňování může zastavit, i když je zpětná chyba už malá (tenká deska 300 x 300 x 0,5 mm:
+zpětná chyba 4e-10 po 50 krocích, posuv o 10 % jinak; dva materiály s poměrem E 1e6: zpětná chyba 4e-14 hned, X jinak
+o 2,5e-5). Řešení s rozkladem float32 se proto přijme, jen když zpřesňování konverguje: opravy se zmenšují
+(poměr q = |dX_k| / |dX_k-1| < 1) a chyba zbylá po poslední opravě, odhadnutá jako max|dX| / max|X| (po sloupcích)
+krát max(1, q / (1 - q)), je nejvýše `FORWARD_TOL` = 1e-8.
+Proč 1e-8: když zpřesňování float32 vůbec konverguje, je cond(A) u32 < 1 (u32 = 6e-8), takže mez float64 cond(A) u64
+je pod u64 / u32 = 2e-9 a 1e-8 je vždy dosažitelné; zároveň je hluboko pod jakoukoli inženýrskou přesností.
+Když předpověděný počet kroků překročí limit, opravy se přestanou zmenšovat nebo se dosáhne limitu, rozklad se zopakuje
+ve float64 (když se plán vejde do rozpočtu, jinak `SolverError`) a řešení začne znovu.
 
 ### Proč tato volba
 - float32 sníží paměť rozkladu na polovinu. Ve FEA Studiu trvalo float32 se zpřesněním 0,42-0,50 času float64 u kompaktních těles.
@@ -660,18 +883,24 @@ Pro symetrickou matici je 1-norma rovna normě nekonečno.
 - Plán používá `memory_plan(precision, nrhs)` symbolické analýzy pro daný počet pravých stran.
 - Řešení se zpětnou chybou mezi 1e-12 a 1e-8 se přijme, když 50 kroků nedosáhne 1e-12; info zaznamená zpětnou chybu
   a `warning`. Tepelné analýzy kopírují varování řešiče do `info["warnings"]` (kontroly výsledků v relaci).
-- Rozklad float32, který řešič odmítne, se zopakuje ve float64, když se plán float64 vejde do rozpočtu
-  ([řešiče: rslab](solvers.md#rslab)).
+- Rozklad float32, který řešič odmítne nebo jehož zpřesňování nekonverguje, se zopakuje ve float64, když se plán
+  float64 vejde do rozpočtu ([řešiče: rslab](solvers.md#rslab)); plán pak zůstane float64 (i pro `refactor`).
+- Zpětná chyba NaN (rozběhnuté zpřesňování) je chyba, ne přijaté řešení.
 - Řešič vlastních čísel a rámové analýzy používají vždy float64.
 - Norma matice se spočte jednou a ponechá pro všechna další řešení (časové kroky).
 
 ### Kontroly
 - Zpětná chyba nad 1e-8 po zpřesnění: `SolverError` „the system is nearly singular“.
+- float32: zpřesňování, které nekonverguje na 1e-8, a plán float64 nad rozpočtem: `SolverError`
+  „the refinement of the float32 factor did not converge ... does not fit the budget“.
 - `MemoryPlanError`, když se zvolená přesnost nevejde.
 
 ### Ověření
 Každý test s řešením kontroluje výsledky, které vyžadují zpětnou chybu blízko zaokrouhlení, například `tests/test_static.py::test_uniform_tension_is_exact` (rtol 1e-9).
 `tests/test_solver.py` vynucuje cestu float32 (argument přesnosti a rozpočet mezi oběma plány) a varování.
+`tests/test_solver.py::test_a_float32_solve_is_accepted_only_when_the_refinement_has_converged`: 1D Laplaceovy matice
+s 10 000 a 30 000 neznámými, kde samotná zpětná chyba přijala řešení float32 jinak o 6,6e-6 a 8,6e-5: nyní do 1e-8
+od float64 (druhé zopakované ve float64); s float64 nad rozpočtem je to `SolverError`.
 
 ### Zdroje
 1. N. J. Higham: Accuracy and Stability of Numerical Algorithms, 2. vydání. SIAM, Philadelphia, 2002 (kapitola 12, iterační zpřesnění).
@@ -742,6 +971,10 @@ Postup Celika a kol. [3] podle Roache [1, 2] s Richardsonovou extrapolací [4]:
 - p se počítá ze tří nejjemnějších sítí; při více úrovních dává `p_triplets` řád každé trojice.
 - Po běhu se obnoví nastavení sítě a výsledky v mezipaměti. První úroveň je současná síť, takže její výsledky zůstanou.
 - Všechny hodnoty jsou JSON (MCP).
+- Adaptivní zjemnění (`adapt_mesh`): řešení, odhad Zienkiewicz-Zhu pro každý stav; dokud největší relativní chyba eta
+  překračuje cíl, dostane `spheres` prvků s největším ukazatelem eta_e zjemňovací kouli (nejméně dvě mediánové velikosti
+  prvku od sebe; poloměr 2 h, velikost `factor` h daného prvku) a analýza se řeší znovu. Na rozdíl od `convergence`
+  zjemněná síť zůstane. Singulární bod si chybu ponechá: cykly pak skončí nad cílem.
 
 ### Kontroly
 - Varování: r21 pod 1,3.
@@ -769,3 +1002,73 @@ Postup Celika a kol. [3] podle Roache [1, 2] s Richardsonovou extrapolací [4]:
 5. F. Stern, R. V. Wilson, H. W. Coleman, E. G. Paterson: Comprehensive approach to verification and validation of CFD simulations - Part 1. Journal of Fluids Engineering 123 (4), 793-802, 2001. (strany neověřeny)
 6. G. Strang, G. J. Fix: An Analysis of the Finite Element Method. Prentice-Hall, 1973 (řády chyb posuvů, napětí a vlastních čísel). (kapitola neověřena)
 7. K. F. Graff: Wave Motion in Elastic Solids. Ohio State University Press, 1975 (podélné vlny). (neověřeno)
+
+## mesh_quality
+
+### Účel
+Zdeformovaná síť se vyřeší bez chyby a dá špatná napětí. Kontrola kvality sítě najde převrácené, přeložené a špatně tvarované
+prvky tet10 vygenerované sítě před výpočtem: v kontrole nastavení, v příkazu `mesh_quality` a v obarvení okna Kvalita sítě.
+
+### Metoda
+Tři míry každého prvku tet10 (`feab/mesh/quality.py`):
+- Poměr Jacobiánů = min det J / max |det J| izoparametrického zobrazení x(r, s, t) = sum N_j x_j ve 4 Gaussových bodech
+  pravidla tuhosti a ve 4 rozích. Se středovými uzly uprostřed přímých hran je det J konstantní (poměr 1). Zakřivené nebo
+  posunuté středové uzly ho mění. Poměr <= 0: det J mění znaménko, prvek je převrácený nebo přeložený. Je to minJ / maxJ
+  Gmsh pro prvky vyššího řádu [1] a převrácená hodnota Jacobian ratio ANSYS MAPDL (max / min) [2]. Středový uzel jedné
+  hrany posunutý na alfa násobek hrany dá přesně (4 alfa - 1) / (3 - 4 alfa); čtvrtinový bod (alfa = 1/4) dá 0.
+- Poměr poloměrů = 3 r_in / R_circ rohového čtyřstěnu: 1 pro pravidelný čtyřstěn, k 0 pro plochý (sliver), jehlu, klín nebo
+  čepičku. Je to míra gamma Gmsh [1].
+- Nejmenší a největší úhel mezi stěnami (dihedrální úhel) rohového čtyřstěnu (70,53° pro pravidelný). Úhel blízko 180° kazí
+  gradient interpolace (přetvoření, napětí); úhel blízko 0° kazí podmíněnost matice tuhosti [3].
+
+Meze (konstanty `feab/mesh/quality.py`):
+
+| Míra | Špatná | Neplatná | Zdroj |
+|---|---|---|---|
+| Poměr Jacobiánů | < 0,1 | <= 0 | Gmsh optimalizuje prvky vyššího řádu pod `Mesh.HighOrderThresholdMin` = 0,1 [1]; ANSYS varuje při max / min > 30 [2]; každý řešič se zastaví při det J <= 0 (CalculiX, Abaqus „negative Jacobian“) |
+| Poměr poloměrů | < 0,1 | - | Gmsh optimalizuje čtyřstěny pod gamma = 0,3 (`Mesh.OptimizeThreshold`) [1]; 0,1 značí degenerovaný čtyřstěn |
+| Úhel mezi stěnami | < 5° nebo > 170° | - | meze úhlů stěn Abaqus/CAE Verify Mesh (5 / 170°) [4], použité na úhly mezi stěnami [3] |
+
+### Proč tato volba
+- Poměr Jacobiánů je jediná míra, která vidí středové uzly: plochý čtyřstěn s přímými hranami má poměr 1, dokonale tvarovaný
+  rohový čtyřstěn s přeloženou zakřivenou hranou má poměr < 0. Míry tvaru rohového čtyřstěnu vidí, co Jacobián nevidí. Potřeba
+  jsou obě.
+- Vzorkovací body jsou body, kde se integruje tuhost (záporné det J tam = špatná tuhost), a rohy (kam se extrapolují napětí a kde
+  se zakřivená hrana přeloží nejdřív).
+- Meze podle používaného síťovače a řešičů: nahlásí se síť, kterou by Gmsh ještě optimalizoval.
+
+### Vnitřní postup
+- `tet10_quality(nodes, tets)` je vektorizovaný NumPy po dávkách 200000 prvků (jeden maticový součin pro 8 Jacobiánů,
+  vektorové součiny rozepsané). Síť bez čtyřstěnů (hex20, plošné díly) dá prázdný výsledek.
+- `mesh_quality_of(mesh)` drží výsledek na objektu sítě: jeden výpočet na vygenerovanou síť (sezení drží jeden objekt sítě na
+  klíč sítě), jakkoli často kontrola nastavení běží.
+- `check_setup`: převrácený prvek = chyba `mesh_inverted`; poměr Jacobiánů pod 0,1 = varování `mesh_distorted`; špatný tvar
+  v 1 % prvků nebo více = varování `mesh_poor_shape`, méně = poznámka. Každá zpráva uvádí počet, nejhorší prvek s polohou
+  a nápravu: jemnější síť nebo místní zjemnění, `curvature_elements`, `high_order_optimize` nebo `second_order_linear`,
+  odstranění drobných prvků geometrie.
+- `mesh_quality(mesh, per_element, worst)`: meze, počty (celkem a po dílech), min / průměr / max každé míry, nejhorší prvky
+  (index od 0, díl, hodnota, těžiště); pole všech prvků jen s `per_element`.
+- Okno: obarvení Kvalita sítě ukazuje v každém uzlu povrchu nejmenší poměr Jacobiánů prvků v tom uzlu, s legendou výsledků.
+- Čas: 0,45 s pro 100 000 prvků, 4,5 s pro 1 000 000 (jednou na síť).
+
+### Kontroly
+- Kontrola nastavení zablokuje výpočet při převrácených prvcích (chyba) a zeptá se při zdeformovaných (varování).
+- Jádro se zastaví s `ElementError` při det J <= 0 v Gaussově bodě (viz [tet10](#tet10)); kontrola to najde dřív, i v rozích
+  a pro analýzy v CalculiX.
+
+### Ověření
+- `tests/test_mesh_quality.py::test_regular_tet10_is_perfect`: poměr 1, poměr poloměrů 1, úhel 70,53°; měřítko, otočení
+  a posun je nemění.
+- `tests/test_mesh_quality.py::test_shifted_mid_side_node_gives_the_exact_jacobian_ratio`: (4 alfa - 1) / (3 - 4 alfa) pro
+  alfa = 0,4; 0,3; 0,28 na 1e-6.
+- `tests/test_mesh_quality.py::test_inverted_and_folded_elements_are_invalid`: prohozené rohy -1, čtvrtinový bod 0, za ním < 0.
+- `tests/test_mesh_quality.py::test_sliver_has_a_poor_shape_but_a_perfect_jacobian`.
+- `tests/test_mesh_quality.py::test_check_setup_errors_on_inverted_and_warns_on_distorted_elements`,
+  `test_check_setup_warns_on_many_slivers`, `test_quality_is_computed_once_per_mesh`,
+  `test_window_colours_the_surface_by_mesh_quality`.
+
+### Zdroje
+1. C. Geuzaine, J.-F. Remacle: Gmsh reference manual (volby Mesh.HighOrderThresholdMin, Mesh.OptimizeThreshold; plugin AnalyseMeshQuality). https://gmsh.info/doc/texinfo/gmsh.html
+2. Ansys Mechanical APDL Theory Reference, oddíl „Element shape testing“ (Jacobian ratio; meze SHPP). (číslo oddílu neověřeno)
+3. J. R. Shewchuk: What is a good linear finite element? Interpolation, conditioning, anisotropy, and quality measures. University of California at Berkeley, 2002.
+4. Abaqus/CAE User's Guide, „Verifying your mesh“ (výchozí kritéria tvaru). (neověřeno)

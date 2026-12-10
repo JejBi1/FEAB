@@ -1,0 +1,199 @@
+{
+ "version": 2,
+ "geometry": {
+  "kind": "boxes",
+  "path": "",
+  "boxes": [
+   [
+    0.0,
+    0.0,
+    0.0,
+    20.0,
+    20.0,
+    200.0
+   ]
+  ]
+ },
+ "mesh": {
+  "size": 5.0,
+  "min_size": 0.0,
+  "part_sizes": {},
+  "algorithm": 10,
+  "algorithm_2d": 6,
+  "threads": 1
+ },
+ "materials": [
+  {
+   "name": "S235",
+   "E": 210000.0,
+   "nu": 0.3,
+   "rho": 7.85e-09,
+   "alpha": 0.0,
+   "k": 0.0,
+   "cp": 0.0,
+   "Re": 235.0,
+   "Rm": 360.0,
+   "plastic_Et": 0.0,
+   "plastic_curve": [],
+   "plastic_hardening": "isotropic",
+   "plastic_kinematic_share": 0.5,
+   "fatigue_SD": 120.0,
+   "fatigue_ND": 1000000.0,
+   "fatigue_k": 5.0,
+   "fatigue_k2": 0.0,
+   "en_sigma_f": 0.0,
+   "en_b": 0.0,
+   "en_eps_f": 0.0,
+   "en_c": 0.0,
+   "en_K": 0.0,
+   "en_n": 0.0,
+   "en_tau_f": 0.0,
+   "en_b0": 0.0,
+   "en_gamma_f": 0.0,
+   "en_c0": 0.0,
+   "en_k_fs": 0.0,
+   "en_sigma_y": 0.0,
+   "en_bm_s": 0.5,
+   "ply_Xt": 0.0,
+   "ply_Xc": 0.0,
+   "ply_Yt": 0.0,
+   "ply_Yc": 0.0,
+   "ply_S": 0.0
+  }
+ ],
+ "assignment": {},
+ "default_material": "S235",
+ "selections": [
+  {
+   "name": "Root",
+   "faces": [],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": {
+    "point": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "tol": 0.001
+   },
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "Tip",
+   "faces": [],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": {
+    "point": [
+     0.0,
+     0.0,
+     200.0
+    ],
+    "normal": [
+     0.0,
+     0.0,
+     1.0
+    ],
+    "tol": 0.001
+   },
+   "box": null,
+   "sphere": null
+  }
+ ],
+ "analyses": [
+  {
+   "name": "Static",
+   "type": "static",
+   "supports": [
+    {
+     "kind": "fixed",
+     "selection": "Root"
+    }
+   ],
+   "connections": [],
+   "probes": [],
+   "cases": [
+    {
+     "name": "Tip force",
+     "loads": [
+      {
+       "kind": "force",
+       "selection": "Tip",
+       "F": [
+        0.0,
+        -1000.0,
+        0.0
+       ],
+       "curve": null
+      }
+     ],
+     "category": "",
+     "psi_class": "A",
+     "exclusive": ""
+    }
+   ],
+   "combinations": [],
+   "links": {},
+   "settings": {}
+  },
+  {
+   "name": "Fatigue",
+   "type": "fatigue",
+   "supports": [],
+   "connections": [],
+   "probes": [],
+   "cases": [
+    {
+     "name": "Fluctuating",
+     "loads": [
+      {
+       "kind": "load_history",
+       "load_case": "Tip force",
+       "shape": "table",
+       "points": [
+        [
+         0.0,
+         0.2
+        ],
+        [
+         1.0,
+         1.0
+        ],
+        [
+         2.0,
+         0.2
+        ]
+       ],
+       "amplitude": 0.0,
+       "mean": 0.0,
+       "cycles": 1.0,
+       "phase_deg": 0.0,
+       "duration": 1.0,
+       "scale": 1.0
+      }
+     ],
+     "category": "",
+     "psi_class": "A",
+     "exclusive": ""
+    }
+   ],
+   "combinations": [],
+   "links": {
+    "source": "Static"
+   },
+   "settings": {
+    "blocks": 100000.0
+   }
+  }
+ ],
+ "frame": null
+}

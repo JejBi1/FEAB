@@ -60,7 +60,10 @@ strain). The model is much smaller than a tet10 model of the same body.
 - `_oriented` turns every element counterclockwise seen from +z (node order 0 2 1 5 4 3 where the corner area is
   negative). CalculiX stops with "nonpositive jacobian" otherwise.
 - Selections: the nodes of a selection rule by rule, as for the shells. A plane through an edge of the section picks
-  that edge. An edge load acts on the boundary edges (edges of one element) whose three nodes are all in the selection.
+  that edge. A selection of curves (`edges`) or points picks the nodes of those geometry curves (`shell_mesh` keeps
+  them). An edge load acts on the boundary edges (edges of one element) whose three nodes are all in the selection;
+  with a selection of curves (and no faces) the edge must also lie on one of the curves, so one curved edge such as
+  the outer ellipse of LE1 can be loaded alone.
 - Deck: `*NODE` (z = 0), one `*ELEMENT` + `*MATERIAL` + `*SOLID SECTION` per material (the thickness on the line after
   `*SOLID SECTION` for CPS6 and CPE6), `*BOUNDARY` DOF 1-2 in the model data, one `*STEP` / `*STATIC, SOLVER=SPOOLES`
   per load case with `*CLOAD, OP=NEW`, with a temperature change `*EXPANSION, ZERO=0`, `*INITIAL CONDITIONS` 0 and

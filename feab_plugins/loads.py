@@ -66,7 +66,7 @@ class Rotation(Feature):
         a = self.field()
         el = ctx.elements_of(self.parts)
         rho = ctx.density[el]
-        ctx.add_load(integrate.body_force_field(ctx.mesh.nodes, ctx.mesh.tets[el], rho, a), label="rotation")
+        ctx.add_load(integrate.body_force_field(ctx.mesh.nodes, ctx.mesh.elements[el], rho, a), label="rotation")
         if self.parts:
             return                                             # the masses outside the mesh turn with all parts only
         f = ctx.block_inertia(a, skip=[pm.label for pm in ctx.point_masses])

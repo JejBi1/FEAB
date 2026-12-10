@@ -29,6 +29,7 @@ characters, so a name cannot start a new card or a new case control command.
 from __future__ import annotations
 
 import re
+from itertools import chain
 from pathlib import Path
 
 import numpy as np
@@ -68,11 +69,34 @@ def real16(x: float) -> str:
     raise BdfError(f"the value {v} does not fit into 16 characters")
 
 
+def reals16(values) -> list[str]:
+    """`real16` of every value of an array (formatted at once; zeros and the few longer ones as `real16`)."""
+    v = np.asarray(values, np.float64).ravel()
+    if not np.isfinite(v).all():
+        return [real16(x) for x in v]                     # raises at the first value that is not finite
+    s = ("%.9E\n" * len(v) % tuple(v.tolist())).split("\n")[:-1] if len(v) else []
+    for i in np.nonzero(v == 0.0)[0].tolist():
+        s[i] = "0."
+    if s and max(map(len, s)) > 16:
+        for i in [i for i, x in enumerate(s) if len(x) > 16]:
+            s[i] = real16(v[i])
+    return s
+
+
+_B36 = np.frombuffer(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ", np.uint8)
+
+
+def _base36(n: np.ndarray) -> list[str]:
+    """np.base_repr(k, 36).rjust(6, '0') of every k of n (0 <= k < 36^6)."""
+    d = n[:, None] // 36 ** np.arange(5, -1, -1, dtype=np.int64) % 36
+    return _B36[d].view("S6").ravel().astype(str).tolist()
+
+
 class _Cards:
     """Writer of fixed small-field and large-field cards with explicit continuation markers."""
 
     def __init__(self):
-        self.lines: list[str] = []
+        self.lines: list[str] = []                        # lines (a block of lines from `many`), joined by newlines
         self._n = 0
 
     def _marker(self, char: str) -> str:
@@ -110,6 +134,54 @@ class _Cards:
                 head = m.ljust(8)
             else:
                 self.lines.append((head + body).rstrip())
+
+    def many(self, name: str, cols: list, large: bool = False) -> None:
+        """The cards `small` (or `large`) of every row at once, the same as one call per row; a column = None (blank),
+        one value for all the rows, or an array of the rows (integers; reals in a large card as `real16`)."""
+        m = max((len(x) for x in cols if isinstance(x, np.ndarray)), default=1)
+        if not m:
+            return
+        w, per = (16, 4) if large else (8, 8)
+        spec, vals, f = [], [], []                         # per column: the format, the values (None: in the format), strings
+        for x in cols:
+            if isinstance(x, np.ndarray) and x.dtype.kind in "iu":
+                v = x.tolist()
+                s = None if max(len(str(min(v))), len(str(max(v)))) <= w else [str(y) for y in v]
+                spec.append(f"%{w}d")
+            elif isinstance(x, np.ndarray):
+                v = s = reals16(x) if large else [str(y) for y in x.tolist()]
+                spec.append(f"%{w}s")
+            else:
+                s = "" if x is None else real16(x) if large and isinstance(x, float) else str(x)
+                spec.append(s.rjust(w).replace("%", "%%"))
+                v, s = None, [s]
+            vals.append(v)
+            f.append(s)
+        chunks = [list(range(i, min(i + per, len(cols)))) for i in range(0, max(len(cols), 1), per)]
+        if large and len(chunks) % 2:
+            chunks.append([])
+        k = len(chunks) - 1                                # continuation markers per card
+        last = f[chunks[-1][-1]] if chunks[-1] else None
+        if any(s is not None and max(map(len, s)) > w for s in f) or k and self._n + m * k >= 36 ** 6 \
+                or large and last is not None and "" in last:     # (a blank last field: `large` strips the line)
+            for j in range(m):                                      # card by card (raises for a field that does not fit)
+                (self.large if large else self.small)(name, [x[j] if isinstance(x, np.ndarray) else x for x in cols])
+            return
+        mk = _base36(np.arange(self._n + 1, self._n + 1 + m * k, dtype=np.int64)) if k else []
+        self._n += m * k
+        char = "*" if large else "+"
+        fmt, args = [], []                                 # one format of the whole card, all the cards in one operation
+        for i, ch in enumerate(chunks):
+            head = ((name + "*") if large else name).ljust(8) if i == 0 else char + "%s" + (" " if ch or not large else "")
+            if i:
+                args.append(mk[i - 1::k])
+            line = head + "".join(spec[c] for c in ch)
+            args += [vals[c] for c in ch if vals[c] is not None]
+            if i < k:
+                line += " " * (64 - w * len(ch)) + char + "%s"
+                args.append(mk[i::k])
+            fmt.append(line)
+        self.lines.append("\n".join(["\n".join(fmt)] * m) % tuple(chain.from_iterable(zip(*args))))   # m cards, one entry
 
     def comment(self, s: str) -> None:
         self.lines.append(("$ " + text(s, 70)).rstrip())
@@ -198,8 +270,7 @@ def solid_cards(c: _Cards, dm: DiscreteModel, alpha, first_id: int = 1, first_ei
             c.large("MAT9", [pid, *(float(G[i, j]) for i in range(6) for j in range(i, 6)), float(rho),
                              *([a, a, a, 0.0, 0.0, 0.0, 0.0] if a is not None else [])])
         c.small("PSOLID", [pid, pid])
-        for e in els:
-            c.small("CTETRA", [int(e) + first_eid, pid, *(int(v) + 1 for v in dm.tets[e][CTETRA_ORDER])])
+        c.many("CTETRA", [els + first_eid, pid, *(dm.tets[els][:, CTETRA_ORDER].astype(np.int64) + 1).T])
         mats_info.append({"pid": pid, "mid": pid, "material": mname, "E": E, "nu": nu, "rho": rho, "alpha": a,
                           "elements": int(len(els))})
     return mats_info
@@ -212,8 +283,7 @@ def model_cards(c: _Cards, dm: DiscreteModel, sol: str, lo, alpha, load_sid: dic
     `load_sid`, otherwise the masses as mode masses). Returns (materials, the non-zero prescribed DOFs, extras counts)."""
     if sol != "static" and any(rho <= 0 for _, rho, _ in groups(dm)):
         raise BdfError("every material needs a density for natural frequencies")
-    for i, (x, y, z) in enumerate(dm.nodes):
-        c.large("GRID", [i + 1, None, float(x), float(y), float(z)])
+    c.many("GRID", [np.arange(1, len(dm.nodes) + 1), None, *np.asarray(dm.nodes, np.float64).T], large=True)
     mats_info = solid_cards(c, dm, alpha)
     nonzero = spc_cards(c, dm, sol == "static")
     xinfo = None
@@ -265,16 +335,14 @@ def write_bdf(dm: DiscreteModel, path: str | Path, sol: str = "static", modes: i
         F3 = dm.F.reshape(len(dm.nodes), 3, -1)
         for k in range(nc):
             nz = np.nonzero(np.abs(F3[:, :, k]).sum(axis=1) > 0)[0]
-            for i in nz:
-                fx, fy, fz = F3[i, :, k]
-                c.large("FORCE", [load_sid[k], int(i) + 1, None, 1.0, float(fx), float(fy), float(fz)])
+            c.many("FORCE", [load_sid[k], nz + 1, None, 1.0, *F3[nz, :, k].T], large=True)
             if not len(nz):                                  # an empty case: one zero force, so LOAD names a set
                 c.large("FORCE", [load_sid[k], 1, None, 0.0, 1.0, 0.0, 0.0])
             n_force += int(len(nz))
             if dT is not None:
                 c.small("TEMPD", [temp_sid[k], "0."])
-                for i in np.nonzero(dT[:, k])[0]:
-                    c.large("TEMP", [temp_sid[k], int(i) + 1, float(dT[i, k])])
+                nt = np.nonzero(dT[:, k])[0]
+                c.many("TEMP", [temp_sid[k], nt + 1, dT[nt, k]], large=True)
     c.lines.append("ENDDATA")
     Path(path).write_text("\n".join(c.lines) + "\n", encoding="ascii", newline="\n")
     return {"sol": 101 if sol == "static" else 103, "path": str(path), "nodes": int(len(dm.nodes)),

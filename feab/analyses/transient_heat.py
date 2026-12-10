@@ -23,6 +23,11 @@ theta-weighted, theta F(t_{n+1}) + (1 - theta) F(t_n), like the conduction terms
 no new factorization); radiation takes the ambient of t_{n+1} in f_r(T_{n+1}) and that of t_n in f_r(T_n). Explicit:
 everything at the start time of each sub-step (forward Euler), the lumped capacity has no M_fc. All load cases march
 together as columns. Every case starts from `initial_temperature`.
+
+Temperature-dependent k and cp (`Material.temperature_table`, implicit scheme only): k(T) and rho cp of every element at
+its mean temperature, the capacity as the secant (H(T_{n+1}) - H(T_n)) / (T_{n+1} - T_n) of the enthalpy H = int cp dT, so
+every step stores exactly the enthalpy change of each element (energy balance). Each step and case is iterated with the
+secant (Picard) matrix M(T)/dt + theta K(T) (+ the radiation tangent), assembled again at every iterate.
 """
 from __future__ import annotations
 
@@ -33,8 +38,9 @@ import time
 import numpy as np
 
 from feab.analyses._dynamics import Loads, SettingsError, curve_factor, schedule
-from feab.analyses.heat import (NonlinearError, TangentSolver, cavity_info, conductance_info, couple, heat_flows, newton,
-                                radiation_faces, radiation_tangent)
+from feab.analyses.heat import (FLOOR, Conduction, NonlinearError, TangentSolver, cavity_info, conductance_info, couple, heat_flows,
+                                newton, radiation_faces, radiation_tangent)
+from feab.kernel import temperature as kt
 from feab.discrete import ABS_ZERO, W_M2, DiscreteModel
 from feab.kernel import heat as hk
 from feab.kernel import mass as mk
@@ -242,6 +248,10 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     frames = [X.copy()]
     rf = radiation_faces(dm)
     rad = _Rad(rf, dm.g, free) if rf is not None else None
+    cond = Conduction(dm) if "temperature_tables" in dm.info else None
+    if cond is not None and ((explicit and rad is not None) or (hist is not None and hist.gcurves)):
+        raise SettingsError("temperature-dependent k / cp need prescribed temperatures without a time curve, and with radiation "
+                            "the implicit scheme (theta >= 0.5)")
     info: dict = {"method": "explicit (forward Euler, lumped capacity)" if explicit else f"implicit (theta {theta})"}
     if hist is not None:
         info["time_curves"] = {"loads": len(hist.loads.curves), "prescribed_temperatures": len(hist.gcurves),
@@ -252,7 +262,12 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         K = mk.full_csr(nf, indptr, indices, dK)
         t["assembly"] = time.perf_counter() - t0
         t0 = time.perf_counter()
-        h_max, est = mk.stable_step(K, Cf, "heat")
+        if cond is None:
+            h_max, est = mk.stable_step(K, Cf, "heat")
+        else:                     # k(T), cp(T): the limit of the largest k and the smallest cp of every material (any T)
+            dKx, capx = cond.bounds()
+            h_max, est = mk.stable_step(mk.full_csr(nf, indptr, indices, dKx), mk.lumped(dm.nodes, dm.tets, capx)[free >= 0], "heat")
+            est["temperature_dependent"] = "critical step of the largest k and the smallest cp of the tables"
         t["stability"] = time.perf_counter() - t0
         t0 = time.perf_counter()
         if rad is None:
@@ -263,10 +278,20 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
             h = dt / sub
             info.update(substeps=sub, step_s=h, **est)
             inv = (h / Cf)[:, None]
+            Tn = np.repeat(dm.g[:, None], nc, axis=1)
+            fm = free >= 0
             for step in range(1, nsteps + 1):
+                if cond is not None:      # k(T), cp(T) at the start of every step, kept over its sub-steps
+                    Tn[fm] = X
+                    mats = [cond.explicit(Tn[:, k]) for k in range(nc)]
+                    Cf = np.stack([m_[1] for m_ in mats], axis=1)
+                    inv = h / Cf
                 for j in range(sub):
                     L = load if hist is None else hist.load(((step - 1) * sub + j) * h)
-                    Xn = X + inv * (L - K @ X)
+                    if cond is None:
+                        Xn = X + inv * (L - K @ X)
+                    else:
+                        Xn = X + inv * np.stack([L[:, k] - rhs_g + m_[2] - m_[0] @ X[:, k] for k, m_ in enumerate(mats)], axis=1)
                     rate = (Xn - X) / h
                     X = Xn
                 if not np.isfinite(X).all():
@@ -277,20 +302,23 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
             X, rate, rinfo = _explicit_radiation(X, load, K, Cf, rad, est, dt, nsteps, out, frames, s["max_substeps"], hist)
             info.update(rinfo)
         t["stepping"] = time.perf_counter() - t0
-        Mrate_f = Cf[:, None] * rate
+        Mrate_f = (Cf if Cf.ndim == 2 else Cf[:, None]) * rate
         plan = {"engine": "none (explicit)", "n": nf, "nnz": int(K.nnz)}
+        if cond is not None:
+            info["temperature_dependent"] = "k(T), cp(T) at the element mean temperature of the start of every step"
     else:
         t["assembly"] = time.perf_counter() - t0
         K = Upper(nf, indptr, indices, dK)
         M = Upper(nf, indptr, indices, dM)
         t0 = time.perf_counter()
-        if rad is None:
+        if rad is None and cond is None:
             fac = Factorization(nf, indptr, indices, dM / dt + theta * dK, budget_gb=budget_gb, precision=precision, threads=threads,
                                 nrhs=nc)
             t.update(fac.times)
             worst_be, refinements = 0.0, 0
             t0 = time.perf_counter()
             L0 = load
+            R = None if theta == 1.0 else Upper(nf, indptr, indices, dM / dt - (1.0 - theta) * dK)   # M/dt - (1 - theta) K
             for step in range(1, nsteps + 1):
                 if hist is None:
                     Lt = load
@@ -298,9 +326,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
                     L1 = hist.load(step * dt)
                     Lt = hist.theta_load(L0, L1, (step - 1) * dt, step * dt, theta, dt)
                     L0 = L1
-                rhs = (M @ X) / dt + Lt
-                if theta < 1.0:
-                    rhs -= (1.0 - theta) * (K @ X)
+                rhs = (M @ X) / dt + Lt if R is None else R @ X + Lt
                 Xn, sinfo = fac.solve(rhs)
                 worst_be = max(worst_be, sinfo.get("backward_error", 0.0))
                 refinements += sinfo.get("refinements", 0)
@@ -313,17 +339,18 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
                 info["warnings"] = list(fac.warnings)
             fac.release()
             info["solve"] = {"max_backward_error": worst_be, "refinements": refinements}
+            Mrate_f = M @ rate
         else:
             try:
-                X, rate, plan, rinfo = _implicit_radiation(X, load, K, M, dK, dM, rad, free, indptr, indices, dt, theta, nsteps, out,
-                                                           frames, dm.case_names, budget_gb, precision, threads, hist)
+                X, rate, plan, rinfo, Mrate_f = _implicit_radiation(X, load, K, M, dK, dM, rad, free, indptr, indices, dt, theta,
+                                                                    nsteps, out, frames, dm.case_names, budget_gb, precision,
+                                                                    threads, hist, cond, g_const, rhs_g)
             except SolverError as e:
-                raise NonlinearError(f"radiation: {e}") from None
+                raise NonlinearError(f"{'radiation' if cond is None else 'k(T), cp(T)'}: {e}") from None
             if rinfo.get("warnings"):
                 info["warnings"] = rinfo.pop("warnings")
             info["nonlinear"] = rinfo
         t["stepping"] = time.perf_counter() - t0
-        Mrate_f = M @ rate
     nn = len(dm.nodes)
     T = np.empty((nn, len(out), nc))
     for j, Xf in enumerate(frames):
@@ -331,7 +358,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         Tj = np.repeat(gj[:, None], nc, axis=1)
         Tj[free >= 0] = Xf
         T[:, j] = Tj
-    q, Qc = hk.recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, T[:, -1])
+    q, Qc = hk.recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, T[:, -1]) if cond is None else cond.recover(T[:, -1])
     Mrate = np.zeros((nn, nc))
     Mrate[free >= 0] = Mrate_f                              # capacity heat rate of the last step (free nodes)
     dm_end = dm if hist is None else hist.end_model(nsteps * dt)
@@ -399,48 +426,80 @@ def _explicit_radiation(X, load, K, Cf, rad: _Rad, est: dict, dt, nsteps, out, f
     return X, rate, info
 
 
-def _implicit_radiation(X, load, K, M, dK, dM, rad: _Rad, free, indptr, indices, dt, theta, nsteps, out, frames, names,
-                        budget_gb, precision, threads, hist: _History | None = None):
-    """Theta method with radiation: our own Newton per step and per case on the tangent M/dt + theta (K + H_r)."""
+def _implicit_radiation(X, load, K, M, dK, dM, rad: _Rad | None, free, indptr, indices, dt, theta, nsteps, out, frames, names,
+                        budget_gb, precision, threads, hist: _History | None = None, cond: Conduction | None = None,
+                        g: np.ndarray | None = None, rhs_g: np.ndarray | None = None):
+    """Theta method with radiation: our own Newton per step and per case on the tangent M/dt + theta (K + H_r). With `cond`
+    (k(T), cp(T)): M(T), K(T) and -K_fc(T) g of the iterate (secant, Picard), assembled at every residual; `g` = the
+    prescribed temperatures, `rhs_g` = the -K_fc g of the constant materials that `load` holds.
+    -> (X, rate, plan, info, capacity heat rate M (X_n+1 - X_n) / dt of the last step)."""
     nf, nc = X.shape
     solve = TangentSolver(nf, indptr, indices, budget_gb=budget_gb, precision=precision, threads=threads)
     base = dM / dt + theta * dK
-    rf, fm = rad.rf, rad.fm
-    Tfull = rad.g.copy()
+    rf, fm = (rad.rf, rad.fm) if rad is not None else (None, free >= 0)
+    Tfull = (rad.g if rad is not None else g).copy()
     iters = 0
     max_it = 0
 
+    def heat(Y):
+        return rad.heat(Y)[0] if rad is not None else np.zeros_like(Y)
+
     if hist is not None:
         hist.set_rad(rad, 0.0)
-    f_old, _ = rad.heat(X)
+    f_old = heat(X)
     rate = np.zeros_like(X)
+    Mrate = np.zeros_like(X)
     L0, Lt = load, load
+    last: dict = {}
     for step in range(1, nsteps + 1):
         if hist is not None:
             L1 = hist.load(step * dt)
             Lt = hist.theta_load(L0, L1, (step - 1) * dt, step * dt, theta, dt)
             L0 = L1
             hist.set_rad(rad, step * dt)                  # ambient and prescribed temperatures of t_{n+1}
-            Tfull = rad.g.copy()
+            if rad is not None:
+                Tfull = rad.g.copy()
         Xn = np.empty_like(X)
         for k in range(nc):
             x0 = X[:, k]
-            KX0 = K @ x0
-            b = Lt[:, k] - (1.0 - theta) * (KX0 - f_old[:, k])
-            sc0 = float(np.abs(Lt[:, k]).sum() + (1.0 - theta) * (np.abs(KX0).sum() + np.abs(f_old[:, k]).sum()))
+            if cond is None:
+                KX0 = K @ x0
+                b = Lt[:, k] - (1.0 - theta) * (KX0 - f_old[:, k])
+                sc0 = float(np.abs(Lt[:, k]).sum() + (1.0 - theta) * (np.abs(KX0).sum() + np.abs(f_old[:, k]).sum()))
+            else:
+                Tfull[fm] = x0
+                Te0 = kt.element_mean(cond.dm.tets, Tfull)
+                KX0, rg0 = 0.0, 0.0
+                if theta < 1.0:
+                    dK0, rg0 = cond.matrix(Tfull, Tfull)
+                    KX0 = Upper(nf, indptr, indices, dK0) @ x0
+                b = Lt[:, k] - rhs_g + (1.0 - theta) * (rg0 - KX0 + f_old[:, k])
+                sc0 = float(np.abs(b).sum())
 
             def residual(x1):
                 Tfull[fm] = x1
-                f, _, _, Tk = rf.evaluate(Tfull)
-                cap = M @ (x0 - x1) / dt
-                KX1 = K @ x1
-                fr = f[fm]
-                r = cap + b - theta * (KX1 - fr)
+                Kk, Mk, bk = K, M, b
+                if cond is not None:
+                    dK1, dM1, rg1 = cond.matrix(Tfull, Tfull, cond.capacity(Te0, Tfull))
+                    last.update(X=x1.copy(), dK=dK1, dM=dM1)
+                    Kk, Mk, bk = Upper(nf, indptr, indices, dK1), Upper(nf, indptr, indices, dM1), b + theta * rg1
+                f, _, _, Tk = rf.evaluate(Tfull) if rf is not None else (None, None, None, np.ones(1))
+                cap = Mk @ (x0 - x1) / dt
+                KX1 = Kk @ x1
+                fr = f[fm] if rf is not None else 0.0
+                r = cap + bk - theta * (KX1 - fr)
                 scale = sc0 + float(np.abs(cap).sum() + theta * (np.abs(KX1).sum() + np.abs(fr).sum())) + 1e-300
+                if cond is not None:                      # + a round-off floor of the products (the matrix changes)
+                    scale += float(np.abs(bk - b).sum()) + FLOOR * float(np.abs(dK1).sum() + np.abs(dM1).sum() / dt) * float(np.abs(x1).max())
                 return r, scale, bool(Tk.min() > 0.0)
 
             def tangent(x1):
-                return radiation_tangent(rf, Tfull, fm, x1, base, free, indptr, indices, theta)
+                tb = base
+                if cond is not None:
+                    if not np.array_equal(last.get("X"), x1):
+                        residual(x1)
+                    tb = last["dM"] / dt + theta * last["dK"]
+                return tb if rf is None else radiation_tangent(rf, Tfull, fm, x1, tb, free, indptr, indices, theta)
 
             try:
                 Xn[:, k], it, _ = newton(x0, residual, tangent, solve)
@@ -449,13 +508,21 @@ def _implicit_radiation(X, load, K, M, dK, dM, rad: _Rad, free, indptr, indices,
                 raise NonlinearError(f"load case {names[k]!r}, step {step}: {e}") from None
             iters += it
             max_it = max(max_it, it)
+            if step == nsteps and cond is not None:
+                Mrate[:, k] = Upper(nf, indptr, indices, last["dM"]) @ (Xn[:, k] - x0) / dt
         rate = (Xn - X) / dt
         X = Xn
-        f_old, _ = rad.heat(X)
+        f_old = heat(X)
         if step in out:
             frames.append(X.copy())
+    if cond is None:
+        Mrate = M @ rate
     plan = solve.plan()
-    info = {"method": "Newton per step with the tangent radiation film (own iteration, rslab solves)", "iterations": iters,
-            "max_iterations_per_step": max_it, **solve.info()}
+    method = "Newton per step with the tangent radiation film (own iteration, rslab solves)" if cond is None else \
+        ("Picard per step: secant k(T), enthalpy-secant cp(T) at the element mean temperatures"
+         + ("" if rf is None else " + Newton tangent of the radiation"))
+    info = {"method": method, "iterations": iters, "max_iterations_per_step": max_it, **solve.info()}
+    if cond is not None:
+        info["assemblies"] = cond.assemblies
     solve.release()
-    return X, rate, plan, info
+    return X, rate, plan, info, Mrate

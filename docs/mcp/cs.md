@@ -81,6 +81,8 @@ Nastavení klienta (stdio) pro klienty s formátem `mcpServers`:
 Postup statické analýzy:
 1. `feab_set_geometry` (soubor STEP nebo kvádry).
 2. `feab_add_material`, potom `feab_assign_material`, když mají díly různé materiály.
+   Teplotně závislé vlastnosti: `temperature_table` = řádky `{"T": 20, "E": 210000, "alpha": 1.2e-5, ...}` (libovolné z E, nu,
+   alpha, k, cp, Re, Rm; lineárně v T, za konci konstantní; alpha = sečnová od T_ref teplotního zatížení).
 3. `feab_add_selection` (plochy podle roviny, kvádru, dílů nebo čísel ploch).
 4. `feab_add_analysis` (typy: `feab_analysis_types`).
 5. `feab_add_support` a `feab_add_load` (schémata: `feab_feature_kinds`); šrouby přes `feab_add_connection`
@@ -94,7 +96,11 @@ a `max_contact_pressure_MPa`; síly kontaktních dvojic jsou v `info.contacts`.
 
 Vazby: `feab_link_analysis(analysis, role, source)`, například role `basis` na modální analýzu. Sezení vyřeší zdroj jako první.
 Pojmenované sítě: `feab_add_mesh(name, copy_from, settings)`, `feab_set_mesh(mesh, settings)` (také místní zjemnění `spheres`
-a `face_sizes`), `feab_set_analysis_mesh(analysis, mesh)`, `feab_list_meshes`, `feab_remove_mesh`. Vazba temperature_field
+a `face_sizes`), `feab_set_analysis_mesh(analysis, mesh)`, `feab_list_meshes`, `feab_remove_mesh`. Nastavení `element` = "hex20" dá strukturovanou síť hex20 / wedge15 (každý objem blok se 6 nebo 5 stěnami), kterou berou jen
+static, modal a nonlinear_static (v CalculiXu); ostatní analýzy a vyhodnocení pro tet10 ji odmítnou. Kvalita prvků
+vygenerované sítě: `feab_mesh_quality(mesh, per_element, worst)` (jen čte; poměr Jacobiánů, poměr poloměrů, úhly mezi stěnami:
+počty pod mezemi po dílech a nejhorší prvky s polohou; pole všech prvků jen s `per_element=true`). `feab_check_setup` hlásí
+převrácené prvky jako chybu a zdeformované nebo mnoho špatně tvarovaných jako varování. Vazba temperature_field
 nebo base_state analýzy modal / buckling na jinou síť se interpoluje (tvarové funkce tet10); ostatní vazby potřebují jednu síť.
 Zjemnění v místech špiček napětí statického výsledku: `feab_refine_hot_spots`; řada sítí pro konvergenci s Richardsonovou
 extrapolací a GCI: `feab_convergence`.
@@ -106,14 +112,24 @@ a zkontroluje je podle jejího schématu (druh se měnit nesmí); `feab_rename(k
 analýzu, síť, zatěžovací stav, spoj nebo sondu a přepíše všechny odkazy; `feab_duplicate_analysis(name, new_name)`.
 Výběr, materiál nebo analýzu, které se ještě používají, příkaz odmítne se seznamem uživatelů; `force=true` je odstraní spolu s nimi
 (průřez prutové konstrukce, který materiál používá, se takto neodstraní nikdy). `feab_set_geometry` kontroluje, že soubor STEP existuje.
-Materiály: `feab_list_materials(query, group)` vypíše vestavěnou knihovnu (oceli, nerez, hliník, litina, titan, měď, POM, PA6)
-v jednotkách projektu se zdrojem hodnot, `feab_add_library_material(key, name)` přidá položku.
+Materiály: `feab_list_materials(query, group)` vypíše vestavěnou knihovnu (68 jakostí: konstrukční, strojní a nerezové oceli,
+litiny a lité oceli, hliník, slitiny mědi, titan, nikl, hořčík, plasty, beton, sklo, dřevo) v jednotkách projektu se zdrojem hodnot
+a nejbližšími jakostmi podle EN, W.Nr., ČSN, starých DIN, ASTM / AISI, UNS, JIS a GB (hledání najde kterékoli z nich),
+`feab_compare_materials(keys)` je postaví vedle sebe (označení, vlastnosti, Re / Rm podle normy každé ekvivalentní jakosti),
+`feab_add_library_material(key, name)` přidá položku. Ekvivalenty jsou přibližné: ověřte je v normě.
 Kalkulátory: `feab_calculator_kinds`, potom `feab_calculate(kind, fields)`.
 Odezva v bodech: `feab_add_probe(analysis, name, point | selection, quantities)` před výpočtem, potom `feab_probe_curves(analysis, probe, quantity, case)`.
 Vnitřní síly šroubů v analýzách odezvy a v časových integracích: `feab_bolt_curves(analysis, bolt, case)`. Složka
 `F_clamp` je svěrná síla ve stykové ploše spoje (> 0 = tlak). Statická svěrná síla každé roviny spoje, odhad podle VDI 2230
 a ukazatel rozevření jsou ve `feab_summary` (`info.bolts.clamp`). Pole šroubu `clamp_min`, `slip_F_Q`, `mu_T`, `q_F`,
 `k_peak`, `k_random` a `clamp_phi` určují potřebnou svěrnou sílu a kontrolu oddělení.
+Posouzení trhliny (BS 7910 FAD varianta 1, kritická velikost, Parisův růst) na dráze přes stěnu statického výsledku:
+`feab_crack_assessment(analysis, start, end, K_mat, a, c, geometry, crack, ...)`, `start` = povrch s trhlinou. `geometry`
+'plate' (trhlina 'surface', 'embedded' s `d`, 'corner', 'through', 'edge' s `bending_restrained`, výchozí volná
+v ohybu), 'cylinder' (`Ri`, `location` inside / outside, `orientation` axial / circumferential; 'surface', 'through'),
+'bar' (`D`; 'surface', 'circumferential'), 'hole' (`hole_radius`, `cracks` 1 / 2, `width`; 'through'); `weld_toe`
+s `weld_L` přidá povrchové trhlině M_k. Rozměr mimo oblast platnosti řešení je chyba, která mez pojmenuje; výsledek
+uvádí `source` a historii růstu. Tabulka řešení: `docs/methods/cs/results.md#crack_assessment`.
 Jednotky: mm, N, t, s, MPa; teplo ve °C, W, W/m^2, W/(m K), J/(kg K).
 
 ## Bezpečnost

@@ -99,7 +99,7 @@ class Acceleration(Feature):
     curve: Curve | None = field(None, help=CURVE_HELP)
 
     def discretize(self, ctx: Context) -> None:
-        ctx.add_load(integrate.body_force(ctx.mesh.nodes, ctx.mesh.tets, ctx.density, np.asarray(self.a)), curve=curve_json(self.curve))
+        ctx.add_load(integrate.body_force(ctx.mesh.nodes, ctx.mesh.elements, ctx.density, np.asarray(self.a)), curve=curve_json(self.curve))
         ctx.add_acceleration(self.a, curve_json(self.curve))   # the masses outside the mesh (bolts) get rho a too
 
 

@@ -8,6 +8,10 @@ B phi = nu K phi (K positive definite, lambda = 1 / nu, largest nu first) and it
 K - sigma B = K + sigma K_G (negative pivots = the number of load factors in (0, sigma)). Only lambda > 0 are reported:
 they multiply the reference load. A state without compression has no critical load: an error.
 
+Temperature-dependent materials: a base state solved with them (its temperature field, `static._by_temperature`) gives K,
+K_G and the stresses of the case with the same E(T), nu(T), alpha(T) per element (`_temperature.at_nodes`); without one
+the constants (a warning of the result).
+
 Supports: the analysis' own supports, or those of the static analysis when it has none. Limits: linear (no
 imperfections, no plasticity, no follower loads - the loads are dead); the prestress is the linear static stress.
 
@@ -104,6 +108,12 @@ def attach(dm: DiscreteModel, inputs: dict, error: type[Exception] = BucklingErr
     if here:
         N = dm.arrays["base_beam_N"] + dm.arrays.get("base_beam_N0", 0.0)
         dm.info["base_state"]["bolt_axial_N"] = {b: float(v) for b, v in zip(here, N)}
+    td = res.info.get("temperature_dependent")
+    if td and "T_ref" in td:            # E(T), nu(T), alpha(T) of the static state: K, K_G and its stresses as in the static
+        from feab.analyses import _temperature
+        Tn = td["T_ref"] + (dT[:, k] if dT is not None else 0.0) * np.ones(n)
+        _temperature.at_nodes(dm, Tn, f"the temperature of case {names[k]!r} of the base state")
+        dm.arrays["state_T"] = np.asarray(Tn, float)
 
 
 def prestress(dm: DiscreteModel, st: Space, part: str = "joint") -> tuple[np.ndarray, dict] | None:

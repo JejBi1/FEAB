@@ -3,12 +3,12 @@ the setup (supports blue, loads red) and the result contours with the deformatio
 rendering is not available (no VTK, no OpenGL) `available()` is False and the report goes on without pictures."""
 from __future__ import annotations
 
-import tempfile
-from pathlib import Path
+import threading
 
 import numpy as np
 
 SIZE = (900, 620)
+_WINDOW = threading.local()
 _SUPPORT_RGB = (0.20, 0.45, 0.95)
 _LOAD_RGB = (0.92, 0.18, 0.18)
 
@@ -89,11 +89,27 @@ def _legend(scene, lines: list[tuple[str, tuple]]) -> None:
         scene.renderer.AddViewProp(ta)
 
 
+def _window(size: tuple[int, int]):
+    """The offscreen render window of this thread at `size`, kept for the next picture: a new window (and its OpenGL context)
+    costs about 0.25 s, a picture in the kept one about 15 ms. Every picture is the first drawing of its scene (a scene
+    drawn again in the same window can have some edge pixels one colour level off)."""
+    rw = getattr(_WINDOW, "rw", None)
+    if rw is None:
+        from vtkmodules.vtkRenderingCore import vtkRenderWindow
+        rw = _WINDOW.rw = vtkRenderWindow()
+        rw.SetOffScreenRendering(1)
+    rw.SetSize(*size)
+    return rw
+
+
 def _png(scene, size: tuple[int, int]) -> bytes:
-    with tempfile.TemporaryDirectory(prefix="feab_png_") as d:
-        f = Path(d) / "view.png"
-        scene.save_png(f, None, size)
-        return f.read_bytes()
+    from feab.ui.movie import png_bytes
+    rw = _window(size)
+    rw.AddRenderer(scene.renderer)
+    try:
+        return png_bytes(scene.grab(rw))
+    finally:
+        rw.RemoveRenderer(scene.renderer)
 
 
 def _scene(surf: dict, nodes: np.ndarray, disp=None, scale: float = 0.0):
@@ -125,27 +141,28 @@ def _look(sc, direction: tuple[float, float, float]) -> None:
 def render_setup(surf: dict, support_faces: set[int], load_faces: set[int], labels: tuple[str, str],
                  size: tuple[int, int] = SIZE) -> list[bytes]:
     """The model in a neutral grey with the faces of the supports (blue) and of the loads (red), seen from two opposite
-    corners, so that a face on the far side shows in one of the pictures."""
-    sc = _scene(surf, surf["nodes"])
-    sc.set_coloring("Part")
-    try:                                                         # a neutral base: the part colours would hide the overlays
-        sc.surf_actor.GetMapper().ScalarVisibilityOff()
-        sc.surf_actor.GetProperty().SetColor(0.80, 0.82, 0.85)
-    except Exception:                                            # noqa: BLE001 - another scene without these members
-        pass
-    _overlay(sc, surf, support_faces, _SUPPORT_RGB, -1.0)
-    _overlay(sc, surf, load_faces - support_faces, _LOAD_RGB, -1.0)
-    both = support_faces & load_faces
-    if both:
-        _overlay(sc, surf, both, (0.8, 0.3, 0.8), -2.0)
+    corners, so that a face on the far side shows in one of the pictures (a scene each: a scene drawn again with a turned
+    camera in the same render window has some edge pixels one colour level off)."""
     legend = []
     if load_faces:
         legend.append((labels[1], _LOAD_RGB))
     if support_faces:
         legend.append((labels[0], _SUPPORT_RGB))
-    _legend(sc, legend)
+    both = support_faces & load_faces
     out = []
     for d in ((1.0, 1.0, 1.0), (-1.0, -1.0, -0.8)):
+        sc = _scene(surf, surf["nodes"])
+        sc.set_coloring("Part")
+        try:                                                     # a neutral base: the part colours would hide the overlays
+            sc.surf_actor.GetMapper().ScalarVisibilityOff()
+            sc.surf_actor.GetProperty().SetColor(0.80, 0.82, 0.85)
+        except Exception:                                        # noqa: BLE001 - another scene without these members
+            pass
+        _overlay(sc, surf, support_faces, _SUPPORT_RGB, -1.0)
+        _overlay(sc, surf, load_faces - support_faces, _LOAD_RGB, -1.0)
+        if both:
+            _overlay(sc, surf, both, (0.8, 0.3, 0.8), -2.0)
+        _legend(sc, legend)
         _look(sc, d)
         out.append(_png(sc, size))
     return out

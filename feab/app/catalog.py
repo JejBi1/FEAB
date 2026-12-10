@@ -55,9 +55,21 @@ def feature_kinds(self: Session, domain: str = "") -> dict:
 
 @command(readonly=True)
 def list_materials(self: Session, query: str = "", group: str = "") -> dict:
-    """The built-in material library (steels, stainless steel, aluminium, cast iron, titanium, copper, POM, PA6) in the
-    project units (MPa, t/mm^3, W/(m K), J/(kg K)): per entry id, name, group, designation, the source of the values and
-    the properties. `query` = a part of the id, name or group, `group` = a group name. Add an entry to the project with
+    """The built-in material library (steels, stainless steel, cast iron, aluminium, copper alloys, titanium, nickel,
+    magnesium, plastics, concrete, glass, timber) in the project units (MPa, t/mm^3, W/(m K), J/(kg K)): per entry id, name,
+    group, designation, the source of the values, the properties, the designations by other standards and Re / Rm by them. `query` = a part of the id, name or group, `group` = a group name. Add an entry to the project with
     add_library_material (or add_material with its properties)."""
     from feab.model.library import library_groups, library_materials, library_note
     return {"note": library_note(), "groups": library_groups(), "materials": library_materials(query, group)}
+
+
+@command(readonly=True)
+def compare_materials(self: Session, keys: list[str]) -> dict:
+    """Library materials side by side (ids: list_materials): the designations of the nearest grade by EN, W.Nr., CSN, old DIN,
+    ASTM / AISI, UNS, JIS and GB, the properties in the project units, and Re / Rm of the equivalent grades by their own
+    standards. The equivalents are approximate (nearest grade): check the standard."""
+    from feab.model.library import compare_materials as compare
+    try:
+        return compare(list(keys))
+    except KeyError as e:
+        raise CommandError(str(e.args[0])) from None

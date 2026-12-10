@@ -13,6 +13,10 @@ Prestressed (optional link `base_state` -> a static analysis, setting `base_case
 geometric stiffness K_G of that static state (stress stiffening; no spin softening, no follower terms). Without the link
 the analysis is exactly the plain one. A compression above the critical load makes K + K_G indefinite: an error.
 
+Temperature-dependent materials (`_temperature`): E(T), nu(T) per element at the temperature of the base state, or all
+parts at the setting `material_temperature` [degC] (empty = none); without either the constants and a warning. The
+temperature goes with the modes (`ModalResults.T`) to the response analyses of the basis.
+
 Bolts (FE bolt): the same elimination as the static analysis (`_space.Space`): T^T K T, T^T M T with the consistent mass
 of the bolt shank on its extra nodes (the rigid bearing faces add no mass of their own), the rigid motions mapped through
 T. The preload does not change K unless the analysis is prestressed (then K_G of the joint state, setting
@@ -24,7 +28,7 @@ import time
 
 import numpy as np
 
-from feab.analyses import _eigen, buckling
+from feab.analyses import _eigen, _hex, _temperature, buckling
 from feab.analyses._eigen import EigenError
 from feab.analyses._space import Space
 from feab.discrete import DiscreteModel
@@ -33,11 +37,12 @@ from feab.kernel.solver import Upper
 from feab.post import ModalResults
 
 PHYSICS = "structural"
-SETTINGS: dict[str, float | str | None] = {"modes": 10.0, "base_case": "", "include_preload": 1.0}
-TEXT_SETTINGS = ("base_case",)
+SETTINGS: dict[str, float | str | None] = {"modes": 10.0, "base_case": "", "include_preload": 1.0, "material_temperature": ""}
+TEXT_SETTINGS = ("base_case", "material_temperature")
 Results = ModalResults
 REQUIRES_SUPPORT = False
 CONSTRAINTS = True                          # bolts: T^T K T, T^T M T
+HEX20 = True                                # a hex20 / wedge15 mesh is solved in CalculiX (`_hex`)
 INPUTS = {"base_state": "static"}           # optional: the prestress
 OPTIONAL_INPUTS = ("base_state",)
 INHERIT_SUPPORTS = "base_state"
@@ -50,8 +55,18 @@ class ModalError(EigenError):
 
 
 def attach(dm: DiscreteModel, inputs: dict) -> None:
-    """The prestress of the optional link `base_state`: the base state of `buckling.attach`, its errors are ModalErrors."""
+    """The prestress of the optional link `base_state`: the base state of `buckling.attach`, its errors are ModalErrors.
+    Temperature-dependent materials: the temperature of the base state, else the setting material_temperature (all parts at
+    one temperature), else the constants with a warning (`_temperature`)."""
     buckling.attach(dm, inputs, ModalError)
+    T = _temperature.setting(dm, ModalError)
+    if T is not None:
+        if "state_T" in dm.arrays:
+            raise ModalError("the setting material_temperature and a base state with temperature-dependent materials: the "
+                             "temperature comes from the base state (leave the setting empty)")
+        _temperature.uniform(dm, T, "setting material_temperature")
+        if _temperature.tables(dm) is not None:
+            dm.arrays["state_T"] = np.full(len(dm.nodes), T)
 
 
 def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0) -> ModalResults:
@@ -59,6 +74,8 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     want = int(s_["modes"])
     if want < 1:
         raise ModalError("modes must be at least 1")
+    if _hex.is_hex(dm):
+        return _hex.solve_modal(dm, want, threads)
     t = {}
     t0 = time.perf_counter()
     st = Space.homogeneous(dm)
@@ -96,5 +113,5 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         info["bolt_mass_t"] = float(sum(m.get("mass_t", 0.0) for m in dm.info.get("constraints", {}).get("beams", [])))
     info.update({"dof": int(dm.ndof), "free_dof": int(nf), "plan": plan, "rigid_modes": int(rigid.sum()),
                  "times_s": {a: round(b, 3) for a, b in t.items()}, **dm.info})
-    return ModalResults(freq, lam, shapes.reshape(n, 3, -1), gamma, gamma ** 2, total, rigid, info)
+    return ModalResults(freq, lam, shapes.reshape(n, 3, -1), gamma, gamma ** 2, total, rigid, info, dm.arrays.get("state_T"))
 

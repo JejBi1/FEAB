@@ -10,9 +10,11 @@ pytest.importorskip("vtkmodules.vtkRenderingCore")
 pytest.importorskip("PySide6.QtWidgets")
 
 from feab.app import Session
-from feab.ui.scene import (arrow_mesh, barycentric, extract_fields, legend_entries, legend_range, reference_point,
+from feab.ui.scene import (arrow_mesh, barycentric, extract_fields, legend_entries, legend_range, legend_ticks, reference_point,
                            setup_markers, surface_triangles, value_extrema)
+from feab.ui.colormaps import DEFAULT as DEFAULT_COLORMAP, DEFAULT_BANDS, colormap_rgb
 from feab.ui.viewer import VtkScene
+from vtkmodules.vtkRenderingCore import vtkTextRenderer
 from tests.helpers import box_mesh
 
 L = (10.0, 10.0, 60.0)
@@ -159,15 +161,40 @@ def test_stale_clear_and_scalar_bar(sess, scene):
     assert not scene.mm_actor.GetVisibility() and scene._surf_pd.GetNumberOfPolys() == 0 and scene._pts.GetNumberOfPoints() == 0
 
 
-def test_legend_options(sess, scene):
+def test_the_same_values_after_part_colours_are_uploaded_again(scene):
+    """Mesh quality -> Part -> Mesh quality: the quality array is the same object, the part colours removed its scalars."""
+    vals = np.linspace(0.0, 1.0, len(scene.nodes))
+    for mode in ("Part", "Face"):
+        scene.set_coloring("Result", vals, "Quality")
+        scene.set_coloring(mode)
+        assert scene._surf_pd.GetPointData().GetScalars() is None
+        scene.set_coloring("Result", vals, "Quality")
+        arr = scene._surf_pd.GetPointData().GetScalars()
+        assert arr is not None and arr.GetNumberOfTuples() == len(vals)
+    pts = np.array([[0.0, 0, 0], [1, 0, 0], [2, 0, 0]])
+    frame = {"points": pts, "segments": np.array([[0, 1], [1, 2]]), "values": np.array([1.0, 2.0, 3.0]), "field": "N"}
+    scene.set_frame(frame)
+    scene.set_frame({**frame, "values": None})
+    assert scene._frame_pd.GetPointData().GetScalars() is None
+    scene.set_frame(frame)
+    assert scene._frame_pd.GetPointData().GetScalars() is not None
+
+
+def test_legend_options(sess, scene, tmp_path):
     res = sess.results("Static")
     view = extract_fields(res, sess._mesh.n_nodes)["view"]
     scene.show_result(view, 0, "von Mises [MPa]")
     vm = view.field("von Mises [MPa]", 0)
-    assert scene.lut.GetTableRange() == (vm.min(), vm.max()) and scene.lut.GetNumberOfTableValues() == 256
+    assert scene.lut.GetTableRange() == (vm.min(), vm.max()) and scene.lut.GetNumberOfTableValues() == DEFAULT_BANDS
+    assert scene.shown_range == scene.data_range == (vm.min(), vm.max()) and not scene.lut.GetUseAboveRangeColor()
     scene.set_legend(range=(0.0, 100.0), bands=6)
     assert scene.lut.GetTableRange() == (0.0, 100.0) and scene.lut.GetNumberOfTableValues() == 6
-    assert scene._surf_map.GetScalarRange() == (0.0, 100.0) and scene.scalar_bar.GetNumberOfLabels() == 7
+    assert scene._surf_map.GetScalarRange() == (0.0, 100.0) and scene._ticks.GetNumberOfValues() == 7      # labels at band edges
+    assert scene.lut.GetUseAboveRangeColor() == (vm.max() > 100.0)                     # the values above 100 grey
+    scene.set_legend(range=None, clip=99.0, reverse=True)                              # singular peaks cut off, map reversed
+    assert scene.shown_range[1] == pytest.approx(np.percentile(vm, 99.0)) and scene.lut.GetUseAboveRangeColor()
+    assert scene.lut.GetTableValue(0)[:3] == pytest.approx(colormap_rgb(DEFAULT_COLORMAP, 6)[-1])
+    scene.set_legend(range=(0.0, 100.0), clip=0.0, reverse=False)
     scene.show_result(view, 1, "von Mises [MPa]")                                              # the options survive a new field
     assert scene.lut.GetTableRange() == (0.0, 100.0) and scene.lut.GetNumberOfTableValues() == 6
     scene.set_legend(range=None, bands=0, minmax=True)
@@ -179,6 +206,12 @@ def test_legend_options(sess, scene):
     assert np.allclose(scene._mm_labels["max"].GetPosition(), scene._pts.GetPoint(node))        # on the deformed node
     scene.set_legend(minmax=False)
     assert not scene.mm_actor.GetVisibility()
+    scene.save_png(tmp_path / "legend.png", None, (480, 320))           # a render fits the card to the title in pixels
+    fit = scene._legend_fit
+    assert fit is not None and fit[:2] == (480, 320) and scene.legend_card[0].GetVisibility()
+    box = [0, 0, 0, 0]
+    vtkTextRenderer.GetInstance().GetBoundingBox(scene.scalar_bar.GetTitleTextProperty(), scene.scalar_bar.GetTitle(), box, 72)
+    assert scene.scalar_bar.GetWidth() * 480 >= box[1] - box[0]                 # the title stays inside the card
     scene.set_coloring("Part")                                                                    # no result: no bar, no markers
     assert not scene.scalar_bar.GetVisibility()
 
@@ -379,3 +412,16 @@ def test_mesh_surface_carries_the_curves_and_points():
     assert {tuple(sorted(r)) for r in s["curve_segments"].tolist()} == {tuple(sorted(p)) for p in zip(ids[:-1], ids[1:])}
     hidden = surface_triangles(m2, hidden=m2.part_names)
     assert len(hidden["curve_segments"]) == 0 and len(hidden["vertex_node"]) == 0
+
+
+def test_legend_ticks_and_clipped_range():
+    vals, fmt = legend_ticks(0.2223, 14.98, 12)
+    assert len(vals) == 13 and vals[0] == 0.2223 and vals[-1] == 14.98 and fmt == "%.2f"      # a label at every band edge
+    assert len(legend_ticks(0.0, 1.0, 24)[0]) == 13 and len(legend_ticks(0.0, 1.0, 13)[0]) == 2  # at most 13 on band edges
+    assert len(legend_ticks(0.0, 350.0, 0)[0]) == 6 and legend_ticks(0.0, 2e6, 8)[1] == "%.3e"
+    assert legend_ticks(1000.0, 1000.5, 8)[1] == "%.3f"                                         # neighbours stay apart
+    f = np.r_[np.linspace(0.0, 100.0, 999), 5000.0]                                             # one singular peak
+    lo, hi = legend_range(f, clip=99.5)
+    assert lo == 0.0 and hi == pytest.approx(np.percentile(f, 99.5)) and hi < 101.0
+    assert -101.0 < legend_range(np.r_[-f, f], clip=99.5)[0] < -99.0                               # both ends of a signed field
+    assert legend_range(f, (0.0, 50.0), clip=99.5) == (0.0, 50.0)                               # a manual range wins

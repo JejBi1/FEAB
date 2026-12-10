@@ -8,6 +8,8 @@ Tato složka popisuje každý řešič, metodu jádra, typ analýzy a analytick�
 Každé heslo říká, co metoda dělá, proč ji FEAB používá a co se děje uvnitř.
 Hesla uvádějí čísla z kódu (tolerance, výchozí hodnoty, meze).
 
+Step-by-step user guide / Uživatelská příručka krok za krokem: [docs/guide](../guide/README.md).
+
 ## Files / Soubory
 
 | Topic | English | Česky |

@@ -1,0 +1,246 @@
+{
+ "version": 2,
+ "geometry": {
+  "kind": "boxes",
+  "path": "",
+  "boxes": [
+   [
+    0,
+    0,
+    0,
+    10,
+    10,
+    10
+   ]
+  ]
+ },
+ "mesh": {
+  "size": 5.0,
+  "min_size": 0.0,
+  "part_sizes": {},
+  "algorithm": 10,
+  "algorithm_2d": 6,
+  "threads": 1
+ },
+ "materials": [
+  {
+   "name": "S235",
+   "E": 210000.0,
+   "nu": 0.3,
+   "rho": 7.85e-09,
+   "alpha": 0.0,
+   "k": 0.0,
+   "cp": 0.0,
+   "Re": 235.0,
+   "Rm": 360.0,
+   "plastic_Et": 0.0,
+   "plastic_curve": [],
+   "plastic_hardening": "isotropic",
+   "plastic_kinematic_share": 0.5,
+   "fatigue_SD": 0.0,
+   "fatigue_ND": 1000000.0,
+   "fatigue_k": 0.0,
+   "fatigue_k2": 0.0,
+   "en_sigma_f": 0.0,
+   "en_b": 0.0,
+   "en_eps_f": 0.0,
+   "en_c": 0.0,
+   "en_K": 0.0,
+   "en_n": 0.0,
+   "en_tau_f": 0.0,
+   "en_b0": 0.0,
+   "en_gamma_f": 0.0,
+   "en_c0": 0.0,
+   "en_k_fs": 0.0,
+   "en_sigma_y": 0.0,
+   "en_bm_s": 0.5,
+   "ply_Xt": 0.0,
+   "ply_Xc": 0.0,
+   "ply_Yt": 0.0,
+   "ply_Yc": 0.0,
+   "ply_S": 0.0
+  }
+ ],
+ "assignment": {},
+ "default_material": "S235",
+ "selections": [],
+ "analyses": [
+  {
+   "name": "Frame",
+   "type": "frame_static",
+   "supports": [
+    {
+     "kind": "frame_support",
+     "node": "A",
+     "fixed": [
+      "ux",
+      "uy",
+      "uz",
+      "rx",
+      "ry",
+      "rz"
+     ],
+     "springs": {}
+    },
+    {
+     "kind": "frame_support",
+     "node": "D",
+     "fixed": [
+      "ux",
+      "uy",
+      "uz",
+      "rx",
+      "ry",
+      "rz"
+     ],
+     "springs": {}
+    }
+   ],
+   "connections": [],
+   "probes": [],
+   "cases": [
+    {
+     "name": "Roof",
+     "loads": [
+      {
+       "kind": "member_load",
+       "member": "b",
+       "q": [
+        0.0,
+        0.0,
+        -15.0
+       ],
+       "q_end": null,
+       "axes": "global"
+      }
+     ],
+     "category": "",
+     "psi_class": "A",
+     "exclusive": ""
+    },
+    {
+     "name": "Wind",
+     "loads": [
+      {
+       "kind": "member_load",
+       "member": "c1",
+       "q": [
+        3.0,
+        0.0,
+        0.0
+       ],
+       "q_end": null,
+       "axes": "global"
+      }
+     ],
+     "category": "",
+     "psi_class": "A",
+     "exclusive": ""
+    }
+   ],
+   "combinations": [],
+   "links": {},
+   "settings": {}
+  }
+ ],
+ "frame": {
+  "nodes": [
+   {
+    "name": "A",
+    "xyz": [
+     0.0,
+     0.0,
+     0.0
+    ]
+   },
+   {
+    "name": "B",
+    "xyz": [
+     0.0,
+     0.0,
+     5000.0
+    ]
+   },
+   {
+    "name": "C",
+    "xyz": [
+     8000.0,
+     0.0,
+     5000.0
+    ]
+   },
+   {
+    "name": "D",
+    "xyz": [
+     8000.0,
+     0.0,
+     0.0
+    ]
+   }
+  ],
+  "sections": [
+   {
+    "name": "Column",
+    "material": "S235",
+    "profile": "HEA 200",
+    "shape": "",
+    "dims": {},
+    "override": {}
+   },
+   {
+    "name": "Beam",
+    "material": "S235",
+    "profile": "IPE 300",
+    "shape": "",
+    "dims": {},
+    "override": {}
+   }
+  ],
+  "members": [
+   {
+    "name": "c1",
+    "start": "A",
+    "end": "B",
+    "section": "Column",
+    "kind": "beam",
+    "through": null,
+    "up": null,
+    "arc_up": "normal",
+    "roll": 0.0,
+    "release_start": [],
+    "release_end": [],
+    "segments": 0
+   },
+   {
+    "name": "b",
+    "start": "B",
+    "end": "C",
+    "section": "Beam",
+    "kind": "beam",
+    "through": null,
+    "up": null,
+    "arc_up": "normal",
+    "roll": 0.0,
+    "release_start": [],
+    "release_end": [],
+    "segments": 0
+   },
+   {
+    "name": "c2",
+    "start": "C",
+    "end": "D",
+    "section": "Column",
+    "kind": "beam",
+    "through": null,
+    "up": null,
+    "arc_up": "normal",
+    "roll": 0.0,
+    "release_start": [],
+    "release_end": [],
+    "segments": 0
+   }
+  ],
+  "shear": true,
+  "arc_angle": 2.0
+ }
+}

@@ -29,7 +29,9 @@ import dataclasses as dc
 
 import numpy as np
 
-from feab.backends.calculix.deck import DeckError, _f, _lines
+from itertools import chain
+
+from feab.backends.calculix.deck import REAL, DeckError, _f, _lines
 from feab.discrete import DiscreteModel
 from feab.kernel.blocks import eigen_modes
 from feab.kernel.constraints import Constraints
@@ -95,6 +97,24 @@ def _equation(terms) -> str:
     return f"{len(terms)}\n" + "\n".join(lines) + "\n"
 
 
+def _equations(eq: np.ndarray, dof: np.ndarray, coef: np.ndarray) -> str:
+    """The *EQUATION data (as `_equation`) of all the terms (DOF, coefficient) at once; eq = the equation of every term,
+    the terms of an equation together and in their order."""
+    m = len(eq)
+    if not m:
+        return ""
+    first = np.r_[True, eq[1:] != eq[:-1]]
+    start = np.nonzero(first)[0]
+    cnt = np.diff(np.r_[start, m])
+    pos = np.arange(m) - np.repeat(start, cnt)
+    sep = np.where(np.r_[first[1:], True] | (pos % TERMS_PER_LINE == TERMS_PER_LINE - 1), "\n", ", ").tolist()
+    head = [""] * m
+    for i, c in zip(start.tolist(), cnt.tolist()):
+        head[i] = f"{c}\n"
+    terms = _lines(f"%d, %d, {REAL}", zip((dof // 3 + 1).tolist(), (dof % 3 + 1).tolist(), coef.tolist())).split("\n")
+    return "".join(chain.from_iterable(zip(head, terms, sep)))
+
+
 def _node_of(d: int) -> tuple[int, int]:
     return int(d) // 3 + 1, int(d) % 3 + 1
 
@@ -117,13 +137,15 @@ def model_cards(p: Plan) -> str:
             el += 1
         out.append(f"*ELEMENT, TYPE=SPRING2, ELSET=EBA{b}\n{el}, {ax[0]}, {ax[1]}\n*SPRING, ELSET=EBA{b}\n1, 1\n{_f(ax[2])}\n")
         el += 1
-    eq = []
-    for i, d in enumerate(con.dep):
-        cols, vals = con.col[con.ptr[i]:con.ptr[i + 1]], con.val[con.ptr[i]:con.ptr[i + 1]]
-        terms = [(*_node_of(d), 1.0)] + [(*_node_of(k), -a) for k, a in zip(cols, vals) if a != 0.0]
-        if con.c[i] != 0.0:
-            terms.append((p.z_node, 1, -float(con.c[i])))
-        eq.append(_equation(terms))
+    m = len(con.dep)                        # u_d - sum a_k u_k - c_d u_Z = 0 of every dependent DOF (zero a_k left out)
+    row = np.repeat(np.arange(m), np.diff(con.ptr[:m + 1]))
+    nz = con.val != 0.0
+    hz = np.nonzero(con.c != 0.0)[0]
+    eqi = np.concatenate([np.arange(m), row[nz], hz])
+    order = np.argsort(eqi, kind="stable")              # per equation: the dependent DOF, its masters, Z
+    dof = np.concatenate([con.dep, con.col[nz], np.full(len(hz), 3 * (p.z_node - 1))]).astype(np.int64)
+    coef = np.concatenate([np.ones(m), -con.val[nz], -con.c[hz]]).astype(np.float64)
+    eq = [_equations(eqi[order], dof[order], coef[order])]
     for b, (rows, ax) in enumerate(zip(p.modes, p.axial)):
         for q, _, dofs, ph in rows:
             eq.append(_equation([(q, 1, 1.0)] + [(*_node_of(d), -a) for d, a in zip(dofs, ph)]))
@@ -184,10 +206,10 @@ def condense(p: Plan, R: np.ndarray) -> np.ndarray:
     dependent DOF moves to its masters with the coefficients of its equation (virtual work), the dependent row is 0."""
     con = p.con
     R = R.copy()
-    for i, d in enumerate(con.dep):
-        cols, vals = con.col[con.ptr[i]:con.ptr[i + 1]], con.val[con.ptr[i]:con.ptr[i + 1]]
-        R[cols] += vals[:, None] * R[d]
-        R[d] = 0.0
+    m = len(con.dep)                        # no dependent DOF is a master: all at once, summed in the order of the equations
+    row = np.repeat(np.arange(m), np.diff(con.ptr[:m + 1]))
+    np.add.at(R, con.col, con.val[:, None] * R[con.dep][row])
+    R[con.dep] = 0.0
     for b, (rows, ax) in enumerate(zip(p.modes, p.axial)):
         for q, _, dofs, ph in rows:
             R[dofs] += ph[:, None] * R[3 * (q - 1)]

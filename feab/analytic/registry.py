@@ -7,10 +7,14 @@ dict) and `self_check` (entries with `ok`); `calculate` adds the missing ones as
 from __future__ import annotations
 
 import dataclasses as dc
+import functools
+import json
+from pathlib import Path
 
 import numpy as np
 
 from feab.analytic.checks import Row
+from feab.analytic.titles import title
 from feab.model.schema import SchemaError, describe, load
 
 CALCULATORS: dict[str, type] = {}
@@ -34,15 +38,37 @@ def _known() -> dict[str, type]:
 
 
 def kinds() -> dict[str, dict]:
-    """{kind: schema with title and description}."""
+    """{kind: schema with title and description; every field with a readable "title" when `titles` has one, the example
+    input as "x-example"}."""
     out = {}
     for k, cls in _known().items():
         d = describe(cls)
         d["title"], d["x-kind"] = cls.TITLE, k
         if cls.__doc__:
             d["description"] = " ".join(cls.__doc__.split())
+        _put_titles(k, d.get("properties") or {}, "")
+        if k in examples():
+            d["x-example"] = examples()[k]
         out[k] = d
     return out
+
+
+@functools.lru_cache(maxsize=1)
+def examples() -> dict[str, dict]:
+    """Worked example inputs of the calculators (`data/examples.json`, each one calculates without errors: a test)."""
+    return json.loads((Path(__file__).parent / "data" / "examples.json").read_text(encoding="utf-8"))
+
+
+def _put_titles(kind: str, props: dict, prefix: str) -> None:
+    for name, spec in props.items():
+        path = prefix + name
+        t = title(kind, path)
+        if t and "title" not in spec:
+            spec["title"] = t
+        if spec.get("type") == "object":
+            _put_titles(kind, spec.get("properties") or {}, path + ".")
+        elif spec.get("type") == "array" and isinstance(spec.get("items"), dict):
+            _put_titles(kind, spec["items"].get("properties") or {}, path + "[].")
 
 
 def calculate(kind: str, fields: dict) -> dict:

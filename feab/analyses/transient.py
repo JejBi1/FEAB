@@ -7,8 +7,9 @@ it keeps the total energy exactly (checked by the tests); alpha < 0 damps the hi
 stable - the step is chosen for accuracy (about T / 20 of the highest mode of interest, and short against the fastest
 change of a load curve).
 
-The initial acceleration comes from one more factorization, of M: a_0 = M^-1 (F(0) - K u_0). Loads over time (curves,
-base acceleration history): see `_dynamics`; without them the loads are a step at t = 0 from rest.
+The initial acceleration a_0 = M^-1 (F(0) - K u_0) comes from Jacobi-preconditioned CG on the consistent mass (well
+conditioned: tens of iterations, relative residual 1e-12); only when CG does not converge from a factorization of M.
+Loads over time (curves, base acceleration history): see `_dynamics`; without them the loads are a step at t = 0 from rest.
 
 FE bolts: the reduced unknowns of u = T w + c (`_space.Space`), K = T^T K T, the consistent mass T^T M T + the bolt
 beam masses (shank, head, nut, washers). Preloaded bolts: the start state is the static preload state u_0 = K^-1 k g B
@@ -36,6 +37,28 @@ CONSTRAINTS = True                       # FE bolts: the reduced system (`_space
 Results = TransientResults
 
 
+def initial_acceleration(M: Upper, R: np.ndarray, rtol: float = 1e-12) -> np.ndarray | None:
+    """M^-1 R (R (n, nc)) by CG with the diagonal of M as preconditioner, column by column (a zero column gives 0);
+    None when a column does not reach |r| <= rtol |b| (2-norm) in 1000 iterations or M has a diagonal entry <= 0."""
+    import scipy.sparse.linalg as sla
+    n = R.shape[0]
+    A = np.zeros_like(R, dtype=float)
+    if not R.any():
+        return A
+    d = np.asarray(M.d, float)
+    if not (d > 0).all():
+        return None
+    op = sla.LinearOperator((n, n), matvec=lambda v: M @ v, dtype=float)
+    jacobi = sla.LinearOperator((n, n), matvec=lambda v: v / d, dtype=float)
+    for j in range(R.shape[1]):
+        if R[:, j].any():
+            x, info = sla.cg(op, R[:, j], rtol=rtol, atol=0.0, M=jacobi, maxiter=1000)
+            if info != 0:
+                return None
+            A[:, j] = x
+    return A
+
+
 def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0) -> TransientResults:
     s = settings(dm, SETTINGS)
     dt, nsteps, out = schedule(s)
@@ -56,19 +79,18 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     load = loads.at(0.0)
     t["assembly"] = time.perf_counter() - t0
     nc = load.shape[1]
-    dC = ra * dM + rb * dK
     U = np.zeros((nf, nc)) if U0 is None else np.repeat(U0[:, None], nc, axis=1)
     R0 = load if U0 is None else load - K @ U               # F(0) - K u0
-    fm = None
-    if R0.any():
+    t0 = time.perf_counter()
+    A, fm = initial_acceleration(M, R0), None                # a0 = M^-1 (F(0) - K u0) (at rest)
+    if A is None:                                            # CG did not converge: the factor of M
         fm = Factorization(nf, indptr, indices, dM, budget_gb=budget_gb, precision=precision, threads=threads, nrhs=nc)
-        A, _ = fm.solve(R0)                                  # a0 = M^-1 (F(0) - K u0) (at rest)
+        A, _ = fm.solve(R0)
         fm.release()
-    else:
-        A = np.zeros((nf, nc))                               # nothing acts at t = 0: a0 = 0, no factorization of M
+    t["initial_acceleration"] = time.perf_counter() - t0
     c0 = 1.0 / (beta * dt * dt)
     c1 = (1 + al) * gamma / (beta * dt)
-    fac = Factorization(nf, indptr, indices, c0 * dM + c1 * dC + (1 + al) * dK, budget_gb=budget_gb, precision=precision,
+    fac = Factorization(nf, indptr, indices, (c0 + c1 * ra) * dM + (c1 * rb + 1 + al) * dK, budget_gb=budget_gb, precision=precision,
                         threads=threads, nrhs=nc)
     t.update({f"factor_{k}": v for k, v in fac.times.items()})
     V = np.zeros((nf, nc))

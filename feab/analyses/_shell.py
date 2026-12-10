@@ -13,7 +13,8 @@ reads every *BOUNDARY and *CLOAD of the node in those axes, so the deck writer t
 Selections: a load over an area takes the mesh faces of the selection (`feab.discrete.resolve_selection`); a support,
 and a force on a line, take the NODES of the selection: the nodes of the faces allowed by its `faces` / `parts` rules
 that satisfy its `plane` / `box` rule one by one (an edge of a shell is not a face, so a plane through the edge picks
-its nodes).
+its nodes), and the nodes of its geometry curves (`edges`) and points (`points`): a curved edge is picked on its own by
+its curve number.
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ from feab.analyses import _beams
 from feab.backends.calculix import frd, shell as ccs
 from feab.backends.calculix.run import run_ccx
 from feab.discrete import (DiscreteModel, DiscretizationError, elasticity, part_materials, point_rules, resolve_selection,
-                           selection_tris)
+                           selection_edges, selection_points, selection_tris)
 from feab.kernel import integrate
 from feab.kernel.elements import iso_C
 from feab.kernel.recovery import von_mises
@@ -40,6 +41,7 @@ PHYSICS = "shell"
 RIGID_REL = 1e-6           # free body: |lambda| below RIGID_REL * the largest |lambda| of the run is a rigid-body mode
 MOMENT_TOL = 1e-4          # global moment balance: the expanded-node forces in the .frd have 6 significant digits
 TRI_EDGES = ((0, 3, 1), (1, 4, 2), (2, 5, 0))
+PAIR_NORMAL_TOL = 0.1     # two held rotations: the node normal within ~6 deg of their plane holds the drilling (see fix)
 G3 = (np.array([-np.sqrt(0.6), 0.0, np.sqrt(0.6)]), np.array([5.0, 8.0, 5.0]) / 9.0)   # Gauss-Legendre 3 points
 
 
@@ -67,20 +69,38 @@ class SurfaceContext:
         return self.mesh.tris[resolve_selection(self._sel(selection), self.mesh)]
 
     def nodes(self, selection: str) -> np.ndarray:
-        """Nodes of a selection, rule by rule on every node (see the module text)."""
+        """Nodes of a selection, rule by rule on every node (see the module text); with geometry curves (`edges`) or
+        points (`points`) also their nodes (the curves of a shell or 2D mesh: its boundary and the lines between parts)."""
         sel, m = self._sel(selection), self.mesh
         v = np.unique(m.tris[selection_tris(sel, m, outer=False, rules=False)])
-        keep = point_rules(sel, m.nodes[v])
-        if not keep.any():
+        v = v[point_rules(sel, m.nodes[v])] if len(v) else v
+        if sel.edges or sel.points:
+            if sel.edges and not len(m.edges) or sel.points and not len(m.vertex_node):
+                raise DiscretizationError(f"selection {selection!r}: the mesh has no geometry curves / points (mesh the "
+                                          "geometry again)")
+            v = np.unique(np.concatenate([v, m.edges[selection_edges(sel, m)].ravel(), selection_points(sel, m)]))
+        if not len(v):
             raise DiscretizationError(f"selection {selection!r} has no node of the shell mesh")
-        return v[keep]
+        return v
 
-    def edges(self, selection: str) -> np.ndarray:
-        """Element edges (corner, mid-side, corner) whose three nodes are all nodes of the selection, each edge once."""
+    def curve_edge_mask(self, selection: str, e: np.ndarray) -> np.ndarray:
+        """Mask of the element edges e (k, 3) that a selection takes: all three nodes in `nodes`, and with geometry curves
+        (and no faces) only the segments of those curves (an element edge across a corner between two picked curves is
+        not one of them)."""
+        sel = self._sel(selection)
         inset = np.zeros(len(self.mesh.nodes), bool)
         inset[self.nodes(selection)] = True
+        ok = inset[e].all(axis=1)
+        if sel.edges and not sel.faces:
+            seg = self.mesh.edges[selection_edges(sel, self.mesh)]
+            key = lambda a: np.sort(a, axis=1) @ np.array([1, 1 << 21, 1 << 42], np.int64)    # noqa: E731
+            ok &= np.isin(key(e), key(seg))
+        return ok
+
+    def edges(self, selection: str) -> np.ndarray:
+        """Element edges (corner, mid-side, corner) of the selection (`curve_edge_mask`), each edge once."""
         e = self.mesh.tris[:, np.array(TRI_EDGES)].reshape(-1, 3)
-        e = e[inset[e].all(axis=1)]
+        e = e[self.curve_edge_mask(selection, e)]
         _, first = np.unique(np.sort(e, axis=1), axis=0, return_index=True)
         return e[np.sort(first)]
 
@@ -126,7 +146,8 @@ class ShellContext(SurfaceContext):
         (columns = local axes; None = global). A node keeps one frame: DOFs given in another frame are allowed only when
         they do not depend on it (of the translations and of the rotations none or all three, values 0). A held rotation
         about the shell normal is left out unless all three rotations of the node are held (CalculiX cannot hold the
-        drilling rotation alone)."""
+        drilling rotation alone); two held rotations that span the normal are reduced after all supports
+        (`free_drilling_of_rotation_pairs`)."""
         if label not in self.labels:
             self.labels.append(label)
         li, dofs = self.labels.index(label), list(dofs)
@@ -163,6 +184,41 @@ class ShellContext(SurfaceContext):
             self.fixed[d] = False
             self.owner[d] = -1
         self.T[_frame_free(self.fixed.reshape(-1, 6), self.g.reshape(-1, 6))] = np.eye(3)   # need no local axes
+
+    def free_drilling_of_rotation_pairs(self) -> None:
+        """Two held rotations of a node whose plane contains the shell normal n (a symmetry plane across the shell: rx, ry
+        held where n lies in the x-y plane) also hold the drilling rotation about n, which CalculiX cannot hold (the
+        expanded S6 node is tied to its knot; holding the rotation about n there locks the wall, measured 8-11 x too stiff
+        on the Scordelis-Lo roof). The node gets the axes (a, n, w), w = the free rotation axis and a = n x w: the
+        rotation about a stays held, the drilling one is left free (as for one held rotation along n), the held
+        displacements keep their directions (only those along w, or all / none of the other two with value 0)."""
+        n = len(self.fixed) // 6
+        held = self.fixed.reshape(-1, 6)
+        g = self.g.reshape(-1, 6)
+        rot = held[:, 3:]
+        cand = np.nonzero((rot.sum(axis=1) == 2) & (np.linalg.norm(self.normals[:n], axis=1) > 0.5))[0]
+        for node in cand:
+            c = int(np.flatnonzero(~rot[node])[0])                     # the free rotation: its axis w
+            i, j = (k for k in range(3) if k != c)
+            Tn = self.T[node]
+            w, nv = Tn[:, c], self.normals[node] / np.linalg.norm(self.normals[node])
+            if abs(nv @ w) > PAIR_NORMAL_TOL or g[node, 3:].any():
+                continue                                               # n is not in the held plane / given rotations
+            nv = nv - (nv @ w) * w                                     # the corner-plane normals of a curved wall tilt
+            nv /= np.linalg.norm(nv)
+            tr = held[node, :3]
+            if tr[i] != tr[j] or (tr[i] and (g[node, i] or g[node, j])):
+                continue                                               # a displacement in that plane that needs its axes
+            a = np.cross(nv, w)
+            Tnew = np.zeros((3, 3))
+            Tnew[:, c], Tnew[:, i], Tnew[:, j] = w, a, nv
+            if np.linalg.det(Tnew) < 0:
+                Tnew[:, i] = -a
+            self.T[node] = Tnew
+            d = 6 * node + 3 + j
+            self.fixed[d] = False
+            self.owner[d] = -1
+            self.dropped_drilling += 1
 
     def add_load(self, f3: np.ndarray, moment: bool = False) -> None:
         """Nodal forces (3n,) of the current load case, or nodal moments (moment=True), in global axes."""
@@ -304,6 +360,7 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
         ctx.density = np.array([smats[i - len(mats)].rho for i in tet_mat], float)
     for s in analysis.supports:
         s.apply_shell(ctx)
+    ctx.free_drilling_of_rotation_pairs()                 # after all supports: a node held by two of them keeps its axes
     for i, case in enumerate(cases):
         ctx.case = i
         for ld in case.loads:
@@ -361,8 +418,12 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
         nodes = np.vstack([mesh.nodes, beams.xyz])
     Ctab = np.stack([iso_C(m.E, m.nu) for m in mats] + [elasticity(project, m) for m in smats]) if mats or smats \
         else np.zeros((0, 6, 6))
-    return DiscreteModel(nodes, mesh.tets.astype(np.int64), tet_mat, Ctab, ctx.density, ctx.fixed, ctx.g, ctx.F, names,
-                         sup, info, 6, arrays)
+    dm = DiscreteModel(nodes, mesh.tets.astype(np.int64), tet_mat, Ctab, ctx.density, ctx.fixed, ctx.g, ctx.F, names,
+                       sup, info, 6, arrays)
+    from feab.analyses import _temperature                # temperature-dependent materials: the setting material_temperature
+    others = {p["material"] for li in layups for p in li["plies"]} | ({m["material"] for m in beams.members} if beams else set())
+    _temperature.settle(dm, mats + smats, [project.material(nm) for nm in sorted(others)])
+    return dm
 
 
 def moment_axes(ctx: ShellContext, beams) -> None:
@@ -665,12 +726,13 @@ def solve_modal_ccx(dm, threads: int, backend, n_rigid: int, note: str, head: di
     wd, winfo, rinfo = run_job(dm, backend, "modal", threads, want + n_rigid)
     try:
         dat = wd / f"{backend.JOB}.dat"
-        rows = frd.read_eigenvalues(dat)
+        txt = frd.read_dat_text(dat)                                     # the .dat read once
+        rows = frd.read_eigenvalues(dat, txt)
         k = len(rows)
-        shapes = frd.read_dat(dat, "displacements", len(dm.nodes), k)
-        gamma = frd.mode_table(dat, "P A R T I C I P A T I O N   F A C T O R S")[:k]
-        meff = frd.mode_table(dat, "E F F E C T I V E   M O D A L   M A S S")[:k]
-        total = frd.mode_table(dat, "T O T A L   E F F E C T I V E   M A S S")[0]
+        shapes = frd.read_dat(dat, "displacements", len(dm.nodes), k, txt)
+        gamma = frd.mode_table(dat, "P A R T I C I P A T I O N   F A C T O R S", txt)[:k]
+        meff = frd.mode_table(dat, "E F F E C T I V E   M O D A L   M A S S", txt)[:k]
+        total = frd.mode_table(dat, "T O T A L   E F F E C T I V E   M A S S", txt)[0]
     finally:
         cleanup(dm, wd)
     if segment:

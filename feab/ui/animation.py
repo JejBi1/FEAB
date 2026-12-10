@@ -86,6 +86,8 @@ class ResultAnimation(QObject):
         self._disp: np.ndarray | None = None
         self._scale = 0.0
         self._saved_range = _UNSET
+        self._drawn: int | None = None                          # the step drawn last while playing
+        self._unit_scale: tuple = (None, 0.0, None)            # (key, scale of the largest step, the view it is of)
         self._timer = QTimer(self)
         self._timer.setInterval(max(int(1000 / fps), 1))
         self._timer.timeout.connect(self.tick)
@@ -107,21 +109,29 @@ class ResultAnimation(QObject):
             return 1
         return len(self.view.cases) if self.mode == "sequence" else self.view.n_steps
 
-    def set_result(self, view, case: int = 0, field: str = "", scale_mult: float = 1.0, step: int = -1) -> None:
+    def set_result(self, view, case: int = 0, field: str = "", scale_mult: float = 1.0, step: int = -1,
+                   disp: np.ndarray | None = None, scale: float | None = None) -> None:
         """Choose what is animated (does not draw; a running animation stops). `view` = `ResultView`, `case` its case index,
         `field` the coloured field (empty = default), `scale_mult` x the automatic deformation factor, `step` the output
-        time shown when the animation is not running (a load path: the state is the case)."""
+        time shown when the animation is not running (a load path: the state is the case); `disp` and `scale` = what the
+        view has just drawn for that case and step (not read and scaled again)."""
         self.stop()
         self.view, self.case, self.scale_mult, self.step = view, int(case), float(scale_mult), int(step)
         self.field = field or (view.default_field if view is not None else "")
         self._disp, self._scale = None, 0.0
         if self.mode == "sequence":
             self.step = self.case
+        self._drawn = None
         if view is not None and view.cases and view.disp is not None:
-            nodes = self.viewer.scene._surf["nodes"]
-            if self.mode in STEPPED:
-                best = max(range(self.n_steps), key=lambda j: float(np.linalg.norm(self._displacement(j), axis=1).max()))
-                self._scale = self.scale_mult * auto_scale(nodes, self._displacement(best))
+            nodes = self.viewer.scene.nodes
+            if self.mode in STEPPED:                             # one scale for all steps: of the largest displacement
+                key = (id(view), self.mode, self.case if self.mode != "sequence" else -1, len(nodes))
+                if self._unit_scale[0] != key:
+                    best = max(range(self.n_steps), key=lambda j: float(np.linalg.norm(self._displacement(j), axis=1).max()))
+                    self._unit_scale = (key, auto_scale(nodes, self._displacement(best)), view)
+                self._scale = self.scale_mult * self._unit_scale[1]
+            elif disp is not None and scale is not None:
+                self._disp, self._scale = disp, float(scale)
             else:
                 self._disp = view.displacement(self.case, self.step)
                 self._scale = self.scale_mult * auto_scale(nodes, self._disp)
@@ -172,12 +182,8 @@ class ResultAnimation(QObject):
         if self.field not in self.view.fields:
             return
         if self.mode == "sequence":
-            lo, hi = np.inf, -np.inf
-            for j in range(self.n_steps):
-                a = self._field_values(j)
-                a = a[np.isfinite(a)]
-                if len(a):
-                    lo, hi = min(lo, float(a.min())), max(hi, float(a.max()))
+            rs = [self.view.value_range(self.field, j, all_steps=False) for j in range(self.n_steps)]
+            lo, hi = min(r[0] for r in rs), max(r[1] for r in rs)
             if lo <= hi:
                 sc.set_legend(range=(lo, hi))
         elif self.mode in ("time", "pulse"):
@@ -233,13 +239,16 @@ class ResultAnimation(QObject):
         step = -1
         if v is None or v.animation is None:
             return
-        nodes = sc._surf["nodes"]
+        nodes = sc.nodes
         if v.animation in ("mode", "static") and self._disp is not None:
             f = sine_factor(self.phase) if v.animation == "mode" else ramp_factor(self.phase)
             sc.update_geometry(nodes, self._disp, self._scale * f, label_scale=self._scale)
         elif v.animation in STEPPED:
             step = step_of_phase(self.phase, self.n_steps)
+            if step == self._drawn:                              # 25 frames a second, fewer steps: nothing new to draw
+                return
             self._show_step(step)
+            self._drawn = step
         elif v.animation == "pulse" and self.field in v.fields:
             sc.set_coloring("Result", v.field(self.field, self.case) * ramp_factor(self.phase), self.field)
         self.viewer.render()
@@ -248,7 +257,7 @@ class ResultAnimation(QObject):
     def _show_step(self, j: int) -> None:
         v, sc = self.view, self.viewer.scene
         d = self._displacement(j) if v.disp is not None else None
-        sc.update_geometry(sc._surf["nodes"], d, self._scale if d is not None else 0.0)
+        sc.update_geometry(sc.nodes, d, self._scale if d is not None else 0.0)
         if self.field in v.fields:
             sc.set_coloring("Result", self._field_values(j), self.field)
         sc.set_time_label(self.step_text(j) or None)
@@ -283,7 +292,7 @@ class ResultAnimation(QObject):
         if v.animation in STEPPED:
             self._show_step(self.step_index(self.step))
         elif v.animation in ("mode", "static") and self._disp is not None:
-            sc.update_geometry(sc._surf["nodes"], self._disp, self._scale)
+            sc.update_geometry(sc.nodes, self._disp, self._scale)
         elif v.animation == "pulse" and self.field in v.fields:
             sc.set_coloring("Result", v.field(self.field, self.case), self.field)
         self.viewer.render()

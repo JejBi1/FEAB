@@ -1,0 +1,109 @@
+{
+ "version": 2,
+ "geometry": {
+  "kind": "boxes",
+  "path": "",
+  "feature_angle": 40.0,
+  "boxes": [
+   [
+    0.0,
+    0.0,
+    -500.0,
+    10000.0,
+    10000.0,
+    1000.0
+   ]
+  ]
+ },
+ "mesh": {
+  "size": 2000.0,
+  "min_size": 0.0,
+  "part_sizes": {},
+  "algorithm": 10,
+  "algorithm_2d": 6,
+  "threads": 1
+ },
+ "materials": [
+  {
+   "name": "Steel",
+   "E": 200000.0,
+   "nu": 0.3,
+   "rho": 8e-09,
+   "alpha": 0.0,
+   "k": 0.0,
+   "cp": 0.0,
+   "Re": 0.0,
+   "Rm": 0.0,
+   "plastic_Et": 0.0,
+   "plastic_curve": [],
+   "plastic_hardening": "isotropic",
+   "plastic_kinematic_share": 0.5,
+   "fatigue_SD": 0.0,
+   "fatigue_ND": 1000000.0,
+   "fatigue_k": 0.0,
+   "fatigue_k2": 0.0,
+   "en_sigma_f": 0.0,
+   "en_b": 0.0,
+   "en_eps_f": 0.0,
+   "en_c": 0.0,
+   "en_K": 0.0,
+   "en_n": 0.0,
+   "en_tau_f": 0.0,
+   "en_b0": 0.0,
+   "en_gamma_f": 0.0,
+   "en_c0": 0.0,
+   "en_k_fs": 0.0,
+   "en_sigma_y": 0.0,
+   "en_bm_s": 0.5,
+   "ply_Xt": 0.0,
+   "ply_Xc": 0.0,
+   "ply_Yt": 0.0,
+   "ply_Yc": 0.0,
+   "ply_S": 0.0
+  }
+ ],
+ "assignment": {},
+ "default_material": "Steel",
+ "selections": [
+  {
+   "name": "SS",
+   "faces": [],
+   "edges": [
+    4,
+    8,
+    9,
+    11
+   ],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  }
+ ],
+ "analyses": [
+  {
+   "name": "M",
+   "type": "modal",
+   "supports": [
+    {
+     "kind": "displacement",
+     "selection": "SS",
+     "ux": null,
+     "uy": null,
+     "uz": 0.0,
+     "csys": ""
+    }
+   ],
+   "connections": [],
+   "probes": [],
+   "cases": [],
+   "combinations": [],
+   "links": {},
+   "settings": {
+    "modes": 10.0
+   }
+  }
+ ],
+ "frame": null
+}

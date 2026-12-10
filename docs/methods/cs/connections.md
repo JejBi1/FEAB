@@ -522,6 +522,13 @@ a nemá vlastní síť. Příkaz relace `assess_welds(analysis, cases, pairs)` p
   uzly na okraji pásu (čára kořene). Všechny ostatní uzly styku dostanou kopii: také uzly na obvodu styku a za konci
   pásů. Uzel, který používá také třetí díl, si spojení ponechá (bez kopie).
 - Spojený kořen (`open_root` false): styk zůstane spojený po celé ploše (model před otevřeným kořenem).
+- Kontakt v kořeni (`root_contact`, výchozí true; jen v analýze CalculiX `nonlinear_static`): otevřený kořen dostane
+  penaltový kontaktní pár plocha-plocha, stejný jako spojení `contact` (tlak p = K x přesah, K = `root_stiffness`,
+  0 = 10 x nejmenší E na mm; Coulombovo tření `root_mu`, 0 = bez tření). Podřízená plocha (slave) = stěny prvků A na
+  otevřeném kořeni (kopie), řídicí (master) = stěny B pod nimi. Jeden pár na dvojici dílů (jméno `Root A - B`). Stěny
+  otevřeného kořene tak v tlaku nemohou projít jedna druhou a v tahu se volně otevřou. Lineární analýzy (static,
+  modal, fatigue, ...) kontakt nemají: tam stěny otevřeného kořene mohou projít jedna druhou a celý tlak nesou pásy.
+  `root_contact` false ponechá toto chování i v `nonlinear_static`.
 - Spojení `contact` s `parts` (A, B) otevře plochu styku stejnou kopií uzlů, pro prvky dílu B
   ([analýzy: nonlinear_static](analyses.md#nonlinear_static)). Svar a kontakt na stejné dvojici dílů jsou odmítnuty.
 - Čára svaru leží na okraji styčné plochy. Zadá se jako lomená čára (`lines`), nebo jako společná hrana dvou výběrů
@@ -580,7 +587,12 @@ a nemá vlastní síť. Příkaz relace `assess_welds(analysis, cases, pairs)` p
 - Omezení: pás je model svaru, ne těleso svaru. Tuhost profilu svaru není v modelu a pás leží uvnitř styku (skutečný
   koutový svar je vedle něj). Když se pásy dvou čar úzkého dílu překrývají (tloušťka stojiny <= 2 z), celý styk zůstane
   spojený. Výsledek má klíč `limitation`.
-- Omezení: otevřený styk nepřenáší tlak (žádná kontaktní analýza). Při tlaku je to pro svar na bezpečné straně.
+- Omezení: v lineární analýze otevřený styk nepřenáší tlak (žádná kontaktní analýza), stěny kořene mohou projít jedna
+  druhou. Při tlaku je to pro svar na bezpečné straně. Kontakt v kořeni v `nonlinear_static` používá kontaktní pár
+  spojení `contact` (žádný nový mechanismus): zápis vstupu, zákon penalty a tření a kontaktní pole výsledků jsou stejné.
+- Kontakt v kořeni: čára kořene (okraj pásu) je řada uzlů obou ploch, slave a master ji sdílejí. Kontaktní síla tam
+  působí na tentýž uzel z obou stran a vyruší se, CalculiX ji ale započítá do síly páru CF. CF je proto o něco větší
+  než síla přes otevřený kořen (1,7 % na hrubé síti ověření).
 - Liniová síla f_o v rovině styku při tahu T-spoje není účinek spojeného středu styku. Zůstane s otevřeným kořenem
   i s nu = 0 (viz Ověření): je to vzájemné působení pásu a pásnice v rovině styku.
 - Napětí v horkém místě: strukturní metoda IIW je standardní metoda pro patu koutového svaru ve skořepinovém nebo
@@ -617,11 +629,19 @@ a nemá vlastní síť. Příkaz relace `assess_welds(analysis, cases, pairs)` p
    tabulka úseků (s0, s1, síla, f_n, f_o, f_l, sigma_perp, tau_perp, tau_par, sigma_eq, řádky, využití, rozhodující
    řádek), rozhodující úsek, síla svaru, síla přes celý styk, podíl a vlastní kontroly. Také tabulka svar x stav
    s rozhodujícím úsekem a `open_root` modelu.
-7. Horké místo: jednou pro svar (ne pro každý stav) paty každého úseku a plechu (pata, u, t a jeho původ, body,
+7. Kontakt v kořeni (`nonlinear_static`, otevřený kořen, `root_contact`): `Weld.discretize` (rozdělená síť, po
+   `split_pieces`) vezme stěny prvků A s kopírovaným rohovým uzlem, jejichž původní uzly tvoří stěnu prvku B: slave =
+   stěna A, master = stěna B. Jdou do `Context.contacts` s `weld_root` (díly) a `welds`; další svar téže dvojice jen
+   přidá své jméno. `discrete._add_contacts` zapíše pole `ct{i}_s`, `ct{i}_m`, `ct{i}_n` jako pro každý pár a vstup
+   CalculiX zapíše pár ([analýzy: nonlinear_static](analyses.md#nonlinear_static)). Výsledek: kontaktní pole (tlak,
+   otevření, prokluz, stav) v kopiích uzlů kořene, síla páru v `info["contacts"]` a `info["weld_root_contact"]` (jméno
+   páru: díly a svary). `assess_welds` posuzuje jen statické analýzy; jeho `limitation` uvádí, že lineární analýza
+   kontakt v kořeni nemá.
+8. Horké místo: jednou pro svar (ne pro každý stav) paty každého úseku a plechu (pata, u, t a jeho původ, body,
    schéma, h, prvky, FAT po opravě na tloušťku); potom pro každý stav sigma_hs každé paty. Výstup pro každý svar
    `hot_spot` (detail, FAT, exponent, mez, rameno, zdroje, paty) a pro každý úsek a stav `hot_spot` (sigma_hs, napětí
    ve dvou bodech, schéma, t, h, FAT, D).
-8. Dvojice: po stavech, z uložených napětí v účinném průřezu každého úseku a stavu a ze sigma_hs pat. Výstup pro každý
+9. Dvojice: po stavech, z uložených napětí v účinném průřezu každého úseku a stavu a ze sigma_hs pat. Výstup pro každý
    svar `fatigue_pairs`: pro každý úsek část kořene (rozdíly, rozkmity, D nebo CV) a části pat (rozkmity, FAT, D),
    využití a rozhodující úsek. Využití svaru je největší ze stavů a z dvojic; tabulka svar x stav dostane řádek
    "fatigue pairs".
@@ -641,6 +661,8 @@ a nemá vlastní síť. Příkaz relace `assess_welds(analysis, cases, pairs)` p
 - Nastavení únavy bez spektra a bez dvojic; dvojice s neznámým stavem, bez case_a nebo s počtem cyklů <= 0; konstantní
   amplituda IIW s více než jednou dvojicí: chyba. Dvojice svaru se stavem, který se neposuzuje (argument `cases`), nebo
   dvojice příkazu pro svar bez nastavení únavy: varování, neposoudí se.
+- Kontakt v kořeni: jen v `nonlinear_static`, jen s otevřeným kořenem a jen když má kořen kopie uzlů (tupý svar bez
+  `width` nebo překryté pásy: žádný pár). Pár se kontroluje jako každý kontaktní pár (stěny prvků).
 - Horké místo: tupý svar (varování, neposoudí se); žádná tloušťka plechu (paprsek neopustí díl) nebo referenční bod
   mimo díl (krátký plech): varování, pata se neposoudí.
 
@@ -681,6 +703,16 @@ a nemá vlastní síť. Příkaz relace `assess_welds(analysis, cases, pairs)` p
   - `assess_welds` přes relaci; rozdělený model v CalculiXu (křížová kontrola): posuvy 2,3e-7, von Mises 1,0e-5,
     reakce 1,1e-8 (shoda). Export do Nastranu zapíše kopie jako vlastní GRID (srovnání páruje podle čísla GRID;
     párování podle souřadnic se shodnými uzly možné není).
+- `tests/test_fe_weld_root_contact.py`, kontakt v kořeni v `nonlinear_static` (CalculiX): T-spoj, pásnice 60 x 20 x 10,
+  stojina 20 x 20 x 30, prvek 5 x 10 x 5 mm, jeden koutový svar a = 3 v x = 20 (spojený sloupec x 20 ... 25, otevřený
+  kořen x 25 ... 40), spodek pásnice vetknutý, vršek stojiny tlačený a pak tažený 20 kN. Změřeno a ověřeno:
+  - pár má 12 stěn slave a 12 master, každý kopírovaný uzel kořene je uzel slave; bez `root_contact` a v jiném typu
+    analýzy pár není;
+  - tlak bez kontaktu v kořeni: kopie uzlů zajedou 0,210 mm do pásnice; s ním je průnik 5,6e-5 mm (= p / K, p max
+    85 MPa, K = 2,1e6 MPa/mm), největší |u| klesne z 0,346 na 0,009 mm;
+  - tlak, statika stojiny: síla v kopiích (13 847 N) + síla přes spojený pás (6153 N) = 20 kN na 1e-5; síla páru
+    CF = 14 082 N = síla v kopiích + 1,7 % na sdílené čáře kořene (viz Proč tato volba); tečná síla 0,09 N;
+  - tah: kořen se otevře, kontaktní tlak i síla páru jsou 0 a posuvy jsou stejné jako bez kontaktu v kořeni (rozdíl 0).
 - `tests/test_weld_hot_spot.py`, dvojice na T-spoji: poškození dvojic každého úseku = `welds.damage` z ručních rozdílů
   napětí úseku na 1e-12; dvojice "Tension - nula, 1e6 cyklů" = řádek spektra stavu na 1e-12; dvojice příkazu nahradí
   dvojice svaru.

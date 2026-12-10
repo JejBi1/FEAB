@@ -132,3 +132,67 @@ def iso_C(E: float, nu: float) -> np.ndarray:
     C[range(3), range(3)] += 2 * mu
     C[range(3, 6), range(3, 6)] = mu
     return C
+
+
+# ------------------------------------------------------------------------------------------------ hex20, wedge15, quad8 (CalculiX)
+# Node orders of CalculiX C3D20 / C3D15 / S8 (= VTK 25 / 26 / 23). FEAB solves none of them itself: the tables give the
+# consistent loads and volumes of a hex mesh whose analysis runs in CalculiX. Derivatives by the complex step (exact for
+# polynomials).
+HEX20_XI = np.array([[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1],
+                     [0, -1, -1], [1, 0, -1], [0, 1, -1], [-1, 0, -1], [0, -1, 1], [1, 0, 1], [0, 1, 1], [-1, 0, 1],
+                     [-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], float)
+QUAD8_XI = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [1, 0], [0, 1], [-1, 0]], float)
+WEDGE15_TRI = np.array([[0, 1, 2], [3, 4, 5]])            # corner of the triangle (L, r, s) and level (-1, +1) of every corner
+WEDGE15_EDGES = np.array([[0, 1], [1, 2], [2, 0], [3, 4], [4, 5], [5, 3], [0, 3], [1, 4], [2, 5]])     # mid-side nodes 6..14
+
+
+def serendipity_N(x: np.ndarray, X: np.ndarray) -> np.ndarray:
+    """(q, w) shape functions of the quadratic serendipity element (quad8 in 2D, hex20 in 3D) with the local node
+    coordinates X (w, d) at the points x (q, d)."""
+    d = X.shape[1]
+    out = []
+    for xi in X:
+        f = np.prod([1 + x[:, k] * xi[k] if xi[k] else 1 - x[:, k] ** 2 for k in range(d)], axis=0)
+        out.append(f * ((x @ xi) - (d - 1)) / 2 ** d if np.all(xi) else f / 2 ** (d - 1))
+    return np.stack(out, axis=1)
+
+
+def wedge15_N(x: np.ndarray) -> np.ndarray:
+    """(q, 15) shape functions of the 15-node wedge at the points x (q, 3) = (r, s, zeta): triangle L = 1 - r - s, r, s;
+    zeta = -1 at the corners 0-2, +1 at 3-5."""
+    lam = np.stack([1 - x[:, 0] - x[:, 1], x[:, 0], x[:, 1]], axis=1)
+    z = x[:, 2]
+    out = []
+    for i in range(6):
+        li, zi = lam[:, i % 3], (-1.0 if i < 3 else 1.0)
+        out.append(0.5 * li * ((2 * li - 1) * (1 + z * zi) - (1 - z * z)))
+    for a, b in WEDGE15_EDGES[:6]:
+        out.append(2 * lam[:, a % 3] * lam[:, b % 3] * (1 + z * (-1.0 if a < 3 else 1.0)))
+    for a, _ in WEDGE15_EDGES[6:]:
+        out.append(lam[:, a] * (1 - z * z))
+    return np.stack(out, axis=1)
+
+
+def complex_step(fn, x: np.ndarray) -> np.ndarray:
+    """(q, d, w) derivatives of the shape functions fn(x (q, d)) -> (q, w) by the complex step."""
+    h = 1e-30
+    return np.stack([fn(x + 1j * h * np.eye(x.shape[1])[k]).imag / h for k in range(x.shape[1])], axis=1)
+
+
+def _gauss_box(n: int, d: int) -> tuple[np.ndarray, np.ndarray]:
+    g, w = np.polynomial.legendre.leggauss(n)
+    pts = np.stack(np.meshgrid(*[g] * d, indexing="ij"), axis=-1).reshape(-1, d)
+    return pts, np.prod(np.stack(np.meshgrid(*[w] * d, indexing="ij"), axis=-1).reshape(-1, d), axis=1)
+
+
+_G3, _W3 = np.polynomial.legendre.leggauss(3)
+QUAD_GAUSS9, QUAD_W9 = _gauss_box(3, 2)                                          # 3 x 3 Gauss
+HEX_GAUSS27, HEX_W27 = _gauss_box(3, 3)                                          # 3 x 3 x 3 Gauss
+WEDGE_GAUSS18 = np.array([[r, s, z] for r, s in TRI_GAUSS6 for z in _G3])        # 6-point triangle x 3-point Gauss
+WEDGE_W18 = np.array([wt * wz for wt in TRI_W6 for wz in _W3])
+QUAD_N8 = serendipity_N(QUAD_GAUSS9, QUAD8_XI)                                   # (9, 8)
+QUAD_DN8 = complex_step(lambda x: serendipity_N(x, QUAD8_XI), QUAD_GAUSS9.astype(complex)).real   # (9, 2, 8)
+HEX_N20 = serendipity_N(HEX_GAUSS27, HEX20_XI)                                   # (27, 20)
+HEX_DN20 = complex_step(lambda x: serendipity_N(x, HEX20_XI), HEX_GAUSS27.astype(complex)).real   # (27, 3, 20)
+WEDGE_N15 = wedge15_N(WEDGE_GAUSS18)                                             # (18, 15)
+WEDGE_DN15 = complex_step(wedge15_N, WEDGE_GAUSS18.astype(complex)).real         # (18, 3, 15)

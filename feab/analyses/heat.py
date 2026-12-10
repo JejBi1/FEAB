@@ -7,6 +7,12 @@ symbolic analysis is made once and only the values are factored again in every i
 Heat balance (the thermal equilibrium check): the conduction heat K T of the recovery plus the film heat must equal the
 applied heat (plus the radiation heat) at every free node; the residual relative to the sum of all heat flows must stay
 below `BALANCE_TOL`.
+
+Temperature-dependent conductivity (`Material.temperature_table` with k): k(T) at the element mean temperature
+(`feab.kernel.temperature`) makes conduction nonlinear. Each load case is solved by the same iteration with the secant
+(Picard) matrix K(T) + H in place of the tangent: residual r = F - K(T) T (+ radiation), correction K(T)^-1 r, i.e.
+T_new = K(T)^-1 F; the matrix is assembled again at every iterate (same pattern: one symbolic analysis, values refactored).
+With radiation the radiation part of the matrix stays the Newton tangent H_r. Linear convergence; the same tolerances.
 """
 from __future__ import annotations
 
@@ -14,10 +20,11 @@ import time
 
 import numpy as np
 
-from feab.discrete import ABS_ZERO, SIGMA_SB, W, W_M2, DiscreteModel
+from feab.discrete import ABS_ZERO, J_KGK, SIGMA_SB, W, W_M2, DiscreteModel
 from feab.kernel import cavity
 from feab.kernel import heat as hk
 from feab.kernel import integrate
+from feab.kernel import temperature as kt
 from feab.kernel.solver import Factorization, SolverError, Upper
 from feab.post import ThermalResults
 
@@ -28,6 +35,7 @@ BALANCE_TOL = 1e-6
 NEWTON_TOL = 1e-10          # |residual|_1 / sum of the heat flow terms
 NEWTON_DT_TOL = 1e-6        # K, largest temperature correction of the last iteration
 NEWTON_MAX = 50
+FLOOR = 1e-5               # k(T): residual scale + FLOOR sum|K| max|T| (the round-off of K T; relative 1e-15 with NEWTON_TOL)
 
 
 class HeatBalanceError(RuntimeError):
@@ -290,8 +298,75 @@ class TangentSolver:
             self.fac.release()
 
 
-def _solve_radiation(dm, rf, free, indptr, indices, dK, B, *, budget_gb, precision, threads):
-    """Newton per load case (radiation is nonlinear, so the cases do not superpose) -> (X (nf, nc), plan, nonlinear info)."""
+class Conduction:
+    """Temperature-dependent conductivity: the conduction matrix (with the films and the contact conductance) assembled with
+    k(T) of every element at its mean temperature; `matrix(T, g)` -> (dK, rhs_g = -K_fc g) and, with `capacity` (m,), dM."""
+
+    def __init__(self, dm: DiscreteModel):
+        self.dm, self.tabs, self.consts = dm, dm.info["temperature_tables"], dm.info["material_constants"]
+        self.ids = np.arange(len(dm.tets), dtype=np.int32)
+        self.assemblies = 0
+
+    def ktab(self, T: np.ndarray) -> np.ndarray:
+        """(m, 3, 3) conductivity of the elements at the nodal temperatures T (n,)."""
+        dm = self.dm
+        return kt.element_conductivity(dm.Ctab, dm.mat_of, self.tabs, self.consts, kt.element_mean(dm.tets, T))
+
+    def matrix(self, T: np.ndarray, g: np.ndarray, capacity: np.ndarray | None = None):
+        dm, a = self.dm, self.dm.arrays
+        self.assemblies += 1
+        _, _, _, dK, dM, rg = hk.assemble(dm.nodes, dm.tets, self.ids, self.ktab(T), a["capacity"] if capacity is None else capacity,
+                                          dm.fixed, g, a.get("film_tris"), a.get("film_h"), capacity=capacity is not None,
+                                          couple=couple(dm))
+        return (dK, rg) if capacity is None else (dK, dM, rg)
+
+    def capacity(self, T0e: np.ndarray, T1: np.ndarray) -> np.ndarray:
+        """(m,) rho cp of the elements for a step from the element mean temperatures T0e to the nodal temperatures T1: the
+        secant (H(T1) - H(T0)) / (T1 - T0) of cp(T), so that a step stores exactly the enthalpy change of every element."""
+        dm = self.dm
+        cap = np.array(dm.arrays["capacity"], float)
+        T1e = kt.element_mean(dm.tets, T1)
+        for mi, tab in enumerate(self.tabs):
+            if tab and kt.given(tab, "cp"):
+                sel = np.nonzero(dm.mat_of == mi)[0]
+                c = self.consts[mi]
+                cap[sel] = c["rho"] * J_KGK * kt.secant_cp(tab, c["cp"], T0e[sel], T1e[sel])
+        return cap
+
+    def bounds(self):
+        """(dK, capacity (m,)) of the largest k and the smallest cp of every material over its table (and its constant): the
+        bound of the stability limit of the explicit scheme."""
+        dm, f = self.dm, np.ones(len(self.dm.Ctab))
+        g = np.ones(len(self.dm.Ctab))
+        for mi, tab in enumerate(self.tabs):
+            if tab:
+                f[mi] = kt.max_ratio(tab, "k", self.consts[mi]["k"])
+                g[mi] = kt.min_ratio(tab, "cp", self.consts[mi]["cp"])
+        _, _, _, dK, _, _ = hk.assemble(dm.nodes, dm.tets, dm.mat_of, dm.Ctab * f[:, None, None], dm.arrays["capacity"], dm.fixed,
+                                        dm.g, dm.arrays.get("film_tris"), dm.arrays.get("film_h"), capacity=False, couple=couple(dm))
+        return dK, dm.arrays["capacity"] * g[dm.mat_of]
+
+    def explicit(self, T: np.ndarray):
+        """(K (full CSR of the free DOFs), lumped capacity (nf,), -K_fc g) at the nodal temperatures T (n,): k(T) and cp(T)
+        of every element at its mean temperature (the explicit scheme)."""
+        from feab.kernel import mass as mk
+        dm, a = self.dm, self.dm.arrays
+        self.assemblies += 1
+        cap = self.capacity(kt.element_mean(dm.tets, T), T)
+        free, indptr, indices, dK, _, rg = hk.assemble(dm.nodes, dm.tets, self.ids, self.ktab(T), cap, dm.fixed, dm.g,
+                                                       a.get("film_tris"), a.get("film_h"), capacity=False, couple=couple(dm))
+        return mk.full_csr(len(rg), indptr, indices, dK), mk.lumped(dm.nodes, dm.tets, cap)[free >= 0], rg
+
+    def recover(self, T: np.ndarray):
+        """Flux and conduction heat (`hk.recover`) of every case column of T (n, nc) with k at its own temperatures."""
+        dm = self.dm
+        out = [hk.recover(dm.nodes, dm.tets, self.ids, self.ktab(T[:, k]), T[:, k:k + 1]) for k in range(T.shape[1])]
+        return np.concatenate([q for q, _ in out], axis=2), np.concatenate([r for _, r in out], axis=1)
+
+
+def _solve_radiation(dm, rf, free, indptr, indices, dK, B, *, budget_gb, precision, threads, cond: Conduction | None = None):
+    """Newton per load case (radiation is nonlinear, so the cases do not superpose) -> (X (nf, nc), plan, nonlinear info).
+    `cond` (k(T)): the conduction part is the secant matrix of the iterate (Picard), assembled at every residual."""
     nf, nc = B.shape
     Kup = Upper(nf, indptr, indices, dK)
     known = [*dm.g[dm.fixed], *dm.arrays.get("rad_T", []), *dm.arrays.get("film_T", []),
@@ -302,20 +377,33 @@ def _solve_radiation(dm, rf, free, indptr, indices, dK, B, *, budget_gb, precisi
     X = np.empty((nf, nc))
     iters, resid = {}, {}
     solve = TangentSolver(nf, indptr, indices, budget_gb=budget_gb, precision=precision, threads=threads)
+    Fb = dm.F[fm]                                          # the loads without -K_fc g (k(T): -K_fc(T) g of the iterate)
+    last: dict = {}
 
     for k, name in enumerate(dm.case_names):
         b = B[:, k]
 
         def residual(Xk):
             Tfull[fm] = Xk
-            f, _, _, Tk = rf.evaluate(Tfull)
-            KX = Kup @ Xk
-            fr = f[fm]
-            r = b - KX + fr
-            return r, float(np.abs(b).sum() + np.abs(KX).sum() + np.abs(fr).sum()) + 1e-300, bool(Tk.min() > 0.0)
+            Kk, bk = Kup, b
+            if cond is not None:
+                dKk, rg = cond.matrix(Tfull, dm.g)
+                Kk, bk = Upper(nf, indptr, indices, dKk), Fb[:, k] + rg
+                last.update(X=Xk.copy(), dK=dKk)
+            f, _, _, Tk = rf.evaluate(Tfull) if rf is not None else (None, None, None, np.ones(1))
+            KX = Kk @ Xk
+            fr = f[fm] if rf is not None else 0.0
+            r = bk - KX + fr
+            floor = 0.0 if cond is None else FLOOR * float(np.abs(last["dK"]).sum()) * float(np.abs(Xk).max())
+            return r, float(np.abs(bk).sum() + np.abs(KX).sum() + np.abs(fr).sum()) + floor + 1e-300, bool(Tk.min() > 0.0)
 
         def tangent(Xk):
-            return radiation_tangent(rf, Tfull, fm, Xk, dK, free, indptr, indices)
+            base = dK
+            if cond is not None:
+                if not np.array_equal(last.get("X"), Xk):
+                    residual(Xk)
+                base = last["dK"]
+            return base if rf is None else radiation_tangent(rf, Tfull, fm, Xk, base, free, indptr, indices)
 
         try:
             X[:, k], iters[name], resid[name] = newton(np.full(nf, T0), residual, tangent, solve)
@@ -323,8 +411,12 @@ def _solve_radiation(dm, rf, free, indptr, indices, dK, B, *, budget_gb, precisi
             solve.release()
             raise NonlinearError(f"load case {name!r}: {e}") from None
     plan = solve.plan()
-    info = {"method": "Newton with the tangent radiation film (own iteration, rslab solves)", "iterations": iters,
-            "relative_residual": resid, "start_temperature": T0, **solve.info()}
+    method = "Newton with the tangent radiation film (own iteration, rslab solves)" if cond is None else \
+        ("Picard: secant conductivity k(T) at the element mean temperatures" + ("" if rf is None else
+                                                                                " + Newton tangent of the radiation"))
+    info = {"method": method, "iterations": iters, "relative_residual": resid, "start_temperature": T0, **solve.info()}
+    if cond is not None:
+        info["assemblies"] = cond.assemblies
     solve.release()
     return X, plan, info
 
@@ -339,8 +431,9 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     nf = len(rhs_g)
     B = dm.F[free >= 0] + rhs_g[:, None]
     rf = radiation_faces(dm)
+    cond = Conduction(dm) if "temperature_tables" in dm.info else None
     nonlinear = None
-    if rf is None:
+    if rf is None and cond is None:
         fac = Factorization(nf, indptr, indices, dK, budget_gb=budget_gb, precision=precision, threads=threads, nrhs=B.shape[1])
         X, sinfo = fac.solve(B)
         t.update(fac.times)
@@ -351,16 +444,16 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         t0 = time.perf_counter()
         try:
             X, plan, nonlinear = _solve_radiation(dm, rf, free, indptr, indices, dK, B, budget_gb=budget_gb, precision=precision,
-                                                  threads=threads)
+                                                  threads=threads, cond=cond)
         except SolverError as e:
-            raise NonlinearError(f"radiation: {e}") from None
+            raise NonlinearError(f"{'radiation' if cond is None else 'k(T)'}: {e}") from None
         t["newton"] = time.perf_counter() - t0
         sinfo = {}
         warnings = nonlinear.pop("warnings", [])
     T = np.repeat(dm.g[:, None], B.shape[1], axis=1)
     T[free >= 0] = X
     t0 = time.perf_counter()
-    q, Qc = hk.recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, T)
+    q, Qc = hk.recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, T) if cond is None else cond.recover(T)
     heat, balance = heat_flows(dm, T, free, Qc, floor=2e-6 * float(np.abs(dK).sum()) * float(np.abs(T).max()), rf=rf)
     t["recovery"] = time.perf_counter() - t0
     worst = max(balance.values()) if balance else 0.0

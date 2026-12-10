@@ -54,7 +54,9 @@ METHOD = ("FE weld as a line with a throat a: force of the bonded contact cell o
           "/ 4.7.1, optional EN 1993-1-9 / IIW fatigue")
 LIMITATION = ("open root: the contact is bonded only in a strip along each weld line (width = the leg sqrt 2 a of a fillet "
               "weld or the given width); the force of a weld is the force of its cell of the strips. The resultant through "
-              "all welds of a part pair is exact; the strip is a model of the weld, not a weld body")
+              "all welds of a part pair is exact; the strip is a model of the weld, not a weld body. A linear analysis has no "
+              "contact on the open root: its faces may pass through each other in compression, so the strips carry all of "
+              "the compression (conservative); the CalculiX nonlinear_static analysis models the root contact (root_contact)")
 LIMITATION_BONDED = ("bonded root (open_root False): the force of a weld is the force of its cell of the bonded contact "
                      "face. The resultant through all welds of a part pair is exact; the distribution along the line and "
                      "the split between the welds are those of the bonded contact (the weld root is not opened)")
@@ -320,11 +322,22 @@ def throat_stresses(f_n: float, f_o: float, f_l: float, a: float, kind: str) -> 
     return (f_n + f_o) / r, (f_n - f_o) / r, f_l / a
 
 
-def strengths(project, w, name: str) -> tuple[float, float, list[str]]:
+def strengths(project, w, name: str, T: np.ndarray | None = None) -> tuple[float, float, list[str]]:
+    """(f_u, f_y, warnings): of the weld, else the smaller Rm, Re of the two parts; temperature-dependent materials with the
+    node temperatures T of the weld lines (all assessed cases): the smallest Rm(T), Re(T) there (one strength per weld)."""
+    from feab.kernel.temperature import property_at
     warns = []
     mats = [project.material_of(p) for p in w.parts]
-    fu = w.fu if w.fu is not None else min(m.Rm for m in mats)
-    fy = w.fy if w.fy is not None else min(m.Re for m in mats)
+    hot = T is not None and len(T) and any(m.temperature_table for m in mats) and (w.fu is None or w.fy is None)
+
+    def least(m, prop, c):
+        return float(np.min(property_at(m.temperature_table, prop, c, T))) if hot and m.temperature_table else c
+    fu = w.fu if w.fu is not None else min(least(m, "Rm", m.Rm) for m in mats)
+    fy = w.fy if w.fy is not None else min(least(m, "Re", m.Re) for m in mats)
+    if hot:
+        warns.append(f"temperature-dependent materials: f_u, f_y of the parts are the smallest Rm(T), Re(T) on the weld lines "
+                     f"(T = {float(np.min(T)):.4g} .. {float(np.max(T)):.4g} degC over the assessed cases)"
+                     + ("; the filler strength is the constant of the filler class" if w.filler else ""))
     if fu <= 0 or fy <= 0:
         raise WeldError(f"{name}: no strength: give fu and fy in the weld, or Rm and Re of the materials of "
                         f"{w.parts[0]!r} and {w.parts[1]!r}")
@@ -719,11 +732,12 @@ def _hot_spot_info(hp: dict, toes: dict, hs_lim: float, wwarn: list[str]) -> dic
 
 
 def _assess_weld(project, mesh, st, sel: list[str], f, name: str, g: dict, lsegs: list[dict], cs: dict, ia: int, ib: int,
-                 single: bool, cmd_pairs, own_pairs: list) -> tuple[dict, list[dict], list[str]]:
+                 single: bool, cmd_pairs, own_pairs: list, T: np.ndarray | None = None) -> tuple[dict, list[dict], list[str]]:
     """(result of one weld, rows of the table, warnings): strengths and resistances, fatigue pairs, toes, every case
     and the fatigue of the case pairs."""
     from feab.post.bolt_assessment import worst_case
-    fu, fy, wwarn = strengths(project, f, name)
+    Tw = None if T is None else T[np.unique(np.concatenate([cs["cnodes"][lw["weights"] != 0] for lw in lsegs]))].ravel()
+    fu, fy, wwarn = strengths(project, f, name, Tw)
     steel = f.base_material == "steel"
     if not steel:
         wwarn.append("not steel: EN 1993-1-8 does not apply; rows informative")
@@ -800,7 +814,10 @@ def assess(project, mesh, analysis, dm, results, cases: list[str] | None = None,
         if (ib, ia) in by_pair:
             raise WeldError(f"welds {', '.join(wnames[i] for i in idx + by_pair[(ib, ia)])}: give the parts of the same joint "
                             "in the same order (attached part, base part)")
-    st = CaseState(mesh, dm, results, kc)
+    st = CaseState(mesh, dm, results, kc, WeldError)
+    from feab.kernel.temperature import result_temperatures
+    Tn = result_temperatures(results.info, getattr(results, "dT", None), n, len(names))   # temperature-dependent materials
+    Tn = None if Tn is None else Tn[:, kc]
     fixed = np.asarray(dm.fixed[:3 * n], bool).reshape(n, 3)
     out, table, warnings = {}, [], []
     for (ia, ib), idx in by_pair.items():
@@ -815,7 +832,7 @@ def assess(project, mesh, analysis, dm, results, cases: list[str] | None = None,
             own = [j for j, o in enumerate(owner) if o == i]
             lsegs = segments_of(nodes, tris, cs["cnodes"], cs["W"], cs["D"], cs["S"], lines, own, f, name)
             out[name], rows, wwarn = _assess_weld(project, mesh, st, sel, f, name, geo[i], lsegs, cs, ia, ib, len(idx) == 1,
-                                                  cmd_pairs, weld_pairs[i])
+                                                  cmd_pairs, weld_pairs[i], Tn)
             table += rows
             warnings += [f"{name}: {x}" for x in wwarn]
     roots = {bool(f.open_root) for f in feats}

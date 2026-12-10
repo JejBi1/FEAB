@@ -160,6 +160,15 @@ def make_preview(geometry: dict, base: Path, workdir: Path, cancel=None) -> Prev
 
 # ------------------------------------------------------------------------------------------------ the child process
 
+def _area_centroid(xyz: np.ndarray, tris: np.ndarray) -> tuple[list[float], float]:
+    """Centroid and area of a triangulated face."""
+    p = xyz[tris]
+    a = 0.5 * np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)
+    if not a.sum():
+        return [0.0, 0.0, 0.0], 0.0
+    return list((a[:, None] * p.mean(axis=1)).sum(axis=0) / a.sum()), float(a.sum())
+
+
 def _tessellate(gmsh, g: dict, out: str, faces_path: str) -> int:
     from feab.mesh.worker import import_geometry, name_surfaces, name_volumes
     gmsh.model.add("feab")
@@ -196,24 +205,24 @@ def _tessellate(gmsh, g: dict, out: str, faces_path: str) -> int:
     tris, tri_face, tri_part, faces = [], [], [], []
     for _, t in gmsh.model.getEntities(2):
         types, _, conn = gmsh.model.mesh.getElements(2, t)
-        n_t = 0
-        for ty, c in zip(types, conn):
-            if ty == 2:
-                c = lut[np.asarray(c, np.int64)].reshape(-1, 3)
-                tris.append(c)
-                n_t += len(c)
+        mine = [lut[np.asarray(c, np.int64)].reshape(-1, 3) for ty, c in zip(types, conn) if ty == 2]
+        tris += mine
+        n_t = sum(len(c) for c in mine)
         up, _ = gmsh.model.getAdjacencies(2, t)
         owners = [int(v) for v in up if int(v) in vol_part]
         pidx = [vol_part[v] for v in owners] if owners else ([surf_part[t]] if t in surf_part else [])
         tri_face.append(np.full(n_t, t, np.int32))
         tri_part.append(np.full(n_t, pidx[0] if pidx else -1, np.int32))
-        c = gmsh.model.occ.getCenterOfMass(2, t)
+        try:                                                         # the exact values of a CAD face
+            c, area = gmsh.model.occ.getCenterOfMass(2, t), float(gmsh.model.occ.getMass(2, t))
+        except Exception:                                            # noqa: BLE001 - a face made from a mesh: its triangles
+            c, area = _area_centroid(xyz, np.concatenate(mine) if mine else np.zeros((0, 3), np.int64))
         try:
             _, par = gmsh.model.getClosestPoint(2, t, list(c))
             nrm = [float(x) for x in gmsh.model.getNormal(t, par)[:3]]
         except Exception:                                            # noqa: BLE001 - a face without a usable parametrization
             nrm = [0.0, 0.0, 0.0]
-        faces.append({"id": int(t), "area": float(gmsh.model.occ.getMass(2, t)), "centroid": [float(x) for x in c],
+        faces.append({"id": int(t), "area": area, "centroid": [float(x) for x in c],
                       "normal": nrm, "type": gmsh.model.getType(2, t), "parts": sorted({part_names[i] for i in pidx}),
                       "outer": len(owners) < 2})
     edges, edge_curve = [], []

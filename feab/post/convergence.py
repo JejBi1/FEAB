@@ -151,15 +151,23 @@ def case_index(res, case: str) -> int:
     return 0
 
 
-def pick_peaks(values: np.ndarray, X: np.ndarray, count: int, radius: float) -> list[int]:
-    """Indices of the `count` highest values (highest first) whose points X are at least `radius` apart."""
-    picked: list[int] = []
-    for i in np.argsort(-values, kind="stable"):
-        if all(np.linalg.norm(X[i] - X[j]) >= radius for j in picked):
-            picked.append(int(i))
-            if len(picked) == count:
-                break
-    return picked
+def pick_peaks(values: np.ndarray, X: np.ndarray, count: int, radius: float, largest: bool = True) -> list[int]:
+    """Indices of the `count` largest (smallest) finite values, best first, whose points X are at least `radius` apart
+    (greedy; the points near a pick are struck off with a k-d tree)."""
+    from scipy.spatial import cKDTree
+    v = np.where(np.isfinite(values), values, -np.inf if largest else np.inf)
+    tree = cKDTree(X)
+    taken = np.zeros(len(v), bool)
+    out: list[int] = []
+    for i in np.argsort(-v if largest else v, kind="stable"):
+        if taken[i] or not np.isfinite(v[i]):
+            continue
+        out.append(int(i))
+        if len(out) >= count:
+            break
+        if radius > 0:
+            taken[tree.query_ball_point(X[i], radius * (1.0 - 1e-12))] = True     # a point exactly radius away stays
+    return out
 
 
 def scale_mesh_settings(d: dict, f: float, refine: str) -> dict:
@@ -174,6 +182,12 @@ def scale_mesh_settings(d: dict, f: float, refine: str) -> dict:
         d["min_size"] /= f
         d["part_sizes"] = {k: v / f for k, v in d["part_sizes"].items()}
     return d
+
+
+def element_sizes(mesh) -> tuple[np.ndarray, np.ndarray]:
+    """(centroids (m, 3), sizes (m,)) of the tets of a mesh: the size of an element = the mean length of its 6 corner edges."""
+    X = mesh.nodes[mesh.tets[:, :4]]
+    return X.mean(axis=1), np.linalg.norm(X[:, [1, 2, 3, 2, 3, 3]] - X[:, [0, 0, 0, 1, 1, 2]], axis=2).mean(axis=1)
 
 
 def element_size(mesh) -> float:

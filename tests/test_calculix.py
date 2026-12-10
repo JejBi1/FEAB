@@ -114,8 +114,9 @@ def test_ccx_is_found_from_the_environment(monkeypatch, tmp_path):
 def test_no_calculix_source_in_feab():
     """Licence separation: FEAB holds no CalculiX source file and imports nothing of it."""
     root = Path(__file__).resolve().parents[1]
+    skip = {".venv", ".scratch", ".git", "dist", "build"}                  # not FEAB: environments, scratch, build output
     bad = [str(f.relative_to(root)) for f in root.rglob("*") if f.suffix.lower() in (".c", ".f", ".f90", ".h")
-           and ".venv" not in f.parts]
+           and not skip & set(f.relative_to(root).parts)]
     assert not bad, bad
 
 

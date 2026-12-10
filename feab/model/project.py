@@ -16,7 +16,28 @@ from feab.model.schema import Feature, SchemaError, Vec3, dump, field, load
 FILE_VERSION = 2          # 2: Analysis.connections (bolts moved out of supports)
 MATERIAL_MODELS = ("isotropic", "orthotropic")
 CSYS_KINDS = ("rectangular", "cylindrical")
+HYPERELASTIC = {"neo_hooke": ("C10", "D1"), "mooney_rivlin": ("C10", "C01", "D1"), "yeoh": ("C10", "C20", "C30", "D1"),
+                "ogden": ("mu", "alpha", "D1")}          # the constants in the order of the CalculiX data line (*HYPERELASTIC)
+HYPER_KEYS = ("hyperelastic", "hyper_C10", "hyper_C01", "hyper_C20", "hyper_C30", "hyper_mu", "hyper_alpha", "hyper_D1")
+CREEP_KEYS = ("creep_A", "creep_n", "creep_m")      # saved only when used, as ORTHO_KEYS
 ORTHO_KEYS = ("model", "E2", "E3", "nu13", "nu23", "G12", "G13", "G23", "k2", "k3", "orientation")   # saved only when orthotropic
+
+
+@dc.dataclass
+class TemperaturePoint:
+    """One row of the temperature table of a material; an empty (None) property is not given at this temperature."""
+
+    T: float = field(0.0, unit="degC", help="Temperature")
+    E: float | None = field(None, unit="MPa", help="Young's modulus at T")
+    nu: float | None = field(None, min=-0.99, max=0.4999, help="Poisson's ratio at T")
+    alpha: float | None = field(None, unit="1/K", help="Secant thermal expansion coefficient from T_ref of the load to T")
+    k: float | None = field(None, unit="W/(m K)", help="Thermal conductivity at T")
+    cp: float | None = field(None, unit="J/(kg K)", help="Specific heat at T")
+    Re: float | None = field(None, unit="MPa", min=0.0, help="Yield strength at T")
+    Rm: float | None = field(None, unit="MPa", min=0.0, help="Tensile strength at T")
+
+
+TABLE_PROPS = ("E", "nu", "alpha", "k", "cp", "Re", "Rm")
 
 
 @dc.dataclass
@@ -38,6 +59,21 @@ class Material:
                                    help="Plasticity: hardening rule (kinematic, combined: linear hardening only; they run with NLGEOM)")
     plastic_kinematic_share: float = field(0.5, min=0.0, max=1.0,
                                            help="Plasticity, combined hardening: kinematic part of the hardening modulus")
+    # hyperelasticity (CalculiX *HYPERELASTIC, replaces E and nu there) and Norton creep (*CREEP) of the nonlinear static analysis
+    hyperelastic: str = field("", choices=("", *HYPERELASTIC), help="Hyperelastic model of the nonlinear static analysis "
+                              "('' = none; it runs with NLGEOM; the linear analyses use E and nu)")
+    hyper_C10: float = field(0.0, unit="MPa", help="Hyperelastic: C10 (neo_hooke, mooney_rivlin, yeoh)")
+    hyper_C01: float = field(0.0, unit="MPa", help="Hyperelastic: C01 (mooney_rivlin)")
+    hyper_C20: float = field(0.0, unit="MPa", help="Hyperelastic: C20 (yeoh)")
+    hyper_C30: float = field(0.0, unit="MPa", help="Hyperelastic: C30 (yeoh)")
+    hyper_mu: float = field(0.0, unit="MPa", help="Hyperelastic: mu of the Ogden model (N = 1), the initial shear modulus")
+    hyper_alpha: float = field(0.0, help="Hyperelastic: alpha of the Ogden model (N = 1)")
+    hyper_D1: float = field(0.0, unit="1/MPa", min=0.0, help="Hyperelastic: compressibility D1 = 2 / K0 (> 0: no incompressible "
+                                                             "tet10 in CalculiX; about 1e-3 / mu0 is almost incompressible)")
+    creep_A: float = field(0.0, unit="1/(MPa^n s^(m+1))", min=0.0, help="Creep (Norton, eps_cr' = A sigma^n t^m, MPa, s): A "
+                                                                          "(0 = no creep)")
+    creep_n: float = field(1.0, min=0.0, help="Creep: stress exponent n")
+    creep_m: float = field(0.0, help="Creep: time exponent m (> -1; 0 = steady creep)")
     # S-N curve of the fatigue analysis in stress amplitudes: N = ND (SD / s)^k above SD, ND (SD / s)^k2 below
     fatigue_SD: float = field(0.0, unit="MPa", min=0.0, help="S-N: amplitude at the knee (0 = estimate from Rm, steels only)")
     fatigue_ND: float = field(1e6, min=0.0, help="S-N: cycles at the knee")
@@ -77,6 +113,11 @@ class Material:
     ply_Yt: float = field(0.0, unit="MPa", min=0.0, help="Ply: tensile strength across the fibre (axis 2)")
     ply_Yc: float = field(0.0, unit="MPa", min=0.0, help="Ply: compressive strength across the fibre (positive)")
     ply_S: float = field(0.0, unit="MPa", min=0.0, help="Ply: in-plane shear strength S12")
+    # temperature dependence (`feab.kernel.temperature`): empty = the constants above everywhere
+    temperature_table: list[TemperaturePoint] = field(
+        default_factory=list, help="Temperature dependence: rows of T and any of E, nu, alpha (secant from T_ref), k, cp, Re, Rm; "
+                                   "an empty cell = not given there; each property linear between its rows, constant beyond "
+                                   "the first and the last, the constant above when no row gives it")
 
     @property
     def ply_strengths(self) -> tuple[float, float, float, float, float] | None:
@@ -85,12 +126,75 @@ class Material:
         return s if all(v > 0 for v in s) else None
 
     def validate(self) -> None:
+        self._check_table()
         if self.model == "orthotropic":
             missing = [k for k in ("E", "E2", "E3", "G12", "G13", "G23") if not getattr(self, k) > 0]
             if missing:
                 raise SchemaError(f"material {self.name!r}: an orthotropic material needs {', '.join(missing)} > 0")
         elif self.orientation:
             raise SchemaError(f"material {self.name!r}: `orientation` belongs to an orthotropic material")
+        if self.creep_A > 0 and not self.creep_m > -1:
+            raise SchemaError(f"material {self.name!r}: the creep time exponent m must be > -1")
+        if not self.hyperelastic:
+            return
+        need = [k for k in HYPERELASTIC[self.hyperelastic] if not getattr(self, f"hyper_{k}")]
+        bad = (f"needs {', '.join('hyper_' + k for k in need)}" + (" (D1 > 0: CalculiX has no incompressible tet10; D1 about "
+               "1e-3 / mu0 is almost incompressible)" if "D1" in need else "") if need else
+               "needs an isotropic model" if self.model != "isotropic" else
+               "and creep together are not possible in CalculiX" if self.creep_A > 0 else
+               "needs a positive initial shear modulus (and mu alpha > 0 for Ogden)"
+               if not (hyper_initial(vars(self))[0] > 0 and self.hyper_mu * self.hyper_alpha >= 0) else "")
+        if bad:
+            raise SchemaError(f"material {self.name!r}: a hyperelastic material {bad}")
+
+
+    def _check_table(self) -> None:
+        rows = self.temperature_table
+        if not rows:
+            return
+        where = f"material {self.name!r}: temperature_table"
+        T = [r.T for r in rows]
+        if any(b <= a for a, b in zip(T, T[1:])):
+            raise SchemaError(f"{where}: the temperatures must rise from row to row")
+        for i, r in enumerate(rows, 1):
+            for p in ("E", "k", "cp"):
+                v = getattr(r, p)
+                if v is not None and not v > 0:
+                    raise SchemaError(f"{where}, row {i} (T = {r.T:g}): {p} must be positive")
+        used = [p for p in TABLE_PROPS if any(getattr(r, p) is not None for r in rows)]
+        if not used:
+            raise SchemaError(f"{where}: no row gives a property (E, nu, alpha, k, cp, Re, Rm)")
+        if self.model == "orthotropic" and {"E", "nu"} & set(used):
+            raise SchemaError(f"{where}: an orthotropic material takes no E, nu in the table (alpha, k, cp, Re, Rm only)")
+        for p in ("k", "cp"):
+            if p in used and not getattr(self, p) > 0:
+                raise SchemaError(f"{where}: a {p} column needs the constant {p} > 0 (used where the temperature is not known)")
+
+
+def compact_material(m: dict) -> dict:
+    """The saved layout of a material (in place): no temperature table when it is empty, no empty cells in its rows."""
+    if isinstance(m, dict) and "temperature_table" in m:
+        rows = m["temperature_table"]
+        if not rows:
+            m.pop("temperature_table")
+        else:
+            m["temperature_table"] = [{k: v for k, v in r.items() if v is not None} if isinstance(r, dict) else r for r in rows]
+    return m
+
+
+def material_data(m: "Material") -> dict:
+    """JSON data of a material in the saved layout (`compact_material`): the same as before the table existed when it is empty."""
+    return compact_material(dump(m))
+
+
+def hyper_initial(m: dict) -> tuple[float, float, float, float]:
+    """(mu0, K0, E0, nu0) of a hyperelastic material (its fields as a dict) at small strain: shear modulus mu0 = 2 (C10 +
+    C01) (neo-Hooke, Yeoh: 2 C10; Ogden: mu), bulk modulus K0 = 2 / D1, E0 = 9 K0 mu0 / (3 K0 + mu0), nu0 = (3 K0 - 2 mu0) /
+    (2 (3 K0 + mu0))."""
+    g = {k: float(m.get(f"hyper_{k}") or 0.0) for k in ("C10", "C01", "mu", "D1")}
+    mu = g["mu"] if m.get("hyperelastic") == "ogden" else 2 * (g["C10"] + (g["C01"] if m.get("hyperelastic") == "mooney_rivlin" else 0))
+    K = 2 / g["D1"]
+    return mu, K, 9 * K * mu / (3 * K + mu), (3 * K - 2 * mu) / (2 * (3 * K + mu))
 
 
 @dc.dataclass
@@ -116,16 +220,20 @@ class CoordinateSystem:
 
 @dc.dataclass
 class Geometry:
-    """Where the shapes come from: a STEP file, or boxes for tests and quick models."""
+    """Where the shapes come from: a CAD file (STEP, IGES, BREP), a mesh file whose boundary becomes the solid (STL, Gmsh
+    .msh, Nastran .bdf, .unv, .vtk, Abaqus / CalculiX .inp; it is meshed again) or boxes for tests and quick models."""
 
-    kind: str = field("step", choices=("step", "boxes"))
-    path: str = field("", help="STEP file, relative to the project file")
+    kind: str = field("step", choices=("step", "mesh", "boxes"))
+    path: str = field("", help="CAD file (STEP, IGES, BREP) or mesh file (STL, MSH, BDF, UNV, VTK, INP), relative to the "
+                               "project file")
+    feature_angle: float = field(40.0, unit="deg", min=1.0, max=90.0,
+                                 help="mesh file: the boundary is split into faces where neighbouring triangles turn by more")
     boxes: list[tuple[float, float, float, float, float, float]] = field(
         default_factory=list, unit="mm", help="x, y, z, dx, dy, dz of each box (kind 'boxes'); touching boxes are meshed conforming")
 
     def validate(self) -> None:
-        if self.kind == "step" and not self.path:
-            raise SchemaError("geometry.path: a STEP file is required")
+        if self.kind in ("step", "mesh") and not self.path:
+            raise SchemaError(f"geometry.path: a {'CAD' if self.kind == 'step' else 'mesh'} file is required")
         if self.kind == "boxes" and not self.boxes:
             raise SchemaError("geometry.boxes: at least one box is required")
 
@@ -216,11 +324,14 @@ class MeshSettings:
     parts: list[str] = field(default_factory=list, help="Mesh only these parts (empty = all; a submodel of one part)")
     imprints: list[Imprint] = field(default_factory=list, help="Curves imprinted on faces {face, shape, center, radius | lo, hi}")
     geometry: Geometry | None = field(None, help="Own geometry of this mesh (a submodel of a detail; none = the project geometry)")
+    element: str = field("tet10", choices=("tet10", "hex20"), help="Element type: tet10 (any solid), hex20 (structured "
+                         "hexahedra and wedges of blocks with 5 or 6 faces; only analyses that run in CalculiX)")
+    hex_full_integration: bool = field(False, help="hex20: full integration C3D20 (False = reduced integration C3D20R)")
 
 
 # keys written only when they are used (a project without them is saved as before)
 OPTIONAL_MESH_KEYS = ("algorithm_2d", "threads", "curvature_elements", "high_order_optimize", "second_order_linear",
-                      "spheres", "face_sizes", "parts", "imprints", "geometry")
+                      "spheres", "face_sizes", "parts", "imprints", "geometry", "hex_full_integration")
 
 
 @dc.dataclass
@@ -453,11 +564,18 @@ def compact(data: dict) -> dict:
         if isinstance(m, dict) and m.get("model", "isotropic") == "isotropic":
             for k in ORTHO_KEYS:
                 m.pop(k, None)
+        for used, keys in (("hyperelastic", HYPER_KEYS), ("creep_A", CREEP_KEYS)):
+            if isinstance(m, dict) and not m.get(used):
+                for k in keys:
+                    m.pop(k, None)
+        compact_material(m)
     for ms in [data.get("mesh"), *(data.get("meshes") or {}).values()]:
         if isinstance(ms, dict):
             for k in OPTIONAL_MESH_KEYS:
                 if not ms.get(k):
                     ms.pop(k, None)
+            if ms.get("element") == "tet10":
+                ms.pop("element")
     for a in data.get("analyses") or []:
         if a.get("mesh") == DEFAULT_MESH:
             a.pop("mesh")

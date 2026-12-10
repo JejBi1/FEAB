@@ -178,3 +178,71 @@ def test_read_access_of_the_front_ends(tmp_path):
     s.stop_worker()
     s.stop_worker()                                                                       # no worker: harmless
     s.close()
+
+
+def _box_session(tmp_path, monkeypatch) -> Session:
+    """A 10 x 10 x 40 box solved in this process; the mesher is replaced by `box_mesh` (elements of about the mesh size)."""
+    import feab.app.session as session_module
+    from feab.mesh import mesh_key
+    from tests.helpers import box_mesh
+
+    def fake_generate(geometry, settings, base, _workdir):
+        n = max(1, round(10.0 / settings["size"]))
+        m = box_mesh((10.0, 10.0, 40.0), (n, n, 4 * n))
+        m.key = mesh_key(geometry, settings, base)
+        return m
+    monkeypatch.setattr(session_module, "generate", fake_generate)
+    s = Session(workdir=tmp_path / "work", in_process=True)
+    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 40]])
+    s.run("set_mesh", size=10.0)
+    s.run("add_material", name="Steel", E=210000.0, nu=0.3, k=50.0, alpha=12e-6)
+    for i in range(1, 7):
+        s.run("add_selection", name=f"F{i}", faces=[i])
+    return s
+
+
+def test_the_cached_discrete_model_never_keeps_a_replaced_mesh(tmp_path, monkeypatch):
+    import gc
+    import json
+    import weakref
+    s = _box_session(tmp_path, monkeypatch)
+    s.run("add_analysis", name="Static")
+    s.run("add_support", analysis="Static", kind="fixed", selection="F5")
+    s.run("add_load", analysis="Static", case="Pull", kind="force", selection="F6", F=[0, 100, 0])
+    s.run("solve", analysis="Static")
+    assert s._dm_cache is not None
+    old = weakref.ref(s._dm_cache[1])
+    s.run("set_mesh", size=5.0)
+    s.run("mesh")                                                    # a new mesh: the model of the old one goes
+    gc.collect()
+    assert s._dm_cache is None and old() is None
+    s.run("solve", analysis="Static")
+    assert s._dm_cache is not None
+    s.run("convergence", analysis="Static", levels=2, ratio=2.0)     # its finest level is no model of the session
+    assert s._dm_cache is None
+    assert s.run("state", analysis="Static") == "up_to_date"
+    s._discrete(s.project.analysis("Static"))
+    s.run("restore_project", data=json.loads(s.project.to_json()))
+    assert s._dm_cache is None                                       # a new project object (undo, a design point)
+    s.close()
+
+
+def test_the_cached_discrete_model_follows_the_stored_results_of_its_sources(tmp_path, monkeypatch):
+    """A model built while a source held an old result is not reused once the source is solved again (the key of the
+    analysis is the same, the result that `_inputs` takes is not)."""
+    s = _box_session(tmp_path, monkeypatch)
+    s.run("add_analysis", name="Heat", type="heat")
+    s.run("add_support", analysis="Heat", kind="temperature", selection="F5", value=120)
+    s.run("add_analysis", name="Static")
+    s.run("add_support", analysis="Static", kind="fixed", selection="F5")
+    s.run("add_load", analysis="Static", case="Hot", kind="temperature_field", source="Heat")
+    s.run("solve", analysis="Static")
+    static = s.project.analysis("Static")
+    assert s._discrete(static).arrays["dT"].max() == pytest.approx(100.0)
+    s.run("update_feature", analysis="Heat", domain="support", index=0, value=220)
+    assert s._discrete(static).arrays["dT"].max() == pytest.approx(100.0)    # the stored (old) result of Heat
+    kept = s._dm_cache
+    s.run("solve", analysis="Heat")
+    s._dm_cache = kept              # as if Heat had been solved without a model of its own (a result put back, a frame)
+    assert s._discrete(static).arrays["dT"].max() == pytest.approx(200.0)
+    s.close()

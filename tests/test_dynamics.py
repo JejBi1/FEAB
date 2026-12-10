@@ -115,3 +115,20 @@ def test_explicit_refuses_too_many_substeps():
                 {"end_time": 100.0, "dt": 100.0, "theta": 0.0, "max_substeps": 10})
     with pytest.raises(Exception, match="sub-steps"):
         run(transient_heat, p, m)
+
+
+def test_the_initial_acceleration_by_cg_equals_the_factor_of_the_mass(bar):
+    """a0 = M^-1 R by Jacobi CG (no factorization of M) agrees with the direct solve; a zero column stays zero."""
+    from feab.kernel import assembly as asm
+    from feab.kernel.solver import Factorization, Upper
+    fixed = np.repeat(bar.nodes[:, 2] < 1e-9, 3)
+    free, indptr, indices, _, rhs = asm.assemble(bar.nodes, bar.tets, np.zeros(len(bar.tets), np.int32),
+                                                 np.eye(6)[None] * E, fixed, np.zeros(fixed.size))
+    dM = mk.consistent(bar.nodes, bar.tets, np.full(len(bar.tets), RHO), 3, free, indptr, indices)
+    M = Upper(len(rhs), indptr, indices, dM)
+    R = np.random.default_rng(0).standard_normal((len(rhs), 3))
+    R[:, 1] = 0.0
+    A = transient.initial_acceleration(M, R)
+    ref, _ = Factorization(len(rhs), indptr, indices, dM).solve(R)
+    assert np.abs(A - ref).max() <= 1e-9 * np.abs(ref).max() and not A[:, 1].any()
+    assert transient.initial_acceleration(M, np.zeros_like(R)).shape == R.shape

@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import math
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -27,6 +30,130 @@ from feab.ui import i18n
 
 def _cell(text: str) -> QTableWidgetItem:
     return QTableWidgetItem(str(text))
+
+
+def _vec(text: str) -> list[float] | None:
+    """'x, y, z' (also spaces or ';') -> [x, y, z]; an empty text = None."""
+    parts = [t for t in text.replace(";", " ").replace(",", " ").split() if t]
+    if not parts:
+        return None
+    if len(parts) != 3:
+        raise ValueError(f"{text!r}: three numbers x, y, z are expected")
+    return [float(t) for t in parts]
+
+
+ARC_SIDES = {"+Z": (0, 0, 1), "-Z": (0, 0, -1), "+Y": (0, 1, 0), "-Y": (0, -1, 0), "+X": (1, 0, 0), "-X": (-1, 0, 0)}
+
+
+def arc_through(a, b, rise: float, side) -> list[float]:
+    """The middle point of a circular arc from `a` to `b` whose middle lies `rise` from the chord towards `side` (the part of
+    `side` across the chord). ValueError when `side` runs along the chord."""
+    ch = [b[i] - a[i] for i in range(3)]
+    L = math.sqrt(sum(c * c for c in ch))
+    if L == 0:
+        raise ValueError("start and end are the same point")
+    u = [c / L for c in ch]
+    d = sum(side[i] * u[i] for i in range(3))
+    n = [side[i] - d * u[i] for i in range(3)]
+    nl = math.sqrt(sum(c * c for c in n))
+    if nl < 1e-9:
+        raise ValueError("the direction of the bulge runs along the chord: choose another one")
+    return [(a[i] + b[i]) / 2 + rise * n[i] / nl for i in range(3)]
+
+
+class ArcDialog(QDialog):
+    """A curved member: start and end node, the rise of its middle above the chord (or the radius) and the side it bulges to."""
+
+    def __init__(self, nodes: dict[str, list[float]], parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.nodes = nodes
+        self.setWindowTitle(i18n.tr("Curved member (arc)"))
+        self.cmb_start, self.cmb_end = QComboBox(self), QComboBox(self)
+        for c in (self.cmb_start, self.cmb_end):
+            c.addItems(list(nodes))
+        if len(nodes) > 1:
+            self.cmb_end.setCurrentIndex(1)
+        self.cmb_by = QComboBox(self)
+        self.cmb_by.addItem(i18n.tr("Rise of the middle f"), "rise")
+        self.cmb_by.addItem(i18n.tr("Radius R"), "radius")
+        self.cmb_by.addItem(i18n.tr("Semicircle"), "half")
+        self.spn = QDoubleSpinBox(self)
+        self.spn.setRange(0.001, 1e9)
+        self.spn.setDecimals(3)
+        self.spn.setValue(200.0)
+        self.spn.setSuffix(" mm")
+        self.cmb_side = QComboBox(self)
+        self.cmb_side.addItems(list(ARC_SIDES))
+        self.cmb_long = QComboBox(self)
+        self.cmb_long.addItem(i18n.tr("shorter arc"), False)
+        self.cmb_long.addItem(i18n.tr("longer arc"), True)
+        self.cmb_by.currentIndexChanged.connect(lambda _i: self._by_changed())
+        form = QFormLayout()
+        form.addRow(i18n.tr("Start"), self.cmb_start)
+        form.addRow(i18n.tr("End"), self.cmb_end)
+        form.addRow(i18n.tr("Given by"), self.cmb_by)
+        form.addRow("", self.spn)
+        form.addRow(i18n.tr("Bulges towards"), self.cmb_side)
+        form.addRow("", self.cmb_long)
+        self.lbl = QLabel(self)
+        self.lbl.setStyleSheet("color: gray;")
+        self.lbl.setWordWrap(True)
+        box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
+        box.accepted.connect(self._ok)
+        box.rejected.connect(self.reject)
+        lay = QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addWidget(self.lbl)
+        lay.addWidget(box)
+        for w in (self.cmb_start, self.cmb_end, self.cmb_side, self.cmb_long):
+            w.currentIndexChanged.connect(lambda _i: self._preview())
+        self.spn.valueChanged.connect(lambda _v: self._preview())
+        self._by_changed()
+
+    def _by_changed(self) -> None:
+        by = self.cmb_by.currentData()
+        self.spn.setVisible(by != "half")
+        self.cmb_long.setVisible(by == "radius")
+        self._preview()
+
+    def rise(self) -> float:
+        a, b = self.nodes[self.cmb_start.currentText()], self.nodes[self.cmb_end.currentText()]
+        c = math.dist(a, b)
+        by, v = self.cmb_by.currentData(), self.spn.value()
+        if by == "half":
+            return c / 2
+        if by == "radius":
+            if 2 * v < c:
+                raise ValueError(i18n.tr("the radius is smaller than half of the chord ({c})", c=f"{c / 2:g} mm"))
+            s = math.sqrt(max(v * v - c * c / 4, 0.0))
+            return v + s if self.cmb_long.currentData() else v - s
+        return v
+
+    def through(self) -> list[float]:
+        a, b = self.nodes[self.cmb_start.currentText()], self.nodes[self.cmb_end.currentText()]
+        return arc_through(a, b, self.rise(), ARC_SIDES[self.cmb_side.currentText()])
+
+    def _preview(self) -> None:
+        try:
+            a, b = self.nodes[self.cmb_start.currentText()], self.nodes[self.cmb_end.currentText()]
+            f, c = self.rise(), math.dist(a, b)
+            R = (c * c / 4 + f * f) / (2 * f)
+            ang = math.degrees(2 * math.atan2(c / 2, R - f)) if R != f else 180.0
+            t = self.through()
+            self.lbl.setText(i18n.tr("radius R = {R}, angle {a}, middle point {p}", R=f"{R:.4g} mm", a=f"{ang:.4g}°",
+                                     p=", ".join(f"{v:g}" for v in t)))
+        except (ValueError, KeyError) as e:
+            self.lbl.setText(str(e))
+
+    def _ok(self) -> None:
+        try:
+            if self.cmb_start.currentText() == self.cmb_end.currentText():
+                raise ValueError(i18n.tr("start and end are the same node"))
+            self.through()
+        except (ValueError, KeyError) as e:
+            self.lbl.setText(str(e))
+            return
+        self.accept()
 
 
 class LayupEditorDialog(QDialog):
@@ -174,7 +301,12 @@ class FrameEditorDialog(QDialog):
         bs_del = QPushButton(i18n.tr("Remove"), w_sec)
         bs_add.clicked.connect(lambda _=False: self._add_sec(f"S{self.tbl_sec.rowCount() + 1}", default_mat, "IPE 120", "", "{}"))
         bs_del.clicked.connect(lambda _=False: self._del_row(self.tbl_sec))
+        bs_pick = QPushButton(i18n.tr("Choose..."), w_sec)
+        bs_pick.setToolTip(i18n.tr("Choose the section of the selected row"))
+        bs_pick.clicked.connect(lambda _=False: self.choose_section())
+        self.tbl_sec.cellDoubleClicked.connect(lambda r, c: self.choose_section(r) if c in (2, 3, 4) else None)
         rs.addWidget(bs_add)
+        rs.addWidget(bs_pick)
         rs.addWidget(bs_del)
         rs.addStretch(1)
         ls.addLayout(rs)
@@ -183,15 +315,21 @@ class FrameEditorDialog(QDialog):
         # Members tab
         w_mem = QWidget(self)
         lm = QVBoxLayout(w_mem)
-        self.tbl_mem = QTableWidget(0, 5, w_mem)
-        self.tbl_mem.setHorizontalHeaderLabels([i18n.tr("Name"), i18n.tr("Start"), i18n.tr("End"), i18n.tr("Section"), i18n.tr("Kind")])
+        self.tbl_mem = QTableWidget(0, 6, w_mem)
+        self.tbl_mem.setHorizontalHeaderLabels([i18n.tr("Name"), i18n.tr("Start"), i18n.tr("End"), i18n.tr("Section"), i18n.tr("Kind"),
+                                                i18n.tr("Arc through x, y, z [mm]")])
+        self.tbl_mem.horizontalHeaderItem(5).setToolTip(i18n.tr("A point of a curved member between its ends (empty = straight)"))
         lm.addWidget(self.tbl_mem, 1)
         rm = QHBoxLayout()
         bm_add = QPushButton(i18n.tr("Add member"), w_mem)
         bm_del = QPushButton(i18n.tr("Remove"), w_mem)
         bm_add.clicked.connect(lambda _=False: self._add_mem(f"M{self.tbl_mem.rowCount() + 1}", "A", "B", "S1", "beam"))
         bm_del.clicked.connect(lambda _=False: self._del_row(self.tbl_mem))
+        bm_arc = QPushButton(i18n.tr("Add arc..."), w_mem)
+        bm_arc.setToolTip(i18n.tr("A curved member between two nodes: rise, radius or a semicircle"))
+        bm_arc.clicked.connect(lambda _=False: self.add_arc())
         rm.addWidget(bm_add)
+        rm.addWidget(bm_arc)
         rm.addWidget(bm_del)
         rm.addStretch(1)
         lm.addLayout(rm)
@@ -210,7 +348,10 @@ class FrameEditorDialog(QDialog):
             self._add_sec(s.get("name", ""), s.get("material", ""), s.get("profile", ""),
                           s.get("shape", ""), json.dumps(s.get("dims") or {}))
         for m in fr.get("members", []):
-            self._add_mem(m.get("name", ""), m.get("start", ""), m.get("end", ""), m.get("section", ""), m.get("kind", "beam"))
+            self._add_mem(m.get("name", ""), m.get("start", ""), m.get("end", ""), m.get("section", ""), m.get("kind", "beam"),
+                          m.get("through"))
+        self._extra = {m.get("name", ""): {k: v for k, v in m.items() if k not in ("name", "start", "end", "section", "kind", "through")}
+                       for m in fr.get("members", [])}        # the other settings of a member (up, releases...) are kept
 
     def _add_node(self, name: str, x: float, y: float, z: float) -> None:
         r = self.tbl_nodes.rowCount()
@@ -224,11 +365,56 @@ class FrameEditorDialog(QDialog):
         for c, v in enumerate((name, mat, prof, shape, dims)):
             self.tbl_sec.setItem(r, c, _cell(v))
 
-    def _add_mem(self, name: str, st: str, en: str, sec: str, kind: str) -> None:
+    def _add_mem(self, name: str, st: str, en: str, sec: str, kind: str, through=None) -> None:
         r = self.tbl_mem.rowCount()
         self.tbl_mem.insertRow(r)
-        for c, v in enumerate((name, st, en, sec, kind)):
+        thr = ", ".join(f"{v:g}" for v in through) if through else ""
+        for c, v in enumerate((name, st, en, sec, kind, thr)):
             self.tbl_mem.setItem(r, c, _cell(v))
+
+    def _nodes(self) -> dict[str, list[float]]:
+        out = {}
+        for r in range(self.tbl_nodes.rowCount()):
+            try:
+                out[self.tbl_nodes.item(r, 0).text().strip()] = [float(self.tbl_nodes.item(r, c).text()) for c in (1, 2, 3)]
+            except (AttributeError, ValueError):
+                continue
+        return out
+
+    def add_arc(self, dialog: "ArcDialog | None" = None) -> bool:
+        """A curved member from the arc dialog (its middle point in the column 'Arc through')."""
+        nodes = self._nodes()
+        if len(nodes) < 2:
+            QMessageBox.information(self, "FEAB", i18n.tr("Add the two end nodes of the arc first"))
+            return False
+        dlg = dialog or ArcDialog(nodes, self)
+        if dialog is None and dlg.exec() != QDialog.DialogCode.Accepted:
+            return False
+        sec = self.tbl_sec.item(0, 0).text().strip() if self.tbl_sec.rowCount() and self.tbl_sec.item(0, 0) else ""
+        self._add_mem(f"M{self.tbl_mem.rowCount() + 1}", dlg.cmb_start.currentText(), dlg.cmb_end.currentText(), sec, "beam",
+                      dlg.through())
+        return True
+
+    def choose_section(self, row: int | None = None) -> bool:
+        """The section of a row from the picker with sketches (EN profile or own dimensions)."""
+        from feab.ui.section_picker import SectionDialog
+        r = self.tbl_sec.currentRow() if row is None else row
+        if r < 0:
+            if not self.tbl_sec.rowCount():
+                return False
+            r = self.tbl_sec.rowCount() - 1
+        txt = [(self.tbl_sec.item(r, c).text().strip() if self.tbl_sec.item(r, c) else "") for c in (2, 3, 4)]
+        try:
+            dims = json.loads(txt[2] or "{}")
+        except json.JSONDecodeError:
+            dims = {}
+        dlg = SectionDialog({"profile": txt[0], "shape": txt[1], "dims": dims}, self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return False
+        v = dlg.value()
+        for c, t in zip((2, 3, 4), (v.get("profile", ""), v.get("shape", ""), json.dumps(v["dims"]) if "dims" in v else "{}")):
+            self.tbl_sec.setItem(r, c, _cell(t))
+        return True
 
     @staticmethod
     def _del_row(tbl: QTableWidget) -> None:
@@ -261,13 +447,17 @@ class FrameEditorDialog(QDialog):
                 sections.append(sec)
             members = []
             for r in range(self.tbl_mem.rowCount()):
-                members.append({
-                    "name": self.tbl_mem.item(r, 0).text().strip(),
-                    "start": self.tbl_mem.item(r, 1).text().strip(),
-                    "end": self.tbl_mem.item(r, 2).text().strip(),
-                    "section": self.tbl_mem.item(r, 3).text().strip(),
-                    "kind": (self.tbl_mem.item(r, 4).text().strip() or "beam"),
-                })
+                name = self.tbl_mem.item(r, 0).text().strip()
+                m = {**self._extra.get(name, {}),
+                     "name": name,
+                     "start": self.tbl_mem.item(r, 1).text().strip(),
+                     "end": self.tbl_mem.item(r, 2).text().strip(),
+                     "section": self.tbl_mem.item(r, 3).text().strip(),
+                     "kind": (self.tbl_mem.item(r, 4).text().strip() or "beam")}
+                thr = _vec(self.tbl_mem.item(r, 5).text() if self.tbl_mem.item(r, 5) else "")
+                if thr is not None:
+                    m["through"] = thr
+                members.append(m)
             self.session.run("set_frame", nodes=nodes, sections=sections, members=members)
         except (CommandError, SchemaError, ValueError, AttributeError, json.JSONDecodeError) as e:
             QMessageBox.warning(self, "FEAB", str(e))

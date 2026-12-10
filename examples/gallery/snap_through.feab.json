@@ -1,0 +1,200 @@
+{
+ "version": 2,
+ "geometry": {
+  "kind": "boxes",
+  "path": "",
+  "boxes": [
+   [
+    0.0,
+    0.0,
+    0.0,
+    10.0,
+    10.0,
+    40.0
+   ]
+  ]
+ },
+ "mesh": {
+  "size": 5.0,
+  "min_size": 0.0,
+  "part_sizes": {},
+  "algorithm": 10,
+  "algorithm_2d": 6,
+  "threads": 1
+ },
+ "materials": [
+  {
+   "name": "Soft",
+   "E": 1000.0,
+   "nu": 0.0,
+   "rho": 1e-09,
+   "alpha": 0.0,
+   "k": 0.0,
+   "cp": 0.0,
+   "Re": 0.0,
+   "Rm": 0.0,
+   "plastic_Et": 0.0,
+   "plastic_curve": [],
+   "plastic_hardening": "isotropic",
+   "plastic_kinematic_share": 0.5,
+   "fatigue_SD": 0.0,
+   "fatigue_ND": 1000000.0,
+   "fatigue_k": 0.0,
+   "fatigue_k2": 0.0,
+   "en_sigma_f": 0.0,
+   "en_b": 0.0,
+   "en_eps_f": 0.0,
+   "en_c": 0.0,
+   "en_K": 0.0,
+   "en_n": 0.0,
+   "en_tau_f": 0.0,
+   "en_b0": 0.0,
+   "en_gamma_f": 0.0,
+   "en_c0": 0.0,
+   "en_k_fs": 0.0,
+   "en_sigma_y": 0.0,
+   "en_bm_s": 0.5,
+   "ply_Xt": 0.0,
+   "ply_Xc": 0.0,
+   "ply_Yt": 0.0,
+   "ply_Yc": 0.0,
+   "ply_S": 0.0
+  }
+ ],
+ "assignment": {},
+ "default_material": "Soft",
+ "selections": [
+  {
+   "name": "F1",
+   "faces": [
+    1
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "F2",
+   "faces": [
+    2
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "F3",
+   "faces": [
+    3
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "F4",
+   "faces": [
+    4
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "F5",
+   "faces": [
+    5
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "F6",
+   "faces": [
+    6
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  }
+ ],
+ "analyses": [
+  {
+   "name": "Path",
+   "type": "arc_length",
+   "supports": [
+    {
+     "kind": "displacement",
+     "selection": "F5",
+     "ux": null,
+     "uy": null,
+     "uz": 0.0,
+     "csys": ""
+    },
+    {
+     "kind": "displacement",
+     "selection": "F1",
+     "ux": 0.0,
+     "uy": null,
+     "uz": null,
+     "csys": ""
+    },
+    {
+     "kind": "displacement",
+     "selection": "F3",
+     "ux": null,
+     "uy": 0.0,
+     "uz": null,
+     "csys": ""
+    }
+   ],
+   "connections": [],
+   "probes": [],
+   "cases": [
+    {
+     "name": "P",
+     "loads": [
+      {
+       "kind": "force",
+       "selection": "F6",
+       "F": [
+        0.0,
+        0.0,
+        -20000.0
+       ],
+       "curve": null
+      }
+     ],
+     "category": "",
+     "psi_class": "A",
+     "exclusive": ""
+    }
+   ],
+   "combinations": [],
+   "links": {},
+   "settings": {
+    "max_displacement": 30.0
+   }
+  }
+ ],
+ "frame": null
+}

@@ -1,0 +1,195 @@
+{
+ "version": 2,
+ "geometry": {
+  "kind": "step",
+  "path": "nafems_le10.step",
+  "feature_angle": 40.0,
+  "boxes": []
+ },
+ "mesh": {
+  "size": 120.0,
+  "min_size": 0.0,
+  "part_sizes": {},
+  "algorithm": 10,
+  "algorithm_2d": 6,
+  "threads": 1
+ },
+ "materials": [
+  {
+   "name": "Steel",
+   "E": 210000.0,
+   "nu": 0.3,
+   "rho": 7.85e-09,
+   "alpha": 0.0,
+   "k": 0.0,
+   "cp": 0.0,
+   "Re": 0.0,
+   "Rm": 0.0,
+   "plastic_Et": 0.0,
+   "plastic_curve": [],
+   "plastic_hardening": "isotropic",
+   "plastic_kinematic_share": 0.5,
+   "fatigue_SD": 0.0,
+   "fatigue_ND": 1000000.0,
+   "fatigue_k": 0.0,
+   "fatigue_k2": 0.0,
+   "en_sigma_f": 0.0,
+   "en_b": 0.0,
+   "en_eps_f": 0.0,
+   "en_c": 0.0,
+   "en_K": 0.0,
+   "en_n": 0.0,
+   "en_tau_f": 0.0,
+   "en_b0": 0.0,
+   "en_gamma_f": 0.0,
+   "en_c0": 0.0,
+   "en_k_fs": 0.0,
+   "en_sigma_y": 0.0,
+   "en_bm_s": 0.5,
+   "ply_Xt": 0.0,
+   "ply_Xc": 0.0,
+   "ply_Yt": 0.0,
+   "ply_Yc": 0.0,
+   "ply_S": 0.0
+  }
+ ],
+ "assignment": {},
+ "default_material": "Steel",
+ "selections": [
+  {
+   "name": "x0",
+   "faces": [
+    3,
+    9
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "y0",
+   "faces": [
+    1,
+    7
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "top",
+   "faces": [
+    11
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "outer",
+   "faces": [
+    4,
+    10
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "outer_mid",
+   "faces": [],
+   "edges": [
+    11
+   ],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  }
+ ],
+ "analyses": [
+  {
+   "name": "A",
+   "type": "static",
+   "supports": [
+    {
+     "kind": "displacement",
+     "selection": "y0",
+     "ux": null,
+     "uy": 0.0,
+     "uz": null,
+     "csys": ""
+    },
+    {
+     "kind": "displacement",
+     "selection": "x0",
+     "ux": 0.0,
+     "uy": null,
+     "uz": null,
+     "csys": ""
+    },
+    {
+     "kind": "displacement",
+     "selection": "outer",
+     "ux": 0.0,
+     "uy": 0.0,
+     "uz": null,
+     "csys": ""
+    },
+    {
+     "kind": "displacement",
+     "selection": "outer_mid",
+     "ux": null,
+     "uy": null,
+     "uz": 0.0,
+     "csys": ""
+    }
+   ],
+   "connections": [],
+   "probes": [],
+   "cases": [
+    {
+     "name": "p",
+     "loads": [
+      {
+       "kind": "pressure",
+       "selection": "top",
+       "value": 1.0,
+       "gradient": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "origin": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "curve": null
+      }
+     ],
+     "category": "",
+     "psi_class": "A",
+     "exclusive": ""
+    }
+   ],
+   "combinations": [],
+   "links": {},
+   "settings": {}
+  }
+ ],
+ "frame": null
+}

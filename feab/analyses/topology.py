@@ -6,7 +6,9 @@ compliance c = sum over the cases of F^T u; sensitivity dc/dx_e = -p x_e^(p-1) (
 element). Mesh-independent sensitivity filter (Sigmund 2001): dc~_e = sum_f H_ef x_f dc_f / (x_e sum_f H_ef), H_ef =
 max(0, r - |c_e - c_f|) of the element centroids. Optimality-criteria update with a move limit, the Lagrange multiplier of
 the volume sum x_e V_e = f sum V_e by bisection. Elements at loaded or supported nodes stay solid (`keep_boundary`).
-The pattern of K and the symbolic factor are made once; every iteration refills the values (`Factorization.refactor`).
+The pattern of K and the symbolic factor are made once; every iteration assembles the values in parallel with the
+elasticities E(x_e) C_e (`assemble_values`), factors them again (`Factorization.refactor`) and takes u_e^T K0_e u_e from
+`element_energies` (no stored element matrices: with their scatter map they took 6 kB per element).
 
 Results (`TopologyResults` = `StaticResults` of the final design + `density` per node (mean of its elements) and per
 element, the compliance history): the viewer shows the field 'density [-]'; a threshold (e.g. 0.5) gives the layout.
@@ -20,15 +22,17 @@ import numpy as np
 
 from feab.discrete import DiscreteModel
 from feab.kernel import integrate
-from feab.kernel.assembly import assemble_K, dof_pattern, element_energies, free_numbering, node_pattern
-from feab.kernel.elements import TET_DN4, TET_W4
+from feab.kernel.assembly import assemble_values, dof_pattern, element_energies, free_numbering, node_pattern
 from feab.kernel.recovery import recover, von_mises
-from feab.kernel.solver import Factorization
+from feab.kernel.solver import Factorization, add_warnings
 from feab.post import StaticResults, reactions_and_balance
 
 PHYSICS = "structural"
 SETTINGS: dict[str, float | None] = {"volume_fraction": 0.4, "penalty": 3.0, "filter_radius": 0.0, "iterations": 60.0,
                                      "move": 0.2, "tolerance": 0.01, "x_min": 1e-3, "keep_boundary": 1.0}
+
+
+ITERATION_MIXED_GB = 0.5        # float64 plan from which the iterations factor in float32 (the sensitivities need no more)
 
 
 class TopologyError(ValueError):
@@ -111,19 +115,25 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     free = free_numbering(dm.fixed)
     nptr, ncol = node_pattern(nn, tets)
     indptr, indices = dof_pattern(nn, nptr, ncol, free, 3)
-    nf = int((free >= 0).sum())
-    fac = None
+    del nptr, ncol
+    g = np.asarray(dm.g, float)
+    fac, factors = None, []
 
-    def analyse(x):
-        """Displacements (3n, nc) of the design x (the pattern and the symbolic factor made once)."""
+    def analyse(x, final=False):
+        """Displacements (3n, nc) of the design x (the pattern and the symbolic factor made once). The iterations of a large
+        model factor in float32 (+ refinement, `ITERATION_MIXED_GB`); the final design again by the plain rule (float64)."""
         nonlocal fac
         E = xmin + (1 - xmin) * x ** p
-        data = np.zeros(len(indices))
-        rhs = np.zeros(nf)
-        assemble_K(nodes, tets, own, C0 * E[:, None, None], free, dm.g, indptr, indices, data, rhs, TET_DN4, TET_W4)
+        data, rhs = assemble_values(nodes, tets, own, C0 * E[:, None, None], free, g, indptr, indices)
+        pl = None if fac is None else fac.plan
+        if final and pl is not None and pl.precision == "float32" and precision == "auto" and (
+                pl.budget_gb is None or pl.plan_gb["float64"] <= pl.budget_gb):   # float32 by the size rule: float64 now
+            fac.release()
+            fac = None
         if fac is None:
-            fac = Factorization(nf, indptr, indices, data, budget_gb=budget_gb, precision=precision, threads=threads,
-                                nrhs=dm.F.shape[1])
+            fac = Factorization(len(rhs), indptr, indices, data, budget_gb=budget_gb, precision=precision, threads=threads,
+                                nrhs=dm.F.shape[1], mixed_above_gb=None if final else ITERATION_MIXED_GB)
+            factors.append(fac)
         else:
             fac.refactor(data)
         X, _ = fac.solve(dm.F[free >= 0] + rhs[:, None])
@@ -134,7 +144,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     history, converged, it = [], False, 0
     for it in range(1, int(s["iterations"]) + 1):
         U, E = analyse(x)
-        e0 = element_energies(nodes, tets, own, C0, U).sum(axis=1)      # u^T K0_e u over the cases
+        e0 = element_energies(nodes, tets, dm.mat_of, dm.Ctab, U).sum(axis=1)   # u^T K0_e u over the cases
         history.append(float((E * e0).sum()))
         dc_ = -p * (1 - xmin) * x ** (p - 1) * e0
         dc_ = (H @ (x * dc_)) / (Hs * np.maximum(x, 1e-3))
@@ -144,7 +154,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         if change < tol:
             converged = True
             break
-    U, E = analyse(x)                                                 # the results of the final design
+    U, E = analyse(x, final=True)                                     # the results of the final design
     fac.release()
     S, Fint = recover(nodes, tets, own, C0 * E[:, None, None], U)
     reactions, balance = reactions_and_balance(dm, Fint, free)
@@ -154,6 +164,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
                                     "compliance_Nmm": history[-1] if history else None, "penalty": p,
                                     "filter_radius_mm": r, "kept_solid": int(keep.sum()),
                                     "solid_share": float((x > 0.5).mean())},
-            "times_s": {"total": round(time.perf_counter() - t0, 3)}}
+            "plan": fac.plan.as_dict(), "times_s": {"total": round(time.perf_counter() - t0, 3)}}
+    add_warnings(info, "stiffness factor", [w for f in factors for w in f.warnings])
     return TopologyResults(list(dm.case_names), U.reshape(nn, 3, -1), S, von_mises(S), reactions, balance, info, None,
                            dens, x, np.asarray(history))

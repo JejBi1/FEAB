@@ -17,7 +17,7 @@ from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtWidgets import QVBoxLayout, QWidget  # noqa: E402
 from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor  # noqa: E402
 from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray, vtk_to_numpy  # noqa: E402
-from vtkmodules.vtkCommonCore import vtkPoints  # noqa: E402
+from vtkmodules.vtkCommonCore import vtkDoubleArray, vtkPoints  # noqa: E402
 
 try:  # vtkLookupTable lives in vtkCommonCore (VTK >= 9.0; vtkRenderingCore re-exported it in older builds)
     from vtkmodules.vtkCommonCore import vtkLookupTable  # noqa: E402
@@ -29,17 +29,20 @@ from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget  # noqa:
 from vtkmodules.vtkRenderingAnnotation import vtkAxesActor, vtkLegendBoxActor, vtkScalarBarActor  # noqa: E402
 from vtkmodules.vtkRenderingCore import (  # noqa: E402
     vtkActor,
+    vtkActor2D,
     vtkBillboardTextActor3D,
     vtkCellPicker,
     vtkPolyDataMapper,
+    vtkPolyDataMapper2D,
     vtkRenderer,
     vtkRenderWindow,
     vtkTextActor,
+    vtkTextRenderer,
     vtkWindowToImageFilter,
 )
 
-from feab.ui.colormaps import COLORMAPS, DEFAULT as DEFAULT_COLORMAP, colormap_rgb  # noqa: E402
-from feab.ui.scene import arrow_mesh, auto_scale, legend_entries, legend_range, on_surface, value_filter, reference_point, value_extrema  # noqa: E402
+from feab.ui.colormaps import COLORMAPS, DEFAULT as DEFAULT_COLORMAP, DEFAULT_BANDS, colormap_rgb  # noqa: E402
+from feab.ui.scene import arrow_mesh, auto_scale, legend_entries, legend_range, legend_ticks, on_surface, surface_nodes, value_filter, reference_point, value_extrema  # noqa: E402
 
 _KEEP = object()          # "leave this legend option as it is" (None means automatic for the range)
 PICK_PX = 8.0             # edge and point picking: the largest distance of the click from the curve / point [device pixels]
@@ -47,11 +50,18 @@ PICK_BEHIND = 0.02        # ... a curve or point behind the hit surface by more 
 
 
 def _cells(rows: np.ndarray) -> vtkCellArray:
+    """Cells of w points each from the rows (n, w): the connectivity taken as it is (~10x faster than the legacy format)."""
     ca = vtkCellArray()
     if len(rows):
         n, w = rows.shape
-        conn = np.column_stack([np.full(n, w, dtype=np.int64), rows.astype(np.int64, copy=False)]).ravel()
-        ca.ImportLegacyFormat(numpy_to_vtkIdTypeArray(conn, deep=True))        # SetCells is deprecated since VTK 9.6
+        conn = np.ascontiguousarray(rows, dtype=np.int64).ravel()
+        try:
+            if ca.SetData(w, numpy_to_vtkIdTypeArray(conn, deep=True)):
+                return ca
+        except TypeError:                                                       # pragma: no cover - VTK without SetData(w, ...)
+            pass
+        legacy = np.column_stack([np.full(n, w, dtype=np.int64), rows.astype(np.int64, copy=False)]).ravel()
+        ca.ImportLegacyFormat(numpy_to_vtkIdTypeArray(legacy, deep=True))      # SetCells is deprecated since VTK 9.6
     return ca
 
 
@@ -71,6 +81,19 @@ def _palette(count: int) -> np.ndarray:
     return np.asarray(cols, dtype=np.uint8)
 
 
+def _ranks(ids: np.ndarray) -> tuple[int, np.ndarray]:
+    """(number of distinct ids, the rank of every id among them) = len and inverse of `np.unique(ids, return_inverse=True)`;
+    integer ids of a moderate span are counted (no sort: ~5x faster on a large surface)."""
+    ids = np.asarray(ids)
+    if not len(ids) or ids.dtype.kind not in "iu" or int(ids.max()) - int(ids.min()) > 4 * len(ids):
+        uniq, inv = np.unique(ids, return_inverse=True)
+        return len(uniq), inv
+    k = ids.astype(np.int64) - int(ids.min())
+    present = np.zeros(int(k.max()) + 1, bool)
+    present[k] = True
+    return int(present.sum()), (np.cumsum(present) - 1)[k]
+
+
 def _direct_colors(pd: vtkPolyData, mapper: vtkPolyDataMapper, rgb: np.ndarray, *, cells: bool) -> None:
     arr = numpy_to_vtk(np.ascontiguousarray(rgb, dtype=np.uint8), deep=True)
     arr.SetName("colors")
@@ -81,15 +104,47 @@ def _direct_colors(pd: vtkPolyData, mapper: vtkPolyDataMapper, rgb: np.ndarray, 
 
 
 LEGEND_PLACES = {"right": (0.88, 0.22), "left": (0.02, 0.22)}      # lower left corner of the legend card in the view
+_SPAN = lambda r: None if r is None else (float(min(r)), float(max(r)))                 # noqa: E731
+_LEGEND_CHECK = {                                       # a legend option as given -> as kept (wrong values fall back)
+    "range": _SPAN, "filter": _SPAN, "bands": lambda v: max(int(v), 0), "minmax": bool, "symmetric": bool, "surface": bool,
+    "reverse": bool, "outside": bool, "colormap": lambda v: v if v in COLORMAPS else DEFAULT_COLORMAP,
+    "place": lambda v: v if v in LEGEND_PLACES or v == "hidden" else "right",
+    "clip": lambda v: float(v) if 50.0 < float(v) < 100.0 else 0.0}
 
 
-def _fill_lut(lut: vtkLookupTable, colormap: str, n: int) -> None:
-    """The colours of a lookup table: n entries of a colour map (n = the number of bands, 256 = smooth)."""
+OUTSIDE_RGB = ((0.62, 0.64, 0.68), (0.40, 0.42, 0.46))   # below / above the colour range (clipped peaks): greys
+
+
+def _fill_lut(lut: vtkLookupTable, colormap: str, n: int, reverse: bool = False, outside: bool = False) -> None:
+    """The colours of a lookup table: n entries of a colour map (n = the number of bands, 256 = smooth), high values
+    first when `reverse`; `outside` = values out of the range grey (else the end colours)."""
     rgb = colormap_rgb(colormap, n)
+    rgb = rgb[::-1] if reverse else rgb
     lut.SetNumberOfTableValues(len(rgb))
     for i, (r, g, b) in enumerate(rgb):
         lut.SetTableValue(i, float(r), float(g), float(b), 1.0)
+    lut.SetBelowRangeColor(*OUTSIDE_RGB[0], 1.0)
+    lut.SetAboveRangeColor(*OUTSIDE_RGB[1], 1.0)
+    lut.SetUseBelowRangeColor(outside)
+    lut.SetUseAboveRangeColor(outside)
     lut.Modified()
+
+
+def _rounded_rect(x: float, y: float, w: float, h: float, r: float, outline: bool = False) -> vtkPolyData:
+    """A rectangle with rounded corners in display pixels (lower left x, y): a polygon, or its closed outline."""
+    r = min(r, w / 2, h / 2)
+    t = np.linspace(0.0, np.pi / 2, 6)
+    corners = ((x + w - r, y + h - r, 0.0), (x + r, y + h - r, np.pi / 2), (x + r, y + r, np.pi), (x + w - r, y + r, 1.5 * np.pi))
+    pts = np.array([(cx + r * np.cos(a0 + a), cy + r * np.sin(a0 + a), 0.0) for cx, cy, a0 in corners for a in t])
+    pd = vtkPolyData()
+    pd.SetPoints(_vtk_points(pts))
+    ring = np.arange(len(pts))
+    cells = vtkCellArray()
+    cells.InsertNextCell(len(ring) + outline)
+    for i in (*ring, 0) if outline else ring:
+        cells.InsertCellPoint(int(i))
+    (pd.SetLines if outline else pd.SetPolys)(cells)
+    return pd
 
 
 def _empty_polys() -> vtkCellArray:
@@ -111,20 +166,45 @@ class VtkScene:
 
         self.scalar_bar = vtkScalarBarActor()
         self.scalar_bar.SetLookupTable(self.lut)
-        self.scalar_bar.SetNumberOfLabels(5)
-        self.scalar_bar.SetLabelFormat("%.4g")
-        self.scalar_bar.SetWidth(0.09)
-        self.scalar_bar.SetHeight(0.55)
+        self._ticks = vtkDoubleArray()                          # labels at the band edges (`scene.legend_ticks`)
+        self.scalar_bar.SetUseCustomLabels(True)
+        self.scalar_bar.SetCustomLabels(self._ticks)
+        self.scalar_bar.SetWidth(0.12)
+        self.scalar_bar.SetHeight(0.6)
+        self.scalar_bar.SetBarRatio(0.28)                       # a slim bar, the labels beside it
+        self.scalar_bar.SetTextPad(6)
         self.scalar_bar.SetUnconstrainedFontSize(True)          # fixed sizes: the automatic ones let the title run into the top label
-        self.scalar_bar.GetLabelTextProperty().SetFontSize(13)
-        self.scalar_bar.GetTitleTextProperty().SetFontSize(14)
-        self.scalar_bar.SetVerticalTitleSeparation(14)
-        self.scalar_bar.DrawBackgroundOn()                      # a card: a half transparent panel with a frame
-        self.scalar_bar.DrawFrameOn()
-        self.scalar_bar.GetBackgroundProperty().SetOpacity(0.72)
+        for tp, size, bold in ((self.scalar_bar.GetLabelTextProperty(), 12, False), (self.scalar_bar.GetTitleTextProperty(), 12, True)):
+            tp.SetFontFamilyToArial()                           # plain modern text: not the italic, shadowed default
+            tp.SetFontSize(size)
+            tp.SetBold(bold)
+            tp.ItalicOff()
+            tp.ShadowOff()
+        self.scalar_bar.SetVerticalTitleSeparation(10)
+        self.scalar_bar.DrawAnnotationsOff()                    # no 'Above' / 'Below' words beside the grey swatches
         self.scalar_bar.SetPosition(*LEGEND_PLACES["right"])
         self.scalar_bar.VisibilityOff()
+        self.legend_card = []                                   # the card: a rounded panel and its thin frame around the bar,
+        for _ in range(2):                                      # drawn here (VTK's own box cuts the top of the title)
+            m2 = vtkPolyDataMapper2D()
+            m2.SetInputData(vtkPolyData())
+            a2 = vtkActor2D()
+            a2.SetMapper(m2)
+            a2.VisibilityOff()
+            self.renderer.AddViewProp(a2)
+            self.legend_card.append(a2)
+        self.legend_card[0].GetProperty().SetOpacity(0.9)
         self.renderer.AddViewProp(self.scalar_bar)
+        self.shown_range, self.data_range = (0.0, 1.0), (0.0, 1.0)
+        self._uploaded: dict[int, np.ndarray] = {}              # the values each poly data holds (id -> array)
+        self._id_rgb: dict[str, tuple] = {}                     # mode -> (face / part ids, their cell colours)
+        self._surf_nodes: np.ndarray | None = None              # the nodes the surface triangles use
+        self._hl_keys: dict[str, tuple] = {}                    # faces / curves / points highlighted on the surface
+        self._lut_key = self._ticks_key = self._filter_key = None   # inputs of the colours, labels, filter mask drawn
+        self._shown_key = None                                  # (view, case, field, step, scale) of the result drawn
+        self._legend_texts: tuple[str, ...] = ()
+        self._legend_fit = None                                 # (view width, texts, place) of the last fit
+        self.renderer.AddObserver("StartEvent", lambda *_: self._fit_legend())
 
         self._pts = vtkPoints()
         self._surf_pd, self._edge_pd, self._hl_pd, self._frame_pd = vtkPolyData(), vtkPolyData(), vtkPolyData(), vtkPolyData()
@@ -144,7 +224,7 @@ class VtkScene:
         self._frame_map.SetInputData(self._frame_pd)
 
         self.surf_actor = self._add_actor(self._surf_map)
-        self.edge_actor = self._add_actor(self._edge_map, color=(0.14, 0.16, 0.20), line_width=1.0)
+        self.edge_actor = self._add_actor(self._edge_map, color=(0.14, 0.16, 0.20), line_width=1.0, opacity=0.35)  # soft lines
         self.hl_actor = self._add_actor(self._hl_map, color=(1.0, 0.72, 0.15), opacity=0.55)
         self.frame_actor = self._add_actor(self._frame_map, color=(0.35, 0.78, 0.98), line_width=3.0)
 
@@ -170,7 +250,7 @@ class VtkScene:
         self._surf: dict = _empty_surface()
 
         # legend / result display state
-        self.legend_opts: dict = {"range": None, "bands": 0, "minmax": False, "colormap": DEFAULT_COLORMAP, "symmetric": False,
+        self.legend_opts: dict = {"range": None, "bands": DEFAULT_BANDS, "clip": 0.0, "reverse": False, "outside": True, "minmax": False, "colormap": DEFAULT_COLORMAP, "symmetric": False,
                                   "surface": False, "filter": None, "place": "right"}
         self._cells_shown: np.ndarray | None = None      # triangles drawn under a value filter (None = all)
         self.stale = False
@@ -179,6 +259,7 @@ class VtkScene:
         self._surf_title = ""
         self._extrema: dict | None = None
         self._ref_nodes = np.zeros((0, 3))
+        self._undef_src: np.ndarray | None = None         # the nodes the undeformed outline was made of
 
         # undeformed outline (the element perimeters of the surface on the undeformed nodes)
         self._undef_pd = vtkPolyData()
@@ -280,8 +361,8 @@ class VtkScene:
         self.scalar_bar.GetLabelTextProperty().SetColor(*fg)
         self.scalar_bar.GetTitleTextProperty().SetColor(*fg)
         card, edge = ((0.16, 0.18, 0.22), (0.30, 0.34, 0.41)) if name == "dark" else ((0.97, 0.98, 0.99), (0.72, 0.75, 0.79))
-        self.scalar_bar.GetBackgroundProperty().SetColor(*card)
-        self.scalar_bar.GetFrameProperty().SetColor(*edge)
+        self.legend_card[0].GetProperty().SetColor(*card)
+        self.legend_card[1].GetProperty().SetColor(*edge)
         self.scale_actor.GetTextProperty().SetColor(*fg)
         self.time_actor.GetTextProperty().SetColor(*fg)
 
@@ -346,19 +427,30 @@ class VtkScene:
         self._update_scale_text(0.0)
         self.set_time_label(None)
 
+    @property
+    def nodes(self) -> np.ndarray:
+        """The undeformed nodes of the surface shown (an animation deforms them)."""
+        return self._surf["nodes"]
+
     def set_surface(self, surf: dict) -> None:
         self._surf = surf
+        self._shown_key = self._filter_key = None
+        self._uploaded.clear()
+        self._id_rgb.clear()
+        self._surf_nodes = None
         self.clear_setup()                                  # faces of the markers refer to the nodes of the old surface
         self.clear_probe()
         self._set_extrema(None)
         self.update_geometry(surf["nodes"])
         self._surf_pd.SetPolys(_cells(surf["triangles"]))
         self._cells_shown = None
-        self._edge_pd.SetLines(_cells(surf["edges"]))
-        self._undef_pd.SetLines(_cells(surf["edges"]))
+        edges = _cells(surf["edges"])                       # one cell array for the edges and the undeformed outline
+        self._edge_pd.SetLines(edges)
+        self._undef_pd.SetLines(edges)
         self._hl_pd.SetPolys(_empty_polys())
         self._chl_pd.SetLines(_cells(np.zeros((0, 2), np.int64)))
         self._vhl_pd.SetVerts(_cells(np.zeros((0, 1), np.int64)))
+        self._hl_keys = {}
 
     def update_geometry(self, nodes: np.ndarray, disp: np.ndarray | None = None, scale: float = 0.0, *,
                         label_scale: float | None = None) -> None:
@@ -378,12 +470,16 @@ class VtkScene:
         if self.undef_actor.GetVisibility():
             self._refresh_undeformed()
         self.deform_scale = float(scale) if deformed else 0.0
+        self._shown_key = None
         self._update_scale_text(self.deform_scale if label_scale is None else float(label_scale))
         self._place_extrema()
 
     def _refresh_undeformed(self) -> None:
+        if self._undef_src is self._ref_nodes:              # the same nodes (every frame of an animation): already there
+            return
         self._undef_pd.SetPoints(_vtk_points(self._ref_nodes))
         self._undef_pd.Modified()
+        self._undef_src = self._ref_nodes
 
     def set_undeformed(self, show: bool) -> None:
         """Outline (element perimeters) of the undeformed model behind the deformed one."""
@@ -411,26 +507,31 @@ class VtkScene:
             self._apply_scalars(self._frame_pd, self._frame_map, vals, frame_data.get("field") or "")
         else:
             self._frame_pd.GetPointData().SetScalars(None)
+            self._uploaded.pop(id(self._frame_pd), None)    # the values are gone: the same array again is uploaded again
             self._frame_map.ScalarVisibilityOff()
 
     def set_coloring(self, mode: str, values: np.ndarray | None = None, title: str = "") -> None:
         n_pts = len(self._surf["nodes"])
         if mode == "Result" and values is not None and len(values) == n_pts and n_pts:
             self._surf_values, self._surf_title = np.asarray(values, dtype=np.float64), title
-            self._apply_scalars(self._surf_pd, self._surf_map, values, title, surface=True)
+            self._shown_key = None
+            self._apply_scalars(self._surf_pd, self._surf_map, self._surf_values, title, surface=True)
             return
         self._surf_values, self._surf_title = None, ""
         self._set_extrema(None)
         self._show_cells(None)
         self._surf_pd.GetPointData().SetScalars(None)
+        self._uploaded.pop(id(self._surf_pd), None)         # the values are gone: the same array again is uploaded again
         if not len(self._surf["triangles"]):
             self._surf_pd.GetCellData().SetScalars(None)
             self._surf_map.ScalarVisibilityOff()
             self.scalar_bar.VisibilityOff()
             return
         ids = self._surf["face_id"] if mode == "Face" else self._surf["part_id"]
-        uniq, inv = np.unique(ids, return_inverse=True)
-        _direct_colors(self._surf_pd, self._surf_map, _palette(len(uniq))[inv], cells=True)
+        if self._id_rgb.get(mode, (None,))[0] is not ids:            # the colours of a surface by face / part: once
+            n, inv = _ranks(ids)
+            self._id_rgb[mode] = (ids, _palette(n)[inv])
+        _direct_colors(self._surf_pd, self._surf_map, self._id_rgb[mode][1], cells=True)
         if not self._frame_pd.GetNumberOfLines() or not self._frame_map.GetScalarVisibility():
             self.scalar_bar.VisibilityOff()
 
@@ -439,69 +540,134 @@ class VtkScene:
         automatic factor (10 % of the diagonal for the largest displacement) and the field coloured with the legend
         options. Returns {'field', 'case', 'step', 'scale', 'range'}."""
         name = field or view.default_field
-        nodes = self._surf["nodes"]
-        disp = view.displacement(case, step) if view.disp is not None else None
-        scale = float(scale_mult) * auto_scale(nodes, disp) if disp is not None else 0.0
-        self.update_geometry(nodes, disp, scale)
-        vals = view.field(name, case, step)
-        self.set_coloring("Result", vals, name)
-        return {"field": name, "case": case, "step": view.step_index(step), "scale": scale,
-                "range": legend_range(vals, self.legend_opts["range"], self.legend_opts["symmetric"])}
+        key = (case, name, step, float(scale_mult))
+        if self._shown_key is None or self._shown_key[0] is not view or self._shown_key[1:] != key or self._surf_values is None:
+            nodes = self._surf["nodes"]
+            disp = view.displacement(case, step) if view.disp is not None else None
+            scale = float(scale_mult) * auto_scale(nodes, disp) if disp is not None else 0.0
+            self.update_geometry(nodes, disp, scale)
+            self.set_coloring("Result", view.field(name, case, step), name)
+            self._shown_key, self._shown_disp = (view, *key), disp       # the same picture again is not drawn again
+        return {"field": name, "case": case, "step": view.step_index(step), "scale": self.deform_scale,
+                "disp": self._shown_disp, "range": self.shown_range, "data": self.data_range}
+
+    def auto_range(self, values: np.ndarray, opts: dict | None = None) -> tuple[float, float]:
+        """The automatic colour range of `values` under legend options (surface only, symmetric, peaks cut off): `opts`, by
+        default the scene's own."""
+        o = opts or self.legend_opts
+        v = np.asarray(values, dtype=np.float64)
+        return legend_range(on_surface(v, self._surf["triangles"], self._surface_nodes()) if o["surface"] else v, None,
+                            o["symmetric"], o["clip"])
+
+    def _surface_nodes(self) -> np.ndarray:
+        """`scene.surface_nodes` of the surface shown (once per surface)."""
+        if self._surf_nodes is None:
+            self._surf_nodes = surface_nodes(self._surf["triangles"], len(self._surf["nodes"]))
+        return self._surf_nodes
 
     # ------------------------------------------------------------------------------------------------ legend
     def set_legend(self, *, range=_KEEP, bands=_KEEP, minmax=_KEEP, colormap=_KEEP, symmetric=_KEEP, surface=_KEEP,
-                   filter=_KEEP, place=_KEEP) -> None:
+                   filter=_KEEP, place=_KEEP, clip=_KEEP, reverse=_KEEP, outside=_KEEP, redraw: bool = True) -> None:
         """Colour legend: `range` = (lo, hi) fixed colour scale or None for the data range, `bands` = number of colour
         bands (0 = continuous), `minmax` = markers with labels at the nodes of the smallest and largest value, `colormap`
         = a name of `feab.ui.colormaps.COLORMAPS`, `symmetric` = the data range symmetric about 0, `surface` = the range
         and the min / max of the surface nodes only (what can be seen), `filter` = (lo, hi): only the triangles that reach
-        into that value range are drawn (None = all), `place` = where the legend card stands: right, left or hidden."""
-        if place is not _KEEP:
-            self.legend_opts["place"] = place if place in LEGEND_PLACES or place == "hidden" else "right"
-            if place in LEGEND_PLACES:
-                self.scalar_bar.SetPosition(*LEGEND_PLACES[place])
-        if surface is not _KEEP:
-            self.legend_opts["surface"] = bool(surface)
-        if filter is not _KEEP:
-            self.legend_opts["filter"] = None if filter is None else (float(min(filter)), float(max(filter)))
-        if colormap is not _KEEP:
-            self.legend_opts["colormap"] = colormap if colormap in COLORMAPS else DEFAULT_COLORMAP
-        if symmetric is not _KEEP:
-            self.legend_opts["symmetric"] = bool(symmetric)
-        if range is not _KEEP:
-            self.legend_opts["range"] = None if range is None else (float(min(range)), float(max(range)))
-        if bands is not _KEEP:
-            self.legend_opts["bands"] = max(int(bands), 0)
-        if minmax is not _KEEP:
-            self.legend_opts["minmax"] = bool(minmax)
-        if self._surf_values is not None:
+        into that value range are drawn (None = all), `place` = where the legend card stands: right, left or hidden, `clip` =
+        a percentile that cuts singular peaks off the automatic range (0 = off), `reverse` = the colour map upside down,
+        `outside` = values out of the range grey (with swatches on the legend) instead of the end colours; `redraw=False`
+        only keeps the options (the next `show_result` draws with them)."""
+        given = {k: v for k, v in dict(range=range, bands=bands, minmax=minmax, colormap=colormap, symmetric=symmetric,
+                                       surface=surface, filter=filter, place=place, clip=clip, reverse=reverse,
+                                       outside=outside).items() if v is not _KEEP}
+        self.legend_opts.update({k: _LEGEND_CHECK[k](v) for k, v in given.items()})
+        if self.legend_opts["place"] in LEGEND_PLACES and "place" in given:
+            self.scalar_bar.SetPosition(*LEGEND_PLACES[self.legend_opts["place"]])
+        if redraw and self._surf_values is not None:
             self._apply_scalars(self._surf_pd, self._surf_map, self._surf_values, self._surf_title, surface=True)
 
     def _apply_scalars(self, pd: vtkPolyData, mapper: vtkPolyDataMapper, values: np.ndarray, title: str, *,
                        surface: bool = False) -> None:
+        o = self.legend_opts
         vals = np.asarray(values, dtype=np.float64)
-        seen = on_surface(vals, self._surf["triangles"]) if surface and self.legend_opts["surface"] else vals
-        lo, hi = legend_range(seen, self.legend_opts["range"], self.legend_opts["symmetric"])
-        bands = int(self.legend_opts["bands"])
-        _fill_lut(self.lut, self.legend_opts["colormap"], bands if bands >= 2 else 256)
+        seen = on_surface(vals, self._surf["triangles"], self._surface_nodes()) if surface and o["surface"] else vals
+        lo, hi = legend_range(seen, o["range"], o["symmetric"], o["clip"])
+        self.shown_range = (lo, hi)
+        finite = seen[np.isfinite(seen)]
+        self.data_range = (float(finite.min()), float(finite.max())) if len(finite) else (lo, hi)
+        cut = self.data_range[0] < lo - 1e-12 * abs(lo) or self.data_range[1] > hi + 1e-12 * abs(hi)
+        bands = int(o["bands"])
+        lut_key = (o["colormap"], bands if bands >= 2 else 256, o["reverse"], o["outside"] and cut)
+        if lut_key != self._lut_key:
+            _fill_lut(self.lut, *lut_key)
+            self._lut_key = lut_key
         self.lut.SetTableRange(lo, hi)
-        sarr = numpy_to_vtk(np.ascontiguousarray(vals), deep=True)
-        sarr.SetName("field")
-        pd.GetPointData().SetScalars(sarr)
-        pd.GetCellData().SetScalars(None)
+        self.scalar_bar.SetDrawAboveRangeSwatch(o["outside"] and self.data_range[1] > hi)
+        self.scalar_bar.SetDrawBelowRangeSwatch(o["outside"] and self.data_range[0] < lo)
+        if self._uploaded.get(id(pd)) is not values:            # a legend change keeps the values: no new copy for VTK
+            sarr = numpy_to_vtk(np.ascontiguousarray(vals), deep=True)
+            sarr.SetName("field")
+            pd.GetPointData().SetScalars(sarr)
+            pd.GetCellData().SetScalars(None)
+            self._uploaded[id(pd)] = values
         mapper.SetLookupTable(self.lut)
         mapper.SetScalarModeToUsePointData()
         mapper.SetColorModeToMapScalars()
         mapper.SetScalarRange(lo, hi)
         mapper.SetInterpolateScalarsBeforeMapping(1 if bands >= 2 else 0)        # sharp bands need the colour map per pixel
         mapper.ScalarVisibilityOn()
-        self.scalar_bar.SetNumberOfLabels(min(bands + 1, 11) if bands >= 2 else 5)
-        self.scalar_bar.SetTitle(title)
-        self.scalar_bar.SetVisibility(self.legend_opts["place"] != "hidden")
+        if (lo, hi, bands, title) != self._ticks_key:
+            ticks, fmt = legend_ticks(lo, hi, bands)
+            self._ticks.SetNumberOfValues(len(ticks))
+            for i, t in enumerate(ticks):
+                self._ticks.SetValue(i, t)
+            self._ticks.Modified()
+            self.scalar_bar.SetLabelFormat(fmt)
+            self.scalar_bar.SetTitle(title)
+            self._legend_texts = (title, *(fmt % t for t in ticks))
+            self._ticks_key = (lo, hi, bands, title)
+        self.scalar_bar.SetVisibility(o["place"] != "hidden")
         if surface:
-            self._set_extrema(value_extrema(seen) if self.legend_opts["minmax"] else None)
-            flt = self.legend_opts["filter"]
-            self._show_cells(None if flt is None else value_filter(vals, self._surf["triangles"], *flt))
+            self._set_extrema(value_extrema(seen) if o["minmax"] else None)
+            flt = o["filter"]
+            if self._filter_key is None or self._filter_key[0] is not values or self._filter_key[1] != flt:
+                self._show_cells(None if flt is None else value_filter(vals, self._surf["triangles"], *flt))
+                self._filter_key = (values, flt)
+
+    def _fit_legend(self) -> None:
+        """Size the legend card to its texts in pixels: as wide as the title or the bar with the longest label (the title
+        never runs out of the card), the bar a fixed 16 px; on the right it stands at the edge of the view. Runs before a
+        render, measures only when the view width, the texts or the place changed."""
+        w, h = self.renderer.GetSize()
+        place = self.legend_opts["place"]
+        shown = bool(self.scalar_bar.GetVisibility())
+        for a in self.legend_card:
+            a.SetVisibility(shown)
+        key = (w, h, self._legend_texts, place)
+        if not w or not self._legend_texts or key == self._legend_fit:
+            return
+        self._legend_fit = key
+        rw = self.renderer.GetRenderWindow()
+        dpi = rw.GetDPI() if rw is not None else 72
+        tr = vtkTextRenderer.GetInstance()
+
+        def width(text: str, tp) -> int:
+            box = [0, 0, 0, 0]
+            return box[1] - box[0] if tr.GetBoundingBox(tp, text, box, dpi) else 8 * len(text)
+        title = width(self._legend_texts[0], self.scalar_bar.GetTitleTextProperty())
+        labels = max(width(t, self.scalar_bar.GetLabelTextProperty()) for t in self._legend_texts[1:])
+        bar, pad = 16, 10
+        px = max(title, bar + 6 + labels) + 2 * pad
+        frac = min(px / w, 0.45)
+        self.scalar_bar.SetWidth(frac)
+        self.scalar_bar.SetBarRatio(min(bar / px, 0.5))
+        x, y = self.scalar_bar.GetPosition()
+        if place == "right":
+            x = max(1.0 - frac - 12.0 / w, 0.0)
+            self.scalar_bar.SetPosition(x, y)
+        m = 8.0                                                 # the card reaches this far around the box of the bar
+        box = (x * w - m, y * h - m, frac * w + 2 * m, self.scalar_bar.GetHeight() * h + 2 * m + 4, 7.0)
+        for actor, outline in zip(self.legend_card, (False, True)):
+            actor.GetMapper().GetInput().DeepCopy(_rounded_rect(*box, outline=outline))
 
     def _show_cells(self, mask: np.ndarray | None) -> None:
         """Draw only the triangles of `mask` (None = all); picking maps the drawn cells back (`_triangle`)."""
@@ -636,7 +802,17 @@ class VtkScene:
         self.probe_actor.VisibilityOff()
         self.probe_label.VisibilityOff()
 
+    def _hl_same(self, what: str, ids) -> bool:
+        """The highlight `what` of the surface shows these ids already (every redraw of the window sets it again)."""
+        key = tuple(ids)
+        if self._hl_keys.get(what) == key:
+            return True
+        self._hl_keys[what] = key
+        return False
+
     def highlight_faces(self, face_ids) -> None:
+        if self._hl_same("faces", face_ids):
+            return
         tris = self._surf["triangles"]
         if not len(tris) or not face_ids:
             self._hl_pd.SetPolys(_empty_polys())
@@ -646,6 +822,8 @@ class VtkScene:
 
     def highlight_curves(self, curve_ids) -> None:
         """Draw the geometry curves with these numbers thick (the picked edges); [] removes them."""
+        if self._hl_same("curves", curve_ids):
+            return
         seg, cid = self._surf.get("curve_segments"), self._surf.get("curve_id")
         if seg is None or not len(seg) or not len(curve_ids):
             self._chl_pd.SetLines(_cells(np.zeros((0, 2), np.int64)))
@@ -654,6 +832,8 @@ class VtkScene:
 
     def highlight_vertices(self, vertex_ids) -> None:
         """Mark the geometry points with these numbers (the picked points); [] removes them."""
+        if self._hl_same("points", vertex_ids):
+            return
         vn, vid = self._surf.get("vertex_node"), self._surf.get("vertex_id")
         if vn is None or not len(vn) or not len(vertex_ids):
             self._vhl_pd.SetVerts(_cells(np.zeros((0, 1), np.int64)))

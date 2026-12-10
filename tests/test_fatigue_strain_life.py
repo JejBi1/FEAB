@@ -152,3 +152,109 @@ def test_fe_strain_life_estimate_and_errors(tmp_path):
     assert any("ESTIMATE" in w for w in out["info"]["warnings"])
     assert "ESTIMATE" in out["info"]["en_parameters"]["Steel"]["source"]
     assert out["cases"]["CA"]["max_damage"] > 0
+
+
+# ------------------------------------------------------------------------------------------------ sequence memory
+
+KM, NM = 1200.0, 0.15                                        # a cyclic curve that yields at the notch
+
+
+def sigma_n(e, K=KM, n=NM):
+    """Neuber on the cyclic curve from zero, by brentq (independent of the kernel)."""
+    return brentq(lambda s: s * ro(s, K, n) - e * e / E, 1e-9, e, xtol=1e-13, rtol=1e-15)
+
+
+def node_run(x, memory, closed=True, notch=enk.NOTCH_NEUBER, mean=enk.EN_SWT, K=KM, n=NM, blocks=1e3):
+    """The kernel on one node with the uniaxial elastic history x (sigma_zz): (damage, safety, strain amplitude)."""
+    F = np.ascontiguousarray(np.asarray(x, float)[:, None])
+    S = np.zeros((1, 6, 1))
+    S[0, 2, 0] = 1.0
+    o = [np.zeros(1) for _ in range(3)]
+    a = [np.array([v]) for v in (E, K, n, SF, B, EF, C)]
+    enk.strain_life_nodes(F, S, np.zeros(1, np.int64), 0, mean, notch, *a, blocks, closed, memory, *o)
+    return o[0][0], o[1][0], o[2][0]
+
+
+def test_memory_constant_amplitude_unchanged():
+    """A stable loop: memory changes nothing (fully reversed, pulsating, tensile and compressive mean; SWT, Morrow)."""
+    for x in ([-500, 500] * 5, [0, 600] * 4, [100, 700] * 3, [-650, 50] * 3):
+        for mean in (enk.EN_SWT, enk.EN_MORROW, enk.EN_NONE):
+            for notch in (enk.NOTCH_NEUBER, enk.NOTCH_GLINKA, enk.NOTCH_NONE):
+                d0, d1 = node_run(x, False, notch=notch, mean=mean), node_run(x, True, notch=notch, mean=mean)
+                assert d1 == pytest.approx(d0, rel=1e-10)
+
+
+def test_memory_local_path_by_hand():
+    """Pseudo-elastic turning points 0 -> 800 -> 200 -> 500 -> 200 -> -800 -> 800 (Neuber, K' 1200, n' 0.15): first
+    loading on the cyclic curve, reversals on the doubled branch with Neuber on the increment
+    (d_sigma = 2 sigma_N(d_e / 2)), the small loop 200 <-> 500 closes and the path continues on the branch from 800,
+    -800 meets the cyclic curve at -sigma_N(800), and back to +sigma_N(800)."""
+    h = np.array([800.0, 200.0, 500.0, 200.0, -800.0, 800.0])
+    ls, le, st = np.empty(6), np.empty(6), np.empty(6, np.int64)
+    enk.local_path(h, 6, 1.0, E, KM, NM, enk.NOTCH_NEUBER, ls, le, st)
+    s1 = sigma_n(800.0)
+    s2 = s1 - 2 * sigma_n(300.0)
+    s3 = s2 + 2 * sigma_n(150.0)
+    assert ls == pytest.approx([s1, s2, s3, s2, -s1, s1], rel=1e-11)
+    e1, e2 = ro(s1, KM, NM), ro(s1, KM, NM) - 2 * ro(sigma_n(300.0), KM, NM)
+    assert le == pytest.approx([e1, e2, e2 + 2 * ro(sigma_n(150.0), KM, NM), e2, -e1, e1], rel=1e-11)
+    assert s1 < 0.7 * 800 and sigma_n(300.0) > 0.95 * 300                 # plastic at 800, nearly elastic at 300
+    # the same 3-reversal history scaled: local path is not proportional (plasticity), the memory loop keeps its range
+    ls2 = np.empty(6)
+    enk.local_path(h, 6, 1.2, E, KM, NM, enk.NOTCH_NEUBER, ls2, le, st)
+    assert ls2[0] == pytest.approx(sigma_n(960.0), rel=1e-11) and ls2[1] == pytest.approx(ls2[3], rel=1e-14)
+
+
+def test_memory_loops_counted_by_rainflow():
+    """ASTM E1049 example as indices: the loops are the rainflow cycles of the turning points."""
+    h = np.array([-2.0, 1, -3, 5, -1, 3, -4, 4, -2])
+    i0, i1, cnt = (np.empty(9, np.int64), np.empty(9, np.int64), np.empty(9))
+    nc = enk.pair_cycles(h, 9, np.empty(9, np.int64), i0, i1, cnt)
+    got = {}
+    for a, b, c in zip(i0[:nc], i1[:nc], cnt[:nc]):
+        got[abs(h[a] - h[b])] = got.get(abs(h[a] - h[b]), 0.0) + c
+    assert got == {3.0: 0.5, 4.0: 1.5, 6.0: 0.5, 8.0: 1.0, 9.0: 0.5}
+
+
+def test_memory_small_cycles_take_the_mean_of_their_position():
+    """Big loop +-800 with 20 small cycles 200 <-> 500 inside it, after the tensile peak: with memory the small loops
+    sit on the unloading branch from +800 (local sigma_max = sigma_N(800) - 2 sigma_N(150), compressive residual
+    stress of the overload) instead of on the curve from zero (sigma_max = sigma_N(500)), so SWT and Morrow give less
+    damage; the mirrored history (small cycles -200 <-> -500 after -800) more damage. Every damage by hand."""
+    big = [800.0, -800.0]
+    for sign in (1.0, -1.0):
+        x = [sign * v for v in [800.0] + [200.0, 500.0] * 20 + [-800.0]]
+        for mean in (enk.EN_SWT, enk.EN_MORROW):
+            d0, d1 = node_run(x, False, mean=mean)[0], node_run(x, True, mean=mean)[0]
+            assert (d1 < d0) if sign > 0 else (d1 > d0)
+            s1, a = sigma_n(800.0), sigma_n(150.0)
+            ea_s, ea_b = ro(a, KM, NM), ro(s1, KM, NM)
+            if sign > 0:
+                lo_mem, lo_old = s1 - 2 * sigma_n(300.0), sigma_n(500.0) - 2 * a     # loop minimum stress
+            else:
+                lo_mem, lo_old = -s1 + 2 * sigma_n(300.0) - 2 * a, -sigma_n(500.0)
+
+            def dmg(lo):
+                hi = lo + 2 * a
+                rev = enk.reversals_to_failure(ea_s, 0.5 * (lo + hi), hi, E, SF, B, EF, C, mean)
+                revb = enk.reversals_to_failure(ea_b, 0.0, s1, E, SF, B, EF, C, mean)
+                return 20 * 2 / rev + 2 / revb
+            assert d1 == pytest.approx(dmg(lo_mem), rel=1e-9) and d0 == pytest.approx(dmg(lo_old), rel=1e-9)
+    assert node_run(big, True)[0] == pytest.approx(node_run(big, False)[0], rel=1e-12)
+
+
+def test_fe_sequence_memory_setting(tmp_path):
+    """Session: sequence_memory 1 (default) and 0 differ for small cycles after an overload, agree for constant
+    amplitude; the method info says which."""
+    s = en_session(tmp_path)
+    pts = [[i, v / 100.0] for i, v in enumerate([0.0, 800.0] + [200.0, 500.0] * 10 + [-800.0, 0.0])]
+    for name, mem in (("m", 1.0), ("o", 0.0)):
+        fatigue(s, name, life_model="strain_life", sequence_memory=mem)
+        channel(s, name, "V", "Z", pts)
+        channel(s, name, "CA", "Z", [[0, -6.0], [1, 6.0]])
+        s.run("solve", analysis=name)
+    m, o = s.results("m"), s.results("o")
+    assert (m.fields["damage"][:, 0] < o.fields["damage"][:, 0]).all()
+    assert np.allclose(m.fields["damage"][:, 1], o.fields["damage"][:, 1], rtol=1e-10)
+    assert m.info["method"]["strain_life"]["sequence_memory"] is True
+    assert o.info["method"]["strain_life"]["sequence_memory"] is False

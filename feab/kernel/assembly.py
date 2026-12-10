@@ -152,10 +152,11 @@ def _incidence(nn, rows, ncol):
     return ptr, ent
 
 
-@nb.njit(cache=True)
-def _node_graph(nn, tets, xi, xj):
+@nb.njit(parallel=True, cache=True)
+def _node_graph(nn, tets, xi, xj, nblk):
     """Upper node graph (b >= a) of the elements and of the extra pairs (xi, xj), columns of a row sorted: two passes over
-    the node -> element incidence with a marker array (a node pair is counted once however many elements share it)."""
+    the node -> element incidence with a marker array (a node pair is counted once however many elements share it). The
+    rows are split into nblk blocks (one per thread, a marker array each); every row is the same as on one thread."""
     eptr, eent = _incidence(nn, tets, tets.shape[1])
     xa = np.concatenate((xi, xj))                                     # the extra pairs in both directions
     xb = np.concatenate((xj, xi))
@@ -169,40 +170,45 @@ def _node_graph(nn, tets, xi, xj):
     for k in range(len(xa)):
         xcol[xfill[xa[k]]] = xb[k]
         xfill[xa[k]] += 1
-    mark = np.full(nn, -1, np.int64)
-    ptr = np.zeros(nn + 1, np.int64)
-    for a in range(nn):                                               # pass 1: count the distinct b >= a of every row
-        c = 0
-        for p in range(eptr[a], eptr[a + 1]):
-            for k in range(tets.shape[1]):
-                b = tets[eent[p], k]
+    cnt = np.zeros(nn, np.int64)
+    for blk in nb.prange(nblk):                                       # pass 1: count the distinct b >= a of every row
+        mark = np.full(nn, -1, np.int32)
+        for a in range(blk * nn // nblk, (blk + 1) * nn // nblk):
+            c = 0
+            for p in range(eptr[a], eptr[a + 1]):
+                for k in range(tets.shape[1]):
+                    b = tets[eent[p], k]
+                    if b >= a and mark[b] != a:
+                        mark[b] = a
+                        c += 1
+            for p in range(xptr[a], xptr[a + 1]):
+                b = xcol[p]
                 if b >= a and mark[b] != a:
                     mark[b] = a
                     c += 1
-        for p in range(xptr[a], xptr[a + 1]):
-            b = xcol[p]
-            if b >= a and mark[b] != a:
-                mark[b] = a
-                c += 1
-        ptr[a + 1] = ptr[a] + c
-    mark[:] = -1
+            cnt[a] = c
+    ptr = np.zeros(nn + 1, np.int64)
+    for a in range(nn):
+        ptr[a + 1] = ptr[a] + cnt[a]
     col = np.empty(ptr[nn], np.int64)
-    for a in range(nn):                                               # pass 2: fill and sort the row
-        q = ptr[a]
-        for p in range(eptr[a], eptr[a + 1]):
-            for k in range(tets.shape[1]):
-                b = tets[eent[p], k]
+    for blk in nb.prange(nblk):                                       # pass 2: fill and sort the rows
+        mark = np.full(nn, -1, np.int32)
+        for a in range(blk * nn // nblk, (blk + 1) * nn // nblk):
+            q = ptr[a]
+            for p in range(eptr[a], eptr[a + 1]):
+                for k in range(tets.shape[1]):
+                    b = tets[eent[p], k]
+                    if b >= a and mark[b] != a:
+                        mark[b] = a
+                        col[q] = b
+                        q += 1
+            for p in range(xptr[a], xptr[a + 1]):
+                b = xcol[p]
                 if b >= a and mark[b] != a:
                     mark[b] = a
                     col[q] = b
                     q += 1
-        for p in range(xptr[a], xptr[a + 1]):
-            b = xcol[p]
-            if b >= a and mark[b] != a:
-                mark[b] = a
-                col[q] = b
-                q += 1
-        col[ptr[a]:ptr[a + 1]].sort()
+            col[ptr[a]:ptr[a + 1]].sort()
     return ptr, col
 
 
@@ -213,18 +219,19 @@ def node_pattern(nn: int, tets: np.ndarray, extra: tuple[np.ndarray, np.ndarray]
         xi = xj = np.zeros(0, np.int64)
     else:
         xi, xj = np.asarray(extra[0], np.int64).ravel(), np.asarray(extra[1], np.int64).ravel()
-    return _node_graph(nn, np.ascontiguousarray(tets, np.int64), xi, xj)
+    return _node_graph(nn, np.ascontiguousarray(tets, np.int64), xi, xj, min(nb.get_num_threads(), max(nn, 1)))
 
 
-@nb.njit(cache=True)
+@nb.njit(parallel=True, cache=True)
 def dof_pattern(nn, nptr, ncol, free, ncomp):
-    """Upper CSR of the free DOFs (DOF = ncomp * node + component; free numbering ascending with the DOF number)."""
+    """Upper CSR of the free DOFs (DOF = ncomp * node + component; free numbering ascending with the DOF number); the rows
+    of a node are counted and filled by one thread (no shared writes)."""
     nf = 0
     for d in range(ncomp * nn):
         if free[d] >= 0:
             nf += 1
     counts = np.zeros(nf, np.int64)
-    for a in range(nn):
+    for a in nb.prange(nn):
         for ci in range(ncomp):
             fa = free[ncomp * a + ci]
             if fa < 0:
@@ -241,7 +248,7 @@ def dof_pattern(nn, nptr, ncol, free, ncomp):
     for r in range(nf):
         indptr[r + 1] = indptr[r] + counts[r]
     indices = np.empty(indptr[nf], np.int32)
-    for a in range(nn):
+    for a in nb.prange(nn):
         for ci in range(ncomp):
             fa = free[ncomp * a + ci]
             if fa < 0:
@@ -263,6 +270,18 @@ def free_numbering(fixed: np.ndarray) -> np.ndarray:
     fm = ~fixed
     free[fm] = np.arange(int(fm.sum()))
     return free
+
+
+CHUNK = 4096                           # elements of one parallel batch (element matrices computed in parallel, then added in order)
+CHUNK_BYTES = 64 * 1024 ** 2           # at most this much scratch per batch
+
+
+def chunks(m: int, per_element: int = 0) -> tuple[int, list[tuple[int, int]]]:
+    """(batch size, [(start, count)]) of m elements: a batch holds at most CHUNK elements and CHUNK_BYTES of scratch
+    (`per_element` bytes each). The kernels compute a batch in parallel and add it serially in element order, so the result
+    does not depend on the number of threads (bit for bit the one of a single loop)."""
+    size = max(1, min(CHUNK, CHUNK_BYTES // max(per_element, 1), m))
+    return size, [(s, min(size, m - s)) for s in range(0, m, size)]
 
 
 @nb.njit(cache=True)
@@ -291,37 +310,58 @@ def _batch_K(nodes, tets, start, count, mat_of, Ctab, DN4, w, Ke_all, dmins):
         dmins[k] = element_K(X, Ctab[mat_of[e]], DN4, w, Ke_all[k], G, CBt)
 
 
-@nb.njit(cache=True)
-def _scatter_K(tets, start, count, free, g, indptr, indices, data, rhs_g, Ke_all):
-    """Scatter precomputed `Ke_all[:count]` into upper CSR `data` and `rhs_g` in deterministic element order."""
-    dof = np.empty(30, np.int64)
-    fr = np.empty(30, np.int64)
-    for k in range(count):
-        e = start + k
-        Ke = Ke_all[k]
-        for i in range(10):
-            n = tets[e, i]
-            for c in range(3):
-                dof[3 * i + c] = 3 * n + c
-                fr[3 * i + c] = free[3 * n + c]
-        for i in range(30):
-            fi = fr[i]
-            if fi < 0:
-                continue
-            for j in range(10):
-                p = -1
+OWNER_SHIFT = 5                        # parallel scatter: blocks of 32 consecutive nodes (rows) dealt out to the threads in turn
+
+
+def owners(n: int) -> tuple[np.ndarray, int]:
+    """(own (n,), nt): the thread (of nt) that writes the rows / values of each node (or row) in a parallel scatter
+    (`_scatter_K`). Every row is written by one thread in element order: bit for bit the result of a single thread."""
+    nt = nb.get_num_threads()
+    return ((np.arange(n, dtype=np.int64) >> OWNER_SHIFT) % nt).astype(np.int32), nt
+
+
+@nb.njit(parallel=True, cache=True)
+def _scatter_K(tets, start, count, free, g, indptr, indices, data, rhs_g, Ke_all, own, nt):
+    """Scatter precomputed `Ke_all[:count]` into upper CSR `data` and `rhs_g` in element order, thread t the rows of the
+    nodes it owns (`owners`)."""
+    for t in nb.prange(nt):
+        dof = np.empty(30, np.int64)
+        fr = np.empty(30, np.int64)
+        for k in range(count):
+            e = start + k
+            mine = False
+            for i in range(10):
+                n = tets[e, i]
+                if own[n] == t:
+                    mine = True
                 for c in range(3):
-                    fj = fr[3 * j + c]
-                    if fj < 0:
-                        gv = g[dof[3 * j + c]]
-                        if gv != 0.0:
-                            rhs_g[fi] -= Ke[i, 3 * j + c] * gv
-                    elif fj >= fi:
-                        if p < 0:
-                            p = _find(indices, indptr[fi], indptr[fi + 1], fj)
-                        else:
-                            p += 1
-                        data[p] += Ke[i, 3 * j + c]
+                    dof[3 * i + c] = 3 * n + c
+                    fr[3 * i + c] = free[3 * n + c]
+            if mine:
+                _scatter_rows(Ke_all[k], dof, fr, t, own, g, indptr, indices, data, rhs_g)
+
+
+@nb.njit(cache=True)
+def _scatter_rows(Ke, dof, fr, t, own, g, indptr, indices, data, rhs_g):
+    """The rows of one element matrix Ke (30, 30) whose node thread t owns."""
+    for i in range(30):
+        fi = fr[i]
+        if fi < 0 or own[dof[i] // 3] != t:
+            continue
+        for j in range(10):
+            p = -1
+            for c in range(3):
+                fj = fr[3 * j + c]
+                if fj < 0:
+                    gv = g[dof[3 * j + c]]
+                    if gv != 0.0:
+                        rhs_g[fi] -= Ke[i, 3 * j + c] * gv
+                elif fj >= fi:
+                    if p < 0:
+                        p = _find(indices, indptr[fi], indptr[fi + 1], fj)
+                    else:
+                        p += 1                              # the next free DOF of the node is the next entry of the row
+                    data[p] += Ke[i, 3 * j + c]
 
 
 @nb.njit(cache=True)
@@ -368,14 +408,14 @@ def assemble_K(nodes, tets, mat_of, Ctab, free, g, indptr, indices, data, rhs_g,
     return dmin
 
 
-@nb.njit(cache=True)
+@nb.njit(parallel=True, cache=True)
 def _element_energies(nodes, tets, mat_of, Ctab, U, DN4, w, out):
-    X = np.empty((10, 3))
-    Ke = np.empty((30, 30))
-    G = np.empty((3, 10))
-    CBt = np.empty((30, 6))
-    ue = np.empty(30)
-    for e in range(tets.shape[0]):
+    for e in nb.prange(tets.shape[0]):                   # one row of `out` per element: no shared writes
+        X = np.empty((10, 3))
+        Ke = np.empty((30, 30))
+        G = np.empty((3, 10))
+        CBt = np.empty((30, 6))
+        ue = np.empty(30)
         for i in range(10):
             for c in range(3):
                 X[i, c] = nodes[tets[e, i], c]
@@ -424,15 +464,42 @@ class ElementError(RuntimeError):
     pass
 
 
+@nb.njit(cache=True)
+def group_pairs_csr(ptr, items):
+    """Upper node pairs (i <= j) of the distinct nodes of every group items[ptr[g]:ptr[g + 1]] (groups as CSR)."""
+    ng = len(ptr) - 1
+    uptr = np.zeros(ng + 1, np.int64)
+    uniq = np.empty(len(items), np.int64)
+    tot = 0
+    for g in range(ng):                                   # the distinct nodes of every group, ascending
+        s = np.sort(items[ptr[g]:ptr[g + 1]])
+        m = uptr[g]
+        for i in range(len(s)):
+            if i == 0 or s[i] != s[i - 1]:
+                uniq[m] = s[i]
+                m += 1
+        uptr[g + 1] = m
+        d = m - uptr[g]
+        tot += d * (d + 1) // 2
+    lo = np.empty(tot, np.int64)
+    hi = np.empty(tot, np.int64)
+    k = 0
+    for g in range(ng):
+        for a in range(uptr[g], uptr[g + 1]):
+            for b in range(a, uptr[g + 1]):
+                lo[k] = uniq[a]
+                hi[k] = uniq[b]
+                k += 1
+    return lo, hi
+
+
 def group_pairs(groups) -> tuple[np.ndarray, np.ndarray] | None:
     """Upper node pairs (i <= j) of every group of nodes (blocks outside the mesh: `feab.kernel.blocks`)."""
-    lo, hi = [], []
-    for s in groups or ():
-        s = np.unique(np.asarray(s, np.int64))
-        a, b = np.triu_indices(len(s))
-        lo.append(s[a])
-        hi.append(s[b])
-    return (np.concatenate(lo), np.concatenate(hi)) if lo else None
+    groups = [np.asarray(s, np.int64).ravel() for s in groups or ()]
+    if not groups:
+        return None
+    ptr = np.concatenate([[0], np.cumsum([len(s) for s in groups])]).astype(np.int64)
+    return group_pairs_csr(ptr, np.concatenate(groups))
 
 
 def assemble(nodes, tets, mat_of, Ctab, fixed: np.ndarray, g: np.ndarray, groups=None):
@@ -450,39 +517,53 @@ def _assemble(nodes, tets, mat_of, Ctab, fixed, g, pairs=None):
     nptr, ncol = node_pattern(nn, tets, pairs)
     indptr, indices = dof_pattern(nn, nptr, ncol, free, 3)
     del nptr, ncol
+    data, rhs_g = assemble_values(nodes, tets, mat_of, Ctab, free, g, indptr, indices)
+    return free, indptr, indices, data, rhs_g
+
+
+def assemble_values(nodes, tets, mat_of, Ctab, free, g, indptr, indices) -> tuple[np.ndarray, np.ndarray]:
+    """The values (data, rhs_g = -K_fc g) of the stiffness on a given pattern (`dof_pattern` of `free`), the elements in
+    parallel batches (bit for bit the serial sum). A per-element elasticity (Ctab (m, 6, 6), mat_of = arange(m)) scales
+    each element on its own (topology: E(x_e) C_e)."""
+    nn = len(nodes)
     data = np.zeros(len(indices))
     rhs_g = np.zeros(int((free >= 0).sum()))
     tets64 = tets.astype(np.int64)
     mat64 = mat_of.astype(np.int64)
     if len(tets64) >= 1024:
-        chunk = 4096
-        Ke_all = np.empty((chunk, 30, 30))
-        dmins = np.empty(chunk)
+        size, parts = chunks(len(tets64))
+        Ke_all = np.empty((size, 30, 30))
+        dmins = np.empty(size)
+        own, nt = owners(nn)
         dmin = 1e300
-        for start in range(0, len(tets64), chunk):
-            cnt = min(chunk, len(tets64) - start)
+        for start, cnt in parts:
             _batch_K(nodes, tets64, start, cnt, mat64, Ctab, TET_DN4, TET_W4, Ke_all, dmins)
             dm_c = float(dmins[:cnt].min())
             if dm_c < dmin:
                 dmin = dm_c
-            _scatter_K(tets64, start, cnt, free, g, indptr, indices, data, rhs_g, Ke_all)
+            _scatter_K(tets64, start, cnt, free, g, indptr, indices, data, rhs_g, Ke_all, own, nt)
     else:
         dmin = assemble_K(nodes, tets64, mat64, Ctab, free, g, indptr, indices, data, rhs_g, TET_DN4, TET_W4)
     if not dmin > 0:
         raise ElementError(f"inverted or degenerate element (smallest Jacobian {dmin:.3g})")
-    return free, indptr, indices, data, rhs_g
+    return data, rhs_g
 
 
-@nb.njit(cache=True)
-def _thermal_forces(nodes, tets, mat_of, Ctab, alpha, dT, N4, DN4, w, F):
+@nb.njit(parallel=True, cache=True)
+def _thermal_batch(nodes, tets, start, count, mat_of, Ctab, alpha, dT, N4, DN4, w, f_all, on):
+    """The nodal force terms f_all (count, 4 points, 30, nc) of a batch in parallel; on[k, q, c] = the point has a term."""
     nc = dT.shape[1]
-    X = np.empty((10, 3))
-    G = np.empty((3, 10))
-    for e in range(tets.shape[0]):
+    for kk in nb.prange(count):
+        e = start + kk
+        for q in range(4):
+            for k in range(nc):
+                on[kk, q, k] = False
         a = alpha[mat_of[e]]
         if a == 0.0:
             continue
         C = Ctab[mat_of[e]]
+        X = np.empty((10, 3))
+        G = np.empty((3, 10))
         for i in range(10):
             for c in range(3):
                 X[i, c] = nodes[tets[e, i], c]
@@ -494,6 +575,7 @@ def _thermal_forces(nodes, tets, mat_of, Ctab, alpha, dT, N4, DN4, w, F):
                     t += N4[q, i] * dT[tets[e, i], k]
                 if t == 0.0:
                     continue
+                on[kk, q, k] = True
                 # sigma_th = C (alpha t) (1, 1, 1, 0, 0, 0), Voigt xx yy zz xy xz yz
                 s0 = (C[0, 0] + C[0, 1] + C[0, 2]) * a * t
                 s1 = (C[1, 0] + C[1, 1] + C[1, 2]) * a * t
@@ -504,15 +586,37 @@ def _thermal_forces(nodes, tets, mat_of, Ctab, alpha, dT, N4, DN4, w, F):
                 f = det * w
                 for i in range(10):                          # B^T sigma_th of node i (the sparse columns of `element_K`)
                     gx, gy, gz = G[0, i], G[1, i], G[2, i]
-                    n3 = 3 * tets[e, i]
-                    F[n3, k] += (gx * s0 + gy * s3 + gz * s4) * f
-                    F[n3 + 1, k] += (gy * s1 + gx * s3 + gz * s5) * f
-                    F[n3 + 2, k] += (gz * s2 + gx * s4 + gy * s5) * f
+                    f_all[kk, q, 3 * i, k] = (gx * s0 + gy * s3 + gz * s4) * f
+                    f_all[kk, q, 3 * i + 1, k] = (gy * s1 + gx * s3 + gz * s5) * f
+                    f_all[kk, q, 3 * i + 2, k] = (gz * s2 + gx * s4 + gy * s5) * f
+
+
+@nb.njit(parallel=True, cache=True)
+def _thermal_scatter(tets, start, count, f_all, on, F, own, nt):
+    """Add a batch of `_thermal_batch` in element order; thread t writes the forces of its nodes (`owners`)."""
+    for t in nb.prange(nt):
+        for kk in range(count):
+            e = start + kk
+            for i in range(10):
+                if own[tets[e, i]] != t:
+                    continue
+                n3 = 3 * tets[e, i]
+                for q in range(4):                           # the points in order: the sums of one thread
+                    for k in range(F.shape[1]):
+                        if on[kk, q, k]:
+                            for c in range(3):
+                                F[n3 + c, k] += f_all[kk, q, 3 * i + c, k]
 
 
 def thermal_forces(nodes, tets, mat_of, Ctab, alpha, dT: np.ndarray) -> np.ndarray:
     """Equivalent nodal forces of the thermal strain alpha dT (dT (n, nc) nodal, at the same 4 points as K) -> (3n, nc)."""
-    F = np.zeros((3 * len(nodes), dT.shape[1]))
-    _thermal_forces(nodes, tets.astype(np.int64), mat_of.astype(np.int64), Ctab, np.asarray(alpha, float), np.ascontiguousarray(dT, float),
-                    TET_N4, TET_DN4, TET_W4, F)
+    nc = dT.shape[1]
+    F = np.zeros((3 * len(nodes), nc))
+    tets64, mat64, a, dT = tets.astype(np.int64), mat_of.astype(np.int64), np.asarray(alpha, float), np.ascontiguousarray(dT, float)
+    size, parts = chunks(len(tets64), 8 * 121 * nc)
+    fq, on = np.empty((size, 4, 30, nc)), np.empty((size, 4, nc), np.bool_)
+    own, nt = owners(len(nodes))
+    for s, c in parts:
+        _thermal_batch(nodes, tets64, s, c, mat64, Ctab, a, dT, TET_N4, TET_DN4, TET_W4, fq, on)
+        _thermal_scatter(tets64, s, c, fq, on, F, own, nt)
     return F

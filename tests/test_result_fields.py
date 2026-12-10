@@ -20,6 +20,30 @@ def test_principal_stresses_of_known_states():
     assert P[2].sum() == pytest.approx(60.0) and np.all(np.diff(P, axis=1) <= 0)
 
 
+def test_closed_form_principal_stresses_match_lapack_also_for_double_values():
+    """The closed form of the cubic, LAPACK where two principal stresses are (nearly) equal: to 1e-12 of the stress
+    everywhere, ordered, float64."""
+    rng = np.random.default_rng(7)
+    rows = [rng.standard_normal((2000, 6)) * 100, rng.standard_normal((200, 6)) + 1e4,
+            np.array([[5.0, 5, 5, 0, 0, 0], [0.0] * 6, [0, 0, 0, 3.0, 3, 3], [1.0, 1, 0, 0, 0, 0], [1e-300, 0, 0, 0, 0, 0],
+                      [2.0, 2, 1, 0, 0, 1e-9]])]
+    for _ in range(600):                                     # rotated tensors with two equal or nearly equal values
+        lam = rng.standard_normal(3) * 100
+        lam[1] = lam[0 if rng.random() < 0.5 else 2] * (1 + 10.0 ** rng.uniform(-16, -1))
+        Q, _ = np.linalg.qr(rng.standard_normal((3, 3)))
+        T = Q @ np.diag(lam) @ Q.T + (1e3 if rng.random() < 0.3 else 0.0) * np.eye(3)
+        rows.append(np.array([[T[0, 0], T[1, 1], T[2, 2], T[0, 1], T[0, 2], T[1, 2]]]))
+    S = np.vstack(rows)
+    P = principal_stresses(S)
+    T = np.zeros((len(S), 3, 3))
+    for c, (i, j) in enumerate(((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2))):
+        T[:, i, j] = T[:, j, i] = S[:, c]
+    ref = np.linalg.eigvalsh(T)[:, ::-1]
+    scale = np.maximum(np.abs(S).max(axis=1), 1e-300)
+    assert P.dtype == np.float64 and (np.abs(P - ref).max(axis=1) / scale).max() < 1e-12
+    assert np.all(np.diff(P, axis=1) <= 0)
+
+
 def test_static_view_has_principal_fields():
     n = 4
     S = np.zeros((n, 6, 1))

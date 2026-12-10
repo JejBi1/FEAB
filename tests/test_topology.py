@@ -59,3 +59,15 @@ def test_session_and_refusals(tmp_path):
     assert "density [-]" in v.fields and np.all(v.field("density [-]", 0) <= 1.0)
     with pytest.raises(Exception, match="volume_fraction"):
         topology.solve(model(volume_fraction=1.5)[2])
+
+
+def test_float32_iterations_give_the_float64_design(monkeypatch):
+    """Iterations with a float32 factor (+ refinement, as a large model) give the design of float64 iterations; the
+    final design is solved in float64 again."""
+    _, _, dm = model(volume_fraction=0.4, iterations=8)
+    r64 = topology.solve(dm)
+    monkeypatch.setattr(topology, "ITERATION_MIXED_GB", 0.0)
+    r32 = topology.solve(dm)
+    assert np.abs(r32.element_density - r64.element_density).max() < 1e-6
+    assert r32.compliance == pytest.approx(r64.compliance, rel=1e-8)
+    assert r32.info["plan"]["precision"] == "float64" and np.abs(r32.U - r64.U).max() < 1e-8 * np.abs(r64.U).max()

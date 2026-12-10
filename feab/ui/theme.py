@@ -87,6 +87,36 @@ _ICONS: dict[str, str] = {
     "weld": '<path d="M3 20h18M10 20V5"/><path d="M10 20v-6l6 6z"/>',
     "steel": '<path d="M5 4h14M5 20h14M12 4v16"/>',
     "sine": '<path d="M2 12c2.7-8 5.3-8 8 0s5.3 8 8 0c1-3 2.5-4 4-4"/>',
+    # analytic calculators
+    "beam": '<path d="M2 11h20"/><path d="m5 11-2.5 4h5zm14 0-2.5 4h5z"/><path d="M12 2v5.5m-2-2 2 2 2-2"/>',
+    "cbeam": '<path d="M1 11h22"/><path d="m4 11-2 3.5h4zm8 0-2 3.5h4zm8 0-2 3.5h4z"/><path d="M8 4v4m8-4v4"/>',
+    "curved": '<path d="M3 21A15 15 0 0 1 21 5"/><path d="M8 21A10 10 0 0 1 21 10"/>',
+    "ring": '<circle cx="12" cy="12" r="6.5"/><path d="M12 1v3.5m-2-2 2 2 2-2M12 23v-3.5m-2 2 2-2 2 2"/>',
+    "torsion": '<path d="M2 12h13"/><rect x="15" y="8.5" width="6" height="7" rx="1"/><path d="M9 6.5a5.5 5.5 0 1 0 0 11"/>'
+               '<path d="m7 15.5 2 2-2 2"/>',
+    "column": '<path d="M7 3h10M7 21h10"/><path d="M12 3c3 4 3 14 0 18"/><path d="M12 3v18" stroke-dasharray="2 2"/>',
+    "boltgroup": '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8" cy="8" r="2"/><circle cx="16" cy="8" r="2"/>'
+                 '<circle cx="8" cy="16" r="2"/><circle cx="16" cy="16" r="2"/>',
+    "lap": '<path d="M2 8.5h13v3.5H2zM9 12h13v3.5H9z"/><path d="M5 6.5 2 10m19 7.5-3-3.5"/>',
+    "pressfit": '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.5"/><path d="M12 4.5v3m0 9v3m-7.5-7.5h3m9 0h3"/>',
+    "snap": '<path d="M3 21h5V6h7l5 5h-7"/><path d="M8 11.5h3"/>',
+    "plate": '<path d="M2 16 8 10h14l-6 6z"/><path d="M14 2v6m-2-2 2 2 2-2"/>',
+    "damping": '<path d="M2 12c1.5-8 3-8 4.5 0s3 6 4.5 0 2.5-4 3.5 0 2 2.5 3 0 1.5-1.5 4.5 0"/>',
+    "friction": '<path d="M2 20 22 8v12z"/><path d="m7 15.5 6-3.6 2.2 3.6-6 3.6z" transform="translate(0 -3.5)"/>',
+    "spring": '<path d="M12 1.5v3l-5.5 2 11 3-11 3 11 3-11 3 5.5 2v3"/>',
+    "key": '<circle cx="12" cy="13" r="9"/><circle cx="12" cy="13" r="5"/><rect x="10" y="6" width="4" height="4" rx=".5"/>',
+    "pin": '<path d="M3 7h7v10H3M21 7h-7v10h7"/><path d="M10 9.5h4m-4 5h4"/><rect x="6" y="11" width="12" height="2" rx="1"/>',
+    "rivet": '<path d="M2 8h14v4H2zM8 12h14v4H8z"/><path d="M10.5 6.5a1.5 1.5 0 0 1 3 0v11a1.5 1.5 0 0 1-3 0z"/>',
+    "flange": '<path d="M4 3v18M10 3v18M14 3v18M20 3v18"/><path d="M4 3h6M4 21h6M14 3h6M14 21h6"/><path d="M10 8h4m-4 8h4"/>'
+              '<path d="M2 12h20" stroke-dasharray="2 2"/>',
+    "sn": '<path d="M3 3v18h18"/><path d="M6 6c3 1 5 4 8 8h7"/><path d="M14 14v7" stroke-dasharray="2 2"/>',
+    "hardness": '<path d="M12 2v6m-4 0h8l-4 6z"/><path d="M3 16h18v5H3z"/><path d="M10 16l2-2 2 2"/>',
+    "shaft": '<path d="M2 10h5V8h10v2h5v4h-5v2H7v-2H2z"/><path d="M7 8v8m10-8v8"/>',
+    "rotor": '<path d="M2 12h20"/><ellipse cx="9" cy="12" rx="1.6" ry="6"/><ellipse cx="15" cy="12" rx="1.6" ry="6"/>'
+             '<path d="M19 6a6 6 0 0 1 0 12"/><path d="m17.5 17.5 1.5.5-.5 1.5"/>',
+    "crack": '<path d="M3 4h18v16H3z"/><path d="m3 12 5-1 2 2 3-3 2 1"/>',
+    "bearing": '<circle cx="12" cy="12" r="9.5"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="4.8" r="1.6"/>'
+               '<circle cx="12" cy="19.2" r="1.6"/><circle cx="4.8" cy="12" r="1.6"/><circle cx="19.2" cy="12" r="1.6"/>',
 }
 ICON_NAMES = frozenset(_ICONS)
 ICON_SIZES = {"small": 16, "medium": 22, "large": 32}     # px of the ribbon icons (View > Icon size); bars: `bar_icon_px`
@@ -197,8 +227,31 @@ def svg_icon(name: str, color: str = "#1f2937", size: int = 16) -> QIcon:
     return icon
 
 
+CHEVRONS = {"up": "m6 15 6-6 6 6", "down": "m6 9 6 6 6-6"}
+
+
+def arrow_files(name: str = "light") -> dict[str, str]:
+    """Chevron images (SVG files in the cache folder: a style sheet takes images only by path) for the spin boxes and the
+    combo boxes of a theme: up, down and their disabled forms up_off, down_off. Paths with '/' as Qt wants them."""
+    from PySide6.QtCore import QStandardPaths
+    c = palette(name)
+    folder = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.CacheLocation) or ".") / "feab-arrows"
+    folder.mkdir(parents=True, exist_ok=True)
+    out = {}
+    for key, color in (("", c["icon"]), ("_off", c["muted"])):
+        for d, path in CHEVRONS.items():
+            f = folder / f"{name}_{d}{key}.svg"
+            svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" '
+                   f'stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="{path}"/></svg>')
+            if not f.is_file() or f.read_text(encoding="utf-8") != svg:
+                f.write_text(svg, encoding="utf-8")
+            out[d + key] = f.as_posix()
+    return out
+
+
 def stylesheet(name: str = "light") -> str:
     c = palette(name)
+    arrows = arrow_files(name)
     return f"""
 QMainWindow, QDialog, QWidget {{
     background: {c["panel"]};
@@ -341,6 +394,42 @@ QLabel#ribbonCaption {{
     letter-spacing: 1.5px;
     padding-bottom: 1px;
 }}
+QWidget#startPage {{
+    background: {c["chrome"]};
+}}
+QLabel#startTitle {{
+    font-size: 26pt;
+    font-weight: 700;
+    color: {c["sel_bg"]};
+}}
+QLabel#startSub, QLabel#startCardText {{
+    color: {c["muted"]};
+}}
+QPushButton#startAction {{
+    text-align: left;
+    padding: 8px 12px;
+    font-size: 10pt;
+}}
+QFrame#startCard {{
+    background: {c["panel"]};
+    border: 1px solid {c["border_soft"]};
+    border-radius: 8px;
+}}
+QFrame#startCard:hover {{
+    border-color: {c["sel_bg"]};
+}}
+QToolButton#startPicture {{
+    border: none;
+    background: transparent;
+}}
+QLabel#startCardTitle {{
+    font-weight: 600;
+    font-size: 10pt;
+}}
+QLabel#startCardTags {{
+    color: {c["caption"]};
+    font-size: 8pt;
+}}
 QFrame#ribbonSep {{
     color: {c["border_soft"]};
 }}
@@ -353,6 +442,68 @@ QTreeWidget, QTableWidget, QPlainTextEdit, QLineEdit, QComboBox, QSpinBox, QDoub
     border: 1px solid {c["border"]};
     selection-background-color: {c["sel_bg"]};
     selection-color: {c["sel_fg"]};
+}}
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
+    border-radius: 4px;
+    padding: 2px 4px;
+    min-height: 20px;
+}}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
+    border-color: {c["sel_bg"]};
+}}
+QSpinBox, QDoubleSpinBox {{
+    padding-right: 22px;
+}}
+QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-origin: border;
+    width: 20px;
+    border: none;
+    border-left: 1px solid {c["border_soft"]};
+    background: transparent;
+}}
+QSpinBox::up-button, QDoubleSpinBox::up-button {{
+    subcontrol-position: top right;
+    border-top-right-radius: 4px;
+}}
+QSpinBox::down-button, QDoubleSpinBox::down-button {{
+    subcontrol-position: bottom right;
+    border-bottom-right-radius: 4px;
+}}
+QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover {{
+    background: {c["btn_hover"]};
+}}
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow {{
+    image: url("{arrows["up"]}");
+    width: 11px;
+    height: 11px;
+}}
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{
+    image: url("{arrows["down"]}");
+    width: 11px;
+    height: 11px;
+}}
+QSpinBox::up-arrow:disabled, QDoubleSpinBox::up-arrow:disabled {{
+    image: url("{arrows["up_off"]}");
+}}
+QSpinBox::down-arrow:disabled, QDoubleSpinBox::down-arrow:disabled {{
+    image: url("{arrows["down_off"]}");
+}}
+QComboBox {{
+    padding-right: 22px;
+}}
+QComboBox::drop-down {{
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 20px;
+    border: none;
+}}
+QComboBox::down-arrow {{
+    image: url("{arrows["down"]}");
+    width: 10px;
+    height: 10px;
+}}
+QComboBox::down-arrow:disabled {{
+    image: url("{arrows["down_off"]}");
 }}
 QComboBox QAbstractItemView {{
     background: {c["input"]};

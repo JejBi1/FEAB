@@ -9,9 +9,10 @@ import numpy as np
 import pytest
 
 from feab.app import CommandError, Session
-from feab.app.results_api import (ResultView, describe, locate_point, modal_rows, pick_hotspots, safety_rows, unit_of,
+from feab.app.results_api import (ResultView, describe, locate_point, modal_rows, safety_rows, unit_of,
                                   write_vtu)
 from feab.post import BucklingResults, ThermalResults
+from feab.post.convergence import pick_peaks
 from tests.helpers import box_mesh
 
 L = (10.0, 10.0, 60.0)
@@ -169,7 +170,7 @@ def test_hotspots(sess):
     assert low["spots"][0]["value"] == pytest.approx(np.linalg.norm(res.U[:, :, 1], axis=1).min())
     tr = sess.run("hotspots", analysis="Trans", field="|U| [mm]", n=1, step=0)
     assert tr["time_s"] == 0.0
-    ids = pick_hotspots(np.array([1.0, 5.0, 4.9, 0.0]), np.array([[0, 0, 0], [10, 0, 0], [10.5, 0, 0], [20, 0, 0]], float), 3, 2.0)
+    ids = pick_peaks(np.array([1.0, 5.0, 4.9, 0.0]), np.array([[0, 0, 0], [10, 0, 0], [10.5, 0, 0], [20, 0, 0]], float), 3, 2.0)
     assert ids == [1, 0, 3]                                                             # node 2 is within 2 mm of node 1
 
 
@@ -283,3 +284,37 @@ def test_frame_results_have_an_overview_but_no_nodal_fields(tmp_path):
             s.run(cmd, analysis="Static", **({"point": [0, 0, 0]} if cmd == "probe_point" else {}))
     assert s._mesh is None                                                       # nothing meshed for it
     s.close()
+
+
+def test_locate_point_in_tri6_of_a_2d_section_and_of_a_shell(tmp_path):
+    """tri6 meshes (2D sections, shells): the shape functions of the element that holds the point, not the nearest node;
+    a shell: the foot of the point on the curved mid-surface."""
+    from feab.app import verification as V
+    s = V._planar(tmp_path / "p", "occ.addDisk(0, 0, 0, 100, 60)")
+    s.run("set_mesh", size=15.0)
+    s.run("mesh")
+    m = s.mesh_object()
+    assert not len(m.tets) and len(m.tris)
+    f = lambda p: 3 * p[..., 0] ** 2 - p[..., 0] * p[..., 1] + 2 * p[..., 1] + 7      # quadratic: exact inside (straight tri6)
+    for p in ([10.3, -7.7, 0.0], [-55.5, 20.1, 0.0], [0.0, 0.0, 0.0]):
+        nodes, w, meta = locate_point(m, p)
+        assert meta["method"] == "interpolated" and meta["element_type"] == "tri6" and meta["inside"] and len(nodes) == 6
+        assert np.allclose(w @ m.nodes[nodes], p, atol=1e-9)
+        assert float(w @ f(m.nodes[nodes])) == pytest.approx(float(f(np.array(p))), rel=1e-9, abs=1e-9)
+    with pytest.raises(CommandError, match="outside the mesh"):
+        locate_point(m, [99.0, 59.0, 0.0])
+    R = 100.0                                                                     # a cylinder shell (axis z), curved tri6
+    sh = V._planar(tmp_path / "s", f"o = occ.addPoint(0, 0, 0); a = occ.addPoint({R}, 0, 0); b = occ.addPoint(0, {R}, 0); "
+                                   f"occ.extrude([(1, occ.addCircleArc(a, o, b))], 0, 0, 80)")
+    sh.run("set_mesh", size=20.0)
+    sh.run("mesh")
+    m = sh.mesh_object()
+    c = np.radians(33.0)
+    p = np.array([R * np.cos(c), R * np.sin(c), 47.0])
+    nodes, w, meta = locate_point(m, p)
+    assert meta["element_type"] == "tri6" and meta["inside"] and meta["distance_mm"] < 0.05
+    assert float(w @ m.nodes[nodes, 2]) == pytest.approx(47.0, abs=1e-3)       # the foot point is the point
+    _, _, off = locate_point(m, p * [1.002, 1.002, 1.0])                        # 0.2 mm off the surface: within 5 %
+    assert off["distance_mm"] == pytest.approx(0.2, abs=0.05)
+    with pytest.raises(CommandError, match="outside the mesh"):
+        locate_point(m, p * [1.3, 1.3, 1.0])

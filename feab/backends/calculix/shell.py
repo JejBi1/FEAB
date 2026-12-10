@@ -6,8 +6,12 @@ CalculiX conventions (CalculiX 2.23 User's Manual, shell elements; checked by tr
   OFFSET; a nodal force acts on the mid-surface). The .frd holds the expanded nodes only; the element block (3C) lists them in the order [0:3] corners at -t/2, [3:6] corners at +t/2,
   [6:9] mid-sides at -t/2, [9:12] corners at the mid-surface, [12:15] mid-sides at +t/2. "+" = the element normal
   (x1 - x0) x (x2 - x0);
-- *BOUNDARY DOF 1-3 = translations, DOF 4-6 = rotations of the shell node; the rotation about the shell normal (drilling)
-  is not held alone (only with all three rotations), so FEAB leaves it out of a partial rotation constraint;
+- *BOUNDARY DOF 1-3 = translations, DOF 4-6 = rotations of the shell node (in its *TRANSFORM axes, else global); a held
+  rotation ties the expanded nodes to a knot, and a held rotation about the shell normal (drilling) locks the wall unless
+  all three rotations are held: rx and ry held where the normal lies in the x-y plane (a symmetry plane z = const across
+  the shell) made the Scordelis-Lo roof 8-11 x too stiff. FEAB leaves the drilling out of a partial rotation constraint
+  (`feab.analyses._shell.ShellContext`): a single rotation along the normal is dropped, two held rotations whose plane
+  contains the normal become the one rotation about n x w (w = the free axis) in local node axes (*TRANSFORM);
 - *NODE PRINT of the shell nodes gives U (mid-surface) and RF = the sum of the forces of its expanded nodes with 7
   significant digits; the moments of the expanded-node forces come from the .frd (6 significant digits);
 - loads are consistent nodal forces and moments (*CLOAD DOF 1-6), never *DLOAD, so FEAB and CalculiX see the same load

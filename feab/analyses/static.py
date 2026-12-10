@@ -1,5 +1,8 @@
 """Linear static analysis: one assembly, one factorization, all load cases in one solve.
 
+Precision "auto": a large model (float64 factor plan at least `MIXED_GB`) takes a float32 factor with refinement in float64
+(half the memory, 0.6 of the factor time); the refinement must converge to 1e-8, else the factor is repeated in float64.
+
 A temperature change of a load case (uniform or taken from a heat analysis) adds the thermal forces at the 4 Gauss
 points of the stiffness, and the stresses are C (eps - alpha dT) at the same points, so the equilibrium check stays exact.
 
@@ -38,21 +41,28 @@ import time
 
 import numpy as np
 
+from feab.analyses import _hex
 from feab.analyses._space import Space
 from feab.discrete import DiscreteModel
 from feab.kernel.assembly import thermal_forces
 from feab.kernel.constraints import preload_gaps
-from feab.kernel.recovery import recover, von_mises
-from feab.kernel.solver import Factorization, add_warnings
+from feab.kernel.recovery import recover, recover_sides, von_mises
+from feab.kernel.solver import MIXED_GB, Factorization, add_warnings
 from feab.post import EQUILIBRIUM_TOL, EquilibriumError, StaticResults, reactions_and_balance
 
 PHYSICS = "structural"
 SETTINGS: dict[str, float | None] = {}      # setting -> default (None = required)
 CONSTRAINTS = True                          # eliminates constraint equations between nodes (bolts: `_space.Space`)
+HEX20 = True                                # a hex20 / wedge15 mesh is solved in CalculiX (`_hex`)
+TEMPERATURE_FIELD = True                    # temperature-dependent materials on the temperature field of the cases (`_by_temperature`)
 Results = StaticResults
 
 
 def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0) -> StaticResults:
+    if _hex.is_hex(dm):
+        return _hex.solve_static(dm, threads)
+    if "temperature_tables" in dm.info and "T_ref" in dm.arrays:
+        return _by_temperature(dm, budget_gb=budget_gb, precision=precision, threads=threads)
     t = {}
     t0 = time.perf_counter()
     space = Space(dm)
@@ -85,7 +95,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         B = np.hstack([B, sysm.elongation_loads(cut)])                     # load cases | homogeneous unit elongations
     t["assembly"] = time.perf_counter() - t0
     fac = Factorization(space.n, space.indptr, space.indices, space.dK, budget_gb=budget_gb, precision=precision,
-                        threads=threads, nrhs=B.shape[1])
+                        threads=threads, nrhs=B.shape[1], mixed_above_gb=MIXED_GB)    # a large model: float32 + refinement
     X, sinfo = fac.solve(B)
     t.update(fac.times)
     plan, fwarn = fac.plan.as_dict(), list(fac.warnings)
@@ -163,10 +173,52 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     if dT is not None:
         info["alpha"] = [float(x) for x in alpha]          # with dT: a prestressed state (buckling, modal) needs both
     res = StaticResults(names, Um.reshape(len(dm.nodes), 3, -1), S, von_mises(S), reactions, balance, info, dT)
+    if "elem_part" in dm.arrays:                          # nodes shared by parts: the stresses averaged per part as well
+        res = res.with_sides(recover_sides(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, Um, dm.arrays["elem_part"], alpha, dT))
     if dm.info.get("combinations"):                       # load combinations: superposition, appended as cases
         from feab.model import Combination
         from feab.post.combinations import append_static
         res = append_static(res, [Combination(**c) for c in dm.info["combinations"]])
+    return res
+
+
+def _by_temperature(dm: DiscreteModel, **kw) -> StaticResults:
+    """Temperature-dependent materials: E, nu and the secant alpha of every element at its mean temperature T_ref + dT
+    (`feab.kernel.temperature`), evaluated once per temperature field; the cases of one field share the stiffness (one
+    solve), the others are solved one field after another (a case without a temperature load is at T_ref)."""
+    from feab.discrete import DiscretizationError
+    from feab.kernel import temperature as kt
+    a, info = dm.arrays, dict(dm.info)
+    tabs, consts = info.pop("temperature_tables"), info.pop("material_constants")
+    T_ref, dT = float(a["T_ref"][0]), a["dT"]
+    fields: dict[bytes, list[int]] = {}
+    for k in range(dT.shape[1]):
+        fields.setdefault(dT[:, k].tobytes(), []).append(k)
+    groups = list(fields.values())
+    if len(groups) > 1 and (dm.info.get("combinations") or any(k.startswith(("con_", "curve_", "blk_")) for k in a)):
+        raise DiscretizationError("temperature-dependent materials with bolts, springs or load combinations: one temperature "
+                                  "field for all load cases of the analysis (or one analysis per field)")
+    out, Trange = [], [np.inf, -np.inf]
+    for idx in groups:
+        Te = kt.element_mean(dm.tets, T_ref + dT[:, idx[0]])
+        Trange = [min(Trange[0], float(Te.min())), max(Trange[1], float(Te.max()))]
+        C, al = kt.element_elasticity(dm.Ctab, dm.mat_of, a["alpha"], tabs, consts, Te)
+        sub = dc.replace(dm, mat_of=np.arange(len(dm.tets), dtype=np.int32), Ctab=C, F=dm.F[:, idx], info=info,
+                         case_names=[dm.case_names[k] for k in idx], arrays={**a, "alpha": al, "dT": dT[:, idx]})
+        out.append(solve(sub, **kw))
+    res = out[0]
+    if len(out) > 1:
+        order = np.argsort([k for idx in groups for k in idx])
+        cat = lambda f: np.concatenate([getattr(r, f) for r in out], axis=-1)[..., order]   # noqa: E731
+        res = dc.replace(res, case_names=list(dm.case_names), U=cat("U"), S=cat("S"), vm=cat("vm"), dT=cat("dT"),
+                         reactions={n: r.reactions[n] for r in out for n in r.case_names},
+                         equilibrium={n: r.equilibrium[n] for r in out for n in r.case_names},
+                         side_S=cat("side_S") if all(r.side_S is not None for r in out) else None)
+        if res.side_S is None:
+            res = dc.replace(res, side_node=None, side_part=None)
+    res.info.update(temperature_tables=tabs, material_constants=consts, alpha=[float(x) for x in a["alpha"]],
+                    temperature_dependent={"T_ref": T_ref, "temperature_fields": len(groups), "element_T_range": Trange,
+                                           "rule": "E, nu, secant alpha at the element mean temperature"})
     return res
 
 

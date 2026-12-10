@@ -81,3 +81,39 @@ def test_axial_mode_of_a_fixed_free_bar():
     j = int(np.argmax(z_share))
     assert r.frequencies[j] == pytest.approx(f_ax, rel=0.01)
     assert z_share[j] == pytest.approx(8 / np.pi ** 2, rel=0.02)
+
+
+@pytest.mark.parametrize("dz", [0.0, -5.0, 4000.0])
+def test_supported_body_with_rigid_motions_passes_on_any_placement(dz):
+    """uz = 0 on every face leaves x, y and rz free (3 zero modes of a supported body, NAFEMS FV52): the small shift of a
+    positive definite K made the elastic residuals eps lam / s (1.6e-8, rejected depending on the placement); the
+    free-body shift is used once zero modes appear, and the zero modes are measured by the backward error."""
+    m = box_mesh((100, 100, 10), (6, 6, 1))
+    m.nodes = m.nodes + [0.0, 0.0, dz]
+    r = run(project([{"kind": "displacement", "selection": f"F{i}", "uz": 0.0} for i in range(1, 7)], modes=6), m)
+    assert "Lanczos" in r.info["method"] and r.info.get("zero_modes_shift")
+    assert np.all(r.frequencies[:3] < 1e-3 * r.frequencies[3]) and r.info["max_residual"] < 1e-9
+
+
+def test_residual_check_rejects_a_wrong_pair():
+    """The scale-aware check still refuses a wrong pair: an elastic vector off by 1e-3 of another mode, a wrong
+    eigenvalue, and a 'zero' mode that is no rigid motion."""
+    from feab.analyses import _eigen
+    from feab.analyses._space import Space
+    from feab.kernel.solver import Upper
+    m = box_mesh((20, 20, 60), (2, 2, 6))
+    p = project([], modes=4)
+    dm = build(p, m, p.analyses[0], "structural", None, {**modal.SETTINGS, **p.analyses[0].settings}, False)
+    st = Space.homogeneous(dm)
+    K, M = Upper(st.n, st.indptr, st.indices, st.dK), Upper(st.n, st.indptr, st.indices, st.consistent_mass())
+    md = _eigen.modal_modes(K, M, st.n, st.indptr, st.indices, st.dK, st.consistent_mass(), 4, free_body=True)
+    lam, V, zero = md.lam, md.vecs, md.rigid
+    assert _eigen.check_residuals(_eigen.residuals(K, M, lam, V), zero=zero) < 1e-8
+    bad = V.copy()
+    bad[:, 6] += 1e-3 * V[:, 7] / np.linalg.norm(V[:, 7]) * np.linalg.norm(V[:, 6])
+    with pytest.raises(_eigen.EigenError):
+        _eigen.check_residuals(_eigen.residuals(K, M, lam, bad), zero=zero)
+    with pytest.raises(_eigen.EigenError):
+        _eigen.check_residuals(_eigen.residuals(K, M, lam * np.where(zero, 1.0, 1 + 1e-3), V), zero=zero)
+    with pytest.raises(_eigen.EigenError, match="rigid-body"):
+        _eigen.check_residuals(_eigen.residuals(K, M, lam, np.column_stack([V[:, 6], V[:, 1:]])), zero=zero)

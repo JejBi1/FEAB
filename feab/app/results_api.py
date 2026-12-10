@@ -8,8 +8,8 @@ extract_fields` is built on it. Commands (all read-only):
 - `result_fields(analysis)`: fields per case (mode) with min / max, their nodes and, for time results, per output time.
 - `result_overview(analysis)`: tables for the result panel (extremes, reactions and the equilibrium check, warnings,
   safety against Re / Rm per part, modal table).
-- `probe_point(analysis, point, ...)`: the value of the fields at a point (tet10 interpolation in the element that contains
-  it), optionally the history over the output times.
+- `probe_point(analysis, point, ...)`: the value of the fields at a point (interpolation with the shape functions of the
+  tet10, hex20 / wedge15 or tri6 element that contains it), optionally the history over the output times.
 - `hotspots(analysis, case, field, n)`: the n largest (or smallest) local extrema of a field.
 - `export_results(analysis, path, format)`: CSV of the nodal values or VTU (quadratic tetrahedra) for ParaView (writes a
   file, so it is not marked read-only).
@@ -91,9 +91,36 @@ def stress_tensors(S6: np.ndarray) -> np.ndarray:
     return T
 
 
+PRINCIPAL_NEAR_DOUBLE = 1e-6   # |r| above 1 - this in the closed form: two principal stresses (nearly) equal, LAPACK instead
+PRINCIPAL_TINY = 1e-140        # a deviator below this [MPa] (its square underflows): LAPACK unless the stress is zero
+
+
 def principal_stresses(S6: np.ndarray) -> np.ndarray:
-    """(n, 3) principal stresses S1 >= S2 >= S3 of stresses (n, 6) in the FEAB order."""
-    return np.linalg.eigvalsh(stress_tensors(S6))[:, ::-1]
+    """(n, 3) principal stresses S1 >= S2 >= S3 of stresses (n, 6) in the FEAB order.
+
+    Closed form of the cubic (trigonometric, Smith 1961; the scalar one of the kernels is `feab.kernel.rainflow.principal`),
+    vectorized: ~15 times faster than `eigvalsh`. Where two principal stresses are (nearly) equal the acos loses digits
+    (its slope grows as 1 / sqrt(1 - r^2)); those rows are solved by `eigvalsh`, so every row is exact to ~1e-13 of the
+    stress magnitude."""
+    S6 = np.asarray(S6, float)
+    sx, sy, sz, txy, txz, tyz = (S6[:, c] for c in range(6))
+    q = (sx + sy + sz) / 3.0
+    a, b, c = sx - q, sy - q, sz - q
+    p = np.sqrt((a * a + b * b + c * c + 2.0 * (txy * txy + txz * txz + tyz * tyz)) / 6.0)
+    det = a * (b * c - tyz * tyz) - txy * (txy * c - tyz * txz) + txz * (txy * tyz - b * txz)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = np.where(p > 0.0, det / (2.0 * p * p * p), 0.0)
+    near = np.abs(r) > 1.0 - PRINCIPAL_NEAR_DOUBLE
+    tiny = np.flatnonzero(p < PRINCIPAL_TINY)                 # p^2 may underflow: the deviator is lost unless it is zero
+    near[tiny[(S6[tiny] != 0.0).any(axis=1)]] = True
+    phi = np.arccos(np.clip(r, -1.0, 1.0)) / 3.0
+    out = np.empty((len(S6), 3))
+    out[:, 0] = q + 2.0 * p * np.cos(phi)
+    out[:, 2] = q + 2.0 * p * np.cos(phi + 2.0 * np.pi / 3.0)
+    out[:, 1] = np.clip(3.0 * q - out[:, 0] - out[:, 2], out[:, 2], out[:, 0])   # the order kept within rounding too
+    if near.any():
+        out[near] = np.linalg.eigvalsh(stress_tensors(S6[near]))[:, ::-1]
+    return out
 
 
 def _principal_fields(f: dict, S6_of) -> None:
@@ -127,7 +154,7 @@ def with_csys(view: ResultView, nodes: np.ndarray, cs) -> ResultView:
         def local(k: int, j: int) -> np.ndarray:
             if memo.get("key") != (k, j):
                 S = stress_tensors(np.stack([view.fields[n](k, j) for n in STRESS_3D], axis=1))
-                memo.update(key=(k, j), val=np.einsum("nai,nij,nbj->nab", A, S, A))
+                memo.update(key=(k, j), val=A @ S @ np.swapaxes(A, -1, -2))      # A S A^T per node (matmul: ~3x einsum)
             return memo["val"]
         for a, b in ((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)):
             f[f"S{ax[a]}{ax[b]} [MPa] ({cs.name})"] = lambda k, j, a=a, b=b: local(k, j)[:, a, b]
@@ -141,11 +168,12 @@ def _vec(fields: dict, prefix: str, unit: str, getter) -> None:
         fields[f"{prefix}{ax}{suf}"] = lambda k, j, c=c, g=getter: g(k, j)[:, c]
 
 
-def describe(res, n_nodes: int | None = None) -> ResultView:
-    """The `ResultView` of any FEAB result object; the arrays are cut to the first `n_nodes` rows (nodes of the mesh)."""
+def describe(res, n_nodes: int | None = None, rows: np.ndarray | None = None) -> ResultView:
+    """The `ResultView` of any FEAB result object; the arrays are cut to the first `n_nodes` rows (nodes of the mesh), or
+    to the nodes `rows` (the fields at those nodes only: a probe)."""
     from feab.post import (BucklingResults, FatigueResults, ModalResults, ModelCheckResults, ResponseResults, StaticResults,
                            ThermalResults, TransientResults)
-    n = slice(None) if n_nodes is None else slice(0, int(n_nodes))
+    n = np.asarray(rows, np.int64) if rows is not None else slice(None) if n_nodes is None else slice(0, int(n_nodes))
     f: dict[str, Callable[[int, int], np.ndarray]] = {}
 
     if isinstance(res, StaticResults):
@@ -158,8 +186,9 @@ def describe(res, n_nodes: int | None = None) -> ResultView:
             _principal_fields(f, lambda k, j: res.S[n, :, k])
         if getattr(res, "dT", None) is not None:
             f["dT [K]"] = lambda k, j: res.dT[n, k]
-        if getattr(res, "peeq", None) is not None:
-            f["PEEQ [-]"] = lambda k, j: res.peeq[n, k]
+        for key, name in (("peeq", "PEEQ [-]"), ("ceeq", "CEEQ [-]")):        # plastic and creep equivalent strains
+            if getattr(res, key, None) is not None:
+                f[name] = lambda k, j, a=getattr(res, key): a[n, k]
         if getattr(res, "density", None) is not None:              # topology optimization
             f["density [-]"] = lambda k, j: res.density[n]
         for cname, arr in (getattr(res, "contact", None) or {}).items():
@@ -188,6 +217,16 @@ def describe(res, n_nodes: int | None = None) -> ResultView:
         _vec(f, "U", "mm", lambda k, j: res.U[n, :, j, k])
         if getattr(res, "accel_g", None) is not None:
             f["|a| [g]"] = lambda k, j: np.linalg.norm(res.accel_g[n, :, j, k], axis=1)
+        if getattr(res, "V", None) is not None:                     # nonlinear dynamics (CalculiX): velocities, stresses
+            _vec(f, "V", "mm/s", lambda k, j: res.V[n, :, j, k])
+        if getattr(res, "S", None) is not None:
+            for c, name in enumerate(STRESS_3D):
+                f[name] = lambda k, j, c=c: res.S[n, c, j, k]
+            _principal_fields(f, lambda k, j: res.S[n, :, j, k])
+        if getattr(res, "peeq", None) is not None:
+            f["PEEQ [-]"] = lambda k, j: res.peeq[n, j, k]
+        for cname, arr in (getattr(res, "contact", None) or {}).items():
+            f[cname] = lambda k, j, arr=arr: arr[n, j, k]
         return ResultView("transient", list(res.case_names), f, lambda k, j: res.U[n, :, j, k], "von Mises [MPa]",
                           np.asarray(res.times, float))
 
@@ -286,7 +325,9 @@ def _field_name(view: ResultView, field: str) -> str:
     raise CommandError(f"no field {field!r} (fields: {', '.join(view.fields) or 'none'})")
 
 
-def _extrema(a: np.ndarray) -> tuple[float, int, float, int]:
+def extrema(a: np.ndarray) -> tuple[float, int, float, int]:
+    """(min, its node, max, its node) of the finite values; (nan, -1, nan, -1) without any."""
+    a = np.asarray(a, float)
     ok = np.isfinite(a)
     if not ok.any():
         return float("nan"), -1, float("nan"), -1
@@ -295,23 +336,61 @@ def _extrema(a: np.ndarray) -> tuple[float, int, float, int]:
     return float(a[i]), i, float(a[j]), j
 
 
-def field_table(view: ResultView) -> dict:
-    """{field: [per case {case, min, max, min_node, max_node, (min_by_time, max_by_time)}]} of every field of a view."""
-    out: dict = {}
-    for name in view.fields:
-        rows = []
-        for k, cname in enumerate(view.cases):
+def _with_sides(vals: np.ndarray, sides, name: str, k: int, j: int) -> tuple[np.ndarray, np.ndarray | None]:
+    """The values with the per-part values of the shared nodes appended (`sides` = [(nodes, view of the part at those
+    nodes only)]) and the node of every entry (None without sides)."""
+    if not sides:
+        return vals, None
+    extra = [(nd, vp.field(name, k, j)) for nd, vp in sides if name in vp.fields]
+    if not extra:
+        return vals, None
+    return (np.concatenate([vals, *(v for _, v in extra)]),
+            np.concatenate([np.arange(len(vals)), *(nd for nd, _ in extra)]))
+
+
+def _extrema_sides(vals, sides, name, k, j):
+    a, at = _with_sides(vals, sides, name, k, j)
+    lo, i, hi, h = extrema(a)
+    return (lo, i, hi, h) if at is None or i < 0 else (lo, int(at[i]), hi, int(at[h]))
+
+
+def result_sides(res, mesh) -> list:
+    """[(the shared nodes of a part, the view of that part)] of a static result with per-part stresses (else [])."""
+    if getattr(res, "side_node", None) is None or mesh is None:
+        return []
+    from feab.kernel.recovery import von_mises
+    out = []
+    for p in np.unique(res.side_part):
+        if 0 <= p < len(mesh.part_names):            # a view of the shared nodes only: the derived fields (S1 ... Tresca)
+            rows = res.side_part == p                 # are computed for them, not again for every node of the model
+            nd = res.side_node[rows]
+            S = res.side_S[rows]
+            sub = dc.replace(res, U=res.U[nd], S=S, vm=von_mises(S), dT=None if res.dT is None else res.dT[nd],
+                             side_node=None, side_part=None, side_S=None)
+            out.append((nd, describe(sub, len(nd))))
+    return out
+
+
+def field_table(view: ResultView, sides=None) -> dict:
+    """{field: [per case {case, min, max, min_node, max_node, (min_by_time, max_by_time)}]} of every field of a view;
+    with `sides` (`result_sides`) the values of every part at the nodes it shares with others count too."""
+    out: dict = {name: [] for name in view.fields}
+    steps = [-1] if view.times is None else range(view.n_steps)
+    for k, cname in enumerate(view.cases):
+        per: dict = {name: [] for name in view.fields}
+        for j in steps:                # every field of one state before the next: the getters keep one state's eigen
+            for name in view.fields:   # solution (S1 S2 S3 Tresca) and rotation (csys components)
+                per[name].append(_extrema_sides(view.field(name, k, j), sides, name, k, view.step_index(j)))
+        for name, p in per.items():
             if view.times is None:
-                lo, ilo, hi, ihi = _extrema(view.field(name, k, -1))
-                rows.append({"case": cname, "min": lo, "max": hi, "min_node": ilo, "max_node": ihi})
+                lo, ilo, hi, ihi = p[0]
+                out[name].append({"case": cname, "min": lo, "max": hi, "min_node": ilo, "max_node": ihi})
                 continue
-            per = [_extrema(view.field(name, k, j)) for j in range(view.n_steps)]
-            lo_t, hi_t = [p[0] for p in per], [p[2] for p in per]
+            lo_t, hi_t = [x[0] for x in p], [x[2] for x in p]
             jl, jh = int(np.nanargmin(lo_t)), int(np.nanargmax(hi_t))
-            rows.append({"case": cname, "min": lo_t[jl], "max": hi_t[jh], "min_node": per[jl][1], "max_node": per[jh][3],
-                         "min_step": jl, "max_step": jh, "min_time_s": float(view.times[jl]), "max_time_s": float(view.times[jh]),
-                         "min_by_time": lo_t, "max_by_time": hi_t})
-        out[name] = rows
+            out[name].append({"case": cname, "min": lo_t[jl], "max": hi_t[jh], "min_node": p[jl][1], "max_node": p[jh][3],
+                              "min_step": jl, "max_step": jh, "min_time_s": float(view.times[jl]),
+                              "max_time_s": float(view.times[jh]), "min_by_time": lo_t, "max_by_time": hi_t})
     return out
 
 
@@ -320,93 +399,248 @@ def result_fields(self, analysis: str) -> dict:
     """The fields of a solved analysis: per field and case (mode) the minimum and maximum with their nodes; a
     time-dependent result (transient, transient_heat, explicit_dynamics) also over its output times (times, min_by_time,
     max_by_time). Also the default field, the animation kind and the nodal unit of every field."""
-    view, mesh, _ = view_and_mesh(self, analysis)
+    view, mesh, res = view_and_mesh(self, analysis)
+    sides = result_sides(res, mesh)
     return {"analysis": analysis, "kind": view.kind, "n_nodes": mesh.n_nodes, "cases": list(view.cases),
             "times": None if view.times is None else [float(t) for t in view.times], "default_field": view.default_field,
             "animation": view.animation, "has_displacement": view.disp is not None,
-            "fields": {k: {"unit": unit_of(k), "cases": v} for k, v in field_table(view).items()}}
+            **({"part_stresses": "at the nodes shared by parts the stresses of each part count (averaged over its own "
+                                 "elements)"} if sides else {}),
+            "fields": {k: {"unit": unit_of(k), "cases": v} for k, v in field_table(view, sides).items()}}
 
 
 # ------------------------------------------------------------------------------------------------ the point probe
-def locate_point(mesh, point, tolerance: float = 0.0) -> tuple[np.ndarray, np.ndarray, dict]:
-    """Nodes (m,), weights (m,) and a description of a point in the mesh: the tet10 shape functions in the element that
-    contains it (`feab.mesh.transfer.Locator`; a point just outside the mesh within `tolerance` mm, 0 = 5 % of the
-    element size, is moved onto the nearest element). A mesh without solids (shell, 2D): the nearest node. A point farther
-    outside = CommandError."""
+def _elem_index(mesh, kind: str, rows_of: Callable[[], tuple[np.ndarray, np.ndarray, np.ndarray]]) -> dict:
+    """Bounding boxes, sizes (largest box edge), a KD-tree of the box centres and the elements of the probe search, made
+    once per mesh object; `rows_of()` = (rows in the full element array, elements, parts), called only then."""
+    from scipy.spatial import cKDTree
+    key = f"_probe_{kind}"
+    idx = mesh.__dict__.get(key)
+    if idx is None:
+        rows, elems, parts = rows_of()
+        safe = np.where(elems >= 0, elems, elems[:, :1])                  # the -1 padding of a wedge15 row
+        X = mesh.nodes[safe]
+        lo, hi = X.min(axis=1), X.max(axis=1)
+        size, half = (hi - lo).max(axis=1), 0.5 * np.linalg.norm(hi - lo, axis=1)
+        centre = 0.5 * (lo + hi)
+        idx = mesh.__dict__[key] = {"rows": rows, "elems": elems, "parts": parts, "lo": lo, "hi": hi, "size": size,
+                                    "centre": centre, "tree": cKDTree(centre), "half": float(half.max()),
+                                    "reach": float((half + np.sqrt(3.0) * 0.05 * size).max())}
+    return idx
+
+
+def _shape(kind: str, xi: np.ndarray, deriv: bool = True) -> tuple[np.ndarray, np.ndarray | None]:
+    """(N (w,), dN (d, w)) of a tri6 (r, s), hex20 (xi, eta, zeta) or wedge15 (r, s, zeta) at the local point xi; dN None
+    with deriv=False."""
+    from feab.kernel import elements as el
+    if kind == "tri6":
+        return el.tri6_N(*xi), (el.tri6_dN(*xi) if deriv else None)
+    fn = (lambda x: el.serendipity_N(x, el.HEX20_XI)) if kind == "hex20" else el.wedge15_N
+    x = np.asarray(xi, float)
+    h = 1e-30                                                            # the complex step of el.complex_step, the 3
+    return fn(x[None])[0], (fn(x + 1j * h * np.eye(len(x))).imag / h if deriv else None)      # directions in one call
+
+
+def _clamp(kind: str, xi: np.ndarray) -> np.ndarray:
+    """The local point moved into the reference element (the nearest point of a point outside, roughly)."""
+    xi = xi.copy()
+    if kind == "hex20":
+        return np.clip(xi, -1.0, 1.0)
+    xi[:2] = np.maximum(xi[:2], 0.0)
+    if xi[:2].sum() > 1.0:
+        xi[:2] /= xi[:2].sum()
+    if kind == "wedge15":
+        xi[2] = np.clip(xi[2], -1.0, 1.0)
+    return xi
+
+
+def _inside(kind: str, xi: np.ndarray, eps: float = 1e-7) -> bool:
+    if kind == "hex20":
+        return bool(np.all(np.abs(xi) <= 1 + eps))
+    ok = xi[0] >= -eps and xi[1] >= -eps and xi[0] + xi[1] <= 1 + eps
+    return bool(ok and (kind == "tri6" or abs(xi[2]) <= 1 + eps))
+
+
+def _local(kind: str, Xe: np.ndarray, p: np.ndarray) -> np.ndarray:
+    """Local coordinates of the point p in the element of the node coordinates Xe (w, 3): Newton on the (curved) map; a
+    tri6 in 3D (a shell) by Gauss-Newton, i.e. the foot of the point on the curved surface."""
+    xi = np.array([1 / 3, 1 / 3]) if kind == "tri6" else (np.zeros(3) if kind == "hex20" else np.array([1 / 3, 1 / 3, 0.0]))
+    for _ in range(25):
+        N, dN = _shape(kind, xi)
+        J = (dN @ Xe).T                                                  # (3, d)
+        step = np.linalg.lstsq(J, p - N @ Xe, rcond=None)[0]
+        xi = xi + step
+        if kind != "hex20":
+            xi = np.clip(xi, -0.5, 1.5)                                  # keep a far candidate from running away
+        if np.abs(step).max() < 1e-12:
+            break
+    return xi
+
+
+def _locate_in(mesh, key: str, rows_of, p: np.ndarray, tolerance: float):
+    """Nodes, weights and meta of the point p in the elements of `rows_of` (see `_elem_index`: tri6, or hex20 / wedge15 by
+    row; `key` = the kind and the part filter of the cached search index), or None; `element` = the row in the full array."""
+    kind = "tri6" if key.startswith("tri6") else "hex20"
+    idx = _elem_index(mesh, key, rows_of)
+    elems, parts = idx["elems"], idx["parts"]
+    # the boxes within reach of p (centre distance <= half diagonal + sqrt(3) pad), then the exact box test on those
+    r = max(idx["reach"], idx["half"] + np.sqrt(3.0) * float(tolerance))
+    near = np.sort(np.asarray(idx["tree"].query_ball_point(p, r * (1 + 1e-9) + 1e-12), np.int64))
+    pad = np.maximum(idx["size"][near] * 0.05, tolerance)
+    cand = near[np.all((p >= idx["lo"][near] - pad[:, None]) & (p <= idx["hi"][near] + pad[:, None]), axis=1)]
+    cand = cand[np.argsort(np.linalg.norm(idx["centre"][cand] - p, axis=1))][:64]
+    best = None
+    for e in cand:
+        row = elems[e]
+        k = "wedge15" if kind == "hex20" and (row < 0).any() else kind
+        nodes = row[row >= 0]
+        Xe = mesh.nodes[nodes]
+        xi = _local(k, Xe, p)
+        inside = _inside(k, xi)
+        xc = xi if inside else _clamp(k, xi)
+        N = _shape(k, xc, deriv=False)[0]
+        dist = float(np.linalg.norm(N @ Xe - p))
+        tol = float(tolerance) if tolerance > 0 else 0.05 * float(idx["size"][e])
+        ok = dist <= tol
+        if ok and (best is None or (inside, -dist) > (best[0], -best[1])):
+            best = (inside, dist, e, k, nodes, N, xc)
+            if inside and dist <= 1e-9 * max(float(idx["size"][e]), 1.0):
+                break
+    if best is None:
+        return None
+    inside, dist, e, k, nodes, N, xc = best
+    meta = {"method": "interpolated", "element": int(idx["rows"][e]), "element_type": k, "distance_mm": dist, "inside": inside,
+            "local": [float(x) for x in xc], "part": mesh.part_names[int(parts[e])] if 0 <= int(parts[e]) < len(mesh.part_names) else ""}
+    return nodes.copy(), N.copy(), meta
+
+
+def _shell_tris(mesh) -> np.ndarray:
+    """Indices of the faces of the shell (and 2D) parts: the parts without a volume element."""
+    vol = set(np.unique(mesh.element_part).tolist()) if len(mesh.elements) else set()
+    return np.flatnonzero(~np.isin(mesh.tri_parts[:, 0], list(vol))) if vol else np.arange(len(mesh.tris))
+
+
+def locate_point(mesh, point, tolerance: float = 0.0, part: str = "") -> tuple[np.ndarray, np.ndarray, dict]:
+    """Nodes (m,), weights (m,) and a description of a point in the mesh: the shape functions of the element that contains
+    it - tet10 (`feab.mesh.transfer.Locator`), hex20 / wedge15 of a structured mesh, tri6 of a 2D section or of a shell
+    (the foot of the point on the curved mid-surface; `distance_mm` = its distance from it). A point just outside within
+    `tolerance` mm (0 = 5 % of the element size) is moved onto the nearest element; a point farther outside =
+    CommandError. A mixed mesh (solids and shells): the solid elements first, then the shell faces. `part` = only the
+    elements of that part (a point on an interface between parts: that part's side)."""
     p = np.asarray(point, float)
     if p.shape != (3,) or not np.isfinite(p).all():
         raise CommandError("point: three finite coordinates (x, y, z) are required")
-    if not len(mesh.tets):
-        d = np.linalg.norm(mesh.nodes - p, axis=1)
-        i = int(np.argmin(d))
-        return np.array([i]), np.array([1.0]), {"method": "node", "node": i, "distance_mm": float(d[i]), "inside": False}
-    loc = mesh.locator()                                  # kept on the mesh: a probe click does not rebuild the KD-tree
+    where = f"point {[round(float(x), 4) for x in p]}"
+    pi = -1
+    if part:
+        if part not in mesh.part_names:
+            raise CommandError(f"no part {part!r} (parts: {', '.join(mesh.part_names)})")
+        pi = mesh.part_names.index(part)
+        where += f" (part {part})"
+    if mesh.is_hex:
+        cells = mesh.__dict__.get(f"_probe_cells{pi}")      # the cells of the part filter, kept on the mesh
+        if cells is None:
+            cells = mesh.__dict__[f"_probe_cells{pi}"] = (np.flatnonzero(mesh.cell_part == pi) if pi >= 0
+                                                          else np.arange(len(mesh.cells)))
+        got = _locate_in(mesh, f"hex20{pi}", lambda: (cells, mesh.cells[cells], mesh.cell_part[cells]), p,
+                         tolerance) if len(cells) else None
+        if got is None:
+            raise CommandError(f"{where} is outside the mesh (no hex20 / wedge15 element within the tolerance)")
+        return got
+    shells = mesh.__dict__.get(f"_probe_shells{pi}")       # the shell faces of the part filter, kept on the mesh
+    if shells is None:
+        shells = _shell_tris(mesh) if len(mesh.tris) else np.zeros(0, np.int64)
+        if pi >= 0:
+            shells = shells[mesh.tri_parts[shells, 0] == pi]
+        mesh.__dict__[f"_probe_shells{pi}"] = shells
+    tri_rows = lambda: (shells, mesh.tris[shells], mesh.tri_parts[shells, 0])      # noqa: E731
+    if not len(mesh.tets) or (pi >= 0 and not (mesh.tet_part == pi).any()):
+        got = _locate_in(mesh, f"tri6{pi}", tri_rows, p, tolerance) if len(shells) else None
+        if got is None:
+            raise CommandError(f"{where} is outside the mesh (no tri6 element within the tolerance)")
+        return got
+    if pi >= 0:                                           # the tets of one part: a locator of their own, kept on the mesh
+        own = np.flatnonzero(mesh.tet_part == pi)
+        loc = mesh.__dict__.get(f"_locator_part{pi}")
+        if loc is None:
+            from feab.mesh.transfer import Locator
+            loc = mesh.__dict__[f"_locator_part{pi}"] = Locator(mesh.nodes, mesh.tets[own])
+    else:
+        own = None
+        loc = mesh.locator()                              # kept on the mesh: a probe click does not rebuild the KD-tree
     tr = loc.locate(p[None], far=None)
-    e = int(tr.elem[0])
+    el = int(tr.elem[0])                                  # in the numbering of the locator
+    e = el if own is None else int(own[el])
     dist = float(tr.distance[0])
     inside = bool(tr.inside[0]) if tr.inside is not None else dist == 0.0
-    tol = float(tolerance) if tolerance > 0 else 0.05 * float(loc.size(np.array([e]))[0])
+    tol = float(tolerance) if tolerance > 0 else 0.05 * float(loc.size(np.array([el]))[0])
     if not inside and dist > tol:
-        raise CommandError(f"point {[round(float(x), 4) for x in p]} is outside the mesh ({dist:.4g} mm from the nearest "
-                           f"element, tolerance {tol:.4g} mm)")
-    meta = {"method": "interpolated", "element": e, "distance_mm": dist, "inside": inside,
+        if len(shells):                                   # a mixed mesh: the point may be on a shell
+            got = _locate_in(mesh, f"tri6{pi}", tri_rows, p, tolerance)
+            if got is not None:
+                return got
+        raise CommandError(f"{where} is outside the mesh ({dist:.4g} mm from the nearest element, tolerance {tol:.4g} mm)")
+    meta = {"method": "interpolated", "element": e, "element_type": "tet10", "distance_mm": dist, "inside": inside,
             "local": [float(x) for x in tr.xi[0]], "part": mesh.part_names[int(mesh.tet_part[e])]}
     return mesh.tets[e].copy(), tr.N[0].copy(), meta
 
 
+def part_view(res, mesh, part: str, rows: np.ndarray | None = None) -> ResultView | None:
+    """The view of a static result as part `part` sees it (`StaticResults.part_stress`: at the nodes it shares with other
+    parts the stresses averaged over its own elements); None when the result has no per-part stresses. `rows`: see
+    `describe`."""
+    if getattr(res, "side_node", None) is None or part not in mesh.part_names:
+        return None
+    from feab.kernel.recovery import von_mises
+    S = res.part_stress(mesh.part_names.index(part))
+    return describe(dc.replace(res, S=S, vm=von_mises(S)), mesh.n_nodes, rows)
+
+
 @command(readonly=True, results=NODAL_RESULTS)
 def probe_point(self, analysis: str, point: list[float], case: str = "", field: str = "", history: bool = False,
-                step: int = -1, tolerance: float = 0.0) -> dict:
-    """Values of the nodal fields of a solved analysis at a point (x, y, z in mm): interpolated with the tet10 shape
-    functions in the element that contains the point (a shell / 2D mesh: the nearest node). case: a case or mode (name or
+                step: int = -1, tolerance: float = 0.0, part: str = "") -> dict:
+    """Values of the nodal fields of a solved analysis at a point (x, y, z in mm): interpolated with the shape functions
+    of the element that contains the point (tet10, hex20 / wedge15, tri6 of a 2D section or a shell). case: a case or mode (name or
     index, empty = all), field: one field (empty = all), step: the output time of a time result (-1 = last). history=True
     adds the values over all output times of a time-dependent result (transient, transient_heat, explicit_dynamics).
-    Nodal stresses are averaged at the nodes, so a probe at a stress concentration is the interpolation of those."""
-    view, mesh, _ = view_and_mesh(self, analysis)
-    nodes, w, meta = locate_point(mesh, point, tolerance)
+    Nodal stresses are averaged at the nodes, so a probe at a stress concentration is the interpolation of those; at the
+    nodes shared by several parts per part: the probe takes the stresses of the part of its element (part = only the
+    elements of that part, the side of an interface; empty = the element that holds the point)."""
+    view, mesh, res = view_and_mesh(self, analysis)
+    nodes, w, meta = locate_point(mesh, point, tolerance, part)
+    pv = part_view(res, mesh, meta.get("part", ""), nodes)
+    if pv is not None:
+        meta["stresses"] = "averaged over the elements of this part"
+    view = pv if pv is not None else describe(res, mesh.n_nodes, nodes)     # the fields at the element's nodes only
     ks = [_case_index(view, case)]
     ks = list(range(len(view.cases))) if ks == [None] else ks
     names = [_field_name(view, field)] if field else list(view.fields)
     j = view.step_index(step)
-    values = {view.cases[k]: {nm: float(w @ view.field(nm, k, j)[nodes]) for nm in names} for k in ks}
+    values = {view.cases[k]: {nm: float(w @ view.field(nm, k, j)) for nm in names} for k in ks}
     out = {"analysis": analysis, "point": [float(x) for x in point], "located": meta, "step": j,
            "time_s": None if view.times is None else float(view.times[j]), "values": values,
            "units": {nm: unit_of(nm) for nm in names}}
     if history and view.times is not None:
         out["times"] = [float(t) for t in view.times]
-        out["history"] = {view.cases[k]: {nm: [float(w @ view.field(nm, k, s)[nodes]) for s in range(view.n_steps)] for nm in names}
+        out["history"] = {view.cases[k]: {nm: [float(w @ view.field(nm, k, s)) for s in range(view.n_steps)] for nm in names}
                           for k in ks}
     return out
 
 
 # ------------------------------------------------------------------------------------------------ hotspots
-def _part_of_nodes(mesh) -> np.ndarray:
+def part_of_nodes(mesh) -> np.ndarray:
     part = np.full(mesh.n_nodes, -1, np.int64)
-    if len(mesh.tets):
+    if getattr(mesh, "is_hex", False):
+        for p in range(len(mesh.part_names)):
+            e = mesh.cells[mesh.cell_part == p]
+            part[e[e >= 0]] = p
+    elif len(mesh.tets):
         for p in range(len(mesh.part_names)):
             part[mesh.tets[mesh.tet_part == p].ravel()] = p
     elif len(mesh.tris):
         for p in range(len(mesh.part_names)):
             part[mesh.tris[mesh.tri_parts[:, 0] == p].ravel()] = p
     return part
-
-
-def pick_hotspots(values: np.ndarray, xyz: np.ndarray, n: int, radius: float, largest: bool = True) -> list[int]:
-    """Nodes of the n largest (smallest) values at least `radius` apart from each other (greedy, best first)."""
-    v = np.where(np.isfinite(values), values, -np.inf if largest else np.inf)
-    order = np.argsort(-v if largest else v, kind="stable")
-    from scipy.spatial import cKDTree
-    tree = cKDTree(xyz)
-    taken = np.zeros(len(v), bool)
-    out: list[int] = []
-    for i in order:
-        if taken[i] or not np.isfinite(v[i]):
-            continue
-        out.append(int(i))
-        if len(out) >= n:
-            break
-        taken[tree.query_ball_point(xyz[i], radius)] = True
-    return out
 
 
 @command(readonly=True, results=NODAL_RESULTS)
@@ -423,14 +657,15 @@ def hotspots(self, analysis: str, case: str = "", field: str = "", n: int = 5, r
     k = _case_index(view, case)
     j = view.step_index(step)
     if k is None:
-        ext = [_extrema(view.field(name, c, j)) for c in range(len(view.cases))]
+        ext = [extrema(view.field(name, c, j)) for c in range(len(view.cases))]
         k = int(np.nanargmax([e[2] for e in ext]) if largest else np.nanargmin([e[0] for e in ext]))
     vals = view.field(name, k, j)
     xyz = mesh.nodes[:len(vals)]
     diag = float(np.linalg.norm(xyz.max(axis=0) - xyz.min(axis=0))) or 1.0
     r = float(radius) if radius > 0 else 0.05 * diag
-    ids = pick_hotspots(vals, xyz, max(int(n), 1), r, largest)
-    part = _part_of_nodes(mesh)
+    from feab.post.convergence import pick_peaks           # not at the top: the MCP start imports no solver
+    ids = pick_peaks(vals, xyz, max(int(n), 1), r, largest)
+    part = part_of_nodes(mesh)
     ref = vals[ids[0]] if ids else 0.0
     spots = [{"rank": i + 1, "node": nd, "xyz": [float(x) for x in xyz[nd]], "value": float(vals[nd]),
               "share_of_extreme": float(vals[nd] / ref) if ref else None,
@@ -451,10 +686,13 @@ def _vtk_array(name: str, a: np.ndarray, ncomp: int = 1, dtype: str = "Float64")
 def write_vtu(path: str | Path, nodes: np.ndarray, cells: np.ndarray, point_data: dict[str, np.ndarray],
               cell_data: dict[str, np.ndarray] | None = None) -> None:
     """Write a VTU file (XML, binary, uncompressed) of quadratic tetrahedra (cells (m, 10) = VTK_QUADRATIC_TETRA 24, the
-    FEAB tet10 node order is the VTK one) or quadratic triangles (cells (m, 6) = VTK_QUADRATIC_TRIANGLE 22). point_data:
-    name -> (n,) or (n, 3)."""
+    FEAB tet10 node order is the VTK one), quadratic triangles (cells (m, 6) = VTK_QUADRATIC_TRIANGLE 22) or the cells of a
+    hex mesh ((m, 20): VTK_QUADRATIC_HEXAHEDRON 25, a row padded with -1 = VTK_QUADRATIC_WEDGE 26; CalculiX = VTK order).
+    point_data: name -> (n,) or (n, 3)."""
     nodes, cells = np.asarray(nodes, float), np.asarray(cells, np.int64)
-    ctype = {10: 24, 6: 22}[cells.shape[1]] if len(cells) else 24
+    ctype = np.full(len(cells), {10: 24, 6: 22, 20: 25}[cells.shape[1]] if len(cells) else 24)
+    count = (cells >= 0).sum(axis=1)
+    ctype[count == 15] = 26
     pd = []
     for name, a in point_data.items():
         a = np.asarray(a, float)
@@ -464,9 +702,9 @@ def write_vtu(path: str | Path, nodes: np.ndarray, cells: np.ndarray, point_data
              f'<UnstructuredGrid><Piece NumberOfPoints="{len(nodes)}" NumberOfCells="{len(cells)}">',
              f"<PointData>{''.join(pd)}</PointData>", f"<CellData>{''.join(cd)}</CellData>",
              f"<Points>{_vtk_array('Points', nodes, 3)}</Points>",
-             "<Cells>", _vtk_array("connectivity", cells.ravel(), 1, "Int64"),
-             _vtk_array("offsets", np.arange(1, len(cells) + 1) * cells.shape[1], 1, "Int64"),
-             _vtk_array("types", np.full(len(cells), ctype), 1, "UInt8"), "</Cells></Piece></UnstructuredGrid></VTKFile>"]
+             "<Cells>", _vtk_array("connectivity", cells[cells >= 0], 1, "Int64"),
+             _vtk_array("offsets", np.cumsum(count), 1, "Int64"),
+             _vtk_array("types", ctype, 1, "UInt8"), "</Cells></Piece></UnstructuredGrid></VTKFile>"]
     Path(path).write_text("\n".join(parts), encoding="utf-8")
 
 
@@ -513,10 +751,10 @@ def export_results(self, analysis: str, path: str, format: str = "", case: str =
         if view.disp is not None:
             for c in (range(len(view.cases)) if k is None else [k]):
                 data["displacement" if k is not None else f"displacement | {view.cases[c]}"] = view.displacement(c, step)
-        cells = mesh.tets if len(mesh.tets) else mesh.tris
+        cells = mesh.elements if len(mesh.elements) else mesh.tris
         if not len(cells):
             raise CommandError("export_results: the mesh has no elements")
-        write_vtu(p, mesh.nodes[:n], cells, data, {"part": (mesh.tet_part if len(mesh.tets) else mesh.tri_parts[:, 0]).astype(float)})
+        write_vtu(p, mesh.nodes[:n], cells, data, {"part": (mesh.element_part if len(mesh.elements) else mesh.tri_parts[:, 0]).astype(float)})
     return {"path": str(p), "format": fmt, "nodes": int(n), "columns": names, "bytes": p.stat().st_size}
 
 
@@ -538,6 +776,9 @@ def modal_rows(res) -> list[dict]:
 
 def _nodes_of_part(mesh, part: int) -> np.ndarray:
     """Nodes of the elements of a part (solids, else shell triangles); a node on the interface of two parts belongs to both."""
+    if getattr(mesh, "is_hex", False):
+        e = mesh.cells[mesh.cell_part == part]
+        return np.unique(e[e >= 0])
     if len(mesh.tets):
         return np.unique(mesh.tets[mesh.tet_part == part])
     if len(mesh.tris):
@@ -558,17 +799,57 @@ def safety_rows(res, mesh, project) -> list[dict]:
         if not len(idx):
             continue
         try:
-            parts.append((pname, project.material_of(pname), idx))
+            mat = project.material_of(pname)
         except Exception:                                              # noqa: BLE001 - a part without a material has no strength
             continue
+        vi = vm[idx]                                                   # the values at the nodes of the part (a copy)
+        if getattr(res, "side_node", None) is not None and vm.ndim == 2:   # its own stresses at the nodes shared with others
+            from feab.kernel.recovery import von_mises
+            rows = np.flatnonzero(res.side_part == p)
+            sn = res.side_node[rows]
+            at = np.minimum(np.searchsorted(idx, sn), len(idx) - 1)    # idx is sorted (np.unique)
+            mine = idx[at] == sn
+            vi[at[mine]] = von_mises(res.side_S[rows[mine]])
+        parts.append((pname, mat, vi.reshape(len(idx), -1, vm.shape[-1]).max(axis=(0, 1)), idx, vi))   # peak per case
+    T = node_temperatures(res)
+    if T is not None:
+        from feab.kernel import temperature as kt
     rows = []
     for k, cname in enumerate(res.case_names):
-        for pname, mat, idx in parts:
-            m = float(vm[idx][..., k].max())
-            rows.append({"case": cname, "part": pname, "material": mat.name, "Re": mat.Re, "Rm": mat.Rm, "max_von_mises_MPa": m,
-                         "safety_Re": (mat.Re / m) if mat.Re > 0 and m > 0 else None,
-                         "safety_Rm": (mat.Rm / m) if mat.Rm > 0 and m > 0 else None})
+        for pname, mat, peak, idx, vi in parts:
+            m = float(peak[k])
+            row = {"case": cname, "part": pname, "material": mat.name, "Re": mat.Re, "Rm": mat.Rm, "max_von_mises_MPa": m,
+                   "safety_Re": (mat.Re / m) if mat.Re > 0 and m > 0 else None,
+                   "safety_Rm": (mat.Rm / m) if mat.Rm > 0 and m > 0 else None}
+            if T is not None and vm.ndim == 2 and any(kt.given(mat.temperature_table, x) for x in ("Re", "Rm")):
+                row.update(_safety_at_temperature(mat, vi[:, k], T[idx, k]))
+            rows.append(row)
     return rows
+
+
+def node_temperatures(res) -> np.ndarray | None:
+    """(n, nc) nodal temperatures of a static result with temperature-dependent materials (T_ref + dT, or the uniform
+    material temperature of a shell / 2D analysis), else None (the strengths are the constants: no temperature is known)."""
+    from feab.kernel.temperature import result_temperatures
+    U = getattr(res, "U", None)
+    if U is None:
+        return None
+    return result_temperatures(getattr(res, "info", None), getattr(res, "dT", None), U.shape[0], len(res.case_names))
+
+
+def _safety_at_temperature(mat, vm: np.ndarray, T: np.ndarray) -> dict:
+    """Safety factors with Re(T), Rm(T) at every node of a part: the smallest Re(T) / vm and Rm(T) / vm, with the strength
+    and the temperature at the node that governs (Re first)."""
+    from feab.kernel import temperature as kt
+    out: dict = {}
+    for name, const in (("Rm", mat.Rm), ("Re", mat.Re)):
+        R = kt.property_at(mat.temperature_table, name, const, T)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            f = np.where((vm > 0) & (R > 0), R / np.where(vm > 0, vm, 1.0), np.inf)
+        i = int(np.argmin(f))
+        if np.isfinite(f[i]):
+            out.update({f"safety_{name}": float(f[i]), name: float(R[i]), "T_degC": float(T[i])})
+    return out
 
 
 @command(readonly=True)
@@ -579,7 +860,8 @@ def result_overview(self, analysis: str) -> dict:
     arc-length or nonlinear static analysis: `load_path_rows`). Frame results give reactions, the equilibrium check and
     (modal / buckling) the modes."""
     view, mesh, res = view_and_mesh(self, analysis, nodal=False)
-    extremes = [{"field": f, "unit": unit_of(f), **row} for f, rows in field_table(view).items() for row in rows]
+    extremes = [{"field": f, "unit": unit_of(f), **row}
+                for f, rows in field_table(view, result_sides(res, mesh)).items() for row in rows]
     reactions, balance = [], []
     rx = getattr(res, "reactions", None)
     eq = getattr(res, "equilibrium", None) or {}

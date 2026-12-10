@@ -1,4 +1,5 @@
-"""The material dialog: the properties in groups (elastic, density, thermal, strength, fatigue, plasticity, orthotropic) and a picker of
+"""The material dialog: the properties in groups (elastic, density, thermal, strength, fatigue, plasticity, orthotropic, temperature
+dependence) and a picker of
 the built-in library (`feab.model.library`: steels, aluminium, cast iron, titanium, copper, POM, PA6) in the project units.
 
 `MaterialEditor` is the widget (also for the inspector panel), `MaterialDialog` puts it in a dialog.
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from feab.model import Material, SchemaError, describe, dump, load
+from feab.model.project import hyper_initial
 from feab.model.library import library_groups, library_material, library_materials, library_note
 from feab.ui.forms import SchemaForm, default_for
 from feab.ui.i18n import tr
@@ -28,8 +30,11 @@ GROUPS: list[tuple[str, list[str]]] = [
     ("Fatigue strain-life", ["en_sigma_f", "en_b", "en_eps_f", "en_c", "en_K", "en_n",
                              "en_tau_f", "en_b0", "en_gamma_f", "en_c0", "en_k_fs", "en_sigma_y", "en_bm_s"]),
     ("Plasticity", ["plastic_Et", "plastic_curve", "plastic_hardening", "plastic_kinematic_share"]),
+    ("Hyperelasticity", ["hyperelastic", "hyper_C10", "hyper_C01", "hyper_C20", "hyper_C30", "hyper_mu", "hyper_alpha", "hyper_D1"]),
+    ("Creep", ["creep_A", "creep_n", "creep_m"]),
     ("Orthotropic", ["model", "E2", "E3", "nu13", "nu23", "G12", "G13", "G23", "k2", "k3", "orientation"]),
     ("Ply strength", ["ply_Xt", "ply_Xc", "ply_Yt", "ply_Yc", "ply_S"]),
+    ("Temperature dependence", ["temperature_table"]),
 ]
 NEW_MATERIAL = {"name": "Steel", "E": 210000.0, "nu": 0.3, "rho": 7.85e-9}
 
@@ -45,8 +50,12 @@ def material_hints(values: dict, existing: list[str], editing: bool) -> list[str
     """Soft warnings about a material that is valid but probably mistyped (the units are MPa, t/mm^3, ...)."""
     out = []
     E, rho = values.get("E"), values.get("rho")
-    if isinstance(E, (int, float)) and 0 < E < 1000:
+    hyper = hyper_initial(values) if values.get("hyperelastic") and (values.get("hyper_D1") or 0) > 0 else None
+    if isinstance(E, (int, float)) and 0 < E < 1000 and not hyper:
         out.append("E is in MPa: steel 210000, aluminium 70000.")
+    if hyper and hyper[2] > 0 and isinstance(E, (int, float)) and abs(E - hyper[2]) > 0.01 * hyper[2]:
+        out.append(f"Hyperelastic: the constants give E0 = {hyper[2]:.4g} MPa, nu0 = {hyper[3]:.4g} at small strain; the "
+                   "linear analyses use E and nu.")
     if isinstance(rho, (int, float)) and rho > 1e-6:
         out.append("rho is in t/mm^3: steel 7.85e-9 (7850 kg/m^3).")
     if isinstance(rho, (int, float)) and rho == 0:
@@ -75,10 +84,10 @@ class MaterialEditor(QWidget):
         row = QHBoxLayout()
         row.addWidget(QLabel("Library:"))
         self.cmb_library = QComboBox(self)
-        self.cmb_library.addItem("(choose a material)", "")
+        self.cmb_library.addItem(tr("(choose a material)"), "")
         for g in library_groups():
             for m in library_materials(group=g):
-                self.cmb_library.addItem(f"{m['name']}  -  {g}", m["id"])
+                self.cmb_library.addItem(f"{m['name']}  -  {tr(g)}", m["id"])
         self.cmb_library.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.cmb_library.setMinimumContentsLength(18)
         row.addWidget(self.cmb_library, 1)
@@ -89,12 +98,13 @@ class MaterialEditor(QWidget):
         self.lbl_source = QLabel(self)
         self.lbl_source.setWordWrap(True)
         self.lbl_source.setStyleSheet("color: gray; font-size: 11px;")
-        self.lbl_source.setText(library_note())
+        self._show_note()
         lay.addWidget(self.lbl_source)
         self.cmb_library.currentIndexChanged.connect(self._library_changed)
         self.btn_library.clicked.connect(lambda _=False: self.apply_library(self.cmb_library.currentData() or ""))
         # the properties
         schema = describe(Material)
+        schema["properties"]["temperature_table"]["title"] = "Temperature table"
         init = {**{n: default_for(s) for n, s in schema["properties"].items()}, **(initial or NEW_MATERIAL)}
         self.form = SchemaForm(schema, initial=init, groups=GROUPS, validator=_check, disabled=("name",) if editing else (),
                                parent=self)
@@ -109,10 +119,15 @@ class MaterialEditor(QWidget):
         lay.addWidget(self.lbl_hint)
         self._update_hints()
 
+    def _show_note(self) -> None:
+        """A short line under the picker; the whole note of the library (units, limits of the values) in its tooltip."""
+        self.lbl_source.setText(tr("Typical values for a first design; the equivalent grades are approximate: check the standard."))
+        self.lbl_source.setToolTip(tr(library_note()))
+
     def _library_changed(self, _i: int) -> None:
         key = self.cmb_library.currentData() or ""
         if not key:
-            self.lbl_source.setText(library_note())
+            self._show_note()
             return
         m = library_material(key)
         self.lbl_source.setText(f"{m['name']} ({m['designation']}): {m['source']}")

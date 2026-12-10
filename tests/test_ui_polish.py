@@ -5,7 +5,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QSettings, Qt  # noqa: E402
+from PySide6.QtCore import QSettings  # noqa: E402
 from PySide6.QtGui import QPalette  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMainWindow  # noqa: E402
 
@@ -38,23 +38,22 @@ def test_themes_have_high_contrast_and_indicator_scrollbar_rules():
         assert "QComboBox QAbstractItemView" in qss
 
 
-def test_calculator_hub_lists_filters_diagrams_and_calculates():
+def test_calculator_window_ribbon_example_and_result():
     s = Session(in_process=True)
     calcs = s.run("calculator_kinds")
     dlg = CalculatorDialog(s, calcs, theme_name="dark")
-    assert dlg.lst.count() == len(calcs) >= 18                              # the chosen set (docs/plan/calculators_checklist.md)
-    assert not dlg.lbl_diagram.pixmap().isNull()
-
-    dlg.flt.setText("bolt")
-    visible = [dlg.lst.item(i).data(Qt.ItemDataRole.UserRole)
-               for i in range(dlg.lst.count()) if not dlg.lst.item(i).isHidden()]
-    assert "bolt_joint" in visible and len(visible) < dlg.lst.count()
-
-    dlg.flt.clear()
-    dlg._select_kind("section")
-    assert dlg.kind == "section" and not dlg.lbl_diagram.pixmap().isNull()
-    res = dlg.calculate()
-    assert res is not None or dlg.out.toPlainText().strip()
+    assert set(dlg.ribbon.buttons) == set(calcs) and dlg.kind == "section"            # every calculator has a button
+    dlg.ribbon.buttons["beam"].click()
+    assert dlg.kind == "beam" and dlg.ribbon.buttons["beam"].isChecked() and not dlg.ribbon.buttons["section"].isChecked()
+    assert dlg.fill_example() and dlg.form.values()["length"] == 4000
+    out = dlg.calculate()
+    assert out["ok"] and dlg.result.tbl_results.rowCount() > 3 and dlg.result.plots           # V, M, w curves
+    dlg.select("bolt_joint")
+    dlg.fill_example()
+    out = dlg.calculate()
+    assert out and dlg.result.tbl_checks.rowCount() == len(out["checks"]) and "%" in dlg.result.lbl_status.text()
+    dlg.form.set_values({"d": -1})
+    assert dlg.calculate() is None and not dlg.result.tabs.isTabVisible(dlg.result._tabs["results"])
     dlg.close()
     s.close()
 

@@ -16,6 +16,8 @@ Linear static analysis of solids: displacements, stresses, reactions of every lo
 K u = F + f_th for every load case, with K of the free DOFs ([kernel: constraint_elimination](kernel.md#constraint_elimination)).
 All load cases are the columns of one right-hand side and use one factorization.
 
+Temperature-dependent materials (`Material.temperature_table`): E, nu and the secant alpha of every element at its mean temperature T_ref + dT, one stiffness per temperature field ([kernel: temperature_dependent_material](kernel.md#temperature_dependent_material)).
+
 ### Why this option
 One factorization for all cases is the cheapest form of a multi-case linear solve: the solve per case costs much less than the factor.
 CalculiX factors again in every step; FEAB does not.
@@ -56,6 +58,8 @@ Radiation to the ambient [1, 2]: f_r,i = integral N_i eps sigma (T_a^4 - T^4) dA
 ([kernel: radiation_film](kernel.md#radiation_film)). It is nonlinear, so each load case is solved by our own Newton
 iteration [3] around the rslab solver: (K + H + H_r(T)) dT = r(T), H_r = integral 4 eps sigma T^3 N N dA (the tangent).
 The load cases do not superpose.
+
+Temperature-dependent conductivity k(T) (`Material.temperature_table`): the same loop with the secant (Picard) matrix K(T) assembled at every iterate ([kernel: temperature_dependent_material](kernel.md#temperature_dependent_material)).
 
 ### Why this option
 The problem without radiation is linear and symmetric positive definite (with at least one prescribed temperature or one film),
@@ -131,6 +135,8 @@ Time curves (the field `curve`, the same shapes as the load-time curves of [tran
   on the free nodes (f = free, c = prescribed). Radiation takes the ambient of t_{n+1} in f_r(T_{n+1}) and the ambient
   of t_n in f_r(T_n).
 - Explicit: all values at the start time of each sub-step (forward Euler). The lumped capacity has no M_fc term.
+
+Temperature-dependent k(T) and cp(T) (implicit only): Picard per step on M(T)/dt + theta K(T), cp as the enthalpy secant, so every step stores exactly the enthalpy change ([kernel: temperature_dependent_material](kernel.md#temperature_dependent_material)).
 
 ### Why this option
 - Implicit: any step; the step is chosen for accuracy. Best for slow processes on fine meshes.
@@ -273,8 +279,11 @@ M = T^T M T + the bolt beam masses. With a preload the start state is the static
 - Stresses with a temperature change over time: the stress recovery of the output frames takes dT at the time of each
   frame (`Recorder.results`, one recovery). The probes take dT at every step. So a frame and a probe at the same time
   use the same temperature. Without a change over time the recovery is the same as before, bit for bit.
-- The initial acceleration a0 = M^-1 (F(0) - K u_0) comes from one more factorization (of M). u_0 = 0 without bolt
-  preload.
+- The initial acceleration a0 = M^-1 (F(0) - K u_0) comes from CG on the consistent mass with its diagonal as the
+  preconditioner (`transient.initial_acceleration`, relative residual 1e-12, column by column); the Jacobi-scaled
+  consistent mass is well conditioned, so tens of iterations replace a factorization of M (45 625 nodes, 2 columns:
+  7.4 s / peak 1.5 GB -> 1.1 s / 4 MB, equal to 2.4e-13). Only when CG does not converge in 1000 iterations is M
+  factored. u_0 = 0 without bolt preload.
 - FE bolts (`feab/analyses/_space.py`, `_dynamics.bolt_start`): the space of the unknowns assembles T^T K T and
   T^T M T + the beam masses (shank, head, nut, washers). Loads are T^T F. The base load uses the reduced rigid
   translation, so the bolt masses get -m a_b too. An acceleration load also loads the bolt masses (with its curve).
@@ -1107,8 +1116,19 @@ FE stress to a local elastic-plastic strain and finds the life from the strain-l
 - Notch rule (setting `notch`) from the elastic amplitude e_a = range / 2:
   Neuber [3]: sigma eps = e^2 / E; Glinka (ESED) [4]: sigma^2 / (2 E) + sigma / (n' + 1) (sigma / K')^(1 / n') = e^2 / (2 E);
   `none`: sigma = e (the FE stress is taken as the local stress), eps from the curve.
-- Local mean stress: the extreme of the cycle with the larger |e| goes on the cyclic curve from zero; the other extreme
-  = that one -/+ the local stress range. sigma_m = the middle of the two extremes, sigma_max = the upper one.
+- Sequence memory (setting `sequence_memory` 1, the default) [2, 9, 10, 11]: the local notch stress-strain path is
+  followed along the turning points of e(t). The first loading goes on the cyclic curve from zero; every reversal starts
+  a doubled (Masing) branch at the last reversal point, and the notch rule is applied to the increment of the branch:
+  d_e = e - e_r, the rule above with d_e / 2, d_sigma = 2 sigma(d_e / 2), d_eps = 2 eps(d_sigma / 2). Memory rule:
+  when a branch reaches the point where an earlier loop started, that loop closes and the path continues on the branch
+  it came from as if the loop had not happened; beyond the largest |e| so far the path is on the cyclic curve again.
+  The closed loops are the rainflow cycles of e (the closing condition of the memory rule is the rainflow condition),
+  so every rainflow cycle takes its own loop: local strain amplitude = half the strain range of the loop, sigma_max and
+  sigma_m = (sigma_max + sigma_min) / 2 of that loop. Small cycles after a tensile overload thus sit lower (compressive
+  residual stress at the notch) and after a compressive overload higher than on the cyclic curve from zero.
+- Without memory (`sequence_memory` 0): every cycle is evaluated on its own: the extreme with the larger |e| goes on
+  the cyclic curve from zero, the other extreme = that one -/+ the local stress range. For constant amplitude both
+  give the same result.
 - Life in reversals 2N (Coffin-Manson-Basquin) [1, 2] with the mean-stress correction (setting `en_mean_stress`):
   none: eps_a = sigma'_f / E (2N)^b + eps'_f (2N)^c;
   Morrow [5]: eps_a = (sigma'_f - sigma_m) / E (2N)^b + eps'_f (2N)^c;
@@ -1123,11 +1143,15 @@ FE stress to a local elastic-plastic strain and finds the life from the strain-l
   Neuber is conservative (more strain); Glinka gives less strain [4, 7].
 - SWT is the usual mean-stress correction for most metals; Morrow suits steels in compression-dominated loading [7].
 - Material parameters are inputs. The uniform material law [8] is only an estimate for a first check.
+- Sequence memory is the standard local strain procedure for variable amplitude [2, 9, 10, 11]: the local mean stress
+  of a loop depends on where in the history it lies, and that is what the mean-stress corrections need. It costs one
+  notch-rule solution per turning point instead of two per cycle.
 
 ### Internal procedure
 - Material fields: `en_sigma_f` (sigma'_f, MPa), `en_b`, `en_eps_f` (eps'_f), `en_c`, `en_K` (K', MPa), `en_n` (n').
   `en_K` or `en_n` 0 = from compatibility of the curves: n' = b / c, K' = sigma'_f / eps'_f^n'.
-- Settings: `life_model` stress_life (set strain_life), `notch` neuber, `en_mean_stress` swt, `en_estimate` none.
+- Settings: `life_model` stress_life (set strain_life), `notch` neuber, `en_mean_stress` swt, `en_estimate` none,
+  `sequence_memory` 1 (0 = every cycle on its own, the results of the earlier versions).
   The other settings of `fatigue` apply (`blocks`, `closed_blocks`, `equivalent` except critical_plane, `refine`,
   `worst`); `mean_stress` and `marin` are not used.
 - `en_estimate` uniform_material_law with `en_sigma_f` 0: the uniform material law of Baeumel and Seeger [8] from Rm and E.
@@ -1136,7 +1160,15 @@ FE stress to a local elastic-plastic strain and finds the life from the strain-l
   b = -0.095, eps'_f = 0.35, c = -0.69, K' = 1.61 Rm, n' = 0.11. The result has a warning (ESTIMATE).
 - Local stress: safeguarded Newton method on [0, e] to 1e-15 relative. Life: safeguarded Newton method on log10(2N)
   in [0, 30] to 1e-14; above 1e30 reversals no damage; below one reversal 2N = 1.
-- Each cycle is evaluated on its own: there is no memory of the loading sequence (no tracking of the hysteresis loops).
+- Memory path: a stack of the open reversal points; a new turning point first closes the loops it passes (pops two
+  points per loop, at k = 1 the mirror point -e_r of the cyclic curve), then goes on the branch from the top of the
+  stack or on the cyclic curve from zero when the stack is empty. Cycles: ASTM E1049 three-point rainflow on the
+  indices of the turning points (a repeated block is closed first, `closed_blocks`, so it starts at the largest |e|).
+  The safety bisection recomputes the path for every multiple of the elastic stress (the path is not proportional).
+- Assumptions: stabilised cyclic curve from the first cycle (no cyclic hardening or softening, no ratcheting or mean
+  stress relaxation beyond what the Masing branches give), Masing behaviour, the notch rule applied per branch with
+  the uniaxial equivalent stress e (the multiaxial notch state is not followed). Without memory: each cycle is
+  evaluated on its own.
 - Numba kernel `feab/kernel/strain_life.py`, in parallel over the nodes, in chunks of 20 000 (node, material) pairs.
 - Fields: as `fatigue` (load history), with `strain_amplitude` (the largest local strain amplitude) in place of
   `amplitude_MPa`. The summary gives the parameters used per material (`en_parameters`).
@@ -1164,6 +1196,20 @@ FE stress to a local elastic-plastic strain and finds the life from the strain-l
   the equations solved by brentq to 1e-9.
 - `tests/test_fatigue_strain_life.py::test_fe_strain_life_estimate_and_errors`: no parameters = an error; the estimate
   gives a result and a warning.
+- `tests/test_fatigue_strain_life.py::test_memory_constant_amplitude_unchanged`: fully reversed, pulsating, tensile and
+  compressive mean, every notch rule and mean-stress correction: memory = no memory to 1e-10.
+- `tests/test_fatigue_strain_life.py::test_memory_local_path_by_hand`: 0 -> 800 -> 200 -> 500 -> 200 -> -800 -> 800
+  (Neuber, K' 1200, n' 0.15): local stress and strain at every turning point equal to the hand calculation with
+  independent brentq roots (cyclic curve, doubled branches, the closed loop continuing on the branch from 800, -800 on
+  the cyclic curve) to 1e-11.
+- `tests/test_fatigue_strain_life.py::test_memory_loops_counted_by_rainflow`: the ASTM E1049 example by index.
+- `tests/test_fatigue_strain_life.py::test_memory_small_cycles_take_the_mean_of_their_position`: 20 small cycles
+  200 <-> 500 after a peak of 800 and before -800: with memory less damage (SWT and Morrow), the mirrored history more
+  damage; both damages equal to the hand calculation to 1e-9.
+- `tests/test_fatigue_strain_life.py::test_fe_sequence_memory_setting`: the session with the setting 1 and 0: less
+  damage with memory after the overload, equal damage for constant amplitude.
+- Without memory the kernel gives the results of the earlier kernel (random histories, 3 000 nodes, every notch rule
+  and correction, open and closed blocks: identical bit for bit).
 
 ### Sources
 1. O. H. Basquin: The exponential law of endurance tests. Proceedings ASTM 10, 625-630, 1910; L. F. Coffin: A study of
@@ -1182,6 +1228,13 @@ FE stress to a local elastic-plastic strain and finds the life from the strain-l
    (not verified)
 8. A. Baeumel, T. Seeger: Materials Data for Cyclic Loading, Supplement 1. Elsevier, 1990 (uniform material law).
    (not verified against the original; the values follow the secondary literature)
+9. R. M. Wetzel (editor): Fatigue Under Complex Loading: Analyses and Experiments. SAE AE-6, 1977 (local strain
+   approach, memory of the hysteresis loops). (not verified)
+10. D. F. Socie, G. B. Marquis: Multiaxial Fatigue. SAE International, 2000 (variable amplitude, cycle counting and the
+    material memory). (not verified)
+11. R. W. Landgraf, F. D. Richards, N. R. LaPointe: Fatigue life predictions for a notched member under complex load
+    histories. In [9], 95-106, 1977; S. D. Downing, D. F. Socie: Simple rainflow counting algorithms. International
+    Journal of Fatigue 4 (1), 31-40, 1982. (not verified)
 
 ## fatigue_strain_critical_plane
 
@@ -1412,6 +1465,7 @@ two face selections or on the interface of two parts that are meshed together (f
 CalculiX solves it
 ([solvers: calculix](solvers.md#calculix)). Use it when the linear `static` result is above the yield stress
 and the plastic strain, the residual strain or the plastic limit load is needed.
+Hyperelastic materials (rubber, elastomers) and Norton creep under a held load are part of it as well.
 
 ### Method
 - Material law: von Mises yield surface, associated flow, isotropic, kinematic or combined hardening (below), small strain (no NLGEOM) or the large strain
@@ -1450,6 +1504,9 @@ and the plastic strain, the residual strain or the plastic limit load is needed.
   bonded to B by a face moves with B. The other sides keep the original node, so a part bonded to A, or a part that
   touches A and B only along a line, stays joined to A. All the contacts by parts are opened in one pass; when every
   side of a node is a B side, the first side keeps the original node.
+- Open weld root (connection `weld`, `root_contact`, default true): a pair of the same kind on the open root of every
+  part pair with FE welds; slave = the faces of the attached part A on the copied root nodes, master = the faces of the
+  base part B ([connections: weld](connections.md#weld)). The result info `weld_root_contact` names these pairs.
 - Bolts and constraint equations (FE bolts, rigid faces of remote loads and supports, held reference points, supports
   in local axes; `feab/backends/calculix/constraints.py`): the extra nodes of FEAB are ccx nodes after the mesh (the
   extended DOF numbering of FEAB); every dependent DOF u_d = sum a_k u_k + c_d is one `*EQUATION` (an offset c_d = the
@@ -1473,6 +1530,19 @@ and the plastic strain, the residual strain or the plastic limit load is needed.
   `buckling` or `modal` analysis on the same mesh): the nodes of the deck are moved by `imperfection_amplitude` x mode
   `imperfection_mode` scaled to the largest |phi| = 1; with NLGEOM this is a nonlinear buckling analysis (GMNIA style).
   CalculiX 2.23 has no arc-length (Riks) control (the keyword is not in its sources): the path ends at the limit point.
+- Hyperelastic material (material field `hyperelastic`) [1, 6]: CalculiX `*HYPERELASTIC` in place of `*ELASTIC`,
+  strain energy with the deviatoric invariants and a volumetric term (J - 1)^2 / D1:
+  `neo_hooke` W = C10 (I1 - 3); `mooney_rivlin` W = C10 (I1 - 3) + C01 (I2 - 3); `yeoh` W = C10 (I1 - 3) + C20 (I1 - 3)^2
+  + C30 (I1 - 3)^3; `ogden` (N = 1) W = 2 mu / alpha^2 (l1^alpha + l2^alpha + l3^alpha - 3). Constants `hyper_C10`,
+  `hyper_C01`, `hyper_C20`, `hyper_C30`, `hyper_mu`, `hyper_alpha`, `hyper_D1` [MPa, 1/MPa]. Small-strain moduli:
+  mu0 = 2 (C10 + C01) (Yeoh 2 C10, Ogden mu), K0 = 2 / D1, E0 = 9 K0 mu0 / (3 K0 + mu0), nu0 = (3 K0 - 2 mu0) / (2 (3 K0 + mu0))
+  (`feab.model.project.hyper_initial`). Large strain: always NLGEOM.
+- Creep (material fields `creep_A`, `creep_n`, `creep_m`; setting `creep_time` [s]) [1, 7]: Norton law with time hardening,
+  eps_cr' = A sigma^n t^m (sigma = von Mises stress in MPa, t in s), `*CREEP, LAW=NORTON`. Every load step (*STATIC, step
+  time 1 s, no creep) is followed by a hold step `*VISCO` of `creep_time` s under the same loads. t is the total time of
+  the job (measured: the hold after one load step runs from t = 1 s to 1 + creep_time). At constant stress
+  eps_cr = A sigma^n (t1^(m+1) - t0^(m+1)) / (m + 1). Without a `*PLASTIC` card CalculiX takes a zero yield surface (pure
+  creep); with isotropic `*PLASTIC` the material is viscoplastic.
 
 ### Why this option
 - The owner decided that CalculiX is the backend for the nonlinear work. FEAB has no own nonlinear solver.
@@ -1492,6 +1562,14 @@ and the plastic strain, the residual strain or the plastic limit load is needed.
   warning; it does not give a small-strain result for these rules.
 - The nonlinear analysis is slower than `static` and its result is not a superposition of cases: use `static` when the
   model stays elastic.
+- Hyperelastic: the four models that CalculiX 2.23 has with a short constant list and that are fitted from a uniaxial test
+  (Ogden with one term). D1 = 0 (incompressible) is refused: CalculiX has no hybrid (mixed u-p) C3D10, so a small
+  compressibility is used (D1 about 1e-3 / mu0, nu0 about 0.4995); the uniaxial test below shows that this tet10 bar
+  does not lock. The linear analyses keep E and nu of the material (the user decides); a warning names E0, nu0 of the
+  constants when E or nu differ by more than 1 % or 0.002.
+- Creep: a separate hold step keeps the ramped load step of the plastic and contact models (CalculiX applies the loads of a
+  *VISCO step at once in its first increment). The 1 s of the load step is short against usual creep times and is in
+  the total time of the law; the docs state it so that the user reads t as the total time.
 
 ### Internal procedure
 - Settings: `sequence` "" (text), `plasticity` 1 (0 = all materials elastic: only NLGEOM), `nlgeom` 0,
@@ -1546,6 +1624,18 @@ and the plastic strain, the residual strain or the plastic limit load is needed.
   without NLGEOM (NLGEOM is switched on), nonlinear (Armstrong-Frederick) kinematic hardening, follower loads,
   arc-length control (CalculiX 2.23 has no Riks method). A load above the limit load ends with the CalculiX error
   "increment size smaller than minimum".
+- Settings of creep: `creep_time` 0 (s; 0 = no hold steps), `creep_tol` 1e-5 (CETOL of `*VISCO`: the allowed creep strain
+  error of an increment), `creep_max_increment` 0.01 (largest increment as a fraction of creep_time; the initial increment
+  is min(initial_increment, creep_max_increment) x creep_time, INC = max(max_increments, 2 / creep_max_increment)).
+- Hyperelastic and creep cards: `nonlinear.material_cards` (data line order of the manual: NEO HOOKE C10, D1;
+  MOONEY-RIVLIN C10, C01, D1; YEOH C10, C20, C30, D1, D2, D3 with D2 = D3 = 0; OGDEN, N=1 mu1, alpha1, D1; NORTON A, n, m).
+  `deck.material_card` writes no `*ELASTIC` for a hyperelastic material. A hyperelastic material is never plastic (Re
+  ignored in this analysis).
+- Creep results: `NonlinearResults.ceeq` (n, steps) = the `PE` block of the .frd at the end of the hold step, field
+  "CEEQ [-]" in the viewer (`results_api.describe`). CalculiX has one equivalent inelastic strain (its CEEQ output is PEEQ):
+  a creep model without plasticity has `peeq` None; with both, PEEQ and CEEQ are the same field (info["inelastic_note"]).
+  info["steps"][j]["time_s"] = the total time at the end of step j; info["hyperelastic"], info["creep"] name the models;
+  the increments list has two entries per step (load, hold).
 
 ### Checks
 - The CalculiX run fails with the tail of its log when the exit code is not 0, when the output has `*ERROR`, or when "Job finished" is missing.
@@ -1565,6 +1655,11 @@ and the plastic strain, the residual strain or the plastic limit load is needed.
   bonded by faces to both A and B along the edge of the interface is refused (A and B are then one side at these
   nodes, so no copy can open the interface; the message names the third parts); a part with two separate sides at one
   node (a part that touches itself) is refused; `parts` and the selections are not given together. Error before the run.
+- Hyperelastic (schema): the constants of the model are given (not 0), D1 > 0, an isotropic model, no creep, mu0 > 0
+  and mu alpha > 0 (Ogden). The deck writer refuses a hyperelastic material without NLGEOM (the analysis switches it on).
+- Creep: m > -1 (schema); creep with kinematic or combined hardening and creep with the limit load mode are refused;
+  creep_time >= 0, 0 < creep_tol < 1, 0 < creep_max_increment <= 1. A creep material with creep_time 0, or creep_time > 0
+  without a creep material, gives a warning.
 
 ### Validation
 `tests/test_nonlinear_static.py` with the FEA Studio build `ccx_spooles.exe` (CalculiX 2.23), structured tet10 meshes:
@@ -1640,6 +1735,20 @@ segment that leaves the surface gives dp = (|sigma - a| - R) / H, a moves by Hk 
   at 1.50 ... 1.62 x the elastic limit (beam theory 1.5), the load path rising to it.
 - `test_imperfection_from_the_buckling_mode_is_amplified_by_one_over_one_minus_p_over_pcr`: a cantilever column at
   P = Pcr / 2 with the imperfection e0 x its first buckling mode deflects by e0 more (to 8 %).
+`tests/test_hyperelastic_creep.py` (bar 10 x 10 x 100 mm, 1 x 1 x 4 tet10, rollers on three faces, force on the end
+face; reference: incompressible uniaxial tension, P = dW/dlambda):
+- nominal stress P = 1 MPa, D1 = 0.002 (K0 = 1000 mu0): neo-Hooke C10 0.5: lambda 1.46591, P(lambda) = 1.00055;
+  Mooney-Rivlin C10 0.3, C01 0.2 (P = 2 (lambda - lambda^-2)(C10 + C01 / lambda)): lambda 1.57476, P 1.00048; Yeoh C10 0.5,
+  C20 -0.02, C30 0.005: lambda 1.48852, P 1.00052; Ogden mu 1, alpha 3: lambda 1.39221, P 1.00067 (tolerance 1 %; the
+  rest is the compressibility); Cauchy stress / (lambda P) 0.9995; uniform stretch of the end face; 0.4 to 0.5 s each;
+- Norton creep, A 1e-12, n 3, m 0, sigma 100 MPa, two steps "Pull*1, Pull*0.5" with creep_time 1000 s: CEEQ = A sigma^n T
+  = 1e-3 and 1e-3 + A (sigma / 2)^n T, measured rel. -1e-5 and -9e-6 (the 6 digits of the .frd), strain sigma / E + CEEQ,
+  end times 1001 s and 2002 s, equilibrium 8e-8; 1.1 s;
+- time hardening m = -0.2, T = 1000 s: A sigma^n ((1 + T)^0.8 - 1) / 0.8 = 3.1299e-4, measured 3.1016e-4 (-0.9 %, the time
+  integration of CalculiX with the default increments; m = -0.5 gave -2 % at max increment 0.01 T and -0.4 % at 0.001 T);
+  2.2 s;
+- cards and steps of the deck, step end times, the schema refusals, the refusals of the analysis, CEEQ through save / load
+  and `describe`, the small-strain moduli.
 
 ### Sources
 1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (keywords *PLASTIC (HARDENING=ISOTROPIC, KINEMATIC, COMBINED), *CYCLIC HARDENING, *STATIC, *STEP (INC, NLGEOM), *CONTROLS, *NODE PRINT, *EL FILE). https://www.dhondt.de/ccx_2.23.pdf
@@ -1647,7 +1756,127 @@ segment that leaves the surface gives dp = (|sigma - a| - R) / H, a moves by Hk 
 3. J. Chakrabarty: Theory of Plasticity, 3rd edition. Elsevier, 2006 (elastic-plastic bending of beams: M_p = 1.5 M_e for a rectangle; linear hardening; isotropic and kinematic hardening, Bauschinger effect). (not verified)
 4. G. Dhondt: The Finite Element Method for Three-Dimensional Thermomechanical Applications. Wiley, Chichester, 2004 (chapter on the nonlinear solution procedure). (not verified)
 5. P. Wriggers: Computational Contact Mechanics, 2nd edition. Springer, Berlin, 2006 (penalty method, Coulomb friction with a stick slope). (not verified)
+6. R. W. Ogden: Non-Linear Elastic Deformations. Dover, 1997 (strain energy functions, uniaxial tension of incompressible materials). (not verified)
+7. F. K. G. Odqvist, J. Hult: Kriechfestigkeit metallischer Werkstoffe. Springer, 1962; Norton creep law, see also the CalculiX 2.23 manual (*CREEP, *VISCO, *HYPERELASTIC). (not verified)
 
+## nonlinear_dynamic
+
+### Purpose
+Nonlinear dynamics of solids (tet10, or hex20 / wedge15): a drop, an impact, a short overload pulse or a load history
+that yields the part, opens or closes a contact or turns the part far. CalculiX solves it by implicit direct time
+integration ([solvers: calculix](solvers.md#calculix)) with everything `nonlinear_static` holds: elastic-plastic
+materials (also with temperature tables), hyperelastic materials, large deformation (NLGEOM), penalty contact pairs
+with friction, compression-only supports, FE bolts. Use the own `transient` analysis when the model stays linear: it
+is faster and keeps every time step.
+
+### Method
+- Time integration: the alpha method of Hilber, Hughes and Taylor (HHT) of CalculiX `*DYNAMIC` [1, 2]: Newmark with
+  beta = (1 - alpha)^2 / 4, gamma = 1/2 - alpha, alpha in [-1/3, 0] (setting `alpha`, default -0.05 = the CalculiX
+  default). alpha = 0 is the trapezoidal rule (no numerical damping, the energy of a linear undamped model is kept);
+  alpha < 0 damps the highest frequencies (the mesh noise of a contact). Implicit: stable for any step, the step is
+  chosen for accuracy.
+- Increments: automatic (default; CalculiX cuts the increment back when the Newton iterations do not converge, between
+  `min_increment` and `max_increment`, default time_step / 1000 and time_step) or fixed (`fixed_increments` = 1,
+  `*DYNAMIC, DIRECT`: every increment = `time_step`, no cutback; for a smooth problem without contact).
+- In every increment the Newton iteration of CalculiX on the nonlinear equations of motion; the residual criterion
+  `residual_tol` (`*CONTROLS`) as in `nonlinear_static`.
+- Materials, contact, bolts: the model part of the `nonlinear_static` deck (the same writer, `nonlinear.model_part`):
+  see [nonlinear_static](#nonlinear_static). Creep is left out (a note).
+- Mass: the consistent mass of CalculiX from the material densities (every material needs one).
+- Damping: Rayleigh C = `rayleigh_a` M + `rayleigh_b` K (`*DAMPING, ALPHA, BETA` in every material) [3]; for a mode of
+  circular frequency w the damping ratio is zeta = a / (2 w) + b w / 2. With plasticity the plastic dissipation damps
+  too.
+- Loads over time: a load without a curve acts at full value from t = 0 (a step). A load with a `curve` (the load-time
+  curves of `transient`: table, ramp, sine, half_sine) acts as a(t) x its value: the curve goes to the deck as an
+  `*AMPLITUDE` table in the step time, linear between its points (exact for a table and a ramp; a sine and a half sine
+  are sampled at 64 points per period or pulse, the largest error 1 - cos(pi / 64) = 0.12 %). CalculiX keeps ONE
+  `*CLOAD` per node and direction in a step, so a DOF loaded by several vectors with different curves gets one amplitude
+  of its own: the sum of their tables on the union of their times (exact, the tables are linear between their points).
+  Gravity = an `acceleration` load (with or without a curve).
+- Initial velocity: the load feature `initial_velocity` of a case (velocity v of the nodes of parts or of a selection;
+  only this analysis type takes it) -> `*INITIAL CONDITIONS, TYPE=VELOCITY`. The body starts undeformed at rest
+  otherwise. The prescribed displacements and the temperature change of the case act from t = 0.
+- Preloaded FE bolts: a `*STATIC` step with the preload alone first; its end is the state at t = 0; in the dynamic step
+  the bolt elongation stays locked (as in `nonlinear_static`). The bolt beams are springs without mass. The bolt
+  forces of every frame (info["bolts"]) come from the displacements of the beam-end nodes, which ccx prints to the .dat
+  only (`*NODE PRINT` of the added nodes; the .frd leaves out nodes of no element).
+
+### Why this option
+- CalculiX already holds the material models and the contact of `nonlinear_static`, measured and validated there; the
+  dynamic step adds only the inertia and the time integration. One deck writer for both keeps them the same.
+- Implicit and not explicit: the time step follows the accuracy of the response (a fraction of the period of interest,
+  the contact duration), not the stability limit of the smallest element; an impact of a few microseconds and a slow
+  load history of seconds use the same analysis.
+- HHT with a small negative alpha: second-order accurate, unconditionally stable for linear problems, and it damps the
+  high-frequency noise of a closing contact that the trapezoidal rule keeps.
+- The energies and the reactions come from CalculiX (`ELSE`, `ELKE`, `RF`), the work of the loads and the momentum from
+  FEAB: the balance of the two is an independent check of every run.
+
+### Internal procedure
+1. `feab.discrete.build` makes the same DiscreteModel as for `transient`: consistent nodal loads, their load-time
+   curves (`F_step`, `curve_F`), supports, contact pairs, bolts; `initial_velocity` goes to info["excitation"].
+2. `feab/analyses/nonlinear_dynamic.py`: the settings are checked (a whole number of steps with fixed increments, an
+   output interval that is a whole number of steps), the material models are made by `nonlinear_static.material_models`,
+   the curves are turned into amplitude tables (`amplitude_table`).
+3. `feab/backends/calculix/dynamic.py` writes ONE ccx job per load case: the model part of `nonlinear.model_part` (with
+   `*DAMPING`), `*ELSET EALL` (all solid elements), `*NSET NSUP` (the supported nodes), `*INITIAL CONDITIONS, TYPE=VELOCITY`,
+   the `*AMPLITUDE` tables, the preload step when bolts are preloaded, and the dynamic step: `*STEP, INC=max_increments[, NLGEOM]`,
+   `*DYNAMIC, ALPHA=alpha[, DIRECT]`, `*CONTROLS`, `*BOUNDARY`, `*CLOAD` (one line per DOF, see Method), `*TEMPERATURE`, the
+   bolt cards.
+4. Output: at the output times (`output_interval`; automatic increments: `*TIME POINTS`, CalculiX then ends an increment
+   at every point; fixed increments: `FREQUENCY` = interval / time_step, CalculiX refuses TIME POINTS with DIRECT;
+   0 = every increment). The frequency or the time points of CalculiX hold for every output request of the step:
+   `*NODE FILE` U, V, `*EL FILE` S [, PEEQ], `*CONTACT FILE` CDIS, CSTR (.frd), `*NODE PRINT` RF of NSUP,
+   `*EL PRINT, TOTALS=ONLY` ELSE, ELKE of EALL, `*CONTACT PRINT` CF (.dat).
+5. Reading: the frames = t = 0 (rest with the initial velocity, or the end of the preload step) + every output time; U,
+   V, S, PEEQ, contact fields per frame, the energies, the reactions of every support and the pair forces per frame.
+   A run that stops (no convergence) keeps the frames up to the stop with a warning; the cases are cut to their common
+   frames.
+6. Results `NonlinearDynamicResults` = the `transient` results (U, von Mises, max |u| per frame) + S, V, PEEQ and the
+   contact fields; the window shows them as a time result (animation over the frames, probes, history of a point).
+   The probe curves come from the frames (the acceleration = the central difference of the probe velocity).
+7. info: `energy` per case (kinetic, internal, work of the loads by the trapezoidal rule over the frames, the balance),
+   `momentum_Ns` (row sums of the consistent mass x V: exact for the momentum), `reactions_N`, `contacts` (force,
+   normal force and impulse of every pair), `increments` (increments, Newton iterations, cutbacks).
+
+### Checks
+- Settings: end_time, time_step > 0, time_step <= end_time; fixed increments need a whole number of steps and an output
+  interval that is a whole number of steps; alpha in [-1/3, 0]; Rayleigh coefficients >= 0; a density for every
+  material; a support, a compression-only support or an initial velocity.
+- Refused: a base acceleration history, temperature changes over time (a curve or a transient heat history), an
+  initial velocity with preloaded bolts, the inertia of bolt masses under an acceleration.
+- Energy balance per case: balance_error = max |kinetic + internal - kinetic(0) - work| / max(work, kinetic(0),
+  internal). The internal energy of CalculiX (ELSE) holds the elastic energy and the plastic dissipation, so the balance
+  holds for plasticity too; it does not hold the contact penalty energy, the bolt springs, the Rayleigh damping and the
+  numerical damping of alpha < 0 (a damped or contact run shows these as a balance error). The work is accurate only
+  with a fine output interval.
+- The momentum change of a part equals the impulse of the forces on it (contact impulse in info["contacts"]).
+- CalculiX warnings and a stop before the end time are in the warnings of the result.
+
+### Validation
+`tests/test_nonlinear_dynamic.py`:
+- Elastic bar 10 x 10 x 100 mm (rollers) under a step force at the free end, against the own `transient` (both alpha 0,
+  the same step 5e-7 s): the peak of the tip displacement within 1 % of `transient` and 3 % of twice the static value,
+  the period 4 L / c within 2 % (measured 0.3 % and 1.3 %), the whole history within 5 % of the peak (measured 3.3 %:
+  the wave front of a step load), energy balance below 1e-3 (measured 2e-4).
+- Mass on a spring: a heavy stiff block 10 x 10 x 20 on a light steel column (nu = 0, k = E A / L); a step force: peak
+  2 F / k at T / 2 within 1 % / 1.5 % (measured 0.2 % / 0 %), the history F / k (1 - cos w t) within 2 % of F / k
+  (measured 0.5 %); with Rayleigh C = a M, zeta = 5 %: the first peak F / k (1 + exp(-pi zeta / sqrt(1 - zeta^2))) within
+  1 % (measured 0.2 %).
+- Elastic-plastic bar (Re 250 MPa, Et = E / 100) under a half-sine pulse of 1.6 x the yield force: PEEQ stays after the
+  pulse, kinetic + internal energy = the work of the force within 1 % (measured 1e-6), the plastic dissipation estimated
+  from the final PEEQ is 50 to 120 % of the internal energy.
+- A cube dropped at 1 m/s onto a fixed cube through a frictionless contact pair: the impulse of the contact force on
+  the upper cube = its momentum change within 5 % (measured 0.1 %), it rebounds (coefficient of restitution 0.91),
+  the peak contact force is of the order of rho c v A.
+- Through the session: a time result (ResultView "transient", animation "time"), the fields of the frames (S, V,
+  principal stresses), a probe curve over the output times, the history of a point, save / load.
+
+### Sources
+1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (keywords *DYNAMIC (ALPHA, DIRECT), *AMPLITUDE, *INITIAL CONDITIONS (TYPE=VELOCITY), *DAMPING, *TIME POINTS, *EL PRINT (TOTALS), *CONTACT PRINT). https://www.dhondt.de/ccx_2.23.pdf
+2. H. M. Hilber, T. J. R. Hughes, R. L. Taylor: Improved numerical dissipation for time integration algorithms in structural dynamics. Earthquake Engineering and Structural Dynamics 5 (3), 283-292, 1977. (not verified)
+3. A. K. Chopra: Dynamics of Structures, 4th edition. Prentice Hall, 2012 (Rayleigh damping, response of a single-degree-of-freedom system to a step force, damped free vibration). (not verified)
+4. W. Goldsmith: Impact: The Theory and Physical Behaviour of Colliding Solids. Edward Arnold, London, 1960 (impact of elastic rods, contact force rho c v A). (not verified)
 
 ## topology
 
@@ -1670,10 +1899,13 @@ cases of the analysis (a concept for a bracket, a rib pattern, a lighter part), 
 - SIMP with OC and a sensitivity filter is the standard method of the literature (the 99-line code of Sigmund) and needs
   only the static solver and the element energies, both from the own kernel.
 - The pattern of K and the symbolic factor are made once; every iteration refills the values (`Factorization.refactor`).
+- The iterations need only the compliance sensitivities: from a float64 plan of 0.5 GB on they factor in float32 with
+  refinement (`ITERATION_MIXED_GB`, the same convergence rule as every float32 solve); the final design is solved again
+  by the plain rule (float64 when it fits).
 
 ### Internal procedure
-- `feab/analyses/topology.py`: K assembled by `assemble_K` with the scaled elasticity of every element (one table row per
-  element), the same supports and nodal loads as `static`; mechanical loads only (no temperature change, no constraint
+- `feab/analyses/topology.py`: K assembled in parallel by `assemble_values` on the pattern made once, with the scaled
+  elasticity of every element (one table row per element; no stored element matrices), the same supports and nodal loads as `static`; mechanical loads only (no temperature change, no constraint
   equations: the analysis type has no constraints capability).
 - Results `TopologyResults` = `StaticResults` of the final design (analysed once more after the last update) + `density`
   per node (mean of its elements, the viewer field 'density [-]'), `element_density`, `compliance` history.
@@ -1687,6 +1919,8 @@ cases of the analysis (a concept for a bracket, a rib pattern, a lighter part), 
   0.4 held to 1e-6, the compliance falls by more than 20 %, densities within x_min ... 1, the flanges (top and bottom)
   denser than the web zone; with volume fraction 1 the displacements equal the static solution (1e-9).
 - `test_session_and_refusals`: the session runs it and the viewer has the density field; a volume fraction 1.5 is refused.
+- `test_float32_iterations_give_the_float64_design`: float32 iterations give the densities of float64 iterations (1e-6)
+  and the compliance history (1e-8); the final design is solved in float64.
 
 ### Sources
 1. M. P. Bendsoe, O. Sigmund: Topology Optimization - Theory, Methods and Applications. Springer, 2003.

@@ -7,8 +7,9 @@ r >= 0, y = the axis of symmetry (the r-z half-section); the nodes on the axis (
 and plane strain: the section of the part, the setting `thickness` [mm] is the thickness (out of the plane). All loads
 and reactions are totals: over the whole circumference (axisymmetric) or over the whole thickness (plane).
 Selections: as for the shells (`_shell.ShellContext.nodes`), a support and an edge load take the NODES of the selection
-rule by rule (a plane through an edge of the section picks the edge); an edge load acts on the boundary edges of the
-mesh whose three nodes are all in the selection.
+rule by rule (a plane through an edge of the section picks the edge) and the nodes of its geometry curves; an edge load
+acts on the boundary edges of the mesh whose three nodes are all in the selection, or with curves (`edges`, the curve
+numbers of the viewer) on the segments of those curves: a curved edge alone.
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ import time
 
 import numpy as np
 
-from feab.analyses import _shell
+from feab.analyses import _shell, _temperature
 from feab.backends.calculix import frd, twod as cct
 from feab.backends.calculix.deck import elastic_constants
 from feab.discrete import DiscreteModel, DiscretizationError, part_materials
@@ -85,13 +86,11 @@ class TwodContext(_shell.SurfaceContext):
         self.F[:, self.case] += np.asarray(f).ravel()
 
     def boundary_edges(self, selection: str) -> np.ndarray:
-        """Boundary edges (start, middle, end; counterclockwise, so the outward normal is (dy, -dx)) whose three nodes
-        are all nodes of the selection."""
-        inset = np.zeros(len(self.mesh.nodes), bool)
-        inset[self.nodes(selection)] = True
+        """Boundary edges (start, middle, end; counterclockwise, so the outward normal is (dy, -dx)) of the selection:
+        all three nodes in it, or the segments of its geometry curves (`edges`: one curved edge on its own)."""
         e = self.tris[:, np.array(_shell.TRI_EDGES)].reshape(-1, 3)
         _, inv, cnt = np.unique(np.sort(e, axis=1), axis=0, return_inverse=True, return_counts=True)
-        e = e[(cnt[inv.ravel()] == 1) & inset[e].all(axis=1)]
+        e = e[(cnt[inv.ravel()] == 1) & self.curve_edge_mask(selection, e)]
         if not len(e):
             raise DiscretizationError(f"selection {selection!r}: no boundary edge of the 2D mesh has all its nodes in it")
         return e
@@ -198,9 +197,58 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
                                   else "sigma_x, sigma_y, sigma_z, tau_xy, 0, 0")}
     sup = {lab: np.nonzero(ctx.owner == i)[0] for i, lab in enumerate(ctx.labels)}
     arrays = {"twod_tris": tris.astype(np.int64), "twod_mat": mat, "twod_mat_rho": mrho, "twod_mat_alpha": malpha,
-              "twod_dT": ctx.dT[:max(len(cases), 1)], "twod_heated": heated}
-    return DiscreteModel(mesh.nodes, np.zeros((0, 10), np.int64), np.zeros(0, np.int32), np.stack([iso_C(m.E, m.nu) for m in mats]),
-                         np.zeros(0), ctx.fixed, ctx.g, ctx.F, [c.name for c in cases] or ["(no load)"], sup, info, 3, arrays)
+              "twod_dT": ctx.dT[:max(len(cases), 1)], "twod_heated": heated,
+              "twod_part": np.asarray(mesh.tri_parts[:, 0], np.int32)}
+    dm = DiscreteModel(mesh.nodes, np.zeros((0, 10), np.int64), np.zeros(0, np.int32), np.stack([iso_C(m.E, m.nu) for m in mats]),
+                       np.zeros(0), ctx.fixed, ctx.g, ctx.F, [c.name for c in cases] or ["(no load)"], sup, info, 3, arrays)
+    if analysis.type != "twod_static":                    # temperature-dependent materials (`_temperature`, `by_temperature`)
+        _temperature.settle(dm, mats)
+    elif _temperature.put_tables(mats, info):
+        if np.any(ctx.dT):
+            arrays["twod_T_ref"] = np.array([float(s.get("T_ref", 20.0))])
+        else:
+            _temperature.warn(dm, [m.name for m in mats], info["temperature_tables"], "no twod_temperature load")
+    return dm
+
+
+def by_temperature(dm, solve) -> StaticResults:
+    """twod_static with temperature-dependent materials and a twod_temperature load: per distinct dT of the cases one model
+    whose materials are doubled - the elements not heated at T_ref, the heated ones at T_ref + dT (E, nu, secant alpha of
+    the tables) - solved by `solve` (the own solver or CalculiX), the cases merged in their order."""
+    import dataclasses as dc
+    from feab.backends.calculix.twod import heated
+    from feab.kernel import temperature as kt
+    tc = _temperature.tables(dm)
+    if tc is None or "twod_T_ref" not in dm.arrays:
+        return solve(dm)
+    tabs, consts = tc
+    a, T_ref, nm = dm.arrays, float(dm.arrays["twod_T_ref"][0]), len(dm.Ctab)
+    dT = a["twod_dT"]
+    groups: dict[float, list[int]] = {}
+    for k in range(len(dm.case_names)):
+        groups.setdefault(float(dT[k]), []).append(k)
+    C0, a0 = kt.uniform_elasticity(dm.Ctab, a["twod_mat_alpha"], tabs, consts, T_ref)
+    mat = np.where(heated(dm), a["twod_mat"] + nm, a["twod_mat"])
+    out = []
+    for d, idx in groups.items():
+        C1, a1 = kt.uniform_elasticity(dm.Ctab, a["twod_mat_alpha"], tabs, consts, T_ref + d)
+        arr = {**a, "twod_mat": mat, "twod_mat_alpha": np.concatenate([a0, a1]), "twod_mat_rho": np.tile(a["twod_mat_rho"], 2),
+               "twod_dT": dT[idx]}
+        out.append(solve(dc.replace(dm, Ctab=np.concatenate([C0, C1]), F=dm.F[:, idx], arrays=arr,
+                                    case_names=[dm.case_names[k] for k in idx])))
+    order = np.argsort([k for idx in groups.values() for k in idx])
+    n = len(dm.nodes)
+    cat = lambda f: np.concatenate([getattr(r, f) for r in out], axis=-1)[..., order]   # noqa: E731
+    dTn = np.concatenate([r.dT if r.dT is not None else np.zeros((n, len(r.case_names))) for r in out], axis=1)[:, order]
+    info = {**out[0].info, "materials": dm.info["materials"],
+            "balance": {c: b for r in out for c, b in r.info.get("balance", {}).items()},
+            "temperature_dependent": {"T_ref": T_ref, "temperature_fields": len(groups), "source": "twod_temperature",
+                                      "rule": "E, nu, secant alpha of the heated parts at T_ref + dT, the others at T_ref"}}
+    res = StaticResults(list(dm.case_names), cat("U"), cat("S"), cat("vm"), {c: v for r in out for c, v in r.reactions.items()},
+                        {c: v for r in out for c, v in r.equilibrium.items()}, info, dTn)
+    if all(r.side_S is not None for r in out):            # the same shared nodes in every group: the cases side by side
+        res = res.with_sides((out[0].side_node, out[0].side_part, cat("side_S")))
+    return res
 
 
 def run(dm, procedure: str, threads: int, modes: int = 10):
@@ -262,6 +310,10 @@ def solve_static(dm, threads: int = 0) -> StaticResults:
         hot = np.zeros(n, bool)
         hot[dm.arrays["twod_tris"][cct.heated(dm)]] = True
         dT = np.where(hot[:, None], dm.arrays["twod_dT"][None, :nc], 0.0)
+    if len(np.unique(dm.arrays["twod_part"])) > 1:
+        info["part_stresses"] = ("CalculiX averages the nodal stresses over all the elements at a node, also across parts "
+                                 "(a step of the material or of the thermal strain is mixed there); the own solver keeps "
+                                 "them per part")
     return StaticResults(list(dm.case_names), U, S, von_mises(S), reactions, balance, info, dT)
 
 

@@ -16,6 +16,9 @@ the own solver of the mixed model (`_mixed`: own shell element, tet10, exact fra
 Layered parts (`Project.shell_layups`, PCOMP): CalculiX *SHELL SECTION, COMPOSITE; the ply stresses and the first-ply
 failure (setting `failure_criterion` tsai_wu | tsai_hill | max_stress) per case and part in info["laminate"]
 (`_shell.laminate_results`, `feab.kernel.laminate`).
+Setting `material_temperature` [degC] (empty = none): all parts at this temperature for temperature-dependent materials
+(E(T), nu(T) of `Material.temperature_table`, no thermal strain; `_temperature.settle`); without it the constants and a
+warning.
 """
 from __future__ import annotations
 
@@ -29,8 +32,8 @@ from feab.post import StaticResults
 
 PHYSICS = "shell"
 SETTINGS: dict[str, float | str | None] = {"threads": 0.0, "keep_files": 0.0, "failure_criterion": "tsai_wu", "beams": 0.0,
-                                           "solver": "feab", "joint": "hinge"}
-TEXT_SETTINGS = ("failure_criterion", "solver", "joint")
+                                           "solver": "feab", "joint": "hinge", "material_temperature": ""}
+TEXT_SETTINGS = ("failure_criterion", "solver", "joint", "material_temperature")
 CHOICES = {"failure_criterion": ("tsai_wu", "tsai_hill", "max_stress"),       # `feab.kernel.laminate.CRITERIA`
            "solver": ("feab", "calculix"), "joint": ("hinge", "rigid")}
 build = _shell.build

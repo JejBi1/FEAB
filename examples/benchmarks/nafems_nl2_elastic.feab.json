@@ -1,0 +1,170 @@
+{
+ "version": 2,
+ "geometry": {
+  "kind": "step",
+  "path": "nafems_nl2_elastic.step",
+  "feature_angle": 40.0,
+  "boxes": []
+ },
+ "mesh": {
+  "size": 5.0,
+  "min_size": 0.0,
+  "part_sizes": {},
+  "algorithm": 10,
+  "algorithm_2d": 6,
+  "threads": 1
+ },
+ "materials": [
+  {
+   "name": "Steel",
+   "E": 207000.0,
+   "nu": 0.3,
+   "rho": 7.85e-09,
+   "alpha": 0.0,
+   "k": 0.0,
+   "cp": 0.0,
+   "Re": 0.0,
+   "Rm": 0.0,
+   "plastic_Et": 0.0,
+   "plastic_curve": [],
+   "plastic_hardening": "isotropic",
+   "plastic_kinematic_share": 0.5,
+   "fatigue_SD": 0.0,
+   "fatigue_ND": 1000000.0,
+   "fatigue_k": 0.0,
+   "fatigue_k2": 0.0,
+   "en_sigma_f": 0.0,
+   "en_b": 0.0,
+   "en_eps_f": 0.0,
+   "en_c": 0.0,
+   "en_K": 0.0,
+   "en_n": 0.0,
+   "en_tau_f": 0.0,
+   "en_b0": 0.0,
+   "en_gamma_f": 0.0,
+   "en_c0": 0.0,
+   "en_k_fs": 0.0,
+   "en_sigma_y": 0.0,
+   "en_bm_s": 0.5,
+   "ply_Xt": 0.0,
+   "ply_Xc": 0.0,
+   "ply_Yt": 0.0,
+   "ply_Yc": 0.0,
+   "ply_S": 0.0
+  }
+ ],
+ "assignment": {},
+ "default_material": "Steel",
+ "selections": [
+  {
+   "name": "Inner",
+   "faces": [],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": {
+    "point": [
+     100.0,
+     0.0,
+     0.0
+    ],
+    "normal": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "tol": 1e-06
+   },
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "Bottom",
+   "faces": [],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": {
+    "point": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "tol": 1e-06
+   },
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "Top",
+   "faces": [],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": {
+    "point": [
+     0.0,
+     20.0,
+     0.0
+    ],
+    "normal": [
+     0.0,
+     1.0,
+     0.0
+    ],
+    "tol": 1e-06
+   },
+   "box": null,
+   "sphere": null
+  }
+ ],
+ "analyses": [
+  {
+   "name": "A",
+   "type": "twod_static",
+   "supports": [
+    {
+     "kind": "twod_support",
+     "selection": "Bottom",
+     "type": "symmetry",
+     "direction": null
+    },
+    {
+     "kind": "twod_support",
+     "selection": "Top",
+     "type": "symmetry",
+     "direction": null
+    }
+   ],
+   "connections": [],
+   "probes": [],
+   "cases": [
+    {
+     "name": "p",
+     "loads": [
+      {
+       "kind": "twod_pressure",
+       "selection": "Inner",
+       "value": 80.0
+      }
+     ],
+     "category": "",
+     "psi_class": "A",
+     "exclusive": ""
+    }
+   ],
+   "combinations": [],
+   "links": {},
+   "settings": {
+    "kind": "axisymmetric",
+    "solver": "feab"
+   }
+  }
+ ],
+ "frame": null
+}

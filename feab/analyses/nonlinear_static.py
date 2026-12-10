@@ -11,11 +11,20 @@ elastic. Steps (setting `sequence`): 'Case*factor, Case*factor, ...' (empty = ev
 applies factor x (the loads of the case, the prescribed displacements, the temperature change of the case); the state
 (plastic strain, stress) carries over, the loads of a step replace the loads of the step before.
 
+Hyperelastic materials (material field `hyperelastic`: neo_hooke, mooney_rivlin, yeoh, ogden N=1, constants hyper_*):
+CalculiX *HYPERELASTIC in place of *ELASTIC, always with NLGEOM; E and nu stay the constants of the linear analyses (a
+warning when they differ from the small-strain E0, nu0 of the constants, `feab.model.project.hyper_initial`). Creep
+(material creep_A > 0, Norton eps_cr' = A sigma^n t^m, MPa, s; setting `creep_time` > 0): every step is followed by a hold
+step *VISCO of creep_time s under the same loads; t is the total time (1 s per load step); the equivalent creep strain
+is `NonlinearResults.ceeq` (CalculiX PEEQ: one inelastic strain).
+
 Contact (connection `contact`, `feab_plugins/contact.py`): surface-to-surface penalty contact between two face selections
 that share no mesh node, K = 10 x the smallest E per mm, Coulomb friction mu with the stick slope K / 100; nodal fields of
-the slave nodes in `NonlinearResults.contact`, the pair forces (*CONTACT PRINT CF) in info["contacts"].
+the slave nodes in `NonlinearResults.contact`, the pair forces (*CONTACT PRINT CF) in info["contacts"]. The open root of
+an FE weld (`feab_plugins/weld.py`, `root_contact`) adds a pair of the same kind (slave = the copied root faces of the
+attached part, master = the base part); info["weld_root_contact"] names the welds whose root was modelled so.
 
-Results (`NonlinearResults` = `StaticResults` + PEEQ + contact fields): one "case" per STEP (name 'Step j: Case xf'), U and RF from the
+Results (`NonlinearResults` = `StaticResults` + PEEQ + contact fields + CEEQ): one "case" per STEP (name 'Step j: Case xf'), U and RF from the
 .dat (7 significant digits), nodal S and PEEQ from the .frd (6 significant digits, ccx extrapolation and averaging).
 Reactions = RF - F on the support DOFs; equilibrium = the residual RF - F of the free DOFs (as `static`), limit
 `equilibrium_tol` (the Newton iteration of ccx stops at its residual criterion, so the residual is not round-off).
@@ -57,14 +66,19 @@ PHYSICS = "structural"
 SETTINGS: dict[str, float | str | None] = {"sequence": "", "plasticity": 1.0, "nlgeom": 0.0, "initial_increment": 0.1,
                                            "min_increment": 1e-5, "max_increment": 1.0, "max_increments": 100.0,
                                            "residual_tol": 1e-5, "equilibrium_tol": 1e-4, "threads": 0.0,
-                                           "limit_load": 0.0, "imperfection_mode": 1.0, "imperfection_amplitude": 0.0}
+                                           "limit_load": 0.0, "imperfection_mode": 1.0, "imperfection_amplitude": 0.0,
+                                           "creep_time": 0.0, "creep_tol": 1e-5, "creep_max_increment": 0.01}
 INPUTS = {"imperfection": "buckling | modal"}       # the shape of the geometric imperfection
 OPTIONAL_INPUTS = ("imperfection",)
 TEXT_SETTINGS = ("sequence",)
 MATERIAL_DATA = True                        # the hardening data of the materials (dm.info["material_data"])
 CONSTRAINTS = True                          # bolts and constraint equations: *EQUATION + mode springs in the deck
+CONTACTS = True                             # contact pairs and compression-only supports (`nonlinear.model_part`)
+HEX20 = True                                # the deck writes C3D20R / C3D20 / C3D15 of a hex20 mesh
+TEMPERATURE_FIELD = True                    # temperature-dependent materials: *ELASTIC / *EXPANSION / *PLASTIC per temperature
 NLGEOM_FORCED = ("NLGEOM is on: kinematic and combined hardening run with NLGEOM in CalculiX 2.23 (without it the "
                  "stresses are wrong)")
+NLGEOM_HYPER = "NLGEOM is on: a hyperelastic material is a large-strain model"
 
 
 class NonlinearError(RuntimeError):
@@ -98,12 +112,14 @@ def attach(dm: DiscreteModel, inputs: dict) -> None:
 class NonlinearResults(StaticResults):
     peeq: np.ndarray | None = None          # (n, steps) equivalent plastic strain at the end of every step
     contact: dict | None = None             # name -> (n, steps): contact_pressure, _opening, _slip, _shear, _status
+    ceeq: np.ndarray | None = None          # (n, steps) equivalent creep strain at the end of every step
 
     def summary(self) -> dict:
         out = super().summary()
-        if self.peeq is not None:
-            for k, name in enumerate(self.case_names):
-                out["cases"][name]["max_peeq"] = float(self.peeq[:, k].max()) if len(self.peeq) else 0.0
+        for key, arr in (("max_peeq", self.peeq), ("max_ceeq", self.ceeq)):
+            if arr is not None:
+                for k, name in enumerate(self.case_names):
+                    out["cases"][name][key] = float(arr[:, k].max()) if len(arr) else 0.0
         if self.contact:
             for k, name in enumerate(self.case_names):
                 out["cases"][name]["max_contact_pressure_MPa"] = float(self.contact["contact_pressure"][:, k].max())
@@ -111,8 +127,7 @@ class NonlinearResults(StaticResults):
 
     def save(self, path: str | Path) -> None:
         extra = {} if self.dT is None else {"dT": self.dT}
-        if self.peeq is not None:
-            extra["peeq"] = self.peeq
+        extra.update({k: v for k, v in (("peeq", self.peeq), ("ceeq", self.ceeq)) if v is not None})
         for k, v in (self.contact or {}).items():
             extra[k] = v
         np.savez(path, U=self.U, S=self.S, vm=self.vm, **extra,
@@ -125,7 +140,7 @@ class NonlinearResults(StaticResults):
             m = json.loads(str(z["meta"]))
             return cls(m["cases"], z["U"], z["S"], z["vm"], m["reactions"], m["equilibrium"], m["info"],
                        z["dT"] if "dT" in z.files else None, z["peeq"] if "peeq" in z.files else None,
-                       {k: z[k] for k in z.files if k.startswith("contact_")} or None)
+                       {k: z[k] for k in z.files if k.startswith("contact_")} or None, z["ceeq"] if "ceeq" in z.files else None)
 
 
 Results = NonlinearResults
@@ -172,29 +187,59 @@ def _bolts(cp, U_all: np.ndarray, dm: DiscreteModel, snames: list[str], seq, anc
             "forces": {names[i]: {nm: _bolt_forces(fl[i, :, j]) for j, nm in enumerate(snames)} for i in range(len(fl))}}
 
 
+def material_models(dm: DiscreteModel, plasticity: bool) -> tuple[list, dict, list, list, list, list]:
+    """The inelastic models of the materials for the CalculiX deck (shared with `nonlinear_dynamic`): (names, material
+    data, hardening tables, `hardening_cards` rules, `material_cards` extras (hyperelastic, creep), notes for the
+    warnings)."""
+    from feab.backends.calculix import nonlinear as ccxnl
+    from feab.backends.calculix.deck import DeckError, elastic_constants
+    from feab.model.project import hyper_initial
+    mdata = dm.info.get("material_data", {})
+    names = dm.info.get("materials", [])
+    tables, rules, extras, notes = [], [], [], []
+    for mi, nm in enumerate(names):
+        E, nu = elastic_constants(dm.Ctab[mi])
+        mat = mdata.get(nm, {"name": nm})
+        extras.append(ccxnl.material_cards(mat))
+        tables.append(ccxnl.plastic_table(mat, E) if plasticity and not extras[-1][0] else None)
+        rules.append(ccxnl.hardening_cards(mat, tables[-1]))
+        if extras[-1][1] and rules[-1] and rules[-1]["rule"] != "isotropic":
+            raise DeckError(f"material {nm!r}: creep goes with isotropic hardening only")
+        if extras[-1][0]:
+            mu0, K0, E0, nu0 = hyper_initial(mat)
+            if abs(E - E0) > 0.01 * E0 or abs(nu - nu0) > 0.002:
+                notes.append(f"material {nm!r}: E {E:g} MPa, nu {nu:g} (used by the linear analyses) differ from the small-strain "
+                             f"values of the hyperelastic constants E0 {E0:.6g} MPa, nu0 {nu0:.6g} (mu0 {mu0:.6g} MPa, K0 {K0:.6g} MPa)")
+    return names, mdata, tables, rules, extras, notes
+
+
 def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0,
           workdir: str | Path | None = None, keep_files: bool = False) -> NonlinearResults:
     from feab.backends.calculix import nonlinear as ccxnl
-    from feab.backends.calculix.deck import DeckError, elastic_constants
+    from feab.backends.calculix.deck import DeckError
     st = {**SETTINGS, **dm.info.get("settings", {})}
     t0 = time.perf_counter()
-    mdata = dm.info.get("material_data", {})
-    names = dm.info.get("materials", [])
-    tables, rules = [], []
-    for mi, nm in enumerate(names):
-        E = elastic_constants(dm.Ctab[mi])[0]
-        mat = mdata.get(nm, {"name": nm})
-        tables.append(ccxnl.plastic_table(mat, E) if st["plasticity"] else None)
-        rules.append(ccxnl.hardening_cards(mat, tables[-1]))
+    names, mdata, tables, rules, extras, notes = material_models(dm, bool(float(st["plasticity"])))
+    creep_time = float(st["creep_time"])
+    creeping = [nm for nm, x in zip(names, extras) if x[1]]
+    if creep_time > 0 and float(st["limit_load"]):
+        raise DeckError("creep (creep_time > 0) and the limit load mode do not go together")
+    if creeping and not creep_time > 0:
+        notes.append(f"creep_time is 0: no creep of {', '.join(map(repr, creeping))} (the steps are *STATIC)")
+    elif creep_time > 0 and not creeping:
+        notes.append("creep_time > 0 but no material has creep_A > 0: no hold steps")
     seq = ccxnl.parse_sequence(str(st["sequence"]), list(dm.case_names))
     snames = ccxnl.step_names(seq, list(dm.case_names))
     pcase = dm.info.get("constraints", {}).get("preload_case")
     if pcase and not np.all(np.isnan(dm.arrays.get("con_beam_preload", [np.nan]))):
         seq, snames = [(-1, 0.0), *seq], [pcase, *snames]                # the bolt preload step first
-    nlgeom_forced = ccxnl.needs_nlgeom(rules) and not st["nlgeom"]
+    forced = [m for m, on in ((NLGEOM_FORCED, ccxnl.needs_nlgeom(rules)), (NLGEOM_HYPER, any(x[0] for x in extras))) if on]
+    nlgeom_forced = bool(forced) and not st["nlgeom"]
     opts = {"nlgeom": bool(st["nlgeom"]) or nlgeom_forced, "dt0": float(st["initial_increment"]),
             "dt_min": float(st["min_increment"]), "dt_max": float(st["max_increment"]), "max_inc": int(st["max_increments"]),
-            "residual_tol": float(st["residual_tol"]), "rules": rules, "every_increment": bool(float(st["limit_load"]))}
+            "residual_tol": float(st["residual_tol"]), "rules": rules, "every_increment": bool(float(st["limit_load"])),
+            "extras": extras, "creep_time": creep_time if creeping else 0.0, "creep_tol": float(st["creep_tol"]),
+            "creep_dt_max": float(st["creep_max_increment"])}
     if not dm.supported and not any(c.get("ground") for c in dm.info.get("contacts") or []):
         raise DeckError("nonlinear_static needs a support")
     base = Path(workdir) if workdir else Path(os.environ.get("FEAB_CCX_WORKDIR") or tempfile.gettempdir())
@@ -233,15 +278,17 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     if worst > tol:
         raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {tol:.0e}); tighten residual_tol "
                                "or the increments")
-    info = {"backend": "calculix", "dof": int(dm.ndof), "steps": [{"name": nm, "case": dm.case_names[k], "factor": f}
-                                                                  for nm, (k, f) in zip(snames, seq)],
+    info = {"backend": "calculix", "dof": int(dm.ndof), "steps": [{"name": nm, "case": dm.case_names[k], "factor": f, "time_s": t}
+                                                                  for nm, (k, f), t in zip(snames, seq, r["deck"]["step_end_times"])],
             "nlgeom": opts["nlgeom"], "plastic_materials": {nm: tables[i] for i, nm in enumerate(names) if tables[i]},
             "hardening": {nm: rules[i] for i, nm in enumerate(names) if rules[i]},
+            "hyperelastic": {nm: mdata[nm]["hyperelastic"] for nm, x in zip(names, extras) if x[0]},
+            "creep": {nm: {k: float(mdata[nm][f"creep_{k}"]) for k in "Anm"} for nm in creeping},
             "increments": r["log"]["steps"], "deck": {k: v for k, v in r["deck"].items() if k != "materials"},
             "ccx": {"exe": r["run"]["exe"], "version": r["run"]["version"], "seconds": r["run"]["seconds"],
                     "threads": r["run"]["threads"]},
             "times_s": {"total": round(time.perf_counter() - t0, 3)}, "equilibrium_tol": tol,
-            "note": "U and RF from the .dat (7 significant digits), S and PEEQ from the .frd (6 significant digits)",
+            "note": "U and RF from the .dat (7 significant digits), S and PEEQ / CEEQ from the .frd (6 significant digits)",
             **{k: v for k, v in dm.info.items() if k not in ("settings", "material_data")}}
     if keep_files:
         info["workdir"] = str(wd)
@@ -263,18 +310,27 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         info["imperfection"] = {"amplitude_mm": float(np.linalg.norm(imp, axis=1).max()),
                                 "mode": int(float(st["imperfection_mode"]))}
     if nlgeom_forced:
-        info["nlgeom_forced"] = NLGEOM_FORCED
-        add_warnings(info, "FEAB", [NLGEOM_FORCED])
+        info["nlgeom_forced"] = "; ".join(forced)
+        add_warnings(info, "FEAB", forced)
+    add_warnings(info, "FEAB", notes)
     add_warnings(info, "CalculiX", r["log"]["warnings"])
-    if any(tables) and not r["peeq_read"]:
-        add_warnings(info, "CalculiX", ["no PEEQ in the .frd output: the plastic strain is shown as zero"])
+    creep = r["deck"]["creep_time_s"] > 0
+    if (any(tables) or creep) and not r["peeq_read"]:
+        add_warnings(info, "CalculiX", ["no PEEQ in the .frd output: the plastic and creep strains are shown as zero"])
+    if creep and any(tables):
+        info["inelastic_note"] = ("CalculiX gives one equivalent inelastic strain: PEEQ and CEEQ are the same field (in a "
+                                  "material with plasticity and creep their sum)")
     S = r["S"]
     contact = None
     if r["deck"].get("contacts"):
         contact = r["contact_fields"]
         info["contacts"] = [{**c, "forces": {nm: f for nm, f in zip(snames, r["contact_forces"][c["name"]])}}
                             for c in r["deck"]["contacts"]]
+        roots = [c for c in r["deck"]["contacts"] if c.get("weld_root")]
+        if roots:
+            info["weld_root_contact"] = {c["name"]: {"parts": c["weld_root"], "welds": c["welds"]} for c in roots}
         info["contact_status_codes"] = {"0": "open", "1": "slipping (or frictionless closed)", "2": "sticking"}
         if not r["contact_blocks_read"]:
             add_warnings(info, "CalculiX", ["no CONTACT block in the .frd output of a step: the contact fields are zero"])
-    return NonlinearResults(snames, r["U"], S, von_mises(S), reactions, balance, info, dTs, r["PEEQ"], contact)
+    return NonlinearResults(snames, r["U"], S, von_mises(S), reactions, balance, info, dTs,
+                            r["PEEQ"] if any(tables) or not creep else None, contact, r["PEEQ"] if creep else None)

@@ -14,6 +14,7 @@ from typing import Any, Callable
 import numpy as np
 
 from feab.model import DEFAULT_MESH, Analysis, dump, selection_names
+from feab.model.refs import field_role
 from feab.report import images
 from feab.report.labels import tr, type_name
 
@@ -133,7 +134,7 @@ def _rule(sel) -> str:
 
 def _selection_faces_area(mesh, sel) -> tuple[list[int], float | None]:
     """Geometry faces of a selection and their area (mm2) on the mesh; ([], None) without a mesh."""
-    if mesh is None or not len(mesh.tris):
+    if mesh is None or not len(mesh.surface[0]):
         return [], None
     from feab.discrete import DiscretizationError, resolve_selection
     from feab.kernel import integrate
@@ -141,16 +142,15 @@ def _selection_faces_area(mesh, sel) -> tuple[list[int], float | None]:
         idx = resolve_selection(sel, mesh)
     except (DiscretizationError, Exception):                      # noqa: BLE001 - a selection of another model
         return [], None
-    faces = sorted({int(f) for f in mesh.tri_face[idx]})
-    return faces, float(integrate.face_area(mesh.nodes, mesh.tris[idx]))
+    tris, tri_face, _ = mesh.surface
+    return sorted({int(f) for f in tri_face[idx]}), float(integrate.face_area(mesh.nodes, tris[idx]))
 
 
 def _feature_params(f, schema: dict) -> str:
     props = (schema.get(f.KIND) or {}).get("properties", {})
-    skip = {"kind", "selection", "selections", "name", "slave", "master", "head", "nut"}
     out = []
     for k, v in dump(f).items():
-        if k in skip or v is None or v == [] or v == {} or v == "":
+        if k in ("kind", "name") or field_role(k) in ("selection", "selections") or v is None or v == [] or v == {} or v == "":
             continue
         unit = (props.get(k) or {}).get("unit", "")
         out.append(f"{k} = {fmt(v)}" + (f" {unit}" if unit and not isinstance(v, (str, dict)) else ""))
@@ -158,8 +158,13 @@ def _feature_params(f, schema: dict) -> str:
 
 
 def _mesh_stats(mesh) -> dict:
-    out = {"nodes": mesh.n_nodes, "elements": int(len(mesh.tets)), "faces": int(len(np.unique(mesh.tri_face))) if len(mesh.tri_face) else 0}
-    if len(mesh.tets):
+    face_id = mesh.surface[1]
+    out = {"nodes": mesh.n_nodes, "elements": int(len(mesh.elements)), "faces": int(len(np.unique(face_id))) if len(face_id) else 0}
+    if mesh.is_hex:                                       # the corner edges 0-1, 1-2, 0-4 of every hex20 / wedge15 (both: 0-1, 1-2, 0-3 / 0-4)
+        c = mesh.nodes[mesh.cells[:, :5]]
+        e = np.stack([np.linalg.norm(c[:, i] - c[:, j], axis=1) for i, j in ((0, 1), (1, 2), (0, 4))], axis=1)
+        out["edge"] = (float(e.min()), float(e.mean()), float(e.max()))
+    elif len(mesh.tets):
         c = mesh.nodes[mesh.tets[:, :4]]
         e = np.stack([np.linalg.norm(c[:, i] - c[:, j], axis=1) for i, j in ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))], axis=1)
         out["edge"] = (float(e.min()), float(e.mean()), float(e.max()))
@@ -175,11 +180,12 @@ def _part_table(doc: Doc, session, mesh) -> None:
     from feab.kernel import integrate
     p = session.project_data()
     rows = []
-    shell = not len(mesh.tets)
+    shell = not len(mesh.elements)
     for i, pn in enumerate(mesh.part_names):
         mat = p.assignment.get(pn) or p.default_material or (p.materials[0].name if len(p.materials) == 1 else "-")
-        if len(mesh.tets):
-            vol = float(integrate.tet_volumes(mesh.nodes, mesh.tets[mesh.tet_part == i]).sum())
+        if len(mesh.elements):
+            vol = float((integrate.cell_volumes(mesh.nodes, mesh.cells[mesh.cell_part == i]) if mesh.is_hex else
+                         integrate.tet_volumes(mesh.nodes, mesh.tets[mesh.tet_part == i])).sum())
             rho = next((m.rho for m in p.materials if m.name == mat), 0.0)
             rows.append([pn, mat, vol, vol * rho * 1000.0])
         else:
@@ -227,7 +233,8 @@ def _model_section(doc: Doc, session, analyses: list[Analysis], meshes: dict) ->
             continue
         st = _mesh_stats(mesh)
         rows = [(doc.t("nodes"), st["nodes"]), (doc.t("elements"), st["elements"]),
-                (doc.t("element_type"), "tet10 (C3D10)" if len(mesh.tets) else "tri6 (shell)"),
+                (doc.t("element_type"), "hex20 / wedge15 (C3D20R / C3D20, C3D15)" if mesh.is_hex else
+                 "tet10 (C3D10)" if len(mesh.tets) else "tri6 (shell)"),
                 (doc.t("dof"), 3 * st["nodes"]), (doc.t("faces"), st["faces"])]
         if "edge" in st:
             rows.append((doc.t("edge_length"), " / ".join(fmt(x) for x in st["edge"])))

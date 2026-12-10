@@ -15,20 +15,53 @@ spec.loader.exec_module(inst)
 
 
 def test_plan_of_a_new_folder(tmp_path):
-    p = inst.plan(tmp_path, ["ui", "mcp"], ["nastran"], True)
+    p = inst.plan(tmp_path, ["ui", "mcp"], ["nastran"], True, posix=False)
     cmds = p["commands"]
     assert cmds[0] == [sys.executable, "-m", "venv", str(tmp_path / ".venv")]
     assert cmds[2][-2:] == ["-e", f"{ROOT}[ui,mcp]"]
     assert cmds[3][-1] == str(ROOT / "modules" / "feab-nastran")
     assert all(c[0] == p["python"] for c in cmds[1:])
     assert [Path(x).name for x in p["launchers"]] == ["FEAB.bat", "FEAB MCP.bat", "FEAB shell.bat"]
+    assert p["optional"] == [] and p["shortcuts"]
+
+
+def test_plan_on_linux_and_the_optional_direct_solver(tmp_path):
+    p = inst.plan(tmp_path, ["mcp", "direct"], [], True, posix=True)
+    assert p["python"] == str(tmp_path / ".venv" / "bin" / "python")
+    assert p["commands"][-1][-2:] == ["-e", f"{ROOT}[mcp]"]                    # the direct solver is not required
+    assert p["optional"] == [[p["python"], "-m", "pip", "install", "rslab"]]
+    assert [Path(x).name for x in p["launchers"]] == ["feab-cli", "feab-ui", "feab-mcp"]
+    assert not p["shortcuts"]                                                    # no window: no menu entry
+    assert inst.plan(tmp_path, ["ui"], [], True, posix=True)["shortcuts"]
+
+
+def test_a_python_without_ensurepip_gets_pip_from_pypa(tmp_path, monkeypatch):
+    monkeypatch.setattr(inst, "has_ensurepip", lambda: False)                   # Debian / Ubuntu without python3-venv
+    p = inst.plan(tmp_path, ["mcp"], [], False, posix=True)
+    get_pip = str(tmp_path / ".venv" / "get-pip.py")
+    assert p["commands"][0] == [sys.executable, "-m", "venv", "--without-pip", str(tmp_path / ".venv")]
+    assert p["commands"][1] == [p["python"], get_pip] and p["download"] == {inst.GET_PIP_URL: get_pip}
+    monkeypatch.setattr(inst, "has_ensurepip", lambda: True)
+    assert inst.plan(tmp_path, ["mcp"], [], False, posix=True)["download"] == {}
+
+
+def test_default_extras_follow_the_display(monkeypatch):
+    monkeypatch.setattr(inst, "WINDOWS", False)
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    assert inst.default_extras() == "mcp,direct"                                 # a server or a cluster node
+    monkeypatch.setenv("DISPLAY", ":0")
+    assert inst.default_extras() == "ui,mcp,direct"
+    monkeypatch.setattr(inst, "WINDOWS", True)
+    monkeypatch.delenv("DISPLAY")
+    assert inst.default_extras() == "ui,mcp,direct"
 
 
 def test_refusals_and_core_only(tmp_path):
     with pytest.raises(SystemExit, match="unknown extra"):
         inst.plan(tmp_path, ["gui"], [], False)
     with pytest.raises(SystemExit, match="feab-nastran"):
-        inst.plan(tmp_path, [], ["abaqus"], False)
+        inst.plan(tmp_path, [], ["nonexistent"], False)
     assert inst.plan(tmp_path, [], [], False)["commands"][2][-1] == str(ROOT)
 
 
@@ -37,25 +70,61 @@ def test_dry_run_changes_nothing(tmp_path, capsys):
     assert inst.main(["--target", str(target), "--dry-run", "--modules", "nastran"]) == 0
     plan = json.loads(capsys.readouterr().out)
     assert plan["target"] == str(target) and not target.exists()
-    assert f"{ROOT}[ui,mcp,direct]" in plan["commands"][2]
+    assert any(f"{ROOT}[ui,mcp]" in c for c in plan["commands"]) and plan["optional"][0][-1] == "rslab"
 
 
 def test_launchers(tmp_path):
-    for f in inst.write_launchers(tmp_path):
+    for f in inst.write_launchers(tmp_path, posix=False):
         t = Path(f).read_bytes().decode("ascii")
         assert t.startswith("@echo off\r\n") and 'set "PYTHONPATH="' in t and "\n" not in t.replace("\r\n", "")
     assert "-m feab.ui" in (tmp_path / "FEAB.bat").read_text() and "-m feab.mcp" in (tmp_path / "FEAB MCP.bat").read_text()
 
 
+def test_linux_launchers_and_menu_entry(tmp_path, monkeypatch):
+    (tmp_path / "feab").mkdir()                           # the package folder of FEAB: no launcher may take its name
+    (tmp_path / "feab" / "__init__.py").write_text("")
+    for f in inst.write_launchers(tmp_path, posix=True):
+        t = Path(f).read_bytes().decode("ascii")
+        assert t.startswith("#!/bin/sh\n") and "\r" not in t and "unset PYTHONHOME PYTHONPATH" in t
+        assert t.rstrip().endswith('"$@"') and '"$HERE/.venv/bin/python" -E -m feab' in t
+    assert "-m feab.ui" in (tmp_path / "feab-ui").read_text() and "-m feab.mcp" in (tmp_path / "feab-mcp").read_text()
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    (entry,) = inst.make_shortcuts(tmp_path, posix=True)
+    text = Path(entry).read_text(encoding="utf-8")
+    assert entry == str(tmp_path / "data" / "applications" / "feab.desktop") and str(tmp_path / "feab-ui") in text
+    monkeypatch.setattr(inst, "WINDOWS", False)
+    (tmp_path / ".venv").mkdir()
+    gone = {Path(p).name for p in inst.uninstall(tmp_path)}
+    assert gone == {".venv", "feab-cli", "feab-ui", "feab-mcp", "feab.desktop"}
+    assert (tmp_path / "feab" / "__init__.py").is_file()                  # the code stays
+
+
+def test_linux_install_script_and_package_mode(tmp_path):
+    sh = (ROOT / "installer" / "install_linux.sh").read_bytes()
+    assert sh.startswith(b"#!/bin/bash\n") and b"installer/install.py" in sh and b">= (3, 11)" in sh
+    pspec = importlib.util.spec_from_file_location("feab_package2", ROOT / "installer" / "package.py")
+    pkg = importlib.util.module_from_spec(pspec)
+    pspec.loader.exec_module(pkg)
+    src = tmp_path / "a.sh"
+    src.write_bytes(b"#!/bin/bash\r\necho hi\r\n")
+    import zipfile
+    with zipfile.ZipFile(tmp_path / "p.zip", "w") as z:
+        pkg.add(z, src, "FEAB/a.sh")
+    with zipfile.ZipFile(tmp_path / "p.zip") as z:
+        info = z.getinfo("FEAB/a.sh")
+        assert info.external_attr >> 16 == 0o100755 and z.read("FEAB/a.sh") == b"#!/bin/bash\necho hi\n"
+
+
 def test_doctor_uses_the_feab_finders():
     d = inst.doctor(ROOT)                      # the development venv of the FEAB folder
-    assert set(d) == {"ccx", "mystran"}, d
+    assert set(d) == {"gmsh", "solver", "ccx", "mystran"}, d
+    assert d["gmsh"] == "ok" and d["solver"] in ("rslab", "scipy (rslab not installed)")
 
 
 def test_uninstall_removes_only_what_the_installation_made(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
     (tmp_path / ".venv" / "Scripts").mkdir(parents=True)
-    inst.write_launchers(tmp_path)
+    inst.write_launchers(tmp_path, posix=False)
     (tmp_path / "project.feab.json").write_text("{}")
     assert len(inst.uninstall(tmp_path, dry_run=True)) == 4 and (tmp_path / ".venv").exists()
     gone = inst.uninstall(tmp_path)
@@ -100,6 +169,9 @@ def test_bundle_excludes_static_libs_headers_and_unused_vtk(tmp_path):
 @pytest.mark.skipif(sys.platform != "win32", reason="Start menu shortcuts are made on Windows")
 def test_uninstall_keeps_the_shortcuts_of_another_copy(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    desk = tmp_path / "desktop"
+    desk.mkdir()
+    monkeypatch.setattr(inst, "desktop_dir", lambda: desk)
     here, other = tmp_path / "here", tmp_path / "other"
     for d in (here, other):
         d.mkdir()
@@ -112,7 +184,70 @@ def test_uninstall_keeps_the_shortcuts_of_another_copy(tmp_path, monkeypatch):
                           f"(New-Object -ComObject WScript.Shell).CreateShortcut('{lnk}').IconLocation"],
                          capture_output=True, text=True).stdout
     assert got.strip().lower().startswith(str(inst.ROOT / inst.APP_ICON).lower())
+    assert inst._points_to(desk / "FEAB.lnk", here) # the desktop shortcut starts the window of `here`
     inst.uninstall(other)
-    assert inst.start_menu().is_dir()                         # the shortcuts of `here` stay
+    assert inst.start_menu().is_dir() and (desk / "FEAB.lnk").is_file()   # the shortcuts of `here` stay
     inst.uninstall(here)
-    assert not inst.start_menu().exists()
+    assert not inst.start_menu().exists() and not (desk / "FEAB.lnk").exists() and desk.is_dir()
+
+
+def _build_exe():
+    sys.path.insert(0, str(ROOT / "installer"))
+    try:
+        xspec = importlib.util.spec_from_file_location("feab_build_exe", ROOT / "installer" / "build_exe.py")
+        mod = importlib.util.module_from_spec(xspec)
+        xspec.loader.exec_module(mod)
+    finally:
+        sys.path.pop(0)
+    return mod
+
+
+def test_setup_exe_trim_launchers_and_versions(tmp_path):
+    bx = _build_exe()
+    assert bx.numeric_version("0.1.0.dev0") == "0.1.0.0" and bx.numeric_version("2.3") == "2.3.0.0"
+    names = {r.split(">")[0].split("=")[0] for r in bx.requirements()}
+    assert {"numpy", "gmsh", "rslab", "vtk", "PySide6-Essentials", "mcp"} <= names
+    py = tmp_path / "python"
+    keep = ("python.exe", "pythonw.exe", "Lib/site-packages/vtkmodules/vtkRenderingCore.pyd", "Lib/gmsh-4.15.dll",
+            "Lib/os.py")
+    drop = ("Scripts/pip.exe", "libs/python311.lib", "Lib/site-packages/pip/__init__.py", "Lib/test/test_os.py",
+            "Lib/site-packages/vtkmodules/vtkWebCore.pyd", "Lib/gmsh.dll.lib", "Include/Python.h", "Lib/tkinter/__init__.py")
+    for rel in keep + drop:
+        (py / rel).parent.mkdir(parents=True, exist_ok=True)
+        (py / rel).write_bytes(b"x")
+    n, _ = bx.trim(py)
+    assert n == len(drop)
+    assert all((py / r).is_file() for r in keep) and not any((py / r).exists() for r in drop)
+    assert not (py / "Scripts").exists() and not (py / "Lib" / "test").exists()
+    bx.write_launchers(tmp_path)
+    ui = (tmp_path / "FEAB.bat").read_bytes().decode("ascii")
+    assert 'python\\pythonw.exe" -E -m feab.ui' in ui and '%~dp0"\r\n' in ui
+    assert '%~dp0"\r\n' not in (tmp_path / "FEAB CLI.bat").read_bytes().decode("ascii")   # keeps the caller's folder
+    iss = (ROOT / "installer" / "FEAB.iss").read_text(encoding="utf-8")
+    assert "PrivilegesRequired=lowest" in iss and "-E -m feab.ui" in iss
+    task = next(ln for ln in iss.splitlines() if ln.startswith('Name: "desktopicon"'))
+    assert "unchecked" not in task                            # the desktop shortcut is made unless the user unticks it
+    ccx_task = next(ln for ln in iss.splitlines() if ln.startswith('Name: "calculix"'))
+    assert "unchecked" in ccx_task and "--calculix-only" in iss
+
+
+def test_optional_calculix_download_and_sha256(tmp_path):
+    assert inst.plan(tmp_path, [], [], False, posix=False, calculix=True)["calculix"] == {
+        "url": inst.CCX_URL,
+        "dest": str(tmp_path / inst.CCX_DEST),
+    }
+    assert inst.plan(tmp_path, [], [], False, posix=True, calculix=True)["calculix"] is None
+
+    import hashlib, zipfile
+    zpath = tmp_path / "ccx.zip"
+    payload = b"dummy-ccx-binary"
+    with zipfile.ZipFile(zpath, "w") as z:
+        z.writestr(inst.CCX_ZIP_MEMBER, payload)
+    sha = hashlib.sha256(zpath.read_bytes()).hexdigest()
+    target = tmp_path / "app"
+    out = inst.install_calculix(target, url=zpath.as_uri(), expected_sha256=sha)
+    assert out == target / inst.CCX_DEST and out.read_bytes() == payload
+
+    with pytest.raises(RuntimeError, match="SHA-256"):
+        inst.install_calculix(tmp_path / "bad", url=zpath.as_uri(), expected_sha256="0" * 64)
+

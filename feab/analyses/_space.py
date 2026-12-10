@@ -383,8 +383,8 @@ class Space:
             e = con.beam_R[:, 0]
             fg[:, 0:3] += e[:, :, None] * kg[:, None, :]
             fg[:, 6:9] -= e[:, :, None] * kg[:, None, :]
-        T = np.stack([np.kron(np.eye(4), R) for R in con.beam_R])
-        return np.einsum("bij,bjc->bic", T, fg)
+        b, m = fg.shape[0], fg.shape[2]                                     # T = kron(I_4, R) by its four 3 x 3 blocks
+        return np.einsum("bkl,bjlc->bjkc", con.beam_R, fg.reshape(b, 4, 3, m)).reshape(b, 12, m)
 
     def bolt_components(self, X: np.ndarray, gaps: np.ndarray | None = None) -> np.ndarray:
         """(b, 9, m) the COMPONENTS of every bolt: the 8 section forces and the clamp force F_clamp of the joint interface

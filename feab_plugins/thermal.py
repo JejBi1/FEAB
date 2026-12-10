@@ -2,7 +2,8 @@
 
 Heat: prescribed temperature, convection and radiation change the matrix, so they are boundary conditions ("support" domain);
 heat flux, heat flow and heat generation are loads of a case. Units: degC, W, W/m^2, W/(m^2 K).
-Structural: a uniform temperature, or the temperature field of a heat analysis (the link between analyses).
+Structural: a uniform temperature, a temperature given as an expression of the node position, or the temperature field
+of a heat analysis (the link between analyses).
 
 Time curves: the `curve` of these features (the schema and the shapes of `feab_plugins.structural.Curve`, one
 implementation in `feab.analyses._dynamics.curve_factor`) acts only in the time integrations (transient_heat; transient
@@ -16,6 +17,7 @@ import numpy as np
 
 from feab.discrete import W, W_M2, Context, DiscretizationError
 from feab.kernel import integrate
+from feab.kernel.expression import ExpressionError, compile_expression, node_field
 from feab.model.schema import Feature, SchemaError, feature, field
 from feab_plugins.common import Curve, curve_json
 
@@ -180,8 +182,40 @@ class UniformTemperature(Feature):
 
     def discretize(self, ctx: Context) -> None:
         dT = np.zeros(len(ctx.mesh.nodes))
-        dT[np.unique(ctx.mesh.tets[ctx.elements_of(self.parts)])] = self.T - self.T_ref
-        ctx.add_temperature_change(dT, curve=curve_json(self.curve))
+        e = ctx.mesh.elements[ctx.elements_of(self.parts)]             # a hex mesh: -1 = padding
+        dT[np.unique(e[e >= 0])] = self.T - self.T_ref
+        ctx.add_temperature_change(dT, curve=curve_json(self.curve), T_ref=self.T_ref)
+
+
+@feature("temperature_expression", "load", "Temperature as a function of position")
+class TemperatureExpression(Feature):
+    """Nodal temperature T = expression of the node position (x, y, z [mm], r = sqrt(x^2 + y^2)) of all parts or the given
+    ones, e.g. "100 + 2*x" or "(r + z) / 1000"; strain alpha (T - T_ref), like uniform_temperature. The expression takes
+    numbers, x y z r, pi e, + - * / ** %, comparisons and the functions sqrt exp log log10 sin cos tan asin acos atan atan2
+    sinh cosh tanh abs hypot min max floor ceil sign where (no other code is run)."""
+
+    expression: str = field(help="T [degC] as an expression of x, y, z, r [mm] of the node (r = sqrt(x^2 + y^2)), e.g. "
+                                 "100 + 2*x")
+    T_ref: float = field(20.0, unit="degC", help="Temperature without thermal strain")
+    parts: list[str] = field(default_factory=list, help="Parts (empty = all)")
+    curve: Curve | None = field(None, help=STRUCT_CURVE_HELP)
+
+    def validate(self) -> None:
+        try:
+            compile_expression(self.expression)
+        except ExpressionError as e:
+            raise SchemaError(f"temperature_expression: {e}") from None
+
+    def discretize(self, ctx: Context) -> None:
+        e = ctx.mesh.elements[ctx.elements_of(self.parts)]             # a hex mesh: -1 = padding
+        on = np.unique(e[e >= 0])
+        try:
+            T = node_field(self.expression, ctx.mesh.nodes[on])
+        except ExpressionError as err:
+            raise DiscretizationError(f"temperature_expression: {err}") from None
+        dT = np.zeros(len(ctx.mesh.nodes))
+        dT[on] = T - self.T_ref
+        ctx.add_temperature_change(dT, curve=curve_json(self.curve), T_ref=self.T_ref)
 
 
 @feature("temperature_field", "load", "Temperature from a heat analysis")
@@ -225,4 +259,4 @@ class TemperatureField(Feature):
                 raise DiscretizationError(f"temperature from {self.source!r}: follow_source_time needs a transient heat analysis "
                                           "(more than one output time)")
             follow = (times, ctx.on_mesh(res.T[:, :, k]) - self.T_ref)
-        ctx.add_temperature_change(T - self.T_ref, curve=curve_json(self.curve), follow=follow)
+        ctx.add_temperature_change(T - self.T_ref, curve=curve_json(self.curve), follow=follow, T_ref=self.T_ref)

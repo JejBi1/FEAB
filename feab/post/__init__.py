@@ -96,7 +96,29 @@ class StaticResults(_Cases, _Saved):
     equilibrium: dict            # case -> imbalance
     info: dict = dc.field(default_factory=dict)
     dT: np.ndarray | None = None  # (n, nc) temperature change of the cases (thermal strain), None without one
+    # the nodes shared by several parts: the stress averaged over the elements of each part alone (one row per node and
+    # part; S itself is the average over all the elements at a node, which mixes the sides of a material or temperature step)
+    side_node: np.ndarray | None = dc.field(default=None, kw_only=True)     # (k,)
+    side_part: np.ndarray | None = dc.field(default=None, kw_only=True)     # (k,) part index of the mesh
+    side_S: np.ndarray | None = dc.field(default=None, kw_only=True)        # (k, 6, nc)
     META = {"cases": "case_names", "reactions": "reactions", "equilibrium": "equilibrium", "info": "info"}
+
+    def with_sides(self, sides) -> "StaticResults":
+        """The result with the per-part stresses `sides` = (nodes, parts, S) of `feab.kernel.recovery.part_sides` (None:
+        unchanged)."""
+        if sides is None:
+            return self
+        return dc.replace(self, side_node=np.asarray(sides[0], np.int64), side_part=np.asarray(sides[1], np.int32),
+                          side_S=np.asarray(sides[2], float))
+
+    def part_stress(self, part: int) -> np.ndarray:
+        """S (n, 6, nc) as part `part` sees it: at its nodes shared with other parts the average over its own elements."""
+        if self.side_node is None:
+            return self.S
+        rows = self.side_part == part
+        out = self.S.copy()
+        out[self.side_node[rows]] = self.side_S[rows]
+        return out
 
     def summary(self) -> dict:
         out = {"cases": {}, "info": self.info}
@@ -236,6 +258,7 @@ class ModalResults(_Modes, _Saved):
     total_mass: np.ndarray       # (6,) of the free DOFs
     rigid: np.ndarray            # (k,) bool
     info: dict = dc.field(default_factory=dict)
+    T: np.ndarray | None = None  # (n,) degC: the temperature of temperature-dependent materials (None = the constants)
 
     def summary(self) -> dict:
         modes, tot = _modal_rows(self.frequencies, self.rigid, self.effective_mass, self.total_mass)

@@ -100,6 +100,36 @@ def _mpc_fields(sid: int, terms: list[tuple[int, int, float]]) -> list:
     return out
 
 
+def _dependent_mpcs(c, lo: Layout, con) -> int:
+    """One MPC (`_mpc_fields`: u_d - sum a_k u_k = 0, zero a_k left out) per dependent DOF in their order, the runs of
+    equations with the same number of terms written at once (`bdf._Cards.many`); returns the number of cards."""
+    m = len(con.dep)
+    if not m:
+        return 0
+    row = np.repeat(np.arange(m), np.diff(con.ptr[:m + 1]))
+    nz = con.val != 0.0
+    eqi = np.concatenate([np.arange(m), row[nz]])
+    order = np.argsort(eqi, kind="stable")                       # per equation: the dependent DOF, then its masters
+    dof = np.concatenate([con.dep, con.col[nz]]).astype(np.int64)[order]
+    coef = np.concatenate([np.ones(m), -con.val[nz]]).astype(np.float64)[order]
+    j = dof // 3                                                  # `Layout.grid_of` of every term
+    x = j - lo.n
+    grid = np.where(j < lo.n, j + 1, lo.n + x // 2 + 1)
+    comp = np.where(j < lo.n, dof % 3 + 1, dof % 3 + 1 + 3 * (x % 2))
+    cnt = np.bincount(eqi, minlength=m)
+    start = np.r_[0, np.cumsum(cnt)[:-1]]
+    cuts = np.r_[0, np.nonzero(np.diff(cnt))[0] + 1, m]
+    for a, b in zip(cuts[:-1].tolist(), cuts[1:].tolist()):    # equations a..b-1 with t terms each
+        t, s = int(cnt[a]), start[a:b]
+        cols = [MPC_SID]
+        for p in range(t):
+            if p and p % 2 == 0:
+                cols += [None, None]
+            cols += [grid[s + p], comp[s + p], coef[s + p]]
+        c.many("MPC", cols, large=True)
+    return m
+
+
 def write(c, dm: DiscreteModel, lo: Layout, sol: str, n_elements: int, case_names: list[str], load_sid: dict) -> dict:
     """Add the cards of the extras to the card writer `c` (`bdf._Cards`); returns counts."""
     con = lo.con
@@ -119,11 +149,7 @@ def write(c, dm: DiscreteModel, lo: Layout, sol: str, n_elements: int, case_name
     eid = n_elements + 1
     mpc = 0
     if con is not None:
-        for i, d in enumerate(con.dep):
-            cols, vals = con.col[con.ptr[i]:con.ptr[i + 1]], con.val[con.ptr[i]:con.ptr[i + 1]]
-            terms = [(*lo.grid_of(d), 1.0)] + [(*lo.grid_of(k), -float(a)) for k, a in zip(cols, vals) if a != 0.0]
-            c.large("MPC", _mpc_fields(MPC_SID, terms))
-            mpc += 1
+        mpc = _dependent_mpcs(c, lo, con)
     springs = masses = 0
     for kind, blocks in (("K", k_blocks), ("M", m_blocks)):
         for dofs, A in blocks:
@@ -192,9 +218,9 @@ def write_vector(c, sid: int, f: np.ndarray, n_mesh: int, lo: Layout | None, sca
     `sid` for the extended force vector f x scale; returns the number of cards."""
     count = 0
     F3 = f[:3 * n_mesh].reshape(n_mesh, 3) * scale
-    for i in np.nonzero(np.abs(F3).sum(axis=1) > 0)[0]:
-        c.large("FORCE", [sid, int(i) + 1, None, 1.0, *(float(t) for t in F3[i])])
-        count += 1
+    nz = np.nonzero(np.abs(F3).sum(axis=1) > 0)[0]
+    c.many("FORCE", [sid, nz + 1, None, 1.0, *F3[nz].T], large=True)
+    count += len(nz)
     if lo is None or len(f) == 3 * n_mesh:
         return count
     for x in range((len(f) - 3 * n_mesh) // 6):

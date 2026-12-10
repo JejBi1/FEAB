@@ -308,3 +308,36 @@ def test_refusals(tmp_path):
     s.run("add_support", analysis="H", kind="twod_support", selection="All")
     with pytest.raises(DiscretizationError, match="shell analysis"):
         s.run("solve", analysis="H")
+
+
+def test_edge_load_on_one_curved_edge_selected_by_its_curve(tmp_path):
+    """A 2D edge load on a curved edge alone (the selection names its geometry curve; the surface mesh keeps its curves):
+    a quarter ring under inner pressure against Lame, probed inside an element (tri6 shape functions)."""
+    from feab.app import verification as V
+    Ri, Ro, p = 50.0, 100.0, 10.0
+    s = V._planar(tmp_path / "ring", f"a = occ.addDisk(0, 0, 0, {Ro}, {Ro}); b = occ.addDisk(0, 0, 0, {Ri}, {Ri}); "
+                                     f"r, _ = occ.cut([(2, a)], [(2, b)]); "
+                                     f"occ.intersect(r, [(2, occ.addRectangle(0, 0, 0, {Ro}, {Ro}))])")
+    s.run("set_mesh", size=4.0)
+    s.run("add_material", name="Steel", E=210000.0, nu=0.3)
+    s.run("mesh")
+    inner = V._curves(s, lambda x, y, z: np.abs(np.hypot(x, y) - Ri) < 1e-6)
+    assert len(inner) == 1
+    s.run("add_selection", name="Inner", edges=inner)
+    for nm, ax in (("X0", 0), ("Y0", 1)):
+        n = [0.0, 0.0, 0.0]
+        n[ax] = 1.0
+        s.run("add_selection", name=nm, plane={"point": [0, 0, 0], "normal": n, "tol": 1e-6})
+    s.run("add_analysis", name="A", type="twod_static", kind="plane_stress", thickness=1.0)
+    s.run("add_support", analysis="A", kind="twod_support", selection="X0", type="symmetry")
+    s.run("add_support", analysis="A", kind="twod_support", selection="Y0", type="symmetry")
+    s.run("add_load", analysis="A", case="p", kind="twod_pressure", selection="Inner", value=p)
+    s.run("solve", analysis="A")
+    r = 73.3
+    out = s.run("probe_point", analysis="A", point=[r * np.cos(0.6), r * np.sin(0.6), 0.0])
+    assert out["located"]["element_type"] == "tri6" and out["located"]["inside"]
+    v = out["values"]["p"]
+    c = p * Ri ** 2 / (Ro ** 2 - Ri ** 2)
+    s_rr, s_tt = c * (1 - Ro ** 2 / r ** 2), c * (1 + Ro ** 2 / r ** 2)
+    sxx = s_rr * np.cos(0.6) ** 2 + s_tt * np.sin(0.6) ** 2
+    assert v["Sxx [MPa]"] == pytest.approx(sxx, rel=2e-3)

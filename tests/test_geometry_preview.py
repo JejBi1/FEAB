@@ -133,7 +133,9 @@ def test_cached_by_the_hash_of_the_step_file(session, bracket, tmp_path, monkeyp
     copy = tmp_path / "copy_of_bracket.step"                                          # the same content under another name
     copy.write_bytes(bracket.read_bytes())
     session.run("set_geometry", kind="step", path=str(copy))
-    with pytest.raises(CommandError):                                                 # another path: another key, a new run (refused here)
+    assert session.run("geometry_preview") == first and not calls                    # the key is the content, not the place
+    copy.write_bytes(bracket.read_bytes() + b"\n")
+    with pytest.raises(CommandError):                                                 # another content: a new run (refused here)
         session.run("geometry_preview")
     assert calls
 

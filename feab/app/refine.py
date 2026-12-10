@@ -1,5 +1,6 @@
-"""Commands that refine the mesh where the result asks for it: `refine_hot_spots` (local refinement spheres at the stress maxima) and
-`convergence` (the same quantity on a series of finer meshes). Registered from this module (`@command` free functions: the
+"""Commands that refine the mesh where the result asks for it: `refine_hot_spots` (local refinement spheres at the stress maxima),
+`adapt_mesh` (adaptive refinement by the Zienkiewicz-Zhu error estimate until a target) and `convergence` (the same
+quantity on a series of finer meshes). Registered from this module (`@command` free functions: the
 first parameter is the session, named `self` like a method)."""
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ def _command_errors():
         raise CommandError(str(e)) from None
 
 
-@command(results=STATIC_RESULTS)
+@command(results=STATIC_RESULTS, tet10=True)
 def refine_hot_spots(self: Session, analysis: str, count: int = 3, radius: float = 0.0, size: float = 0.0, case: str = "",
                      mesh: str = "", replace: bool = False) -> dict:
     """Add refinement spheres at the von Mises peaks of a solved static analysis: the `count` highest nodes (of the
@@ -53,7 +54,7 @@ def refine_hot_spots(self: Session, analysis: str, count: int = 3, radius: float
             "note": "singular peaks (support edges, point loads, re-entrant edges) are not excluded"}
 
 
-@command
+@command(tet10=True)
 def convergence(self: Session, analysis: str, quantity: str = "max_von_mises", levels: int = 3, ratio: float = 1.5,
                 refine: str = "global", case: str = "", part: str = "", selection: str = "", point: list[float] | None = None,
                 component: str = "magnitude", mode: int = 1, order: float = 0.0) -> dict:
@@ -110,6 +111,7 @@ def convergence(self: Session, analysis: str, quantity: str = "max_von_mises", l
     finally:
         self._put_mesh(name, ms0)
         self._results, self._failed, self._meshes = saved
+        self._dm_cache = None                          # the model of the finest level would keep its mesh alive
         if keep is not None:                           # the first level is the current mesh: keep its results
             for n_, entry in keep[0].items():
                 try:
@@ -123,3 +125,40 @@ def convergence(self: Session, analysis: str, quantity: str = "max_von_mises", l
         out = conv.assess(rows, quantity, p_th)
     return {"analysis": analysis, "quantity": quantity, "mesh": name, "refine": refine, "ratio": ratio, "levels": rows,
             **out, "total_seconds": round(sum(r["seconds"] for r in rows), 3)}
+
+
+@command(results=STATIC_RESULTS, tet10=True)
+def adapt_mesh(self: Session, analysis: str, target: float = 0.05, cycles: int = 4, spheres: int = 20, factor: float = 0.5,
+               cases: str = "") -> dict:
+    """Adaptive h-refinement of a static analysis by the Zienkiewicz-Zhu estimate: solve, estimate the relative error eta
+    (energy norm, the largest of the cases); while eta > `target` and cycles are left, put refinement spheres on the
+    `spheres` elements with the largest indicator eta_e (at least two element sizes apart; radius 2 h, size `factor` h,
+    h = the size of that element) into the mesh of the analysis and solve again. The refined mesh stays. Returns a row
+    per cycle (nodes, elements, eta, the largest von Mises stress) and whether the target was reached. A singular peak
+    (re-entrant corner, point load, support edge) keeps its error: the cycles end without reaching the target there."""
+    import numpy as np
+    from feab.app.evaluate import zz_estimates
+    from feab.post.convergence import element_sizes, pick_peaks
+    if not 0 < target < 1:
+        raise CommandError("adapt_mesh: target is a relative error between 0 and 1 (e.g. 0.05)")
+    if cycles < 1 or spheres < 1 or not 0 < factor < 1:
+        raise CommandError("adapt_mesh: cycles and spheres at least 1, factor between 0 and 1")
+    a = self.project.analysis(analysis)
+    rows, added = [], 0
+    for i in range(int(cycles) + 1):
+        mesh, per_case = zz_estimates(self, analysis, cases, "adapt_mesh")
+        eta = max(r["eta"] for r in per_case.values())
+        res = self.results(analysis)
+        rows.append({"cycle": i, "nodes": int(len(mesh.nodes)), "elements": int(len(mesh.tets)), "eta": float(eta),
+                     "max_von_mises_MPa": float(res.vm[:len(mesh.nodes)].max())})
+        if eta <= target or i == cycles:
+            break
+        ind = np.max([r["element_eta"] for r in per_case.values()], axis=0)
+        cen, h = element_sizes(mesh)
+        picked = pick_peaks(ind, cen, int(spheres), 2.0 * float(np.median(h)))
+        ms = self.project.mesh_settings(a.mesh)
+        new = [{"center": [float(x) for x in cen[e]], "radius": 2.0 * float(h[e]), "size": float(factor * h[e])} for e in picked]
+        self._put_mesh(a.mesh, load(MeshSettings, {**dump(ms), "spheres": dump(ms.spheres) + new}, f"mesh {a.mesh}"))
+        added += len(new)
+    return {"analysis": analysis, "target": target, "reached": rows[-1]["eta"] <= target, "cycles": rows,
+            "spheres_added": added, "mesh": a.mesh}

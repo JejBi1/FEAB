@@ -24,6 +24,8 @@ Link role `source`:
     `notch` (neuber, glinka, none) with the cyclic Ramberg-Osgood curve, Coffin-Manson-Basquin with the mean-stress
     correction `en_mean_stress` (swt, morrow, none); material parameters en_* (or an ESTIMATE by the uniform material law,
     `en_estimate`). The field amplitude_MPa is replaced by strain_amplitude (local strain amplitude).
+    `sequence_memory` 1 (default): the local notch stress-strain path along the turning points with Masing branches and
+    the memory rule, every closed loop takes its own local mean stress; 0: every rainflow cycle on its own (as before).
   - `equivalent` critical_plane with `life_model` strain_life and `cp_criterion` fatemi_socie or brown_miller: the
     strain-based critical-plane criteria (`feab.kernel.strain_critical_plane`): local strain tensor from the notch rule
     on the equivalent von Mises amplitude (proportional assumption, J2 plastic strain), plane of the largest shear
@@ -51,13 +53,14 @@ INPUTS = {"source": "static | random_vibration"}
 EXCITATIONS = frozenset({"load_history"})
 REQUIRES_SUPPORT = False
 MATERIAL_DATA = True            # the session copies the material fields (S-N curves, Rm, Re) into dm.info["material_data"]
+TEMPERATURE_OWN = True          # Re(T), Rm(T) at the node temperatures of the source (`_source_temperatures`)
 SETTINGS: dict[str, float | str | None] = {"blocks": 1e6, "closed_blocks": 1.0, "equivalent": "signed_von_mises",
                                            "mean_stress": "goodman", "refine": 1.0, "marin": 1.0, "exposure_s": 0.0,
                                            "spectral_method": "dirlik", "worst": 10.0,
                                            "cp_criterion": "findley", "cp_ratio": 1.7320508075688772, "cp_planes": 100.0,
                                            "cp_directions": 18.0, "cp_candidates": 3.0,
                                            "life_model": "stress_life", "en_mean_stress": "swt", "notch": "neuber",
-                                           "en_estimate": "none"}
+                                           "en_estimate": "none", "sequence_memory": 1.0}
 CHOICES = {"equivalent": ("signed_von_mises", "max_principal", "critical_plane"), "mean_stress": ("goodman", "gerber", "none"),
            "spectral_method": ("dirlik", "narrow_band"), "cp_criterion": ("findley", "normal", "fatemi_socie", "brown_miller"),
            "life_model": ("stress_life", "strain_life"), "en_mean_stress": ("swt", "morrow", "none"),
@@ -94,6 +97,10 @@ def attach(dm: DiscreteModel, inputs: dict) -> None:
             raise FatigueError(f"fatigue case(s) {', '.join(map(repr, empty))} have no load_history channel")
         dm.arrays["src_S"] = np.ascontiguousarray(res.S[:, :, [res.case_names.index(c) for c in used]], float)
         dm.info["fatigue"] = {"mode": "history", "source_cases": used}
+        from feab.kernel.temperature import result_temperatures
+        T = result_temperatures(res.info, getattr(res, "dT", None), n, len(res.case_names))
+        if T is not None:                                 # temperature-dependent materials: the hottest case of a node
+            dm.arrays["src_T"] = T[:, [res.case_names.index(c) for c in used]].max(axis=1)
         return
     mom = getattr(res, "moments", {}).get("vm_eq") if hasattr(res, "moments") else None
     if mom is not None:
@@ -162,6 +169,36 @@ def _pairs(dm: DiscreteModel, marin: float, need_sn: bool = True):
     return node, mat, arr, curves
 
 
+def _at_temperature(dm, node, mat, sn: dict, curves: list, marin: float, stress_life: bool) -> list[str]:
+    """Temperature-dependent materials (a static source with node temperatures `src_T`, the hottest assessed case): Rm(T)
+    of every (node, material) pair for the mean-stress correction and the S-N ESTIMATE from Rm (`_sn.sn_of`: S_D = 0.5 Rm
+    (max 700 MPa) x Marin, k from 0.9 Rm at 1e3); in place. Returns the warnings (a given curve is used at every T)."""
+    from feab.kernel import temperature as kt
+    data, names = dm.info.get("material_data") or {}, dm.info["materials"]
+    tabs = [(data.get(nm) or {}).get("temperature_table") or [] for nm in names]
+    if not any(tabs):
+        return []
+    T = dm.arrays.get("src_T")
+    if T is None:
+        return [kt.table_warning(names, tabs, "the fatigue analysis", "the source result has no node temperatures")]
+    Tp, out = T[node], []
+    for m, tab in enumerate(tabs):
+        sel = mat == m
+        if not (tab and sel.any() and kt.given(tab, "Rm")):
+            continue
+        Rm = kt.property_at(tab, "Rm", float(data[names[m]].get("Rm", 0.0) or 0.0), Tp[sel])
+        sn["Rm"][sel] = Rm
+        if stress_life and "ESTIMATE" in curves[m].source:
+            se = np.where(Rm <= 1400.0, 0.5 * Rm, 700.0) * marin
+            sn["SD"][sel], sn["k"][sel] = se, 3.0 / np.log10(0.9 * Rm / se)
+        elif stress_life:
+            out.append(f"material {names[m]!r}: the given S-N curve is used at every temperature (only Rm(T) of the mean "
+                       "stress correction follows the temperature table)")
+    out.append(f"temperature-dependent materials: Rm(T) at the node temperatures of the source (the hottest assessed case, "
+               f"{float(Tp.min()):.4g} .. {float(Tp.max()):.4g} degC)")
+    return out
+
+
 def _reduce(nn: int, node: np.ndarray, D: np.ndarray, sf: np.ndarray, values: dict) -> tuple[dict, np.ndarray]:
     """Per node the values of the worst pair (largest damage, then smallest safety); returns the fields and that pair."""
     order = np.lexsort((sf, -D, node))                            # per node: the worst pair first
@@ -202,16 +239,19 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
                            "(static source, life_model stress_life)")
     node, mat, sn, curves = _pairs(dm, float(s["marin"]), need_sn=not strain)
     names = dm.info["materials"]
+    hot = _at_temperature(dm, node, mat, sn, curves, float(s["marin"]), not strain)
     info = {"mode": mode, "sn_curves": None if strain else {nm: c.as_dict() for nm, c in zip(names, curves)}, "warnings": [],
             "validity": "linear elastic high-cycle fatigue at the nodal stresses (no notch, size or plasticity correction "
                         "besides the Marin factor); check by the design code as well", **dm.info}
     if strain:
         info["validity"] = ("strain-life at the nodal stresses of the linear elastic FE model, local elastic-plastic "
-                            "strain by the notch rule, every cycle evaluated on its own (no sequence memory); check by the "
-                            "design code as well")
+                            "strain by the notch rule, " + ("local path with sequence memory (Masing, stabilised cyclic "
+                            "curve)" if float(s["sequence_memory"]) else "every cycle evaluated on its own (no sequence "
+                            "memory)") + "; check by the design code as well")
     info.pop("material_data", None)
     if any("ESTIMATE" in c.source for c in curves):
         info["warnings"].append("an S-N curve is an ESTIMATE from Rm (Shigley); give the curve of the material for a design value")
+    info["warnings"] += hot
     t0 = time.perf_counter()
     if mode == "history":
         out = _history(dm, s, node, mat, sn, names, info)
@@ -240,7 +280,7 @@ def _history(dm, s, node, mat, sn, names, info) -> FatigueResults:
     if cp:
         extra = _cp_setup(s)
     if strain:
-        extra = {**extra, **_en_setup(dm, s, mat, names, info)} if cp else _en_setup(dm, s, mat, names, info)
+        extra = {**extra, **_en_setup(dm, s, mat, names, info, node)} if cp else _en_setup(dm, s, mat, names, info, node)
     if cp and strain:
         extra.update(_ecp_setup(dm, s, mat, names, info))
     S = dm.arrays["src_S"]
@@ -291,7 +331,8 @@ def _history(dm, s, node, mat, sn, names, info) -> FatigueResults:
     if strain and not cp:
         info["method"]["mean_stress"] = s["en_mean_stress"]
         info["method"]["strain_life"] = {"notch": s["notch"], "mean_stress": s["en_mean_stress"],
-                                         "equation": "Coffin-Manson-Basquin", "curve": "cyclic Ramberg-Osgood, Masing"}
+                                         "equation": "Coffin-Manson-Basquin", "curve": "cyclic Ramberg-Osgood, Masing",
+                                         "sequence_memory": bool(extra["memory"])}
     if cp and strain:
         info["method"]["critical_plane"] = {key: extra[key] for key in ("criterion", "n_planes", "spacing_rad", "directions",
                                                                         "candidates", "plane")}
@@ -343,7 +384,7 @@ def _cp_run(F, Sc, node, x, mean, sn, blocks, closed, D, sf, amp) -> np.ndarray:
         *(c(sn[f]) for f in ("SD", "ND", "k", "k2", "Rm")), blocks, closed, x["directions"], *o))
 
 
-def _en_setup(dm, s, mat, names, info) -> dict:
+def _en_setup(dm, s, mat, names, info, node=None) -> dict:
     from feab.analyses import _en
     from feab.kernel import strain_life as enk
     data = dm.info["material_data"]
@@ -356,8 +397,23 @@ def _en_setup(dm, s, mat, names, info) -> dict:
         info["warnings"].append("strain-life parameters are an ESTIMATE by the uniform material law (Baeumel and Seeger); "
                                 "give measured parameters of the material for a design value")
     out = {f: np.array([getattr(par[m], f) for m in mat], float) for f in ("E", "K", "n", "sigma_f", "b", "eps_f", "c")}
+    T = dm.arrays.get("src_T")
+    for m, nm in enumerate(names):                  # temperature-dependent materials: the estimate from Rm(T), E(T) per pair
+        tab = data[nm].get("temperature_table") or []
+        sel = np.nonzero(mat == m)[0]
+        if not (tab and len(sel)) or T is None or "ESTIMATE" not in par[m].source:
+            continue
+        from feab.kernel import temperature as kt
+        Tp = T[node[sel]]
+        for t in np.unique(Tp):
+            at = {**data[nm], **{p: float(kt.property_at(tab, p, float(data[nm].get(p, 0.0) or 0.0), t)) for p in ("E", "Rm")}}
+            q = _en.en_of(at, str(s["en_estimate"]))
+            for f in ("E", "K", "n", "sigma_f", "b", "eps_f", "c"):
+                out[f][sel[Tp == t]] = getattr(q, f)
+        info["warnings"].append(f"material {nm!r}: the strain-life estimate from Rm(T), E(T) at the node temperatures")
     out["notch"] = {"none": enk.NOTCH_NONE, "neuber": enk.NOTCH_NEUBER, "glinka": enk.NOTCH_GLINKA}[s["notch"]]
     out["mean"] = {"none": enk.EN_NONE, "morrow": enk.EN_MORROW, "swt": enk.EN_SWT}[s["en_mean_stress"]]
+    out["memory"] = bool(float(s["sequence_memory"]))
     return out
 
 
@@ -365,7 +421,7 @@ def _en_run(F, Sc, node, eq, x, blocks, closed, D, sf, amp) -> None:
     from feab.kernel import strain_life as enk
     _chunked(node, D, sf, amp, False, lambda nd, c, o: enk.strain_life_nodes(
         F, Sc, nd, eq, x["mean"], x["notch"], *(c(x[f]) for f in ("E", "K", "n", "sigma_f", "b", "eps_f", "c")), blocks,
-        closed, *o))
+        closed, x["memory"], *o))
 
 
 def _ecp_setup(dm, s, mat, names, info) -> dict:

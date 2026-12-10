@@ -26,6 +26,7 @@ include = ["feab*", "feab_plugins*"]
 [tool.setuptools.package-data]
 "feab.analytic" = ["data/*.json"]
 "feab.model" = ["data/*.json"]
+"feab.post" = ["data/*.json"]
 "feab.ui" = ["data/*.json", "data/*.ico", "data/*.png"]
 
 [tool.pytest.ini_options]

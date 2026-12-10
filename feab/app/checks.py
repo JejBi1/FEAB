@@ -14,13 +14,14 @@ NO_LOAD_TYPES = frozenset({"modal", "buckling", "model_check", "fatigue", "shell
 EXCITATION_ONLY = frozenset({"harmonic", "random_vibration", "response_spectrum"})      # driven by a base excitation feature only
 FREE_BODY_OK = frozenset({"frame_modal"})                      # solved without supports (REQUIRES_SUPPORT is not set there)
 NEEDS_DENSITY = frozenset({"modal", "harmonic", "random_vibration", "response_spectrum", "transient", "explicit_dynamics",
-                           "model_check", "shell_modal", "twod_modal", "transient_heat"})
+                           "model_check", "shell_modal", "twod_modal", "transient_heat", "nonlinear_dynamic"})
 SUPPORT_HOLDS = ("fixed", "displacement", "temperature", "shell_support", "twod_support", "remote_support",
                  "cylindrical_support", "elastic_support", "compression_only_support")                                                       # supports that hold a face
 LOCAL_SUPPORTS = ("remote_support", "cylindrical_support", "elastic_support", "compression_only_support")      # their directions are not global: no mechanism guess
 LOAD_ON_FACES = ("force", "pressure", "remote_force", "hydrostatic_pressure", "bearing_load", "shell_force", "shell_moment", "shell_pressure", "twod_pressure", "twod_force", "heat_flux",
                  "heat_flow")
-THERMAL_STRAIN_LOADS = ("uniform_temperature", "temperature_field", "twod_temperature", "member_temperature")
+THERMAL_STRAIN_LOADS = ("uniform_temperature", "temperature_expression", "temperature_field", "twod_temperature",
+                        "member_temperature")
 
 
 def _mesh_refs(project) -> set[str]:
@@ -58,7 +59,7 @@ class Faces:
 
     @property
     def has_solids(self) -> bool | None:
-        return bool(len(self.mesh.tets)) if self.mesh is not None else None
+        return bool(len(self.mesh.elements)) if self.mesh is not None else None
 
     def curves_points(self, sel: Selection) -> tuple[int, int] | None:
         """(line elements, points) that a selection takes on the mesh; None without a mesh."""
@@ -97,6 +98,41 @@ class Faces:
             if not sel.has_point_rules or point_rules(sel, pv.nodes[np.unique(pv.tris[pv.tri_face == fid])]).all():
                 out.add(fid)
         return out
+
+
+_FIX = ("make the mesh finer there (set_mesh size, a face_sizes or spheres refinement), let the size follow the curvature "
+        "(curvature_elements, e.g. 12), straighten or optimise the mid-side nodes (high_order_optimize = 1, or "
+        "second_order_linear), or remove small features (tiny fillets, short edges, sliver faces) from the geometry")
+
+
+def _mesh_quality(out: "_Items", mesh, name: str) -> None:
+    """Inverted elements = an error, a poor Jacobian ratio or many poor shapes = a warning, a few poor shapes = a note. The
+    measures are computed once per mesh object (`feab.mesh.quality.mesh_quality_of`): the check runs on every refresh."""
+    from feab.mesh import quality as mq
+    q = mq.mesh_quality_of(mesh)
+    if not q.n:
+        return
+    item = f"mesh '{name}'"
+    bad, jac, shape = int(q.invalid.sum()), int(q.jacobian_poor.sum()), int(q.shape_poor.sum())
+
+    def where(mask) -> str:
+        e = int(np.argmin(np.where(mask, q.jacobian_ratio, np.inf)))
+        return f"worst element {e} at ({', '.join(f'{c:.4g}' for c in q.centroid[e])}), Jacobian ratio {q.jacobian_ratio[e]:.3g}"
+    if bad:
+        out.error("mesh_inverted", item, f"{bad} of {q.n} elements are inverted or folded (det J <= 0; {where(q.invalid)}): the "
+                                         f"solver stops or gives wrong stresses. Fix: {_FIX}; command mesh_quality lists them")
+    if jac:
+        out.warn("mesh_distorted", item, f"{jac} of {q.n} elements have a Jacobian ratio below {mq.JACOBIAN_POOR} ({where(q.jacobian_poor)}): "
+                                         f"curved or shifted mid-side nodes, wrong stresses there. Fix: {_FIX}")
+    if shape:
+        share = shape / q.n
+        text = (f"{shape} of {q.n} elements ({100 * share:.2g} %) have a poor shape (radius ratio < {mq.RADIUS_RATIO_POOR} or a dihedral "
+                f"angle < {mq.DIHEDRAL_MIN_POOR:g} or > {mq.DIHEDRAL_MAX_POOR:g} deg)")
+        if share >= mq.POOR_SHARE_WARN:
+            out.warn("mesh_poor_shape", item, f"{text}: the stresses there are unreliable. Fix: {_FIX}")
+        else:
+            out.info("mesh_poor_shape", item, f"{text}: harmless away from the stress peaks (command mesh_quality, window colouring "
+                                              "Mesh quality)")
 
 
 class _Items:
@@ -185,8 +221,8 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
     except Exception as e:                                           # noqa: BLE001 - SchemaError with the text for the user
         out.error("geometry", "geometry", str(e))
         geometry_ok = False
-    if geometry_ok and p.geometry.kind == "step" and not (self.base / p.geometry.path).is_file():
-        out.error("geometry_file", "geometry", f"the STEP file {p.geometry.path!r} does not exist (looked in {self.base})")
+    if geometry_ok and p.geometry.kind in ("step", "mesh") and not (self.base / p.geometry.path).is_file():
+        out.error("geometry_file", "geometry", f"the geometry file {p.geometry.path!r} does not exist (looked in {self.base})")
         geometry_ok = False
     faces = Faces(self, a.mesh) if geometry_ok and needs_mesh else None
     if needs_mesh and geometry_ok:
@@ -200,6 +236,7 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
             elif solids is False and physics not in ("shell", "twod"):
                 out.error("mesh_kind", f"mesh '{a.mesh}'", f"{a.type} needs solids but the geometry has only surface parts "
                                                            "(use shell_static / shell_modal)")
+            _mesh_quality(out, faces.mesh, a.mesh)
     if physics == "frame" and (p.frame is None or not p.frame.members):
         out.error("frame_missing", "frame", "the project has no frame model (nodes, sections, members)")
 
@@ -363,10 +400,21 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
                 if m.alpha <= 0 and kinds & set(THERMAL_STRAIN_LOADS):
                     out.error("material_property", item, f"the material {nm!r} has no thermal expansion alpha: the temperature load "
                                                          "has no effect")
-                if a.type == "nonlinear_static" and m.Re <= 0 and not m.plastic_curve:
+                if a.type in ("nonlinear_static", "nonlinear_dynamic") and m.Re <= 0 and not m.plastic_curve:
                     out.warn("material_property", item, f"the material {nm!r} has no yield strength Re or plastic curve: it stays elastic")
                 if a.type in ("static", "nonlinear_static", "shell_static", "twod_static") and m.Re <= 0 and m.Rm <= 0:
                     out.info("material_strength", item, f"the material {nm!r} has no Re and no Rm: the results have no safety factor")
+    tabbed = sorted(nm for nm in (used if physics in ("structural", "shell", "twod", "thermal") and p.materials else {})
+                    if mats[nm].temperature_table)
+    if physics == "frame":
+        tabbed = (sorted({m.material for m in getattr(p.frame, "sections", []) or []} & {m.name for m in p.materials if m.temperature_table})
+                  if getattr(p, "frame", None) is not None else [])
+    if tabbed:                                    # temperature-dependent materials that the analysis does not evaluate
+        from feab.analyses import temperature_coverage as coverage
+        why = coverage(p, a)
+        if why:
+            out.warn("temperature_table", where, f"material(s) {', '.join(map(repr, tabbed))} have a temperature table; "
+                                                 f"{a.type} uses the constants or the values at T_ref ({why})")
     if physics == "shell":
         for pn in (part_names or []):
             if p.shell_thickness.get(pn, 0.0) <= 0:

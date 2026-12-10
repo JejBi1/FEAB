@@ -52,6 +52,7 @@ import numpy as np
 
 from feab.analytic import frame as F
 from feab.discrete import DiscretizationError
+from feab.mesh.small import inv3
 
 JOIN_TOL = 1e-6               # a frame node on a mesh node / a mesh node on a member: distance below JOIN_TOL x the model size
 SPHERICAL = {"T", "My", "Mz"}  # the one end release CalculiX can make (translations tied, every rotation free)
@@ -351,8 +352,8 @@ def element_forces(X20: np.ndarray, S: np.ndarray, scheme: np.ndarray, R: np.nda
     weights; `body` (3,) = a body force per volume (rho a): its consistent nodal forces are subtracted."""
     N, dN = c3d20_shape(scheme[:, :3])
     J = np.einsum("kai,eaj->ekij", dN, X20)                          # (e, k, 3, 3): d X_j / d xi_i
-    det = np.linalg.det(J)
-    dX = np.einsum("kai,ekij->ekaj", dN, np.linalg.inv(J).transpose(0, 1, 3, 2))   # d N_a / d X_j
+    Ji, det = inv3(J)
+    dX = np.einsum("kai,ekij->ekaj", dN, Ji.transpose(0, 1, 3, 2))   # d N_a / d X_j
     T = S[..., [0, 3, 4, 3, 1, 5, 4, 5, 2]].reshape(*S.shape[:2], 3, 3)
     Tg = np.einsum("ai,ekab,bj->ekij", R, T, R)                       # global stress tensor
     wd = scheme[:, 3][None, :] * det                                  # (e, k)

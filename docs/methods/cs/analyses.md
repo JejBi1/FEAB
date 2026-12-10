@@ -16,6 +16,8 @@ Lineární statická analýza těles: posuvy, napětí a reakce každého zatě�
 K u = F + f_th pro každý zatěžovací stav, s K volných stupňů volnosti ([jádro: constraint_elimination](kernel.md#constraint_elimination)).
 Všechny zatěžovací stavy jsou sloupci jedné pravé strany a používají jeden rozklad.
 
+Teplotně závislé materiály (`Material.temperature_table`): E, nu a sečnové alpha každého prvku při jeho střední teplotě T_ref + dT, jedna tuhost pro každé teplotní pole ([jádro: temperature_dependent_material](kernel.md#temperature_dependent_material)).
+
 ### Proč tato volba
 Jeden rozklad pro všechny stavy je nejlevnější podoba lineárního výpočtu s více stavy: řešení jednoho stavu stojí mnohem méně než rozklad.
 CalculiX rozkládá v každém kroku znovu; FEAB ne.
@@ -56,6 +58,8 @@ Sálání do okolí [1, 2]: f_r,i = integrál N_i eps sigma (T_a^4 - T^4) dA, T 
 ([jádro: radiation_film](kernel.md#radiation_film)). Je nelineární, a proto se každý zatěžovací stav řeší naší vlastní
 Newtonovou iterací [3] kolem řešiče rslab: (K + H + H_r(T)) dT = r(T), H_r = integrál 4 eps sigma T^3 N N dA (tečná matice).
 Zatěžovací stavy se nesčítají.
+
+Teplotně závislá vodivost k(T) (`Material.temperature_table`): stejná smyčka se sečnovou (Picardovou) maticí K(T) sestavenou v každé iteraci ([jádro: temperature_dependent_material](kernel.md#temperature_dependent_material)).
 
 ### Proč tato volba
 Úloha bez sálání je lineární a symetrická pozitivně definitní (s alespoň jednou předepsanou teplotou nebo jedním filmem),
@@ -130,6 +134,8 @@ Sálání do okolí f_r(T) ([jádro: radiation_film](kernel.md#radiation_film)):
   Předepsaná teplota g(t) dává na volných uzlech zatížení -K_fc (theta g_{n+1} + (1 - theta) g_n) - M_fc (g_{n+1} - g_n) / dt
   (f = volné, c = předepsané). Sálání bere okolí v čase t_{n+1} v f_r(T_{n+1}) a okolí v čase t_n v f_r(T_n).
 - Explicitní: všechny hodnoty v počátečním čase každého dílčího kroku (explicitní Euler). Soustředěná kapacita nemá člen M_fc.
+
+Teplotně závislé k(T) a cp(T) (jen implicitně): Picard v každém kroku na M(T)/dt + theta K(T), cp jako entalpická sečna, takže každý krok uloží přesně změnu entalpie ([jádro: temperature_dependent_material](kernel.md#temperature_dependent_material)).
 
 ### Proč tato volba
 - Implicitní: libovolný krok; krok se volí podle přesnosti. Nejlepší pro pomalé děje na jemných sítích.
@@ -272,7 +278,11 @@ M = T^T M T + hmoty nosníků šroubů. S předpětím je počáteční stav sta
 - Napětí se změnou teploty v čase: dopočet napětí výstupních snímků bere dT v čase každého snímku
   (`Recorder.results`, jeden dopočet). Sondy berou dT v každém kroku. Snímek a sonda ve stejném čase tedy používají
   stejnou teplotu. Bez změny v čase je dopočet stejný jako dříve, bit po bitu.
-- Počáteční zrychlení a0 = M^-1 (F(0) - K u_0) pochází z dalšího rozkladu (matice M). Bez předpětí šroubů u_0 = 0.
+- Počáteční zrychlení a0 = M^-1 (F(0) - K u_0) pochází z metody sdružených gradientů na konzistentní matici hmotnosti
+  s její diagonálou jako předpodmíněním (`transient.initial_acceleration`, relativní reziduum 1e-12, po sloupcích);
+  konzistentní matice hmotnosti škálovaná diagonálou je dobře podmíněná, takže desítky iterací nahradí rozklad M (45
+  625 uzlů, 2 sloupce: 7,4 s / špička 1,5 GB -> 1,1 s / 4 MB, shoda na 2,4e-13). Jen když metoda nekonverguje za 1000
+  iterací, M se rozloží. Bez předpětí šroubů u_0 = 0.
 - Šrouby MKP (`feab/analyses/_space.py`, `_dynamics.bolt_start`): prostor neznámých sestaví T^T K T a T^T M T + hmoty
   nosníků (dřík, hlava, matice, podložky). Zatížení jsou T^T F. Zatížení od základny používá redukované tuhé posunutí,
   takže hmoty šroubů dostanou také -m a_b. Zatížení zrychlením zatíží i hmoty šroubů (s jeho průběhem).
@@ -1102,8 +1112,19 @@ pružně-plastickou deformaci a životnost určí z křivky deformace-životnost
 - Pravidlo pro vrub (nastavení `notch`) z pružné amplitudy e_a = rozkmit / 2:
   Neuber [3]: sigma eps = e^2 / E; Glinka (ESED) [4]: sigma^2 / (2 E) + sigma / (n' + 1) (sigma / K')^(1 / n') = e^2 / (2 E);
   `none`: sigma = e (napětí MKP se bere jako místní napětí), eps z křivky.
-- Místní střední napětí: krajní bod cyklu s větším |e| se určí na cyklické křivce od nuly; druhý krajní bod = tento
-  bod -/+ místní rozkmit napětí. sigma_m = střed obou krajních bodů, sigma_max = horní z nich.
+- Paměť posloupnosti (nastavení `sequence_memory` 1, výchozí) [2, 9, 10, 11]: místní dráha napětí-deformace ve
+  vrubu se sleduje po bodech obratu e(t). První zatížení jde po cyklické křivce od nuly; každý obrat začne zdvojenou
+  (Masingovu) větev v posledním bodě obratu a pravidlo pro vrub se použije na přírůstek větve: d_e = e - e_r, pravidlo
+  výše s d_e / 2, d_sigma = 2 sigma(d_e / 2), d_eps = 2 eps(d_sigma / 2). Pravidlo paměti: když větev dojde do bodu,
+  kde začala dřívější smyčka, smyčka se uzavře a dráha pokračuje po větvi, ze které přišla, jako by smyčka nebyla;
+  za největším dosavadním |e| je dráha opět na cyklické křivce. Uzavřené smyčky jsou cykly rainflow průběhu e
+  (podmínka uzavření pravidla paměti je podmínka rainflow), takže každý cyklus rainflow dostane svou smyčku: amplituda
+  místní deformace = polovina rozkmitu deformace smyčky, sigma_max a sigma_m = (sigma_max + sigma_min) / 2 této smyčky.
+  Malé cykly po tahovém přetížení tak leží níž (tlakové zbytkové napětí ve vrubu) a po tlakovém přetížení výš než na
+  cyklické křivce od nuly.
+- Bez paměti (`sequence_memory` 0): každý cyklus se posoudí samostatně: krajní bod s větším |e| se určí na cyklické
+  křivce od nuly, druhý krajní bod = tento bod -/+ místní rozkmit napětí. Při stálé amplitudě dají oba postupy stejný
+  výsledek.
 - Životnost v půlcyklech 2N (Coffin-Manson-Basquin) [1, 2] s korekcí na střední napětí (nastavení `en_mean_stress`):
   none: eps_a = sigma'_f / E (2N)^b + eps'_f (2N)^c;
   Morrow [5]: eps_a = (sigma'_f - sigma_m) / E (2N)^b + eps'_f (2N)^c;
@@ -1119,11 +1140,15 @@ pružně-plastickou deformaci a životnost určí z křivky deformace-životnost
 - SWT je obvyklá korekce na střední napětí pro většinu kovů; Morrow se hodí pro oceli při převážně tlakovém
   zatížení [7].
 - Parametry materiálu jsou vstupy. Jednotný materiálový zákon [8] je jen odhad pro první kontrolu.
+- Paměť posloupnosti je standardní postup metody lokálních deformací pro proměnnou amplitudu [2, 9, 10, 11]: místní
+  střední napětí smyčky závisí na tom, kde v průběhu leží, a právě to potřebují korekce na střední napětí. Stojí jedno
+  řešení pravidla pro vrub na bod obratu místo dvou na cyklus.
 
 ### Vnitřní postup
 - Pole materiálu: `en_sigma_f` (sigma'_f, MPa), `en_b`, `en_eps_f` (eps'_f), `en_c`, `en_K` (K', MPa), `en_n` (n').
   `en_K` nebo `en_n` 0 = ze slučitelnosti křivek: n' = b / c, K' = sigma'_f / eps'_f^n'.
-- Nastavení: `life_model` stress_life (nastavte strain_life), `notch` neuber, `en_mean_stress` swt, `en_estimate` none.
+- Nastavení: `life_model` stress_life (nastavte strain_life), `notch` neuber, `en_mean_stress` swt, `en_estimate` none,
+  `sequence_memory` 1 (0 = každý cyklus samostatně, výsledky dřívějších verzí).
   Platí ostatní nastavení `fatigue` (`blocks`, `closed_blocks`, `equivalent` kromě critical_plane, `refine`,
   `worst`); `mean_stress` a `marin` se nepoužijí.
 - `en_estimate` uniform_material_law s `en_sigma_f` 0: jednotný materiálový zákon Bäumela a Seegera [8] z Rm a E.
@@ -1132,7 +1157,15 @@ pružně-plastickou deformaci a životnost určí z křivky deformace-životnost
   b = -0,095, eps'_f = 0,35, c = -0,69, K' = 1,61 Rm, n' = 0,11. Výsledek má varování (ODHAD).
 - Místní napětí: Newtonova metoda s ohraničením na [0, e] na relativních 1e-15. Životnost: Newtonova metoda s
   ohraničením na log10(2N) v [0, 30] na 1e-14; nad 1e30 půlcyklů bez poškození; pod jedním půlcyklem 2N = 1.
-- Každý cyklus se posoudí samostatně: postup si nepamatuje pořadí zatížení (nesleduje hysterezní smyčky).
+- Dráha s pamětí: zásobník otevřených bodů obratu; nový bod obratu nejprve uzavře smyčky, které překročí (odebere dva
+  body na smyčku, při k = 1 zrcadlový bod -e_r cyklické křivky), pak jde po větvi z vrcholu zásobníku, nebo po
+  cyklické křivce od nuly, když je zásobník prázdný. Cykly: tříbodová metoda rainflow ASTM E1049 na indexech bodů
+  obratu (opakovaný blok se nejprve uzavře, `closed_blocks`, takže začíná v největším |e|). Půlení intervalu pro
+  bezpečnost přepočte dráhu pro každý násobek pružného napětí (dráha není úměrná).
+- Předpoklady: ustálená cyklická křivka od prvního cyklu (bez cyklického zpevnění či změkčení, bez ratchetingu a
+  relaxace středního napětí nad rámec Masingových větví), Masingovo chování, pravidlo pro vrub na každou větev
+  s jednoosým ekvivalentním napětím e (víceosý stav ve vrubu se nesleduje). Bez paměti: každý cyklus se posoudí
+  samostatně.
 - Jádro numba `feab/kernel/strain_life.py`, paralelně přes uzly, po dávkách 20 000 dvojic (uzel, materiál).
 - Pole: jako `fatigue` (průběh zatížení), místo `amplitude_MPa` je `strain_amplitude` (největší amplituda místní
   deformace). Souhrn uvádí použité parametry každého materiálu (`en_parameters`).
@@ -1162,6 +1195,20 @@ pružně-plastickou deformaci a životnost určí z křivky deformace-životnost
   rovno řešení rovnic metodou brentq s 1e-9.
 - `tests/test_fatigue_strain_life.py::test_fe_strain_life_estimate_and_errors`: bez parametrů = chyba; odhad dá
   výsledek a varování.
+- `tests/test_fatigue_strain_life.py::test_memory_constant_amplitude_unchanged`: souměrně střídavý, míjivý, s tahovým
+  i tlakovým středním napětím, každé pravidlo pro vrub a každá korekce: s pamětí = bez paměti s 1e-10.
+- `tests/test_fatigue_strain_life.py::test_memory_local_path_by_hand`: 0 -> 800 -> 200 -> 500 -> 200 -> -800 -> 800
+  (Neuber, K' 1200, n' 0,15): místní napětí a deformace v každém bodě obratu rovny ručnímu výpočtu s nezávislými
+  kořeny brentq (cyklická křivka, zdvojené větve, uzavřená smyčka pokračuje po větvi z 800, -800 na cyklické křivce)
+  s 1e-11.
+- `tests/test_fatigue_strain_life.py::test_memory_loops_counted_by_rainflow`: příklad ASTM E1049 po indexech.
+- `tests/test_fatigue_strain_life.py::test_memory_small_cycles_take_the_mean_of_their_position`: 20 malých cyklů
+  200 <-> 500 po špičce 800 a před -800: s pamětí menší poškození (SWT i Morrow), zrcadlový průběh větší poškození;
+  obě poškození rovna ručnímu výpočtu s 1e-9.
+- `tests/test_fatigue_strain_life.py::test_fe_sequence_memory_setting`: relace s nastavením 1 a 0: s pamětí menší
+  poškození po přetížení, stejné poškození při stálé amplitudě.
+- Bez paměti dá jádro výsledky dřívějšího jádra (náhodné průběhy, 3 000 uzlů, každé pravidlo pro vrub a korekce,
+  otevřené i uzavřené bloky: shoda bit po bitu).
 
 ### Zdroje
 1. O. H. Basquin: The exponential law of endurance tests. Proceedings ASTM 10, 625-630, 1910; L. F. Coffin: A study of
@@ -1180,6 +1227,13 @@ pružně-plastickou deformaci a životnost určí z křivky deformace-životnost
    (neověřeno)
 8. A. Bäumel, T. Seeger: Materials Data for Cyclic Loading, Supplement 1. Elsevier, 1990 (jednotný materiálový zákon).
    (neověřeno proti originálu; hodnoty podle sekundární literatury)
+9. R. M. Wetzel (editor): Fatigue Under Complex Loading: Analyses and Experiments. SAE AE-6, 1977 (metoda lokálních
+   deformací, paměť hysterezních smyček). (neověřeno)
+10. D. F. Socie, G. B. Marquis: Multiaxial Fatigue. SAE International, 2000 (proměnná amplituda, počítání cyklů a
+    paměť materiálu). (neověřeno)
+11. R. W. Landgraf, F. D. Richards, N. R. LaPointe: Fatigue life predictions for a notched member under complex load
+    histories. In [9], 95-106, 1977; S. D. Downing, D. F. Socie: Simple rainflow counting algorithms. International
+    Journal of Fatigue 4 (1), 31-40, 1982. (neověřeno)
 
 ## fatigue_strain_critical_plane
 
@@ -1403,6 +1457,7 @@ mezi dvěma výběry ploch nebo na styku dvou dílů síťovaných spolu (bez t�
 CalculiX
 ([řešiče: calculix](solvers.md#calculix)). Použijte ji, když je lineární výsledek `static` nad mezí kluzu
 a je potřeba plastické přetvoření, zbytkové přetvoření nebo mezní plastické zatížení.
+Patří sem i hyperelastické materiály (pryž, elastomery) a Nortonovo tečení pod drženým zatížením.
 
 ### Metoda
 - Materiálový zákon: podmínka plasticity von Mises, asociované tečení, izotropní, kinematické nebo kombinované zpevnění
@@ -1442,6 +1497,9 @@ a je potřeba plastické přetvoření, zbytkové přetvoření nebo mezní plas
   plochou se pohybuje s B. Ostatní strany si ponechají původní uzel, takže díl spojený s A, nebo díl, který se A a B
   dotýká jen podél čáry, zůstane spojený s A. Všechny kontakty dílů se otevřou najednou; když jsou všechny strany uzlu
   stranami B, ponechá si původní uzel první strana.
+- Otevřený kořen svaru (spojení `weld`, `root_contact`, výchozí true): pár stejného druhu na otevřeném kořeni každé
+  dvojice dílů se svary MKP; slave = stěny připojeného dílu A na kopiích uzlů kořene, master = stěny základního dílu B
+  ([spojení: weld](connections.md#weld)). Informace výsledku `weld_root_contact` tyto páry jmenuje.
 - Šrouby a vazbové rovnice (FE šrouby, tuhé plochy vzdálených zatížení a podpor, držené referenční body, podpory
   v lokálních osách; `feab/backends/calculix/constraints.py`): uzly mimo síť FEAB jsou uzly ccx za sítí (rozšířené
   číslování stupňů volnosti FEAB); každý závislý stupeň volnosti u_d = součet a_k u_k + c_d je jedna `*EQUATION`
@@ -1464,6 +1522,19 @@ a je potřeba plastické přetvoření, zbytkové přetvoření nebo mezní plas
   analýzu `buckling` nebo `modal` na stejné síti): uzly decku se posunou o `imperfection_amplitude` x tvar
   `imperfection_mode` normovaný na největší |phi| = 1; s NLGEOM je to nelineární vzpěr (typu GMNIA). CalculiX 2.23 nemá
   řízení délkou oblouku (Riks; klíčové slovo ve zdrojích není): dráha končí v limitním bodě.
+- Hyperelastický materiál (pole materiálu `hyperelastic`) [1, 6]: CalculiX `*HYPERELASTIC` místo `*ELASTIC`,
+  hustota energie deformace z deviatorických invariantů a objemový člen (J - 1)^2 / D1:
+  `neo_hooke` W = C10 (I1 - 3); `mooney_rivlin` W = C10 (I1 - 3) + C01 (I2 - 3); `yeoh` W = C10 (I1 - 3) + C20 (I1 - 3)^2
+  + C30 (I1 - 3)^3; `ogden` (N = 1) W = 2 mu / alpha^2 (l1^alpha + l2^alpha + l3^alpha - 3). Konstanty `hyper_C10`,
+  `hyper_C01`, `hyper_C20`, `hyper_C30`, `hyper_mu`, `hyper_alpha`, `hyper_D1` [MPa, 1/MPa]. Moduly pro malá přetvoření:
+  mu0 = 2 (C10 + C01) (Yeoh 2 C10, Ogden mu), K0 = 2 / D1, E0 = 9 K0 mu0 / (3 K0 + mu0), nu0 = (3 K0 - 2 mu0) / (2 (3 K0 + mu0))
+  (`feab.model.project.hyper_initial`). Velká přetvoření: vždy NLGEOM.
+- Tečení (pole materiálu `creep_A`, `creep_n`, `creep_m`; nastavení `creep_time` [s]) [1, 7]: Nortonův zákon s časovým
+  zpevněním, eps_cr' = A sigma^n t^m (sigma = napětí podle von Misese v MPa, t v s), `*CREEP, LAW=NORTON`. Po každém kroku
+  zatížení (*STATIC, čas kroku 1 s, bez tečení) následuje krok držení `*VISCO` o délce `creep_time` s se stejným zatížením.
+  t je celkový čas úlohy (změřeno: držení po jednom kroku zatížení běží od t = 1 s do 1 + creep_time). Při stálém napětí
+  eps_cr = A sigma^n (t1^(m+1) - t0^(m+1)) / (m + 1). Bez karty `*PLASTIC` bere CalculiX nulovou plochu plasticity (čisté
+  tečení); s izotropní `*PLASTIC` je materiál viskoplastický.
 
 ### Proč tato volba
 - Vlastník rozhodl, že CalculiX je řešič pro nelineární úlohy. FEAB nemá vlastní nelineární řešič.
@@ -1483,6 +1554,14 @@ a je potřeba plastické přetvoření, zbytkové přetvoření nebo mezní plas
   malých přetvoření pro tato pravidla nedá.
 - Nelineární výpočet je pomalejší než `static` a jeho výsledek není superpozice stavů: když model zůstane pružný,
   použijte `static`.
+- Hyperelasticita: čtyři modely, které CalculiX 2.23 má s krátkým seznamem konstant a které se fitují z jednoosé zkoušky
+  (Ogden s jedním členem). D1 = 0 (nestlačitelný) je odmítnuto: CalculiX nemá hybridní (smíšený u-p) C3D10, proto se
+  použije malá stlačitelnost (D1 asi 1e-3 / mu0, nu0 asi 0.4995); jednoosá zkouška níže ukazuje, že tato tyč z tet10
+  nezamyká. Lineární analýzy si ponechají E a nu materiálu (rozhoduje uživatel); varování uvede E0, nu0 z konstant,
+  když se E nebo nu liší o víc než 1 % nebo 0.002.
+- Tečení: samostatný krok držení zachová postupně nabíhající krok zatížení pro plastické a kontaktní modely (CalculiX
+  dává zatížení kroku *VISCO naráz v jeho prvním přírůstku). 1 s kroku zatížení je krátká proti obvyklým časům tečení a
+  je v celkovém čase zákona; dokumentace to uvádí, aby uživatel četl t jako celkový čas.
 
 ### Vnitřní postup
 - Nastavení: `sequence` "" (text), `plasticity` 1 (0 = všechny materiály pružné: jen NLGEOM), `nlgeom` 0,
@@ -1537,6 +1616,18 @@ a je potřeba plastické přetvoření, zbytkové přetvoření nebo mezní plas
   NLGEOM (NLGEOM se zapne), nelineární kinematické zpevnění (Armstrong-Frederick), sledující zatížení,
   řízení délkou oblouku (CalculiX 2.23 nemá metodu Riks). Zatížení nad mezním zatížením skončí chybou programu CalculiX
   "increment size smaller than minimum".
+- Nastavení tečení: `creep_time` 0 (s; 0 = bez kroků držení), `creep_tol` 1e-5 (CETOL karty `*VISCO`: dovolená chyba
+  přetvoření tečením v přírůstku), `creep_max_increment` 0.01 (největší přírůstek jako podíl creep_time; počáteční přírůstek
+  je min(initial_increment, creep_max_increment) x creep_time, INC = max(max_increments, 2 / creep_max_increment)).
+- Karty hyperelasticity a tečení: `nonlinear.material_cards` (pořadí datového řádku podle manuálu: NEO HOOKE C10, D1;
+  MOONEY-RIVLIN C10, C01, D1; YEOH C10, C20, C30, D1, D2, D3 s D2 = D3 = 0; OGDEN, N=1 mu1, alpha1, D1; NORTON A, n, m).
+  `deck.material_card` pro hyperelastický materiál nepíše `*ELASTIC`. Hyperelastický materiál není nikdy plastický (Re
+  se v této analýze nepoužije).
+- Výsledky tečení: `NonlinearResults.ceeq` (n, kroky) = blok `PE` souboru .frd na konci kroku držení, pole "CEEQ [-]" v
+  prohlížeči (`results_api.describe`). CalculiX má jedno ekvivalentní nepružné přetvoření (jeho výstup CEEQ je PEEQ):
+  model s tečením bez plasticity má `peeq` None; s obojím jsou PEEQ a CEEQ totéž pole (info["inelastic_note"]).
+  info["steps"][j]["time_s"] = celkový čas na konci kroku j; info["hyperelastic"], info["creep"] uvádějí modely;
+  seznam přírůstků má dva záznamy na krok (zatížení, držení).
 
 ### Kontroly
 - Výpočet CalculiX skončí chybou s koncem svého protokolu, když návratový kód není 0, když výstup obsahuje `*ERROR`
@@ -1556,6 +1647,11 @@ a je potřeba plastické přetvoření, zbytkové přetvoření nebo mezní plas
   spojený plochami s A i s B podél okraje styku je odmítnut (A a B jsou pak v těchto uzlech jedna strana, takže žádná
   kopie styk neotevře; zpráva uvádí třetí díly); díl se dvěma oddělenými stranami v jednom uzlu (díl, který se dotýká
   sám sebe) je odmítnut; `parts` a výběry nejsou zadány spolu. Chyba před výpočtem.
+- Hyperelasticita (schéma): konstanty modelu jsou zadané (ne 0), D1 > 0, izotropní model, bez tečení, mu0 > 0 a mu alpha > 0
+  (Ogden). Zápis decku odmítne hyperelastický materiál bez NLGEOM (analýza ho zapne).
+- Tečení: m > -1 (schéma); tečení s kinematickým nebo kombinovaným zpevněním a tečení s režimem mezního zatížení jsou
+  odmítnuty; creep_time >= 0, 0 < creep_tol < 1, 0 < creep_max_increment <= 1. Materiál s tečením při creep_time 0 nebo
+  creep_time > 0 bez materiálu s tečením dá varování.
 
 ### Ověření
 `tests/test_nonlinear_static.py` s programem `ccx_spooles.exe` z FEA Studia (CalculiX 2.23), strukturované sítě tet10:
@@ -1631,6 +1727,20 @@ Reference: řešení lineárního zpevnění pro malá přetvoření v uzavřen�
   1,50 ... 1,62 x mez pružnosti (teorie nosníků 1,5), dráha zatížení k němu stoupá.
 - `test_imperfection_from_the_buckling_mode_is_amplified_by_one_over_one_minus_p_over_pcr`: konzolový sloup při
   P = Pcr / 2 s imperfekcí e0 x první tvar vzpěru se prohne o e0 navíc (na 8 %).
+`tests/test_hyperelastic_creep.py` (tyč 10 x 10 x 100 mm, 1 x 1 x 4 tet10, posuvné podpory na třech plochách, síla na
+koncové ploše; reference: nestlačitelný jednoosý tah, P = dW/dlambda):
+- nominální napětí P = 1 MPa, D1 = 0.002 (K0 = 1000 mu0): neo-Hooke C10 0.5: lambda 1.46591, P(lambda) = 1.00055;
+  Mooney-Rivlin C10 0.3, C01 0.2 (P = 2 (lambda - lambda^-2)(C10 + C01 / lambda)): lambda 1.57476, P 1.00048; Yeoh C10 0.5,
+  C20 -0.02, C30 0.005: lambda 1.48852, P 1.00052; Ogden mu 1, alpha 3: lambda 1.39221, P 1.00067 (tolerance 1 %; zbytek
+  je stlačitelnost); Cauchyho napětí / (lambda P) 0.9995; rovnoměrné protažení koncové plochy; 0.4 až 0.5 s každý;
+- Nortonovo tečení, A 1e-12, n 3, m 0, sigma 100 MPa, dva kroky "Pull*1, Pull*0.5" s creep_time 1000 s: CEEQ = A sigma^n T
+  = 1e-3 a 1e-3 + A (sigma / 2)^n T, změřeno rel. -1e-5 a -9e-6 (6 číslic .frd), přetvoření sigma / E + CEEQ, časy konců
+  1001 s a 2002 s, rovnováha 8e-8; 1.1 s;
+- časové zpevnění m = -0.2, T = 1000 s: A sigma^n ((1 + T)^0.8 - 1) / 0.8 = 3.1299e-4, změřeno 3.1016e-4 (-0.9 %, časová
+  integrace programu CalculiX s výchozími přírůstky; m = -0.5 dalo -2 % při největším přírůstku 0.01 T a -0.4 % při 0.001 T);
+  2.2 s;
+- karty a kroky decku, časy konců kroků, odmítnutí schématem, odmítnutí analýzou, CEEQ přes uložení / načtení a
+  `describe`, moduly pro malá přetvoření.
 
 ### Zdroje
 1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (klíčová slova *PLASTIC (HARDENING=ISOTROPIC, KINEMATIC, COMBINED), *CYCLIC HARDENING, *STATIC, *STEP (INC, NLGEOM), *CONTROLS, *NODE PRINT, *EL FILE). https://www.dhondt.de/ccx_2.23.pdf
@@ -1638,7 +1748,124 @@ Reference: řešení lineárního zpevnění pro malá přetvoření v uzavřen�
 3. J. Chakrabarty: Theory of Plasticity, 3rd edition. Elsevier, 2006 (pružně-plastický ohyb nosníků: M_p = 1.5 M_e pro obdélník; lineární zpevnění; izotropní a kinematické zpevnění, Bauschingerův jev). (neověřeno)
 4. G. Dhondt: The Finite Element Method for Three-Dimensional Thermomechanical Applications. Wiley, Chichester, 2004 (kapitola o nelineárním postupu řešení). (neověřeno)
 5. P. Wriggers: Computational Contact Mechanics, 2nd edition. Springer, Berlin, 2006 (penaltová metoda, Coulombovo tření se strmostí ulpění). (neověřeno)
+6. R. W. Ogden: Non-Linear Elastic Deformations. Dover, 1997 (funkce hustoty energie deformace, jednoosý tah nestlačitelných materiálů). (neověřeno)
+7. F. K. G. Odqvist, J. Hult: Kriechfestigkeit metallischer Werkstoffe. Springer, 1962; Nortonův zákon tečení, viz také manuál CalculiX 2.23 (*CREEP, *VISCO, *HYPERELASTIC). (neověřeno)
 
+## nonlinear_dynamic
+
+### Účel
+Nelineární dynamika těles (tet10 nebo hex20 / wedge15): pád, ráz, krátký přetěžovací impuls nebo průběh zatížení, při
+kterém díl zplastizuje, otevře nebo zavře kontakt nebo se velmi natočí. Řeší ji CalculiX implicitní přímou integrací
+v čase ([řešiče: calculix](solvers.md#calculix)) se vším, co umí `nonlinear_static`: pružně-plastické materiály (i
+s teplotními tabulkami), hyperelastické materiály, velké deformace (NLGEOM), penaltové kontaktní dvojice s třením,
+podpory jen v tlaku, MKP šrouby. Když model zůstává lineární, použijte vlastní analýzu `transient`: je rychlejší a
+uchovává každý časový krok.
+
+### Metoda
+- Integrace v čase: alfa metoda Hilbera, Hughese a Taylora (HHT) v CalculiX `*DYNAMIC` [1, 2]: Newmark s
+  beta = (1 - alfa)^2 / 4, gama = 1/2 - alfa, alfa v [-1/3, 0] (nastavení `alpha`, výchozí -0,05 = výchozí hodnota
+  CalculiX). alfa = 0 je lichoběžníkové pravidlo (bez numerického tlumení, energie lineárního netlumeného modelu se
+  zachová); alfa < 0 tlumí nejvyšší frekvence (šum sítě při kontaktu). Implicitní: stabilní pro libovolný krok, krok
+  se volí podle přesnosti.
+- Přírůstky: automatické (výchozí; CalculiX přírůstek zkrátí, když Newtonovy iterace nekonvergují, mezi
+  `min_increment` a `max_increment`, výchozí time_step / 1000 a time_step) nebo pevné (`fixed_increments` = 1,
+  `*DYNAMIC, DIRECT`: každý přírůstek = `time_step`, bez zkracování; pro hladkou úlohu bez kontaktu).
+- V každém přírůstku Newtonova iterace CalculiX na nelineárních pohybových rovnicích; reziduální kritérium
+  `residual_tol` (`*CONTROLS`) jako v `nonlinear_static`.
+- Materiály, kontakt, šrouby: modelová část vstupního souboru `nonlinear_static` (tentýž zapisovač,
+  `nonlinear.model_part`): viz [nonlinear_static](#nonlinear_static). Tečení se vynechá (poznámka).
+- Hmota: konzistentní matice hmotnosti CalculiX z hustot materiálů (každý materiál ji potřebuje).
+- Tlumení: Rayleighovo C = `rayleigh_a` M + `rayleigh_b` K (`*DAMPING, ALPHA, BETA` v každém materiálu) [3]; pro tvar
+  s kruhovou frekvencí w je poměrný útlum zeta = a / (2 w) + b w / 2. Při plasticitě tlumí i plastická disipace.
+- Zatížení v čase: zatížení bez křivky působí plnou hodnotou od t = 0 (skok). Zatížení s `curve` (časové křivky
+  zatížení analýzy `transient`: table, ramp, sine, half_sine) působí jako a(t) krát svoje hodnota: křivka jde do
+  vstupního souboru jako tabulka `*AMPLITUDE` v čase kroku, lineárně mezi body (přesně pro tabulku a rampu; sinus a
+  půlsinus se vzorkují 64 body na periodu nebo impuls, největší chyba 1 - cos(pi / 64) = 0,12 %). CalculiX drží v kroku
+  JEDEN `*CLOAD` na uzel a směr, takže stupeň volnosti zatížený několika vektory s různými křivkami dostane vlastní
+  amplitudu: součet jejich tabulek na sjednocení jejich časů (přesně, tabulky jsou mezi body lineární). Tíže = zatížení
+  `acceleration` (s křivkou nebo bez ní).
+- Počáteční rychlost: zatížení `initial_velocity` zatěžovacího stavu (rychlost v uzlů dílů nebo výběru; přijímá ji jen
+  tento typ analýzy) -> `*INITIAL CONDITIONS, TYPE=VELOCITY`. Jinak těleso začíná nedeformované v klidu. Předepsané
+  posuvy a změna teploty stavu působí od t = 0.
+- Předepjaté MKP šrouby: nejdřív krok `*STATIC` jen s předpětím; jeho konec je stav v t = 0; v dynamickém kroku zůstává
+  prodloužení šroubu zamčené (jako v `nonlinear_static`). Nosníky šroubů jsou pružiny bez hmoty. Síly ve šroubech
+  v každém snímku (info["bolts"]) se počítají z posuvů koncových uzlů nosníků. Ty ccx zapisuje jen do .dat
+  (`*NODE PRINT` přidaných uzlů), protože .frd vynechává uzly, které nepatří žádnému prvku.
+
+### Proč tato volba
+- CalculiX už obsahuje materiálové modely a kontakt `nonlinear_static`, změřené a ověřené tam; dynamický krok přidává
+  jen setrvačnost a integraci v čase. Jeden zapisovač pro obě analýzy je drží stejné.
+- Implicitní, ne explicitní: časový krok se řídí přesností odezvy (zlomek periody, o kterou jde, doba kontaktu), ne
+  mezí stability nejmenšího prvku; ráz trvající několik mikrosekund i pomalý průběh zatížení v sekundách řeší tatáž
+  analýza.
+- HHT s malým záporným alfa: přesnost druhého řádu, bezpodmínečná stabilita pro lineární úlohy a útlum
+  vysokofrekvenčního šumu zavírajícího se kontaktu, který lichoběžníkové pravidlo ponechá.
+- Energie a reakce pocházejí z CalculiX (`ELSE`, `ELKE`, `RF`), práce zatížení a hybnost z FEAB: jejich bilance je
+  nezávislá kontrola každého výpočtu.
+
+### Vnitřní postup
+1. `feab.discrete.build` vytvoří tentýž DiscreteModel jako pro `transient`: konzistentní uzlová zatížení, jejich časové
+   křivky (`F_step`, `curve_F`), podpory, kontaktní dvojice, šrouby; `initial_velocity` jde do info["excitation"].
+2. `feab/analyses/nonlinear_dynamic.py`: kontrola nastavení (celý počet kroků při pevných přírůstcích, výstupní
+   interval jako celý počet kroků), materiálové modely z `nonlinear_static.material_models`, křivky převedené na
+   tabulky amplitud (`amplitude_table`).
+3. `feab/backends/calculix/dynamic.py` zapíše JEDNU úlohu ccx na zatěžovací stav: modelovou část z `nonlinear.model_part`
+   (s `*DAMPING`), `*ELSET EALL` (všechny objemové prvky), `*NSET NSUP` (podepřené uzly), `*INITIAL CONDITIONS,
+   TYPE=VELOCITY`, tabulky `*AMPLITUDE`, krok předpětí, když jsou šrouby předepjaté, a dynamický krok: `*STEP,
+   INC=max_increments[, NLGEOM]`, `*DYNAMIC, ALPHA=alpha[, DIRECT]`, `*CONTROLS`, `*BOUNDARY`, `*CLOAD` (jeden řádek na
+   stupeň volnosti, viz Metoda), `*TEMPERATURE`, karty šroubů.
+4. Výstup: ve výstupních časech (`output_interval`; automatické přírůstky: `*TIME POINTS`, CalculiX pak ukončí přírůstek
+   v každém bodě; pevné přírůstky: `FREQUENCY` = interval / time_step, CalculiX odmítá TIME POINTS s DIRECT; 0 = každý
+   přírůstek). Frekvence nebo časové body CalculiX platí pro všechny výstupní požadavky kroku: `*NODE FILE` U, V,
+   `*EL FILE` S [, PEEQ], `*CONTACT FILE` CDIS, CSTR (.frd), `*NODE PRINT` RF uzlů NSUP, `*EL PRINT, TOTALS=ONLY` ELSE,
+   ELKE množiny EALL, `*CONTACT PRINT` CF (.dat).
+5. Čtení: snímky = t = 0 (klid s počáteční rychlostí, nebo konec kroku předpětí) + každý výstupní čas; U, V, S, PEEQ,
+   kontaktní pole v každém snímku, energie, reakce každé podpory a síly dvojic v každém snímku. Výpočet, který se
+   zastaví (nekonverguje), ponechá snímky do zastavení s varováním; stavy se zkrátí na společné snímky.
+6. Výsledky `NonlinearDynamicResults` = výsledky `transient` (U, von Mises, největší |u| ve snímku) + S, V, PEEQ a
+   kontaktní pole; okno je ukazuje jako časový výsledek (animace přes snímky, sondy, průběh v bodě). Křivky sond
+   pocházejí ze snímků (zrychlení = centrální diference rychlosti sondy).
+7. info: `energy` pro každý stav (kinetická, vnitřní, práce zatížení lichoběžníkovým pravidlem přes snímky, bilance),
+   `momentum_Ns` (řádkové součty konzistentní matice hmotnosti x V: pro hybnost přesné), `reactions_N`, `contacts` (síla,
+   normálová síla a impuls každé dvojice), `increments` (přírůstky, Newtonovy iterace, zkrácení).
+
+### Kontroly
+- Nastavení: end_time, time_step > 0, time_step <= end_time; pevné přírůstky potřebují celý počet kroků a výstupní
+  interval jako celý počet kroků; alfa v [-1/3, 0]; Rayleighovy koeficienty >= 0; hustota každého materiálu; podpora,
+  podpora jen v tlaku nebo počáteční rychlost.
+- Odmítnuto: průběh zrychlení základny, změny teploty v čase (křivka nebo průběh přechodové tepelné analýzy),
+  počáteční rychlost s předepjatými šrouby, setrvačnost hmot šroubů při zrychlení.
+- Energetická bilance každého stavu: balance_error = max |kinetická + vnitřní - kinetická(0) - práce| / max(práce,
+  kinetická(0), vnitřní). Vnitřní energie CalculiX (ELSE) obsahuje pružnou energii i plastickou disipaci, takže bilance
+  platí i pro plasticitu; neobsahuje penaltovou energii kontaktu, pružiny šroubů, Rayleighovo tlumení a numerické
+  tlumení alfa < 0 (tlumený výpočet nebo výpočet s kontaktem je ukáže jako chybu bilance). Práce je přesná jen při
+  jemném výstupním intervalu.
+- Změna hybnosti dílu se rovná impulsu sil, které na něj působí (impuls kontaktu v info["contacts"]).
+- Varování CalculiX a zastavení před koncovým časem jsou ve varováních výsledku.
+
+### Ověření
+`tests/test_nonlinear_dynamic.py`:
+- Pružná tyč 10 x 10 x 100 mm (posuvné podpory) se skokovou silou na volném konci proti vlastní analýze `transient`
+  (obě alfa 0, týž krok 5e-7 s): vrchol posuvu konce do 1 % od `transient` a do 3 % od dvojnásobku statické hodnoty,
+  perioda 4 L / c do 2 % (změřeno 0,3 % a 1,3 %), celý průběh do 5 % vrcholu (změřeno 3,3 %: čelo vlny skokového
+  zatížení), energetická bilance pod 1e-3 (změřeno 2e-4).
+- Hmota na pružině: těžký tuhý blok 10 x 10 x 20 na lehkém ocelovém sloupku (nu = 0, k = E A / L); skoková síla: vrchol
+  2 F / k v T / 2 do 1 % / 1,5 % (změřeno 0,2 % / 0 %), průběh F / k (1 - cos w t) do 2 % F / k (změřeno 0,5 %); s
+  Rayleighovým C = a M, zeta = 5 %: první vrchol F / k (1 + exp(-pi zeta / sqrt(1 - zeta^2))) do 1 % (změřeno 0,2 %).
+- Pružně-plastická tyč (Re 250 MPa, Et = E / 100) s půlsinusovým impulsem 1,6 x síla na mezi kluzu: PEEQ po impulsu
+  zůstává, kinetická + vnitřní energie = práce síly do 1 % (změřeno 1e-6), plastická disipace odhadnutá z konečného
+  PEEQ je 50 až 120 % vnitřní energie.
+- Krychle dopadající rychlostí 1 m/s na vetknutou krychli přes kontaktní dvojici bez tření: impuls kontaktní síly na
+  horní krychli = změna její hybnosti do 5 % (změřeno 0,1 %), odrazí se (součinitel restituce 0,91), vrchol kontaktní
+  síly je řádu rho c v A.
+- Přes relaci: časový výsledek (ResultView "transient", animace "time"), pole snímků (S, V, hlavní napětí), křivka
+  sondy přes výstupní časy, průběh v bodě, uložení a načtení.
+
+### Zdroje
+1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.23 (klíčová slova *DYNAMIC (ALPHA, DIRECT), *AMPLITUDE, *INITIAL CONDITIONS (TYPE=VELOCITY), *DAMPING, *TIME POINTS, *EL PRINT (TOTALS), *CONTACT PRINT). https://www.dhondt.de/ccx_2.23.pdf
+2. H. M. Hilber, T. J. R. Hughes, R. L. Taylor: Improved numerical dissipation for time integration algorithms in structural dynamics. Earthquake Engineering and Structural Dynamics 5 (3), 283-292, 1977. (neověřeno)
+3. A. K. Chopra: Dynamics of Structures, 4th edition. Prentice Hall, 2012 (Rayleighovo tlumení, odezva soustavy s jedním stupněm volnosti na skokovou sílu, tlumené volné kmitání). (neověřeno)
+4. W. Goldsmith: Impact: The Theory and Physical Behaviour of Colliding Solids. Edward Arnold, London, 1960 (ráz pružných tyčí, kontaktní síla rho c v A). (neověřeno)
 
 ## topology
 
@@ -1661,10 +1888,13 @@ stavy analýzy (návrh konzoly, žebrování, odlehčení dílu), zobrazené jak
 - SIMP s OC a filtrem citlivostí je standardní metoda literatury (99řádkový kód Sigmunda) a potřebuje jen statický
   řešič a energie prvků, obojí z vlastního jádra.
 - Vzor K a symbolický rozklad se udělají jednou; každá iterace jen doplní hodnoty (`Factorization.refactor`).
+- Iterace potřebují jen citlivosti poddajnosti: od plánu float64 0,5 GB rozkládají ve float32 se zpřesněním
+  (`ITERATION_MIXED_GB`, stejné pravidlo konvergence jako každé řešení float32); konečný návrh se vyřeší znovu podle
+  základního pravidla (float64, když se vejde).
 
 ### Vnitřní postup
-- `feab/analyses/topology.py`: K sestavená funkcí `assemble_K` se zmenšenou pružností každého prvku (jeden řádek tabulky
-  na prvek), stejné podpory a uzlová zatížení jako `static`; jen mechanická zatížení (žádná změna teploty, žádné vazbové
+- `feab/analyses/topology.py`: K sestavená paralelně funkcí `assemble_values` na jednou vytvořeném vzoru se zmenšenou
+  pružností každého prvku (jeden řádek tabulky na prvek; žádné uložené matice prvků), stejné podpory a uzlová zatížení jako `static`; jen mechanická zatížení (žádná změna teploty, žádné vazbové
   rovnice: typ analýzy nemá schopnost vazeb).
 - Výsledky `TopologyResults` = `StaticResults` konečného návrhu (po poslední aktualizaci znovu spočteného) + `density`
   v uzlech (průměr jeho prvků, pole prohlížeče 'density [-]'), `element_density`, historie `compliance`.
@@ -1678,6 +1908,8 @@ stavy analýzy (návrh konzoly, žebrování, odlehčení dílu), zobrazené jak
   dodržen na 1e-6, poddajnost klesne o více než 20 %, hustoty v x_min ... 1, pásnice (nahoře a dole) hustší než oblast
   stojiny; s objemovým podílem 1 jsou posuvy shodné se statikou (1e-9).
 - `test_session_and_refusals`: relace ji spustí a prohlížeč má pole hustoty; objemový podíl 1,5 se odmítne.
+- `test_float32_iterations_give_the_float64_design`: iterace ve float32 dají hustoty iterací ve float64 (1e-6)
+  a historii poddajnosti (1e-8); konečný návrh se řeší ve float64.
 
 ### Zdroje
 1. M. P. Bendsoe, O. Sigmund: Topology Optimization - Theory, Methods and Applications. Springer, 2003.

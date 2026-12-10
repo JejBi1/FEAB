@@ -276,6 +276,8 @@ def describe(cls) -> dict:
             s["default"] = dump(f.default)
         elif f.default_factory is dc.MISSING:
             required.append(f.name)
+        elif (made := f.default_factory()) not in ([], {}, ()):   # a non-empty factory default (forms start from it)
+            s["default"] = dump(made)
         props[f.name] = s
     out = {"type": "object", "properties": props, "additionalProperties": False}
     if required:

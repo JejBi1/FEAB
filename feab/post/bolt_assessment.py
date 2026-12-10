@@ -143,16 +143,27 @@ def select_cases(names: list[str], cases, error: type) -> tuple[list[str], list[
 
 class CaseState:
     """Displacements U (3n, nc), alpha, temperature changes dT (None without them) and external forces Fext (3n, nc) of
-    the cases kc of a static result; `part(p)` = (nodal stresses, nodal forces) of the elements of part p alone, once;
+    the cases kc of a static result (temperature-dependent materials: with the E(T), nu(T), alpha(T) of the solution);
+    `part(p)` = (nodal stresses, nodal forces) of the elements of part p alone, once;
     `forces_at(nodes, p)` = the nodal forces at some nodes only (the assessments read them at the interface nodes)."""
 
-    def __init__(self, mesh, dm, results, kc: list[int]):
+    def __init__(self, mesh, dm, results, kc: list[int], error: type = BoltAssessmentError):
         n, names = len(mesh.nodes), list(results.case_names)
         self.mesh, self.dm = mesh, dm
         self.U = np.ascontiguousarray(results.U[:, :, kc].reshape(3 * n, len(kc)))
         self.alpha = dm.arrays.get("alpha")
         self.dT = (np.ascontiguousarray(results.dT[:, kc]) if getattr(results, "dT", None) is not None
                    and self.alpha is not None else None)
+        self.mat_of, self.Ctab = dm.mat_of, dm.Ctab
+        if (results.info or {}).get("temperature_dependent"):    # E(T), nu(T), alpha(T) of the solution: one field (the
+            from feab.kernel.temperature import result_elasticity  # static refuses more with connections)
+            dT = getattr(results, "dT", None)
+            if dT is not None and any(not np.array_equal(dT[:, k], dT[:, kc[0]]) for k in kc):
+                raise error("the assessed cases have different temperature fields with temperature-dependent materials: "
+                                 "assess one temperature field at a time")
+            self.mat_of, self.Ctab, al = result_elasticity(results.info, None if dT is None else dT[:, kc[0]], mesh.tets,
+                                                           dm.Ctab, dm.mat_of, self.alpha)
+            self.alpha = al if self.alpha is not None else None
         self.Fext = np.zeros((3 * n, len(kc)))
         for i, k in enumerate(kc):
             if k < dm.F.shape[1] and dm.case_names[k] == names[k]:
@@ -160,8 +171,8 @@ class CaseState:
         self._parts: dict[int, tuple] = {}
 
     def recover(self, sel=slice(None)) -> tuple[np.ndarray, np.ndarray]:
-        m, dm = self.mesh, self.dm
-        return recover(m.nodes, m.tets[sel], dm.mat_of[sel], dm.Ctab, self.U, self.alpha, self.dT)
+        m = self.mesh
+        return recover(m.nodes, m.tets[sel], self.mat_of[sel], self.Ctab, self.U, self.alpha, self.dT)
 
     def part(self, p: int) -> tuple[np.ndarray, np.ndarray]:
         if p not in self._parts:
@@ -171,9 +182,9 @@ class CaseState:
     def forces_at(self, nodes: np.ndarray, part: int | None = None) -> np.ndarray:
         """(len(nodes), 3, nc) internal nodal forces (of the elements of `part`, all when None) at `nodes`: only the
         elements that touch these nodes are recovered, the values are those of `recover` / `part` bit for bit."""
-        m, dm = self.mesh, self.dm
+        m = self.mesh
         el = incident_elements(m, nodes, part)
-        F = element_forces(m.nodes, m.tets, dm.mat_of, dm.Ctab, el, self.U, self.alpha, self.dT)
+        F = element_forces(m.nodes, m.tets, self.mat_of, self.Ctab, el, self.U, self.alpha, self.dT)
         return F.reshape(len(m.nodes), 3, -1)[nodes]
 
 
@@ -215,7 +226,7 @@ class _Locator:
 
     def __init__(self, mesh):
         self.mesh = mesh
-        self.loc = Locator(mesh.nodes, mesh.tets)
+        self.loc = mesh.locator() if hasattr(mesh, "locator") else Locator(mesh.nodes, mesh.tets)   # a Mesh keeps its own
 
     def parts(self, P: np.ndarray) -> np.ndarray:
         tr = self.loc.locate(P, project=False)

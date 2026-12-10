@@ -19,6 +19,9 @@ come back to them from the mesh DOFs, the static correction is solved in them, a
 and of the correction (`Space.bolt_components`) superpose like the stresses. The response is a linear perturbation about
 the static state of the bolts (`bolt_preload`: a linked static analysis or F_V); `bolt_results` gives the peaks, the
 totals N_static +/- the dynamic amplitude and the warnings of a separation.
+
+Temperature-dependent materials: K and M of the response are those of the modal basis at its temperature (`ModalResults.T`,
+E(T), nu(T) per element by `_temperature.at_nodes`), so the modes and the static correction agree.
 """
 from __future__ import annotations
 
@@ -72,6 +75,9 @@ def attach(dm: DiscreteModel, inputs: dict) -> None:
                         "effective_mass": [float(x) for x in np.asarray(basis.effective_mass)[keep, :3].sum(axis=0)]}
     if here:
         dm.info["bolt_preload"] = bolt_preload(dm, here, inputs.get("base_state"))
+    if getattr(basis, "T", None) is not None:          # the basis at temperature-dependent materials: its E(T), nu(T)
+        from feab.analyses import _temperature
+        _temperature.at_nodes(dm, basis.T, "the temperature of the modal basis")
 
 
 def bolt_preload(dm: DiscreteModel, names: list[str], base) -> dict:

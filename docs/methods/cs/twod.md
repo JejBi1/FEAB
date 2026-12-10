@@ -56,7 +56,9 @@ deformace). Model je mnohem menší než model tet10 téhož tělesa.
 - `_oriented` otočí každý prvek proti směru hodinových ručiček při pohledu z +z (pořadí uzlů 0 2 1 5 4 3 tam, kde je
   plocha rohů záporná). Jinak CalculiX skončí chybou „nonpositive jacobian“.
 - Výběry: uzly výběru pravidlo po pravidle jako u skořepin. Rovina hranou řezu vybere tuto hranu. Zatížení hrany působí
-  na okrajové hrany (hrany jednoho prvku), jejichž tři uzly jsou všechny ve výběru.
+  na okrajové hrany (hrany jednoho prvku), jejichž tři uzly jsou všechny ve výběru. Výběr křivek (`edges`) nebo bodů
+  vezme uzly těchto křivek geometrie (`shell_mesh` je uloží); u výběru křivek (bez ploch) musí hrana navíc ležet na
+  jedné z křivek, takže lze zatížit samotnou zakřivenou hranu, např. vnější elipsu LE1.
 - Vstup: `*NODE` (z = 0), jeden `*ELEMENT` + `*MATERIAL` + `*SOLID SECTION` na materiál (tloušťka na řádku za
   `*SOLID SECTION` u CPS6 a CPE6), `*BOUNDARY` stupňů volnosti 1-2 v datech modelu, jeden `*STEP` /
   `*STATIC, SOLVER=SPOOLES` na zatěžovací stav s `*CLOAD, OP=NEW`, se změnou teploty `*EXPANSION, ZERO=0`,

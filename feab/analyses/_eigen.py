@@ -62,9 +62,11 @@ def modal_modes(K: Upper, M: Upper, n, indptr, indices, dK, dM, want, *, free_bo
     singular on the rigid motions; heavy masses on rigid faces need a larger shift)."""
     ratio = K.d / M.d
     k = want + (6 if free_body else 0)
-    s = (SHIFT_REL_FREE if free_body or stressed else SHIFT_REL) * float(ratio.min())
+    s_free = SHIFT_REL_FREE * float(ratio.min())
+    s = s_free if free_body or stressed else SHIFT_REL * float(ratio.min())
     info: dict = {}
-    for attempt in range(retries + 1):
+    attempt = 0
+    while True:
         try:
             vals, vecs, einfo, plan = lowest(n, indptr, indices, dK, dM, k, shift=s, scale=float(ratio.max()),
                                              dense_limit=dense_limit, budget_gb=budget_gb, threads=threads)
@@ -75,17 +77,24 @@ def modal_modes(K: Upper, M: Upper, n, indptr, indices, dK, dM, want, *, free_bo
         if stressed and not free_body and vals[0] < 0:
             raise EigenError("K + K_G is not positive definite: the compression of the base state is above the critical load")
         vecs = vecs / np.sqrt(np.einsum("ij,ij->j", vecs, M @ vecs))
-        rigid = np.zeros(len(vals), bool)
-        if free_body:
-            rigid = vals < RIGID_REL * float(ratio.max() if rigid_scale is None else rigid_scale)
+        zero = vals < RIGID_REL * float(ratio.max() if rigid_scale is None else rigid_scale)
+        rigid = zero if free_body else np.zeros(len(vals), bool)
+        if zero.any() and s < s_free:
+            # a supported body with rigid motions left (a mechanism, e.g. only uz held): the small shift assumed K
+            # positive definite; near its zero modes the factor of K + s M is so near singular that the Lanczos vectors
+            # of the elastic modes keep residuals of eps lam / s (measured 1.6e-8 at 1e-9, 5e-11 at the free-body shift)
+            s = s_free
+            info["zero_modes_shift"] = True
+            continue
         try:
-            info["max_residual"] = check_residuals(residuals(K, M, vals, vecs), ~rigid)
+            info["max_residual"] = check_residuals(residuals(K, M, vals, vecs), zero=zero)
             break
         except EigenError:
-            if not free_body or attempt == retries:
+            if not zero.any() or attempt == retries:
                 raise
+            attempt += 1
             s *= SHIFT_STEP
-            info["shift_retries"] = attempt + 1
+            info["shift_retries"] = attempt
     info.update(einfo)
     return Modes(np.where(rigid, 0.0, vals), vecs, rigid, info, plan)
 
@@ -200,14 +209,21 @@ def residuals(K, B, lam, vecs) -> np.ndarray:
     return np.array([rel, back])
 
 
-def check_residuals(res: np.ndarray, which: np.ndarray | None = None) -> float:
-    """Largest relative residual of the selected pairs. A pair passes with a relative residual up to RES_TOL, or - when
-    that is limited by the rounding of K (low modes of a stiff, finely divided model) - with a backward error up to
-    BACKWARD_TOL; otherwise EigenError."""
-    r = res if which is None else res[:, which]
-    bad = (r[0] > RES_TOL) & (r[1] > BACKWARD_TOL)
+def check_residuals(res: np.ndarray, which: np.ndarray | None = None, zero: np.ndarray | None = None) -> float:
+    """Largest relative residual of the selected pairs (`which`, default all). A pair passes with a relative residual up to
+    RES_TOL, or - when that is limited by the rounding of K (low modes of a stiff, finely divided model) - with a backward
+    error up to BACKWARD_TOL. A near-zero pair (`zero`: a rigid motion) has no scale of its own (K phi and lam M phi both
+    vanish, the relative residual is about 1 for any accuracy): it is measured against the norms, by the backward error
+    ||K phi - lam M phi|| / ((||K|| + lam ||M||) ||phi||) alone, and left out of the returned largest residual. Otherwise
+    EigenError."""
+    k = res.shape[1]
+    sel = np.ones(k, bool) if which is None else np.asarray(which, bool).copy()
+    z = np.zeros(k, bool) if zero is None else np.asarray(zero, bool) & sel
+    bad = sel & np.where(z, res[1] > BACKWARD_TOL, (res[0] > RES_TOL) & (res[1] > BACKWARD_TOL))
     if bad.any():
         j = int(np.flatnonzero(bad)[0])
-        raise EigenError(f"a mode does not satisfy K phi = lam B phi (relative residual {r[0, j]:.2e}, limit {RES_TOL:.0e}; "
-                         f"backward error {r[1, j]:.2e}, limit {BACKWARD_TOL:.0e})")
-    return float(r[0].max()) if r.shape[1] else 0.0
+        kind = "a rigid-body mode" if z[j] else "a mode"
+        raise EigenError(f"{kind} does not satisfy K phi = lam B phi (relative residual {res[0, j]:.2e}, limit {RES_TOL:.0e}; "
+                         f"backward error {res[1, j]:.2e}, limit {BACKWARD_TOL:.0e})")
+    e = sel & ~z
+    return float(res[0, e].max()) if e.any() else 0.0
