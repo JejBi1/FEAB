@@ -3,34 +3,52 @@ from __future__ import annotations
 
 import numpy as np
 
+from feab.app.results_api import extrema
 from feab.model import selection_names
 
 # Each quadratic tri6 (corners 0, 1, 2; mid-sides 01=3, 12=4, 20=5) splits into 4 linear triangles and 1 perimeter loop.
 _SUB_TRIS = np.array([[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]], dtype=np.int64)
 _EDGE_LOOP = np.array([0, 3, 1, 4, 2, 5, 0], dtype=np.int64)
+# The faces of a hex mesh (k, 8): a quad8 (corners 0-3, mid-sides 01=4, 12=5, 23=6, 30=7) splits into 6 triangles, a
+# tri6 row (padded with -1) into its 4 and 2 empty ones (all at node 0), so every face gives 6 and a loop of 9 points.
+_QUAD_TRIS = np.array([[0, 4, 7], [4, 1, 5], [5, 2, 6], [6, 3, 7], [4, 5, 7], [5, 6, 7]], dtype=np.int64)
+_QUAD_LOOP = np.array([0, 4, 1, 5, 2, 6, 3, 7, 0], dtype=np.int64)
+_PAD_TRIS = np.vstack([_SUB_TRIS, np.zeros((2, 3), np.int64)])
+_PAD_LOOP = np.array([0, 3, 1, 4, 2, 5, 0, 0, 0], dtype=np.int64)
+
+
+def sub_triangles(faces: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
+    """(linear triangles (k q, 3), perimeter loops (k, l), q) of tri6 faces (q = 4) or the padded quad8 / tri6 faces of a
+    hex mesh (q = 6)."""
+    if faces.shape[1] == 6:
+        return faces[:, _SUB_TRIS].reshape(-1, 3), faces[:, _EDGE_LOOP], 4
+    quad = (faces[:, 7] >= 0)[:, None, None]
+    tri = np.where(quad, faces[:, _QUAD_TRIS], faces[:, _PAD_TRIS])
+    return tri.reshape(-1, 3), np.where(quad[:, :, 0], faces[:, _QUAD_LOOP], faces[:, _PAD_LOOP]), 6
 
 
 def surface_triangles(mesh, hidden=()) -> dict:
-    """Extract outer (solid) or all (shell/2D) tri6 faces subdivided into 4 linear triangles with element perimeter edges;
-    the faces of the `hidden` parts (names) are left out."""
-    if not len(mesh.tris):
+    """Extract outer (solid) or all (shell/2D) tri6 faces subdivided into 4 linear triangles with element perimeter edges
+    (the quad8 faces of a hex mesh into 6, `sub_triangles`); the faces of the `hidden` parts (names) are left out."""
+    tris, tri_face, tri_parts = mesh.surface
+    if not len(tris):
         return {"nodes": mesh.nodes, "triangles": np.zeros((0, 3), np.int64), "edges": np.zeros((0, 7), np.int64),
                 "face_id": np.zeros(0, np.int32), "part_id": np.zeros(0, np.int32), "part_names": list(mesh.part_names),
                 **_curves_and_points(mesh, None)}
-    mask = (mesh.tri_parts[:, 1] == -1) if len(mesh.tets) else np.ones(len(mesh.tris), dtype=bool)
+    mask = (tri_parts[:, 1] == -1) if len(mesh.elements) else np.ones(len(tris), dtype=bool)
     hide = [i for i, nm in enumerate(mesh.part_names) if nm in set(hidden)]
     if hide:
-        mask &= ~np.isin(mesh.tri_parts[:, 0], hide)
-    vis = mesh.tris[mask]
-    nv = len(vis)
+        mask &= ~np.isin(tri_parts[:, 0], hide)
+    vis = tris[mask]
+    triangles, loops, q = sub_triangles(vis)
     return {
         "nodes": mesh.nodes,
-        "triangles": vis[:, _SUB_TRIS].reshape(4 * nv, 3),
-        "edges": vis[:, _EDGE_LOOP],
-        "face_id": np.repeat(mesh.tri_face[mask], 4).astype(np.int32),
-        "part_id": np.repeat(mesh.tri_parts[mask, 0], 4).astype(np.int32),
+        "triangles": triangles,
+        "edges": loops,
+        "face_id": np.repeat(tri_face[mask], q).astype(np.int32),
+        "part_id": np.repeat(tri_parts[mask, 0], q).astype(np.int32),
         "part_names": list(mesh.part_names),
-        **_curves_and_points(mesh, vis),
+        **_curves_and_points(mesh, vis[vis >= 0]),
     }
 
 
@@ -109,7 +127,7 @@ def auto_scale(nodes: np.ndarray, disp: np.ndarray | None) -> float:
 def selection_faces(mesh, sel) -> list[int]:
     """Geometry face numbers to highlight for a selection. A selection of listed faces only shows exactly those faces (also one
     that is not an outer face, so the user sees what was picked); any other rule shows what the solver takes."""
-    if not len(mesh.tris):
+    if not len(mesh.surface[0]):
         return []
     if sel.faces and not sel.parts and not sel.has_point_rules:
         return sorted({int(f) for f in sel.faces})
@@ -119,33 +137,40 @@ def selection_faces(mesh, sel) -> list[int]:
 
 # ------------------------------------------------------------------------------------------------ legend, extrema, probe
 def value_extrema(values: np.ndarray) -> dict | None:
-    """{'min': (node, value), 'max': (node, value)} of the finite values, None without any."""
-    v = np.asarray(values, float)
-    ok = np.isfinite(v)
-    if not ok.any():
-        return None
-    i, j = int(np.argmin(np.where(ok, v, np.inf))), int(np.argmax(np.where(ok, v, -np.inf)))
-    return {"min": (i, float(v[i])), "max": (j, float(v[j]))}
+    """{'min': (node, value), 'max': (node, value)} of the finite values (`results_api.extrema`), None without any."""
+    lo, i, hi, j = extrema(values)
+    return None if i < 0 else {"min": (i, lo), "max": (j, hi)}
 
 
-def on_surface(values: np.ndarray, triangles: np.ndarray) -> np.ndarray:
-    """The values with NaN at the nodes that no surface triangle uses (interior nodes): the legend range and the min / max
-    markers of what can be seen."""
-    v = np.asarray(values, float)
-    keep = np.zeros(len(v), bool)
+def surface_nodes(triangles: np.ndarray, n: int) -> np.ndarray:
+    """(n,) bool: the nodes that a surface triangle uses."""
+    keep = np.zeros(n, bool)
     keep[np.asarray(triangles, np.int64).ravel()] = True
+    return keep
+
+
+def on_surface(values: np.ndarray, triangles: np.ndarray, keep: np.ndarray | None = None) -> np.ndarray:
+    """The values with NaN at the nodes that no surface triangle uses (interior nodes): the legend range and the min / max
+    markers of what can be seen. `keep` = `surface_nodes` of the triangles when the caller has it already."""
+    v = np.asarray(values, float)
+    if keep is None or len(keep) != len(v):
+        keep = surface_nodes(triangles, len(v))
     return np.where(keep, v, np.nan)
 
 
 def value_filter(values: np.ndarray, triangles: np.ndarray, lo: float, hi: float) -> np.ndarray:
     """(m,) bool: the triangles that reach into [lo, hi] (some of their node values above lo and some below hi); the rest
     is hidden by the value filter of the view."""
-    t = np.asarray(values, float)[np.asarray(triangles, np.int64)]
-    return (np.nanmax(t, axis=1) >= lo) & (np.nanmin(t, axis=1) <= hi)
+    v, tri = np.asarray(values, float), np.asarray(triangles, np.int64)
+    a, b, c = v[tri[:, 0]], v[tri[:, 1]], v[tri[:, 2]]                 # fmax / fmin skip NaN like nanmax, ~3x faster
+    return (np.fmax(np.fmax(a, b), c) >= lo) & (np.fmin(np.fmin(a, b), c) <= hi)
 
 
-def legend_range(values: np.ndarray, manual: tuple[float, float] | None = None, symmetric: bool = False) -> tuple[float, float]:
+def legend_range(values: np.ndarray, manual: tuple[float, float] | None = None, symmetric: bool = False,
+                 clip: float = 0.0) -> tuple[float, float]:
     """The (lo, hi) of the colour scale: the manual range (swapped / widened when degenerate) or the finite data range;
+    `clip` (a percentile, e.g. 99.5; 0 = off) cuts the peaks of singularities off the data range: hi = that percentile,
+    and lo = the lower percentile when the field has negative values (a signed field has peaks at both ends);
     `symmetric` makes the data range (-m, m) with m the largest magnitude (signed fields: 0 in the middle of the scale;
     a manual range is kept as it is)."""
     if manual is not None:
@@ -154,10 +179,28 @@ def legend_range(values: np.ndarray, manual: tuple[float, float] | None = None, 
         f = np.asarray(values, float)
         f = f[np.isfinite(f)]
         lo, hi = (float(f.min()), float(f.max())) if len(f) else (0.0, 1.0)
+        if len(f) and 50.0 < clip < 100.0:
+            plo, phi = np.percentile(f, (100.0 - clip, clip))
+            lo, hi = (float(plo) if lo < 0 else lo), float(phi)
         if symmetric:
             m = max(abs(lo), abs(hi))
             lo, hi = -m, m
     return (lo, hi if hi > lo else lo + max(abs(lo) * 1e-9, 1e-12))
+
+
+def legend_ticks(lo: float, hi: float, bands: int) -> tuple[np.ndarray, str]:
+    """The labels of the legend: values at band edges (every k-th edge so that at most 13 labels stand; 6 for a smooth
+    scale) and one printf format for all of them - fixed decimals enough for 4 significant digits of the largest magnitude
+    and to tell neighbours apart, the exponent form for magnitudes from 1e5 or below 1e-3."""
+    n = 5
+    if bands >= 2:
+        n = next(bands // k for k in range(1, bands + 1) if bands % k == 0 and bands // k <= 12)
+    vals = np.linspace(lo, hi, n + 1)
+    big, step = max(abs(lo), abs(hi)), (hi - lo) / n
+    if big >= 1e5 or 0 < big < 1e-3:
+        return vals, "%.3e"
+    dec = max(3 - int(np.floor(np.log10(big))) if big > 0 else 0, 1 - int(np.floor(np.log10(step))) if step > 0 else 0)
+    return vals, f"%.{min(max(dec, 0), 6)}f"
 
 
 def barycentric(p: np.ndarray, a: np.ndarray, b: np.ndarray, c: np.ndarray) -> np.ndarray:
@@ -229,8 +272,9 @@ MAX_PRESSURE_ARROWS = 9
 
 
 def tri_normals(mesh, idx: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(centroids (k, 3), outward unit normals (k, 3), areas (k,)) of the faces idx (rows of mesh.tris, corner triangle)."""
-    x = mesh.nodes[mesh.tris[idx][:, :3]]
+    """(centroids (k, 3), outward unit normals (k, 3), areas (k,)) of the faces idx (rows of `Mesh.surface`, corner triangle;
+    a quad8 of a hex mesh: its corners 0, 1, 2 - the arrows need a direction, not the exact area)."""
+    x = mesh.nodes[mesh.surface[0][idx][:, :3]]
     n = np.cross(x[:, 1] - x[:, 0], x[:, 2] - x[:, 0])
     a = 0.5 * np.linalg.norm(n, axis=1)
     return x.mean(axis=1), n / np.maximum(2 * a, 1e-300)[:, None], a
@@ -274,7 +318,9 @@ class _Marks:
 
     def __init__(self, project, mesh):
         self.project, self.mesh = project, mesh
-        self.diag = float(np.linalg.norm(mesh.nodes.max(axis=0) - mesh.nodes.min(axis=0))) if len(mesh.nodes) else 1.0
+        n = mesh.nodes
+        self._lo, self._hi = (n.min(axis=0), n.max(axis=0)) if len(n) else (np.zeros(3), np.zeros(3))   # once per mesh
+        self.diag = float(np.linalg.norm(self._hi - self._lo)) if len(n) else 1.0
         self.length = 0.16 * (self.diag or 1.0)
         self._cache: dict[str, np.ndarray | None] = {}
 
@@ -283,14 +329,13 @@ class _Marks:
             from feab.discrete import DiscretizationError, resolve_selection
             from feab.model import SchemaError
             try:
-                self._cache[name] = resolve_selection(self.project.selection(name), self.mesh) if len(self.mesh.tris) else None
+                self._cache[name] = resolve_selection(self.project.selection(name), self.mesh) if len(self.mesh.surface[0]) else None
             except (DiscretizationError, SchemaError):
                 self._cache[name] = None
         return self._cache[name]
 
     def centre(self) -> np.ndarray:
-        n = self.mesh.nodes
-        return 0.5 * (n.max(axis=0) + n.min(axis=0)) if len(n) else np.zeros(3)
+        return 0.5 * (self._hi + self._lo)
 
     def arrow(self, point, vec, anchor: str = "tail") -> dict:
         d = np.asarray(vec, float)
@@ -372,7 +417,7 @@ def setup_markers(project, mesh, analysis: str, case: str | None = None) -> list
         idxs = [i for i in (ctx.faces(nm) for nm in names) if i is not None]
         idx = np.unique(np.concatenate(idxs)) if idxs else None
         if idx is not None and len(idx):
-            m["triangles"] = mesh.tris[idx][:, _SUB_TRIS].reshape(-1, 3)
+            m["triangles"] = sub_triangles(mesh.surface[0][idx])[0]
         _feature_arrows(f, m, ctx, idx if f.KIND in _FACE_ARROW_KINDS else None)
         node = getattr(f, "node", None)
         if node in frame:

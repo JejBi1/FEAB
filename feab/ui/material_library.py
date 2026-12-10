@@ -1,0 +1,226 @@
+"""The material library window (menu Materials): the built-in library (`list_materials`) in a table to search and filter
+(a part of the name, W.Nr., ASTM, CSN, JIS ... designation; a group), the details of one entry (properties, source, the
+designations by other standards, Re / Rm by them) and the chosen entries side by side (`compare_materials`). "Add to
+project" puts the chosen entries into the project (`add_library_material`). The window only shows: what the library
+holds and how entries compare is decided by `feab.model.library` behind the session commands."""
+from __future__ import annotations
+
+import html
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel,
+                               QLineEdit, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout,
+                               QWidget)
+
+from feab.ui.i18n import tr
+from feab.ui.richtext import RichDelegate, symbol_html
+
+# property -> (label, factor from the units of Material to the shown unit, shown unit)
+SHOWN = {"E": ("E", 1.0, "MPa"), "nu": ("nu", 1.0, ""), "rho": ("rho", 1e12, "kg/m³"), "alpha": ("alpha", 1e6, "10⁻⁶/K"),
+         "k": ("lambda", 1.0, "W/(m·K)"), "cp": ("c_p", 1.0, "J/(kg·K)"), "Re": ("R_e", 1.0, "MPa"), "Rm": ("R_m", 1.0, "MPa")}
+COLUMNS = ("name", "group", "W.Nr.", "E", "Re", "Rm", "rho")
+SECTIONS = {"designation": "Designation by standard", "property": "Properties", "standard": "Re / Rm by the standard of the grade"}
+
+
+def shown(prop: str, value) -> str:
+    """A property in the unit of the window ('' when not given)."""
+    if value is None or value == "":
+        return ""
+    v = float(f"{float(value) * SHOWN[prop][1]:.4g}")          # 4 significant digits, written without an exponent
+    return f"{v:g}" if abs(v) < 1e6 else f"{v:.0f}"
+
+
+def head(prop: str) -> str:
+    label, _f, unit = SHOWN[prop]
+    return f"{label} [{unit}]" if unit else label
+
+
+class MaterialLibrary(QDialog):
+    """See the module text. `compare` = open on the comparison tab."""
+
+    def __init__(self, session, parent: QWidget | None = None, *, compare: bool = False) -> None:
+        super().__init__(parent)
+        self.session = session
+        self.setWindowTitle(tr("Material library"))
+        self.resize(1180, 720)
+        data = session.run("list_materials")
+        self.entries = {m["id"]: m for m in data["materials"]}
+        self.added: list[str] = []
+        self.edit = QLineEdit(self)
+        self.edit.setPlaceholderText(tr("Search: name, W.Nr., ASTM, ČSN, JIS ..."))
+        self.edit.setClearButtonEnabled(True)
+        self.cmb_group = QComboBox(self)
+        self.cmb_group.addItem(tr("All groups"), "")
+        for g in data["groups"]:
+            self.cmb_group.addItem(tr(g), g)
+        top = QHBoxLayout()
+        top.addWidget(self.edit, 1)
+        top.addWidget(self.cmb_group)
+
+        self.table = QTableWidget(len(self.entries), len(COLUMNS), self)
+        self.table.setHorizontalHeaderLabels([head(c) if c in SHOWN else tr(c.capitalize()) if c != "W.Nr." else c
+                                              for c in COLUMNS])
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.verticalHeader().hide()
+        for r, m in enumerate(self.entries.values()):
+            cells = (m["name"], tr(m["group"]), m.get("standards", {}).get("W.Nr.", m["designation"]),
+                     *(m["props"].get(p) for p in COLUMNS[3:]))
+            for c, v in enumerate(cells):
+                it = QTableWidgetItem()
+                if c >= 3:
+                    it.setData(Qt.ItemDataRole.DisplayRole, float(shown(COLUMNS[c], v)) if v is not None else None)
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                else:
+                    it.setText(str(v))
+                if c == 0:
+                    it.setData(Qt.ItemDataRole.UserRole, m["id"])
+                self.table.setItem(r, c, it)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSortIndicator(-1, Qt.SortOrder.AscendingOrder)   # the order of the file (by group)
+        self.table.setSortingEnabled(True)                                                 # until a header is clicked
+
+        self.details = QTextBrowser(self)
+        self.compare = QTableWidget(0, 0, self)
+        self.compare.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.compare.setItemDelegate(RichDelegate(self.compare))
+        self.compare.verticalHeader().hide()
+        self.tabs = QTabWidget(self)
+        self.tabs.addTab(self.details, tr("Details"))
+        self.tabs.addTab(self.compare, tr("Compare"))
+        left = QWidget(self)
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(0, 0, 0, 0)
+        lv.addLayout(top)
+        lv.addWidget(self.table, 1)
+        hint = QLabel(tr("Ctrl or Shift + click chooses more materials to compare."), left)
+        hint.setObjectName("hint")
+        lv.addWidget(hint)
+        split = QSplitter(Qt.Orientation.Horizontal, self)
+        split.addWidget(left)
+        split.addWidget(self.tabs)
+        split.setSizes([620, 560])
+        self.note = QLabel(tr("Typical values for a first design; the equivalent grades are approximate: check the standard."),
+                           self)
+        self.note.setToolTip(tr(data["note"]))                    # the whole note (units, limits of the values)
+        self.note.setWordWrap(True)
+        self.note.setObjectName("hint")
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
+        self.btn_add = self.buttons.addButton(tr("Add to project"), QDialogButtonBox.ButtonRole.ActionRole)
+        self.btn_add.clicked.connect(lambda _=False: self.add_selected())
+        self.buttons.rejected.connect(self.reject)
+        root = QVBoxLayout(self)
+        root.addWidget(split, 1)
+        root.addWidget(self.note)
+        root.addWidget(self.buttons)
+
+        self.edit.textChanged.connect(lambda _t: self.apply_filter())
+        self.cmb_group.currentIndexChanged.connect(lambda _i: self.apply_filter())
+        self.table.itemSelectionChanged.connect(self._update)
+        self.tabs.currentChanged.connect(lambda _i: self._update())
+        self.tabs.setCurrentIndex(1 if compare else 0)
+        if self.entries:
+            self.table.selectRow(0)
+        self._update()
+
+    # ---------------------------------------------------------------------------------------------------- table
+    def apply_filter(self) -> int:
+        """Show the rows of the search text and the group; returns how many are shown."""
+        q, g = self.edit.text().strip().lower(), self.cmb_group.currentData() or ""
+        n = 0
+        for r in range(self.table.rowCount()):
+            m = self.entries[self.table.item(r, 0).data(Qt.ItemDataRole.UserRole)]
+            text = " ".join((m["id"], m["name"], m["designation"], m["group"], tr(m["group"]),
+                             *m.get("standards", {}).values())).lower()
+            hide = (bool(g) and m["group"] != g) or (bool(q) and q not in text)
+            self.table.setRowHidden(r, hide)
+            n += not hide
+        return n
+
+    def selected(self) -> list[str]:
+        """The ids of the chosen rows in the order of the table."""
+        rows = sorted({i.row() for i in self.table.selectedItems()})
+        return [self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) for r in rows if not self.table.isRowHidden(r)]
+
+    def select(self, keys: list[str]) -> None:
+        self.table.clearSelection()
+        mode = self.table.selectionMode()
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.MultiSelection)
+        for r in range(self.table.rowCount()):
+            if self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) in keys:
+                self.table.selectRow(r)
+        self.table.setSelectionMode(mode)
+
+    # ---------------------------------------------------------------------------------------------------- views
+    def _update(self) -> None:
+        """Fill only the tab that is shown (the other is filled when it is opened)."""
+        keys = self.selected()
+        self.btn_add.setEnabled(bool(keys))
+        if self.tabs.currentIndex() == 0:
+            self.details.setHtml(self.details_html(keys[0]) if keys else "")
+        else:
+            self.fill_compare(keys)
+
+    def details_html(self, key: str) -> str:
+        m = self.entries[key]
+        e = html.escape
+        rows = "".join(f"<tr><td>{symbol_html(head(p))}</td><td align='right'><b>{shown(p, v)}</b></td></tr>"
+                       for p, v in ((p, m["props"].get(p)) for p in SHOWN) if v is not None)
+        std = "".join(f"<tr><td>{e(k)}</td><td><b>{e(v)}</b></td></tr>" for k, v in m.get("standards", {}).items())
+        vals = "".join(f"<tr><td>{e(v['standard'])}</td><td align='right'>{v['Re']:g}</td><td align='right'>{v['Rm']:g}</td>"
+                       f"<td>{e(tr(v.get('note', '')))}</td></tr>" for v in m.get("standard_values", []))
+        out = [f"<h3>{e(m['name'])}</h3><p>{e(tr(m['group']))} · {e(m['designation'])}</p>",
+               f"<h4>{e(tr('Properties'))}</h4><table cellspacing='0' cellpadding='3'>{rows}</table>"]
+        if std:
+            out.append(f"<h4>{e(tr('Designation by standard'))}</h4><table cellspacing='0' cellpadding='3'>{std}</table>")
+        if vals:
+            out.append(f"<h4>{e(tr('Re / Rm by the standard of the grade'))}</h4><table cellspacing='0' cellpadding='3'>"
+                       f"<tr><th align='left'>{e(tr('Standard'))}</th><th>R<sub>e</sub></th><th>R<sub>m</sub></th>"
+                       f"<th></th></tr>{vals}</table>")
+        out.append(f"<p style='color: gray'>{e(tr('Source'))}: {e(m['source'])}</p>")
+        return "".join(out)
+
+    def fill_compare(self, keys: list[str]) -> None:
+        """The chosen entries side by side (`compare_materials`): a heading row per section, then its rows."""
+        t = self.compare
+        t.clear()
+        t.clearSpans()
+        if not keys:
+            t.setRowCount(0)
+            t.setColumnCount(0)
+            return
+        out = self.session.run("compare_materials", keys=keys)
+        t.setColumnCount(1 + len(out["materials"]))
+        t.setHorizontalHeaderLabels(["", *out["materials"]])
+        rows: list[tuple[str, list[str], bool]] = []
+        section = ""
+        for row in out["rows"]:
+            if row["section"] != section:
+                section = row["section"]
+                rows.append((tr(SECTIONS[section]), [], True))
+            if section == "property":
+                rows.append((head(row["label"]), [shown(row["label"], v) for v in row["values"]], False))
+            else:
+                rows.append((row["label"], [str(v) for v in row["values"]], False))
+        t.setRowCount(len(rows))
+        for r, (label, values, heading) in enumerate(rows):
+            it = QTableWidgetItem(label)
+            if heading:
+                f = it.font()
+                f.setBold(True)
+                it.setFont(f)
+                t.setSpan(r, 0, 1, t.columnCount())
+            t.setItem(r, 0, it)
+            for c, v in enumerate(values, 1):
+                cell = QTableWidgetItem(v)
+                cell.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                t.setItem(r, c, cell)
+        t.resizeColumnsToContents()
+
+    # ---------------------------------------------------------------------------------------------------- add
+    def add_selected(self) -> list[str]:
+        """Add the chosen entries to the project (named by their ids); returns the names added."""
+        for k in self.selected():
+            self.added.append(self.session.run("add_library_material", key=k)["name"])
+        return self.added

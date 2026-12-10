@@ -10,6 +10,8 @@ import dataclasses as dc
 import numpy as np
 import pytest
 
+_trapz = getattr(np, "trapezoid", None) or np.trapz          # numpy 2 renamed trapz
+
 from feab.analyses import explicit_dynamics, static, transient, transient_heat
 from feab.discrete import build
 from feab.model import Analysis, LoadCase, Project, SchemaError, Selection, load_feature
@@ -323,7 +325,7 @@ def tip_expected(heat_res, bar, t):
     T = heat_res.temperature("Heat", t)
     line = np.nonzero(np.isclose(bar.nodes[:, 0], 0) & np.isclose(bar.nodes[:, 1], 0))[0]
     line = line[np.argsort(bar.nodes[line, 2])]
-    return ALPHA * np.trapz(T[line] - 20.0, bar.nodes[line, 2])
+    return ALPHA * _trapz(T[line] - 20.0, bar.nodes[line, 2])
 
 
 def test_follow_source_time_tracks_the_heat_history(bar, heated):

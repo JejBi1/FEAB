@@ -3,6 +3,7 @@ FEAB never imports FEA Studio (the folder must stay separable). The plugins (`fe
 data layers, never an analysis, a backend or the application. `report` (the calculation report, which draws with the viewer's
 scene and so needs `ui`) sits above `ui`; its `report` command reaches the application through `feab.app.extensions`."""
 import ast
+import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,9 +62,12 @@ def test_plugins_import_only_the_data_layers():
 
 def test_no_fea_studio_import():
     bad = []
-    for f in ROOT.rglob("*.py"):
-        if ".venv" in f.parts or ".scratch" in f.parts:      # the own virtual environment and scratch copies are not our code
-            continue
+    skip = {".venv", ".scratch", ".git", "dist", "__pycache__"}  # environments and scratch copies are not our code; pruned
+    files = []                                                  # before the walk enters them (links of other systems)
+    for d, dirs, names in os.walk(ROOT):
+        dirs[:] = [x for x in dirs if x not in skip]
+        files += [Path(d) / n for n in names if n.endswith(".py")]
+    for f in files:
         src = f.read_text(encoding="utf-8")
         tree = ast.parse(src)
         for node in ast.walk(tree):

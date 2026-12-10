@@ -12,7 +12,7 @@ from __future__ import annotations
 import numba as nb
 import numpy as np
 
-from feab.kernel.assembly import _find, det_jacobian, straight_det
+from feab.kernel.assembly import _find, chunks, det_jacobian, owners, straight_det
 from feab.kernel.cache import memo
 from feab.kernel.elements import TET_DN64, TET_HRZ, TET_MREF, TET_N64, TET_W64, TET_WSUM
 
@@ -42,27 +42,41 @@ def _element_m(X, N64, DN64, w64, Mref, wsum, me):
     return V
 
 
-@nb.njit(cache=True)
-def _assemble_M(nodes, tets, coef, ncomp, free, indptr, indices, data, N64, DN64, w64, Mref, wsum):
-    X = np.empty((10, 3))
-    me = np.empty((10, 10))
-    for e in range(tets.shape[0]):
+@nb.njit(parallel=True, cache=True)
+def batch_m(nodes, tets, start, count, coef, N64, DN64, w64, Mref, wsum, me_all):
+    """`_element_m` of the elements start .. start + count with coef != 0 in parallel into me_all[:count]."""
+    for k in nb.prange(count):
+        e = start + k
         if coef[e] == 0.0:
             continue
+        X = np.empty((10, 3))
         for i in range(10):
             for c in range(3):
                 X[i, c] = nodes[tets[e, i], c]
-        _element_m(X, N64, DN64, w64, Mref, wsum, me)
-        for i in range(10):
-            for c in range(ncomp):
-                fi = free[ncomp * tets[e, i] + c]
-                if fi < 0:
+        _element_m(X, N64, DN64, w64, Mref, wsum, me_all[k])
+
+
+@nb.njit(parallel=True, cache=True)
+def _scatter_M(tets, start, count, coef, ncomp, free, indptr, indices, data, me_all, own, nt):
+    """Add a batch of `batch_m` in element order; thread t writes the rows of its nodes (`assembly.owners`)."""
+    for t in nb.prange(nt):
+        for k in range(count):
+            e = start + k
+            if coef[e] == 0.0:
+                continue
+            me = me_all[k]
+            for i in range(10):
+                if own[tets[e, i]] != t:
                     continue
-                for j in range(10):
-                    fj = free[ncomp * tets[e, j] + c]
-                    if fj >= fi:
-                        p = _find(indices, indptr[fi], indptr[fi + 1], fj)
-                        data[p] += coef[e] * me[i, j]
+                for c in range(ncomp):
+                    fi = free[ncomp * tets[e, i] + c]
+                    if fi < 0:
+                        continue
+                    for j in range(10):
+                        fj = free[ncomp * tets[e, j] + c]
+                        if fj >= fi:
+                            p = _find(indices, indptr[fi], indptr[fi + 1], fj)
+                            data[p] += coef[e] * me[i, j]
 
 
 def consistent(nodes, tets, coef, ncomp, free, indptr, indices) -> np.ndarray:
@@ -70,17 +84,22 @@ def consistent(nodes, tets, coef, ncomp, free, indptr, indices) -> np.ndarray:
     shared between the analyses of one compute worker (`feab.kernel.cache`)."""
     def make():
         data = np.zeros(len(indices))
-        _assemble_M(nodes, tets.astype(np.int64), np.asarray(coef, float), ncomp, free, indptr, indices, data, TET_N64, TET_DN64,
-                    TET_W64, TET_MREF, TET_WSUM)
+        tets64, cf = tets.astype(np.int64), np.asarray(coef, float)
+        size, parts = chunks(len(tets64))
+        me, (own, nt) = np.empty((size, 10, 10)), owners(len(nodes))
+        for s, c in parts:
+            batch_m(nodes, tets64, s, c, cf, TET_N64, TET_DN64, TET_W64, TET_MREF, TET_WSUM, me)
+            _scatter_M(tets64, s, c, cf, ncomp, free, indptr, indices, data, me, own, nt)
         return data
     return memo(f"M{ncomp}", (nodes, tets, coef, free, indptr, indices), make)
 
 
-@nb.njit(cache=True)
-def _lumped(nodes, tets, coef, out, N64, DN64, w64, Mref, wsum, hrz):
-    X = np.empty((10, 3))
-    me = np.empty((10, 10))
-    for e in range(tets.shape[0]):
+@nb.njit(parallel=True, cache=True)
+def _lumped_batch(nodes, tets, start, count, coef, N64, DN64, w64, Mref, wsum, hrz, share):
+    """The HRZ nodal shares share[:count] (count, 10) of a batch, in parallel."""
+    for k in nb.prange(count):
+        e = start + k
+        X = np.empty((10, 3))
         for i in range(10):
             for c in range(3):
                 X[i, c] = nodes[tets[e, i], c]
@@ -88,20 +107,33 @@ def _lumped(nodes, tets, coef, out, N64, DN64, w64, Mref, wsum, hrz):
         if ok:                                               # the HRZ shares of a straight element are the same constants
             V = coef[e] * dj * wsum
             for i in range(10):
-                out[tets[e, i]] += V * hrz[i]
+                share[k, i] = V * hrz[i]
             continue
+        me = np.empty((10, 10))
         V = _element_m(X, N64, DN64, w64, Mref, wsum, me)
         d = 0.0
         for i in range(10):
             d += me[i, i]
         for i in range(10):
-            out[tets[e, i]] += coef[e] * V * me[i, i] / d
+            share[k, i] = coef[e] * V * me[i, i] / d
+
+
+@nb.njit(cache=True)
+def _lumped_scatter(tets, start, count, share, out):
+    for k in range(count):                              # one add per node and element: cheaper serial than parallel
+        for i in range(10):
+            out[tets[start + k, i]] += share[k, i]
 
 
 def lumped(nodes, tets, coef) -> np.ndarray:
     """HRZ lumped nodal mass (n,) [coef * volume]; the same value for every component of a node."""
     out = np.zeros(len(nodes))
-    _lumped(nodes, tets.astype(np.int64), np.asarray(coef, float), out, TET_N64, TET_DN64, TET_W64, TET_MREF, TET_WSUM, TET_HRZ)
+    tets64, cf = tets.astype(np.int64), np.asarray(coef, float)
+    size, parts = chunks(len(tets64))
+    share = np.empty((size, 10))
+    for s, c in parts:
+        _lumped_batch(nodes, tets64, s, c, cf, TET_N64, TET_DN64, TET_W64, TET_MREF, TET_WSUM, TET_HRZ, share)
+        _lumped_scatter(tets64, s, c, share, out)
     return out
 
 

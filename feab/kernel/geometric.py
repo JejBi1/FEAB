@@ -7,7 +7,7 @@ from the displacements U of the state, with the formula of the recovery: S = C (
 nodal averaging of the recovery does not enter K_G. Tension is positive: a tensioned body gets a positive semi-definite
 K_G (stress stiffening), a compressed one a negative contribution (buckling: K phi = lambda (-K_G) phi).
 
-Deterministic like the assembly: elements in ascending order on one thread.
+Deterministic like the assembly: the element matrices of a batch in parallel, added in ascending element order on one thread.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import math
 import numba as nb
 import numpy as np
 
-from feab.kernel.assembly import _find, element_G
+from feab.kernel.assembly import _find, chunks, element_G, owners
 from feab.kernel.elements import TET_DN4, TET_N4, TET_W4
 
 
@@ -123,15 +123,15 @@ def element_KG(X, C, ue, alpha, te, has_T, N4, DN4, w, kg, G):
     return smin, smax, smag
 
 
-@nb.njit(cache=True)
-def _assemble_KG(nodes, tets, mat_of, Ctab, U, alpha, dT, has_T, free, indptr, indices, data, N4, DN4, w):
-    X = np.empty((10, 3))
-    ue = np.empty(30)
-    te = np.zeros(10)
-    kg = np.empty((10, 10))
-    G = np.empty((3, 10))
-    smin, smax, smag = 1e300, -1e300, 0.0
-    for e in range(tets.shape[0]):
+@nb.njit(parallel=True, cache=True)
+def _batch_KG(nodes, tets, start, count, mat_of, Ctab, U, alpha, dT, has_T, N4, DN4, w, kg_all, stats):
+    """`element_KG` of the elements start .. start + count in parallel; stats[k] = (smallest, largest principal, scale)."""
+    for k in nb.prange(count):
+        e = start + k
+        X = np.empty((10, 3))
+        ue = np.empty(30)
+        te = np.zeros(10)
+        G = np.empty((3, 10))
         for i in range(10):
             n = tets[e, i]
             for c in range(3):
@@ -139,21 +139,34 @@ def _assemble_KG(nodes, tets, mat_of, Ctab, U, alpha, dT, has_T, free, indptr, i
                 ue[3 * i + c] = U[3 * n + c]
             if has_T:
                 te[i] = dT[n]
-        lo, hi, mg = element_KG(X, Ctab[mat_of[e]], ue, alpha[mat_of[e]], te, has_T, N4, DN4, w, kg, G)
-        smin = min(smin, lo)
-        smax = max(smax, hi)
-        smag = max(smag, mg)
-        for i in range(10):
-            for c in range(3):
-                fi = free[3 * tets[e, i] + c]
-                if fi < 0:
+        lo, hi, mg = element_KG(X, Ctab[mat_of[e]], ue, alpha[mat_of[e]], te, has_T, N4, DN4, w, kg_all[k], G)
+        stats[k, 0], stats[k, 1], stats[k, 2] = lo, hi, mg
+
+
+@nb.njit(parallel=True, cache=True)
+def _scatter_KG(tets, start, count, free, indptr, indices, data, kg_all, stats, ext, own, nt):
+    """Add a batch of `_batch_KG` in element order, thread t the rows of its nodes (`assembly.owners`); ext = (smin, smax,
+    smag) so far, updated."""
+    for k in range(count):
+        ext[0] = min(ext[0], stats[k, 0])
+        ext[1] = max(ext[1], stats[k, 1])
+        ext[2] = max(ext[2], stats[k, 2])
+    for t in nb.prange(nt):
+        for k in range(count):
+            e = start + k
+            kg = kg_all[k]
+            for i in range(10):
+                if own[tets[e, i]] != t:
                     continue
-                for j in range(10):
-                    fj = free[3 * tets[e, j] + c]
-                    if fj >= fi:
-                        p = _find(indices, indptr[fi], indptr[fi + 1], fj)
-                        data[p] += kg[i, j]
-    return smin, smax, smag
+                for c in range(3):
+                    fi = free[3 * tets[e, i] + c]
+                    if fi < 0:
+                        continue
+                    for j in range(10):
+                        fj = free[3 * tets[e, j] + c]
+                        if fj >= fi:
+                            p = _find(indices, indptr[fi], indptr[fi + 1], fj)
+                            data[p] += kg[i, j]
 
 
 def geometric(nodes, tets, mat_of, Ctab, U: np.ndarray, free, indptr, indices, alpha=None, dT=None) -> tuple[np.ndarray, dict]:
@@ -164,6 +177,13 @@ def geometric(nodes, tets, mat_of, Ctab, U: np.ndarray, free, indptr, indices, a
     has_T = dT is not None
     a = np.asarray(alpha if alpha is not None else np.zeros(len(Ctab)), float)
     t = np.ascontiguousarray(dT, float) if has_T else np.zeros(1)
-    smin, smax, smag = _assemble_KG(nodes, tets.astype(np.int64), mat_of.astype(np.int64), Ctab, np.ascontiguousarray(U, float), a, t, has_T,
-                              free, indptr, indices, data, TET_N4, TET_DN4, TET_W4)
+    tets64, mat64, U = tets.astype(np.int64), mat_of.astype(np.int64), np.ascontiguousarray(U, float)
+    size, parts = chunks(len(tets64))
+    kg, st = np.empty((size, 10, 10)), np.empty((size, 3))
+    ext = np.array([1e300, -1e300, 0.0])
+    own, nt = owners(len(nodes))
+    for s, c in parts:
+        _batch_KG(nodes, tets64, s, c, mat64, Ctab, U, a, t, has_T, TET_N4, TET_DN4, TET_W4, kg, st)
+        _scatter_KG(tets64, s, c, free, indptr, indices, data, kg, st, ext, own, nt)
+    smin, smax, smag = ext
     return data, {"min_principal_MPa": float(smin), "max_principal_MPa": float(smax), "stress_terms_MPa": float(smag)}

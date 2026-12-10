@@ -1,0 +1,83 @@
+[
+ {
+  "name": "cantilever",
+  "file": "cantilever.feab.json",
+  "image": "cantilever.png",
+  "analysis": "Static",
+  "title": "Cantilever: stress and deflection",
+  "title_cs": "Konzola: napětí a průhyb",
+  "text": "A clamped steel bar under a tip force and its own weight: von Mises stress, reactions, equilibrium.",
+  "text_cs": "Vetknutý ocelový prut pod silou na konci a vlastní tíhou: von Misesovo napětí, reakce, rovnováha.",
+  "tags": [
+   "static"
+  ]
+ },
+ {
+  "name": "heated_plate",
+  "file": "heated_plate.feab.json",
+  "image": "heated_plate.png",
+  "analysis": "Thermal stress",
+  "title": "Heated plate: transient heat and thermal stress",
+  "title_cs": "Ohřívaná deska: nestacionární vedení tepla a teplotní napětí",
+  "text": "An aluminium plate heated on one side: temperatures over time, then the stresses they cause.",
+  "text_cs": "Hliníková deska ohřívaná z jedné strany: teploty v čase a napětí, která vyvolají.",
+  "tags": [
+   "heat",
+   "static"
+  ]
+ },
+ {
+  "name": "bracket",
+  "file": "bracket.feab.json",
+  "image": "bracket.png",
+  "analysis": "Static",
+  "title": "L-bracket: static load and natural frequencies",
+  "title_cs": "Úhelník: statika a vlastní frekvence",
+  "text": "A welded L-bracket fixed at its base: stress under a side load and the first six mode shapes.",
+  "text_cs": "Svařovaný úhelník vetknutý v patce: napětí od boční síly a prvních šest vlastních tvarů.",
+  "tags": [
+   "static",
+   "modal"
+  ]
+ },
+ {
+  "name": "portal_frame",
+  "file": "portal_frame.feab.json",
+  "image": "portal_frame.png",
+  "analysis": "Frame",
+  "title": "Portal frame: EN 1993-1-1 member checks",
+  "title_cs": "Rámová konstrukce: posudek prutů EN 1993-1-1",
+  "text": "A steel portal frame with HEA columns and an IPE beam under roof load and wind; internal forces and the member checks (Tools > Assessments > Steel Check (EN 1993-1-1)).",
+  "text_cs": "Ocelový rám se sloupy HEA a příčlí IPE pod zatížením střechy a větrem; vnitřní síly a posudek prutů (Nástroje > Posudky > Posouzení prutů (EN 1993-1-1)).",
+  "tags": [
+   "frame",
+   "steel"
+  ]
+ },
+ {
+  "name": "snap_through",
+  "file": "snap_through.feab.json",
+  "image": "snap_through.png",
+  "analysis": "Path",
+  "title": "Limit point: arc-length method",
+  "title_cs": "Mezní bod: metoda délky oblouku",
+  "text": "A bar of a soft material pressed past its limit load: the load path, the limit point and the falling branch (Load path tab, play the states).",
+  "text_cs": "Prut z měkkého materiálu stlačený za mezní zatížení: zatěžovací dráha, mezní bod a sestupná větev (záložka Zatěžovací dráha, přehrání stavů).",
+  "tags": [
+   "nonlinear"
+  ]
+ },
+ {
+  "name": "fatigue_beam",
+  "file": "fatigue_beam.feab.json",
+  "image": "fatigue_beam.png",
+  "analysis": "Fatigue",
+  "title": "Fatigue of a cantilever",
+  "title_cs": "Únava konzoly",
+  "text": "A tip force fluctuating between 20 % and 100 %: rainflow counting, S-N curve, Miner damage and the safety factor at every node.",
+  "text_cs": "Síla na konci kolísající mezi 20 % a 100 %: metoda rainflow, Wöhlerova křivka, poškození podle Minera a bezpečnost v každém uzlu.",
+  "tags": [
+   "fatigue"
+  ]
+ }
+]

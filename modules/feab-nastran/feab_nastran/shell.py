@@ -128,8 +128,11 @@ def write_shell_bdf(dm, path: str | Path, sol: str = "static", modes: int = 10, 
             _cord(c, cid + k, r[:, 0], r[:, 2])
         cd[local] = cid + inv.ravel()
         cid += len(uniq)
-    for i, (x, y, z) in enumerate(dm.nodes):
-        c.large("GRID", [i + 1, None, float(x), float(y), float(z), *([int(cd[i])] if cd[i] else [])])
+    if cd.any():
+        for i, (x, y, z) in enumerate(dm.nodes):
+            c.large("GRID", [i + 1, None, float(x), float(y), float(z), *([int(cd[i])] if cd[i] else [])])
+    else:
+        c.many("GRID", [np.arange(1, n + 1), None, *np.asarray(dm.nodes, np.float64).T], large=True)
     # ------------------------------------------------------------------ materials, properties, elements
     layups = dm.info.get("layups", [])
     lay_cid, ply_mid = {}, {}
@@ -160,12 +163,11 @@ def write_shell_bdf(dm, path: str | Path, sol: str = "static", modes: int = 10, 
             c.large("MAT1", [pid, float(E), None, float(nu), float(rho)])
             c.large("PSHELL", [pid, pid, float(t), pid, 1.0, pid, 5.0 / 6.0])
         zoffs = -off * t if off else 0.0
-        for e in els:
-            nodes = (int(v) + 1 for v in tris[e])
-            if zoffs or mcid is not None:
-                c.large("CTRIA6", [int(e) + 1, pid, *nodes, mcid, float(zoffs) if zoffs else None])
-            else:
-                c.small("CTRIA6", [int(e) + 1, pid, *nodes])
+        rows = [np.asarray(els, np.int64) + 1, pid, *(np.asarray(tris[els], np.int64) + 1).T]
+        if zoffs or mcid is not None:
+            c.many("CTRIA6", rows + [mcid, float(zoffs) if zoffs else None], large=True)
+        else:
+            c.many("CTRIA6", rows)
         sections.append({"pid": pid, "layup": layups[li]["part"] if li >= 0 else None, "thickness": t, "zoffs": zoffs,
                          "material": names[mi] if 0 <= mi < len(names) else None, "elements": int(len(els))})
     solids = solid_cards(c, dm, None, len(grp) + len(ply_mid) + 1, len(tris) + 1) if len(dm.tets) else []
@@ -180,9 +182,9 @@ def write_shell_bdf(dm, path: str | Path, sol: str = "static", modes: int = 10, 
         for k in range(len(dm.case_names)):
             written = 0
             for card, sl in (("FORCE", slice(0, 3)), ("MOMENT", slice(3, 6))):
-                for i in np.nonzero(np.abs(F6[:, sl, k]).sum(axis=1) > 0)[0]:
-                    c.large(card, [load_sid[k], int(i) + 1, 0, 1.0, *(float(v) for v in F6[i, sl, k])])
-                    written += 1
+                nz = np.nonzero(np.abs(F6[:, sl, k]).sum(axis=1) > 0)[0]
+                c.many(card, [load_sid[k], nz + 1, 0, 1.0, *F6[nz, sl, k].T], large=True)
+                written += len(nz)
             if not written:
                 c.large("FORCE", [load_sid[k], 1, 0, 0.0, 1.0, 0.0, 0.0])
             n_cards += written

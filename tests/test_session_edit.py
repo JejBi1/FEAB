@@ -274,8 +274,16 @@ def test_material_library_commands():
     ids = [m["id"] for m in out["materials"]]
     assert {"S235JR", "S355J2", "42CrMo4", "1.4301", "6061-T6", "6082-T6", "5754-H22", "Ti-6Al-4V", "Cu-ETP", "POM-C", "PA6"} <= set(ids)
     assert "MPa" in out["note"] and "Aluminium" in out["groups"]
-    assert [m["id"] for m in s.run("list_materials", query="6082")["materials"]] == ["6082-T6"]
-    assert all(m["group"] == "Cast iron" for m in s.run("list_materials", group="cast iron")["materials"])
+    assert [m["id"] for m in s.run("list_materials", query="6082")["materials"]] == ["6082-T6", "6082-T6-T"]   # -T: with a temperature table
+    cast = s.run("list_materials", group="cast iron and cast steel")["materials"]
+    assert cast and all(m["group"] == "Cast iron and cast steel" for m in cast)
+    assert "1.4301" in [m["id"] for m in s.run("list_materials", query="SUS304")["materials"]]      # a JIS designation
+    cmp = s.run("compare_materials", keys=["S235JR", "1.4301"])
+    rows = {(r["section"], r["label"]): r["values"] for r in cmp["rows"]}
+    assert cmp["materials"][0] == "S235JR" and "1.4301" in cmp["materials"][1] and rows[("designation", "JIS")] == ["SS400", "SUS304"]
+    assert rows[("property", "Re")][0] == 235 and any(k[0] == "standard" for k in rows)
+    with pytest.raises(CommandError, match="unknown library material"):
+        s.run("compare_materials", keys=["nope"])
     m = s.run("add_library_material", key="s355j2", name="Plate")
     assert m["name"] == "Plate" and m["Re"] == 355 and s.project.default_material == "Plate"
     with pytest.raises(CommandError, match="unknown library material"):
@@ -288,7 +296,9 @@ def test_library_entries_are_valid_materials_in_project_units():
     for e in library_materials():
         m = library_to_material(e["id"])
         assert e["source"] and e["group"]
-        assert 1e3 <= m.E <= 5e5 and 1e-10 < m.rho < 2e-8 and 0.2 <= m.nu <= 0.45                 # MPa, t/mm^3
+        plastic = e["group"] == "Plastics"                       # soft and nearly incompressible (PTFE, PE-HD)
+        assert (300 if plastic else 1e3) <= m.E <= 5e5 and 1e-10 < m.rho < 2e-8                   # MPa, t/mm^3
+        assert 0.2 <= m.nu <= (0.49 if plastic else 0.45)
         assert 1e-6 < m.alpha < 3e-4 and 0.1 < m.k < 500 and 300 < m.cp < 2000                    # 1/K, W/(m K), J/(kg K)
         assert m.Rm == 0 or m.Rm >= m.Re
 
@@ -308,7 +318,7 @@ def test_solve_works_on_a_snapshot_of_the_project(monkeypatch):
     seen: dict = {}
     entered, release = threading.Event(), threading.Event()
 
-    def fake(self, a, mod, settings, inputs, roles):
+    def fake(self, a, mod, settings, inputs):
         seen["selections_before"] = [x.name for x in self.project.selections]
         seen["analysis_before"] = self.project.analysis("Static")
         entered.set()

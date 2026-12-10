@@ -51,7 +51,9 @@ class ShellSupport(Feature):
 @feature("shell_displacement", "support", "Shell prescribed displacement", physics="shell")
 class ShellDisplacement(Feature):
     """Given displacement and rotation components (global axes) of the nodes of a selection; an empty one stays free. The
-    rotation about the shell normal alone cannot be held (CalculiX); it is left free unless all three rotations are given."""
+    rotation about the shell normal cannot be held (CalculiX); it is left free unless all three rotations are given: a
+    rotation along the normal is dropped, two rotations whose plane contains the normal (rx, ry where the normal lies in
+    x-y) hold only the in-plane rotation of that plane (local node axes)."""
 
     selection: str = field(help="Selection (nodes by its rules)")
     ux: float | None = field(None, unit="mm")

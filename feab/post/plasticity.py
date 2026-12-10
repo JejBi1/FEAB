@@ -12,8 +12,13 @@ stress, a simplification of the multiaxial rules):
   Glinka (ESED, Molski and Glinka 1981):  int_0^s s' d eps(s') = s^2 / (2 E) + int_0^s s' d eps_p = e^2 / (2 E)
 Neuber gives the larger strain (the upper bound of the two). Both hold for a local plastic zone in an elastic surrounding:
 when the stress of a whole section exceeds the yield (net section yield), they do not apply.
+
+Temperature-dependent materials (nodal temperatures T given): the yield of a node is Re(T), and the curve of a peak is that
+of E(T), Re(T), Rm(T) at its temperature (`at_temperature`; a plastic_curve is scaled to the yield Re(T)).
 """
 from __future__ import annotations
+
+import dataclasses as dc
 
 import numpy as np
 
@@ -39,6 +44,21 @@ def curve(material) -> tuple[np.ndarray, np.ndarray]:
         return np.array([material.Re, material.Re]), np.array([0.0, 1.0])     # flat: perfectly plastic
     H = E * Et / (E - Et)
     return np.array([material.Re, material.Re + H]), np.array([0.0, 1.0])
+
+
+def at_temperature(material, T: float):
+    """A copy of the material with E, Re and Rm of its temperature table at T (a plastic_curve scaled to the yield Re(T));
+    the material itself without a table."""
+    from feab.kernel import temperature as kt
+    tab = material.temperature_table
+    if not tab:
+        return material
+    Re = kt.property_at(tab, "Re", material.Re, T)
+    curve_ = material.plastic_curve
+    if curve_ and kt.given(tab, "Re") and curve_[0][0] > 0:
+        curve_ = [(s * Re / curve_[0][0], e) for s, e in curve_]
+    return dc.replace(material, E=kt.property_at(tab, "E", material.E, T), Re=Re, Rm=kt.property_at(tab, "Rm", material.Rm, T),
+                      plastic_curve=curve_)
 
 
 def _plastic(s, S, P):
@@ -98,10 +118,11 @@ def local(e: np.ndarray, E: float, S: np.ndarray, P: np.ndarray, rule: str) -> d
 
 
 def assess(vm: np.ndarray, part: np.ndarray, materials: list, peaks, strain_limit: float = 0.0,
-           zone_limit: float = 0.05) -> tuple[list[dict], dict[int, float]]:
+           zone_limit: float = 0.05, T: np.ndarray | None = None) -> tuple[list[dict], dict[int, float]]:
     """Rows of the peak nodes `peaks(values) -> nodes` of the elastic von Mises stresses vm (n,) above the yield of their
     part (`part` (n,) index into `materials`, -1 = none), and {part: share of its nodes above the yield} for the parts above
-    `zone_limit`. The yield of a part = Re, or the first stress of its plastic_curve."""
+    `zone_limit`. The yield of a part = Re, or the first stress of its plastic_curve; with nodal temperatures T (n,) and a
+    temperature table: Re(T) of every node and the curve at the temperature of the peak (`at_temperature`)."""
     curves, ys = [], []
     for m in materials:
         try:
@@ -112,6 +133,11 @@ def assess(vm: np.ndarray, part: np.ndarray, materials: list, peaks, strain_limi
             curves.append(str(e))
             ys.append(np.inf)
     y = np.append(np.asarray(ys, float), np.inf)[part]        # part -1: the appended inf
+    from feab.kernel import temperature as kt
+    hot = [] if T is None else [i for i, m in enumerate(materials) if kt.given(m.temperature_table, "Re") and not isinstance(curves[i], str)]
+    for i in hot:
+        sel = part == i
+        y[sel] = kt.property_at(materials[i].temperature_table, "Re", ys[i], T[sel])
     over = vm > y
     rows = []
     for nd in peaks(np.where(over, vm, -np.inf)):
@@ -121,6 +147,10 @@ def assess(vm: np.ndarray, part: np.ndarray, materials: list, peaks, strain_limi
             rows.append({"node": nd, "part": p, "error": c})
             continue
         row = {"node": nd, "part": p, "elastic_MPa": float(vm[nd]), "yield_MPa": float(y[nd])}
+        if T is not None and m.temperature_table:
+            m = at_temperature(m, float(T[nd]))
+            c = curve(m)
+            row["T_degC"] = float(T[nd])
         for rule in ("neuber", "glinka"):
             q = local(np.array([vm[nd]]), m.E, *c, rule)
             row[rule] = {"stress_MPa": float(q["stress"][0]), "strain": float(q["strain"][0]),

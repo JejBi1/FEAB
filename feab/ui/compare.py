@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QVBoxLayout, QWidg
 
 from feab.app.results_api import describe
 from feab.ui.i18n import tr
-from feab.ui.scene import legend_range, surface_triangles
+from feab.ui.scene import surface_triangles
 from feab.ui.viewer import VtkViewer
 
 
@@ -34,6 +34,7 @@ class CompareView(QWidget):
         self.cmb_analysis.setToolTip(tr("The solved analysis shown beside the main view"))
         self.viewer = VtkViewer(self)
         self._view, self._mesh_key, self._observer = None, None, None
+        self._src: tuple | None = None                          # (result object, nodes) the view describes
         head = QWidget()
         head.setObjectName("vpHeader")
         h = QHBoxLayout(head)
@@ -67,18 +68,28 @@ class CompareView(QWidget):
         self.cmb_analysis.blockSignals(False)
         self._on_analysis(self.cmb_analysis.currentText(), emit=False)
 
+    def forget(self) -> None:
+        """Drop the drawn surface and result view: a mesh of the same key may have been replaced (a loaded results file)."""
+        self._view, self._src, self._mesh_key = None, None, None
+
     def _on_analysis(self, name: str, emit: bool = True) -> None:
-        self._view = None
-        cases = []
+        view, cases = None, []
         if name and self.session.state(name) == "up_to_date":
-            a = self.session.project_data().analysis(name)
-            mesh = self.session.cached_mesh(a.mesh)
+            p = self.session.project_data()
+            mesh = self.session.cached_mesh(p.analysis(name).mesh)
             if mesh is not None:
-                self._view = describe(self.session.results(name), mesh.n_nodes)
-                cases = list(self._view.cases)
+                res = self.session.results(name)
+                src = (res, mesh.n_nodes)                   # the same result: the same view (the picture is not drawn again)
+                if self._view is None or self._src is None or self._src[0] is not res or self._src[1] != src[1]:
+                    self._view = describe(res, mesh.n_nodes)
+                view, self._src = self._view, src
+                cases = list(view.cases)
                 if self._mesh_key != (mesh.key, mesh.n_nodes):
                     self._mesh_key = (mesh.key, mesh.n_nodes)
-                    self.viewer.scene.set_surface(surface_triangles(mesh, tuple(self.session.project_data().hidden_parts)))
+                    self.viewer.scene.set_surface(surface_triangles(mesh, tuple(p.hidden_parts)))
+        self._view = view
+        if view is None:
+            self._src = None
         k = self.cmb_case.currentIndex()
         self.cmb_case.blockSignals(True)
         self.cmb_case.clear()
@@ -88,12 +99,13 @@ class CompareView(QWidget):
         if emit:
             self.changed.emit()
 
-    def data_range(self, field: str) -> tuple[float, float] | None:
-        """The range of `field` in the chosen result (None without it)."""
+    def data_range(self, field: str, legend: dict) -> tuple[float, float] | None:
+        """The automatic range of `field` in the chosen result under the legend options of the main view (surface only,
+        symmetric, peaks cut off); None without it."""
         v = self._view
         if v is None or not v.cases or field not in v.fields:
             return None
-        return legend_range(v.field(field, max(self.cmb_case.currentIndex(), 0)))
+        return self.viewer.scene.auto_range(v.field(field, max(self.cmb_case.currentIndex(), 0)), legend)
 
     def show(self, field: str, scale_mult: float, legend: dict) -> bool:
         """Draw the chosen result coloured by `field` (when it has it, else its own default) with the legend options of the
@@ -104,7 +116,6 @@ class CompareView(QWidget):
             sc.set_coloring("Part")
             self.viewer.render()
             return False
-        sc.set_legend(**{k: legend[k] for k in ("range", "bands", "minmax", "colormap", "symmetric", "surface", "filter",
-                                                 "place")})
+        sc.set_legend(**legend, redraw=False)                   # the options of the main view, drawn once by the show
         self.viewer.show_result(v, max(self.cmb_case.currentIndex(), 0), field if field in v.fields else "", -1, scale_mult)
         return True

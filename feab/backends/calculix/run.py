@@ -21,6 +21,7 @@ import time
 from pathlib import Path
 
 from feab.backends import EXE, NO_WINDOW, find_tool
+from feab.kernel import usable_cpus
 
 NAMES = ("ccx_spooles", "ccx_pastix", "ccx_2.23")
 SAFE_THREAD_MARKERS = ("FEA_SPOOLES_FACTOR_CHECK=2", "FEA_SPOOLES_ORDERED_ASSEMBLY=1")
@@ -60,7 +61,7 @@ def version_info(exe: str | Path | None = None) -> dict:
 
 
 def default_threads() -> int:
-    return max(1, (os.cpu_count() or 2) // 2)
+    return max(1, usable_cpus() // 2)
 
 
 def ccx_env(threads: int, threaded_spooles: bool) -> dict:

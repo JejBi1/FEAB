@@ -51,8 +51,8 @@ def solve_static(dm: DiscreteModel, workdir: str | Path, *, title: str = "", **r
     winfo = deck.write_deck(dm, wd / f"{JOB}.inp", "static", title=title)
     rinfo = run_ccx(wd, JOB, **run)
     n, nc = len(dm.nodes), len(dm.case_names)
-    disp = frd.read_dat_nodes(wd / f"{JOB}.dat", "displacements")
-    forc = frd.read_dat_nodes(wd / f"{JOB}.dat", "forces")
+    dat = frd.read_dat_blocks(wd / f"{JOB}.dat")                       # the .dat read once
+    disp, forc = dat["displacements"], dat["forces"]
     stress = frd.blocks(wd / f"{JOB}.frd", "STRESS")
     if len(disp) != nc or len(forc) != nc or len(stress) != nc:
         raise frd_error(wd, f"expected {nc} load case(s): got {len(disp)} displacement, {len(forc)} force and "
@@ -99,10 +99,12 @@ def _rel(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.abs(a - b).max() / scale) if scale > 0 else float(np.abs(a - b).max() if a.size else 0.0)
 
 
-def compare_static(own: StaticResults, ccx: StaticResults, dm: DiscreteModel, tol: dict | None = None) -> dict:
+def compare_static(own: StaticResults, ccx: StaticResults, dm: DiscreteModel, tol: dict | None = None,
+                   label: str = "ccx") -> dict:
+    """The load cases of `dm` (combinations of the own results are left out); `label` names the other program in the keys."""
     tol = {**TOLERANCES, **(tol or {})}
     cases = {}
-    for k, name in enumerate(own.case_names):
+    for k, name in enumerate(dm.case_names):
         Ro = np.array([own.reactions[name][lab] for lab in dm.support_dofs]).reshape(-1, 3)
         Rc = np.array([ccx.reactions[name][lab] for lab in dm.support_dofs]).reshape(-1, 3)
         rscale = reaction_scale(Ro, dm.F[:, k], float(ccx.info.get("gross_reaction_N", [0.0] * (k + 1))[k]))
@@ -111,15 +113,15 @@ def compare_static(own: StaticResults, ccx: StaticResults, dm: DiscreteModel, to
              "reactions": float(np.abs(Rc - Ro).max() / rscale) if len(Ro) else 0.0,
              "reaction_scale_N": rscale, "max_U_mm": float(np.linalg.norm(own.U[:, :, k], axis=1).max()),
              "max_von_mises_MPa": float(own.vm[:, k].max()),
-             "ccx_equilibrium": float(ccx.equilibrium[name]),
-             "reactions_ccx_N": {lab: ccx.reactions[name][lab] for lab in dm.support_dofs}}
+             f"{label}_equilibrium": float(ccx.equilibrium[name]),
+             f"reactions_{label}_N": {lab: ccx.reactions[name][lab] for lab in dm.support_dofs}}
         cases[name] = c
     worst = {q: max((c[q] for c in cases.values()), default=0.0) for q in ("U", "von_mises", "stress", "reactions")}
     agrees = all(worst[q] <= tol[q] for q in ("U", "von_mises", "reactions"))
     return {"cases": cases, "worst": worst, "tolerances": {q: tol[q] for q in ("U", "von_mises", "reactions")}, "agrees": agrees}
 
 
-def compare_modal(own, ccx: CcxModal, tol: dict | None = None) -> dict:
+def compare_modal(own, ccx: CcxModal, tol: dict | None = None, label: str = "ccx") -> dict:
     """Elastic modes paired in order (rigid modes of a free body left out on both sides); MAC unweighted over all DOFs,
     and for a cluster of near-equal frequencies (1e-4) the share of the own shape in the ccx subspace of the cluster."""
     tol = {**TOLERANCES, **(tol or {})}
@@ -134,12 +136,12 @@ def compare_modal(own, ccx: CcxModal, tol: dict | None = None) -> dict:
         a, b = A[:, j], B[:, j]
         mac = float((a @ b) ** 2 / ((a @ a) * (b @ b))) if (a @ a) > 0 and (b @ b) > 0 else 0.0
         mac, _ = cluster_mac(mac, a, B, fc, j, 1e-4)
-        modes.append({"mode": j + 1, "own_Hz": float(f_own[j]), "ccx_Hz": float(fc[j]),
+        modes.append({"mode": j + 1, "own_Hz": float(f_own[j]), f"{label}_Hz": float(fc[j]),
                       "frequency_rel": float(abs(fc[j] - f_own[j]) / f_own[j]), "mac": mac})
     worst_f = max((x["frequency_rel"] for x in modes), default=0.0)
     min_mac = min((x["mac"] for x in modes), default=1.0)
     return {"modes": modes, "compared": m, "rigid_modes_own": int(np.sum(own.rigid)),
-            "rigid_modes_ccx": int(len(ccx.frequencies) - len(ce)),
+            f"rigid_modes_{label}": int(len(ccx.frequencies) - len(ce)),
             "worst": {"frequency": worst_f, "mac": min_mac},
             "tolerances": {"frequency": tol["frequency"], "mac": tol["mac"]},
             "agrees": bool(m > 0 and worst_f <= tol["frequency"] and min_mac >= tol["mac"])}

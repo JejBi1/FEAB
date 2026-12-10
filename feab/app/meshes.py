@@ -1,4 +1,4 @@
-"""Commands of the named meshes: their settings, which analysis uses which, the state of each. Registered from this module
+"""Commands of the named meshes: their settings, which analysis uses which, the state of each, the element quality. Registered from this module
 (`@command` free functions: the first parameter is the session, named `self` like a method). The cache of the generated meshes and
 `Session._put_mesh` stay in `feab.app.session`."""
 from __future__ import annotations
@@ -81,3 +81,29 @@ def set_analysis_mesh(self: Session, analysis: str, mesh: str = DEFAULT_MESH) ->
         raise CommandError(f"set_analysis_mesh: {e}") from None
     a.mesh = mesh
     return {"analysis": analysis, "mesh": mesh}
+
+
+@command(readonly=True)
+def mesh_quality(self: Session, mesh: str = "", per_element: bool = False, worst: int = 5) -> dict:
+    """Shape quality of the tet10 elements of a generated mesh ('' = the default mesh; it is not meshed here: run mesh first).
+    Measures: the Jacobian ratio min det J / max |det J| at the 4 Gauss points and the corners (1 = straight edges, < 0.1 poor,
+    <= 0 inverted or folded), the radius ratio 3 r_in / R_circ of the corner tet (1 = regular, < 0.1 a sliver) and the smallest
+    / largest dihedral angle (< 5 / > 170 deg poor). Returns the thresholds, the counts below each (all and per part: invalid,
+    jacobian_poor, radius_ratio_poor, min_dihedral_poor, max_dihedral_poor, poor), min / mean / max of each measure and the
+    `worst` elements of each (0-based element index, part, value, centroid). per_element=true adds the arrays of all elements
+    (large: over MCP a long array is shortened to its shape and range). A mesh without tets (hex20) gives elements = 0.
+    Computed once per mesh."""
+    from feab.mesh.quality import MEASURES, mesh_quality_of, summary
+    name = mesh or DEFAULT_MESH
+    try:
+        self.project.mesh_settings(name)
+    except SchemaError as e:
+        raise CommandError(f"mesh_quality: {e}") from None
+    m = self.cached_mesh(name)
+    if m is None:
+        raise CommandError(f"mesh_quality: the mesh {name!r} is not generated or out of date (run the command mesh first)")
+    q = mesh_quality_of(m)
+    out = {"mesh": name, **summary(q, m.tet_part, list(m.part_names), worst)}
+    if per_element:
+        out["per_element"] = {k: getattr(q, k) for k in MEASURES}
+    return out

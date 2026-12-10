@@ -16,6 +16,7 @@ from feab.analyses import buckling
 from feab.analyses import model_check
 from feab.analyses import fatigue
 from feab.analyses import nonlinear_static
+from feab.analyses import nonlinear_dynamic
 from feab.analyses import shell_modal, shell_static
 from feab.analyses import twod_modal, twod_static
 from feab.analyses import topology
@@ -26,16 +27,29 @@ TYPES = {"static": static, "heat": heat, "transient_heat": transient_heat, "tran
          "response_spectrum": response_spectrum, "frame_static": frame_static, "frame_modal": frame_modal,
          "frame_buckling": frame_buckling, "buckling": buckling,
          "model_check": model_check, "fatigue": fatigue,
-         "nonlinear_static": nonlinear_static, "shell_static": shell_static, "shell_modal": shell_modal,
+         "nonlinear_static": nonlinear_static, "nonlinear_dynamic": nonlinear_dynamic, "shell_static": shell_static, "shell_modal": shell_modal,
          "twod_static": twod_static, "twod_modal": twod_modal, "topology": topology,
          "arc_length": arc_length}
 
 
+def temperature_coverage(project, a) -> str | None:
+    """None when analysis `a` evaluates its temperature-dependent materials at a known temperature, else why not (the
+    check_setup warning; `_temperature.coverage`)."""
+    from feab.analyses._temperature import coverage
+    return coverage(project, a)
+
+
 def capabilities_of(kind: str) -> frozenset[str]:
     """What an analysis type takes from the discretization (`feab.discrete.build`): "constraints" (constraint equations between
-    nodes: bolts) and "probes"."""
+    nodes: bolts), "probes", "hex20" (a hex20 / wedge15 mesh: the types that run in CalculiX), "temperature_field" (evaluates
+    temperature-dependent materials on the temperature field of its loads) and "temperature_own" (handles the temperature
+    tables itself: no warning of `feab.discrete.build`), "contacts" (contact pairs, compression-only supports: the CalculiX
+    nonlinear types)."""
     mod = TYPES.get(kind)
-    return frozenset(name for name, flag in (("constraints", "CONSTRAINTS"), ("probes", "PROBES")) if getattr(mod, flag, False))
+    return frozenset(name for name, flag in (("constraints", "CONSTRAINTS"), ("probes", "PROBES"), ("hex20", "HEX20"),
+                                             ("contacts", "CONTACTS"),
+                                             ("temperature_field", "TEMPERATURE_FIELD"), ("temperature_own", "TEMPERATURE_OWN"))
+                     if getattr(mod, flag, False))
 
 
 discrete.CAPABILITIES.update({kind: capabilities_of(kind) for kind in TYPES})      # `feab.discrete` knows no analysis type
@@ -44,7 +58,7 @@ discrete.CAPABILITIES.update({kind: capabilities_of(kind) for kind in TYPES})   
 GROUPS = {"statics_heat": ("Statics and heat", ("static", "heat", "transient_heat", "buckling", "nonlinear_static",
                                                 "arc_length", "topology")),
           "dynamics": ("Dynamics and vibration", ("modal", "harmonic", "random_vibration", "response_spectrum", "transient",
-                                                  "explicit_dynamics")),
+                                                  "explicit_dynamics", "nonlinear_dynamic")),
           "frames": ("Frames and bars", ("frame_static", "frame_modal", "frame_buckling")),
           "shells": ("Shells", ("shell_static", "shell_modal")),
           "twod": ("2D sections", ("twod_static", "twod_modal")),

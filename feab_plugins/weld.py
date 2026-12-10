@@ -4,7 +4,10 @@ The weld root is open by default (`open_root`): before the other features are di
 stays bonded only in a strip along each weld line (width = `width`, else the leg sqrt 2 a of a fillet weld; a butt weld
 without `width` bonds the whole contact). The other contact nodes get copies for the elements of the attached part A
 (`feab.mesh.split`, rule `weld_assessment.ROOT_RULE`), so the load goes from A into B only through the weld strips.
-`open_root` False keeps the whole contact bonded (the earlier model). The feature checks the weld lines at the
+`open_root` False keeps the whole contact bonded (the earlier model). A linear analysis lets the unwelded root faces
+pass through each other in compression; in the CalculiX analysis `nonlinear_static` the open root gets a contact pair
+(`root_contact`, default on): slave = the root faces of A on the copied nodes, master = the same faces of B, penalty
+stiffness and friction as the connection `contact` (`root_stiffness`, `root_mu`), one pair per part pair. The feature checks the weld lines at the
 discretization (each line must lie on the edge of the contact of the two parts), and the session command
 `assess_welds` evaluates the weld from the forces of the bonded strips (`feab/post/weld_assessment.py`).
 """
@@ -13,6 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from feab.analytic.welds import FatigueSettings
+import numpy as np
+
 from feab.discrete import Context, DiscretizationError
 from feab.model.schema import Feature, SchemaError, feature, field
 
@@ -72,6 +77,11 @@ class Weld(Feature):
                                      "sqrt 2 a of a fillet, the whole contact of a butt weld; bonded root = the whole cell)")
     open_root: bool = field(True, help="Open the weld root: the contact is bonded only in the strips of the weld lines "
                                        "(False = the whole contact stays bonded)")
+    root_contact: bool = field(True, help="nonlinear_static: contact pair on the faces of the open root, so they do not pass "
+                                          "through each other in compression (False = they may; linear analyses: never)")
+    root_mu: float = field(0.0, min=0.0, help="Coulomb friction coefficient of the root contact (0 = frictionless)")
+    root_stiffness: float = field(0.0, unit="MPa/mm", min=0.0,
+                                  help="Penalty stiffness K of the root contact (0 = 10 x the smallest E per mm)")
     tolerance: float | None = field(None, unit="mm", min=0.0,
                                     help="Distance of a line from the contact edge (None = half the element size)")
     fu: float | None = field(None, unit="MPa", min=0.0, help="None = the lower Rm of the two parts")
@@ -97,9 +107,35 @@ class Weld(Feature):
     def discretize(self, ctx: Context) -> None:
         from feab.post.weld_assessment import WeldError, weld_geometry
         try:
-            weld_geometry(ctx, self, self.name or "weld")
+            g = weld_geometry(ctx, self, self.name or "weld")
         except WeldError as e:
             raise DiscretizationError(str(e)) from None
+        if self.open_root and self.root_contact and ctx.analysis_type in ("nonlinear_static", "nonlinear_dynamic") and ctx.split_alias is not None:
+            self._root_contact(ctx, g)
+
+    def _root_contact(self, ctx: Context, g: dict) -> None:
+        """Contact pair on the open root (once per part pair): the faces of the elements of A with a copied node that lie
+        on a face of an element of B (same original nodes); slave = the face of A (the copies), master = that of B."""
+        from feab.mesh.split import node_alias
+        from feab.mesh.transfer import FACES6
+        mesh = ctx.mesh
+        parts = [mesh.part_names[g["ia"]], mesh.part_names[g["ib"]]]
+        name = self.name or "weld"
+        for c in ctx.contacts:
+            if c.get("weld_root") == parts:
+                c["welds"].append(name)
+                return
+        n0 = len(mesh.nodes) - len(ctx.split_alias)
+        al = node_alias(n0, ctx.split_alias)
+        fa, fb = (mesh.tets[mesh.tet_part == ip][:, FACES6].reshape(-1, 6) for ip in (g["ia"], g["ib"]))
+        fa = fa[(fa[:, :3] >= n0).any(axis=1)]
+        keys = {k: j for j, k in enumerate(map(tuple, np.sort(fb[:, :3], axis=1).tolist()))}
+        hit = np.array([keys.get(k, -1) for k in map(tuple, np.sort(al[fa[:, :3]], axis=1).tolist())], np.int64)
+        if (hit >= 0).any():
+            ctx.contacts.append({"name": f"Root {parts[0]} - {parts[1]}", "slave": parts[0], "master": parts[1],
+                                 "mu": float(self.root_mu), "stiffness": float(self.root_stiffness), "interference": 0.0,
+                                 "slave_tris": fa[hit >= 0], "master_tris": fb[hit[hit >= 0]], "weld_root": parts,
+                                 "welds": [name]})
 
     @classmethod
     def split_pieces(cls, ctx: Context, feats: list) -> tuple[list, list[dict]]:

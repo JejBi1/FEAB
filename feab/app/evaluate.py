@@ -1,8 +1,9 @@
 """Commands that evaluate a solved analysis: `path_results` (fields on a line, stress linearization), `section_force`,
 `error_estimate` (Zienkiewicz-Zhu), `plasticity_assessment` (Neuber / Glinka), `margins` (ECSS margins of safety),
-`sine_assessment` (resonances, limit, notching), `steel_check` (EN 1993-1-1 members of a frame).
-The numerics are in `feab.post` (path, section, error_estimate, plasticity, margins, sine, steel_check); these commands find the result, the
-mesh and the materials."""
+`sine_assessment` (resonances, limit, notching), `steel_check` (EN 1993-1-1 members of a frame), `crack_assessment`
+(BS 7910 FAD and Paris growth on a stress classification line).
+The numerics are in `feab.post` (path, section, error_estimate, plasticity, margins, sine, steel_check, fracture);
+these commands find the result, the mesh and the materials."""
 from __future__ import annotations
 
 import dataclasses as dc
@@ -13,7 +14,7 @@ from feab.app.results_api import STRESS_3D, _case_index, _field_name, unit_of, v
 from feab.app.session import NODAL_RESULTS, STATIC_RESULTS, CommandError, Session, command
 
 
-@command(readonly=True, results=NODAL_RESULTS)
+@command(readonly=True, results=NODAL_RESULTS, tet10=True)
 def path_results(self: Session, analysis: str, start: list[float], end: list[float], points: int = 41, case: str = "",
                  fields: list[str] | None = None, step: int = -1, linearize: bool = True, tolerance: float = 0.0) -> dict:
     """The nodal fields of a solved analysis on the straight path from `start` to `end` (mm), `points` equally spaced
@@ -55,7 +56,7 @@ def path_results(self: Session, analysis: str, start: list[float], end: list[flo
     return out
 
 
-@command(readonly=True, results=STATIC_RESULTS)
+@command(readonly=True, results=STATIC_RESULTS, tet10=True)
 def section_force(self: Session, analysis: str, point: list[float], normal: list[float] | None = None,
                   parts: list[str] | None = None, cases: str = "") -> dict:
     """Force and moment through a cut of a solved static analysis: the plane through `point` with the `normal` (the
@@ -80,27 +81,15 @@ def section_force(self: Session, analysis: str, point: list[float], normal: list
         raise CommandError(f"section_force: {e}") from None
 
 
-@command(readonly=True, results=STATIC_RESULTS)
+@command(readonly=True, results=STATIC_RESULTS, tet10=True)
 def error_estimate(self: Session, analysis: str, cases: str = "", top: int = 10) -> dict:
     """Zienkiewicz-Zhu estimate of the discretization error of a solved static analysis (energy norm): per case the
     global relative error eta (sqrt of error energy / (strain energy + error energy)) and the `top` elements with the
     largest indicator eta_e (1 = an even share of the error; refine where eta_e >> 1), their centroid and part. A local
     peak at a singularity (re-entrant corner, point load, support edge) does not go away with refinement."""
-    from feab.post.error_estimate import estimate
-    a, mesh, dm, names = self._static_assessment(analysis, "error_estimate", cases)
-    res = self.results(analysis)
-    allc = list(res.case_names)
-    unknown = [c for c in names if c not in allc]
-    if unknown:
-        raise CommandError(f"error_estimate: unknown case(s) {', '.join(unknown)} (cases: {', '.join(allc)})")
-    n = len(mesh.nodes)
-    alpha = dm.arrays.get("alpha")
+    mesh, per_case = zz_estimates(self, analysis, cases, "error_estimate")
     out = {}
-    for name in names or allc:
-        k = allc.index(name)
-        dT = res.dT[:n, k] if getattr(res, "dT", None) is not None else None
-        r = estimate(mesh.nodes, mesh.tets, dm.mat_of, dm.Ctab, np.ascontiguousarray(res.U[:n, :, k]).ravel(), res.S[:n, :, k],
-                     alpha, dT)
+    for name, r in per_case.items():
         order = np.argsort(-r["element_eta"])[:max(int(top), 0)]
         cen = mesh.nodes[mesh.tets[order, :4]].mean(axis=1)
         out[name] = {"eta": r["eta"], "error_norm_sq_Nmm": r["error_energy"], "solution_norm_sq_Nmm": r["strain_energy"],
@@ -108,6 +97,31 @@ def error_estimate(self: Session, analysis: str, cases: str = "", top: int = 10)
                      "worst": [{"element": int(e), "eta_e": float(r["element_eta"][e]), "centroid": [float(x) for x in c],
                                 "part": mesh.part_names[int(mesh.tet_part[e])]} for e, c in zip(order, cen)]}
     return {"analysis": analysis, "elements": int(len(mesh.tets)), "cases": out}
+
+
+def zz_estimates(self: Session, analysis: str, cases, cmd: str) -> tuple:
+    """(mesh, {case: `feab.post.error_estimate.estimate` result}) of a static analysis (solved first when needed); `cases`
+    = names (comma separated) or empty for all."""
+    from feab.post.error_estimate import estimate_cases
+    _a, mesh, dm, names = self._static_assessment(analysis, cmd, cases)
+    res = self.results(analysis)
+    allc = list(res.case_names)
+    unknown = [c for c in names if c not in allc]
+    if unknown:
+        raise CommandError(f"{cmd}: unknown case(s) {', '.join(unknown)} (cases: {', '.join(allc)})")
+    n, alpha = len(mesh.nodes), dm.arrays.get("alpha")
+    chosen = names or allc
+    dT = getattr(res, "dT", None)
+    cases = [(np.ascontiguousarray(res.U[:n, :, k]).ravel(), res.S[:n, :, k], None if dT is None else dT[:n, k])
+             for k in map(allc.index, chosen)]
+    if (res.info or {}).get("temperature_dependent"):   # E(T), nu(T), alpha(T) of the solution, per case (its field)
+        from feab.kernel.temperature import result_elasticity
+        out = {}
+        for c, x in zip(chosen, cases):
+            mo, C, al = result_elasticity(res.info, x[2], mesh.tets, dm.Ctab, dm.mat_of, alpha)
+            out[c] = estimate_cases(mesh.nodes, mesh.tets, mo, C, [x], al)[0]
+        return mesh, out
+    return mesh, dict(zip(chosen, estimate_cases(mesh.nodes, mesh.tets, dm.mat_of, dm.Ctab, cases, alpha)))
 
 
 @command(readonly=True, results=STATIC_RESULTS)
@@ -118,21 +132,23 @@ def plasticity_assessment(self: Session, analysis: str, case: str = "", n: int =
     plastic_curve). `n` peaks at least `radius` mm apart (0 = 5 % of the model size) per case ('' = all cases);
     `strain_limit` > 0 = the allowed total strain (pass / fail with the Neuber strain, the larger one). A part whose share
     of nodes above the yield exceeds `plastic_zone_limit` is reported: the rules hold for a local plastic zone only."""
-    from feab.app.results_api import _part_of_nodes, pick_hotspots
+    from feab.app.results_api import node_temperatures, part_of_nodes
+    from feab.post.convergence import pick_peaks
     from feab.post.plasticity import assess
-    view, mesh, _ = view_and_mesh(self, analysis)
+    view, mesh, res = view_and_mesh(self, analysis)
     if view.kind != "static":
         raise CommandError(f"analysis {analysis!r}: the plasticity assessment needs a static result")
     k0 = _case_index(view, case)
-    part = _part_of_nodes(mesh)
+    part = part_of_nodes(mesh)
     mats = [self.project.material_of(pn) for pn in mesh.part_names]
     xyz = mesh.nodes[:mesh.n_nodes]
     r = float(radius) if radius > 0 else 0.05 * (float(np.linalg.norm(xyz.max(axis=0) - xyz.min(axis=0))) or 1.0)
     out, warn = {}, []
+    Tn = node_temperatures(res)                        # temperature-dependent materials: Re(T), E(T) at the nodes
     for k in (range(len(view.cases)) if k0 is None else [k0]):
         vm = view.field("von Mises [MPa]", k)
-        rows, zones = assess(vm, part[:len(vm)], mats, lambda v: pick_hotspots(v, xyz, max(int(n), 1), r), strain_limit,
-                             plastic_zone_limit)
+        rows, zones = assess(vm, part[:len(vm)], mats, lambda v: pick_peaks(v, xyz, max(int(n), 1), r), strain_limit,
+                             plastic_zone_limit, None if Tn is None or k >= Tn.shape[1] else Tn[:len(vm), k])
         for row in rows:
             row["part"] = mesh.part_names[row["part"]]
             if "error" not in row:
@@ -154,19 +170,20 @@ def margins(self: Session, analysis: str, cases: str = "", FOSY: float = 1.1, FO
     Limit load cases: `cases` (comma separated, '' = all cases and combinations), or quasi-static loads: `unit_cases` =
     {"x": case, "y": case, "z": case} of 1 g along +x, +y, +z, superposed for axial +-`axial_g` along `axis` with
     `lateral_g` in `directions` lateral directions. `exclude` = selections whose nodes (and the nodes within
-    `exclude_radius` mm of them) do not count: stress singularities at supports and point loads."""
+    `exclude_radius` mm of them) do not count: stress singularities at supports and point loads. Temperature-dependent
+    materials (a result with node temperatures): Re(T), Rm(T) of every node, the row at the node of the smallest margin."""
     from feab.discrete import resolve_selection
     from feab.kernel.recovery import von_mises
     from feab.post.margins import Factors, MarginError, governing, part_margins, qsl_vectors, superpose
     from scipy.spatial import cKDTree
-    from feab.app.results_api import _part_of_nodes
-    view, mesh, _ = view_and_mesh(self, analysis)
+    from feab.app.results_api import node_temperatures, part_of_nodes
+    view, mesh, res = view_and_mesh(self, analysis)
     if view.kind != "static" or not all(nm in view.fields for nm in STRESS_3D):
         raise CommandError(f"analysis {analysis!r}: margins need a static result with stresses")
     f = Factors(FOSY, FOSU, KM, KP, KQ)
     n = mesh.n_nodes
     xyz = mesh.nodes[:n]
-    part = _part_of_nodes(mesh)
+    part = part_of_nodes(mesh)
     keep = np.ones(n, bool)
     for s in exclude or []:
         try:
@@ -176,8 +193,7 @@ def margins(self: Session, analysis: str, cases: str = "", FOSY: float = 1.1, FO
         nodes = nodes[nodes < n]
         keep[nodes] = False
         if exclude_radius > 0:
-            near = cKDTree(xyz[nodes]).query_ball_point(xyz, float(exclude_radius))
-            keep &= ~np.array([bool(x) for x in near])
+            keep &= cKDTree(xyz[nodes]).query_ball_point(xyz, float(exclude_radius), return_length=True) == 0
     if parts:
         try:
             want = [mesh.part_index(p) for p in parts]
@@ -203,10 +219,28 @@ def margins(self: Session, analysis: str, cases: str = "", FOSY: float = 1.1, FO
     else:
         names = [c.strip() for c in cases.split(",") if c.strip()] or list(view.cases)
         loads = [(nm, stress(_case_index(view, nm))) for nm in names]
+    Tn = node_temperatures(res)                        # temperature-dependent materials: Re(T), Rm(T) at the nodes
+    hot = Tn is not None and any(m.temperature_table for m in mats)
+    if hot:
+        from feab.kernel.temperature import property_at
+        def node_T(names):                             # superposed cases / a combination: the hottest of a node over them
+            ks = [k for k in (_case_index(view, nm) for nm in names) if k < Tn.shape[1]]
+            return Tn[:n, ks].max(axis=1) if ks else Tn[:n].max(axis=1)
+        Rn = np.zeros((2, n))
+        for p, m in enumerate(mats):
+            Rn[:, part == p] = [[m.Re], [m.Rm]]
     table = {}
     try:
         for name, S in loads:
-            rows = part_margins(von_mises(S), part, Re, Rm, f, keep)
+            at = None
+            if hot:
+                T = node_T([unit_cases[c] for c in "xyz"] if unit_cases else [name])
+                for p, m in enumerate(mats):
+                    if m.temperature_table:
+                        sel = part == p
+                        Rn[0, sel], Rn[1, sel] = (property_at(m.temperature_table, x, c, T[sel]) for x, c in (("Re", m.Re), ("Rm", m.Rm)))
+                at = (Rn[0], Rn[1], T)
+            rows = part_margins(von_mises(S), part, Re, Rm, f, keep, at)
             for r in rows:
                 r["xyz"] = [float(x) for x in xyz[r["node"]]]
             table[name] = rows
@@ -322,3 +356,110 @@ def steel_check(self: Session, analysis: str, cases: str = "", members: list[str
     return {"analysis": analysis, "gamma_M0": gamma_M0, "gamma_M1": gamma_M1, "members": out,
             "max_utilization": None if worst is None else {"member": worst[0], "value": worst[1]},
             "ok": all(v.get("ok", True) for v in out.values())}
+
+
+@command(readonly=True, results=STATIC_RESULTS, tet10=True)
+def crack_assessment(self: Session, analysis: str, start: list[float], end: list[float], K_mat: float, a: float = 2.0,
+                     c: float = 10.0, crack: str = "surface", width: float = 0.0, case: str = "", case_min: str = "",
+                     range_factor: float = 1.0, Re: float = 0.0, Rm: float = 0.0, C: float = 1.65e-8, m: float = 3.0,
+                     dK_th: float = 2.0, cycles_per_block: float = 1.0, design_blocks: float = 0.0,
+                     normal: list[float] | None = None, points: int = 41, geometry: str = "plate",
+                     location: str = "inside", orientation: str = "axial", Ri: float = 0.0, D: float = 0.0,
+                     hole_radius: float = 0.0, cracks: int = 1, d: float = 0.0, bending_restrained: bool = False,
+                     weld_toe: bool = False, weld_L: float = 0.0) -> dict:
+    """Crack assessment (BS 7910 / API 579-1 Part 9 style) on the stress classification line from `start` (the surface
+    where the crack starts) to `end` (the opposite surface): membrane and bending of the opening stress (normal to the
+    crack plane: `normal`, default the largest principal direction across the path) from `path_results`. The cracked body
+    `geometry` and the crack `crack` (feab.post.fracture_solutions, table in docs/methods/en/results.md):
+    'plate': 'surface' (semi-elliptical, depth a, half length c, Newman-Raju), 'embedded' (half height a, centre at depth
+    `d` below `start`, 0 = mid-wall), 'corner' (a deep, c along the surface), 'through' (length 2c) or 'edge' (depth a;
+    reference stress free to bend unless `bending_restrained`), plate `width` (0 = wide); 'cylinder' of inner radius `Ri`:
+    'surface' on the `location` 'inside' / 'outside' surface (= `start`) or 'through' (length 2c), `orientation` 'axial' /
+    'circumferential' (the crack plane along / across the axis); 'bar' of diameter `D` (0 = the path length): 'surface'
+    (semi-elliptical) or 'circumferential' (all round, depth a); 'hole' of radius `hole_radius` in a plate of `width`:
+    'through' crack(s) of length c from the bore, `cracks` = 1 or 2. `weld_toe` multiplies a plate or cylinder surface
+    crack by M_k of Bowness & Lee (attachment footprint `weld_L` mm). Option 1 FAD with the reference stress of the
+    geometry (K_mat MPa sqrt(m); Re, Rm of the part material when 0): K_r, L_r, the load factor to the FAD line, the
+    critical size; Paris growth da/dN = C dK^m (mm/cycle, MPa sqrt(m), threshold dK_th; a and c from the two crack-front
+    points) under the range `case` - `case_min` (or `range_factor` x `case`) until the limit size of the geometry (a =
+    0.8 t of a surface crack), its validity range or the FAD line: the life in cycles and blocks (`cycles_per_block`),
+    the history {'x': N, 'a', 'c'}; `design_blocks` > 0 is checked against the life. All stresses primary."""
+    from feab.analytic.checks import Row, governing
+    from feab.post.fracture import GEOMETRIES, Flaw, FractureError, assess, critical_size, grow
+    from feab.post.path import VOIGT
+    if geometry not in GEOMETRIES:
+        raise CommandError(f"crack_assessment: geometry must be one of {', '.join(GEOMETRIES)}")
+    if crack not in GEOMETRIES[geometry]:
+        raise CommandError(f"crack_assessment: crack of a {geometry} must be one of {', '.join(GEOMETRIES[geometry])}")
+    if location not in ("inside", "outside") or orientation not in ("axial", "circumferential") or cracks not in (1, 2):
+        raise CommandError("crack_assessment: location is 'inside' / 'outside', orientation 'axial' / 'circumferential', "
+                           "cracks 1 / 2")
+    if not (K_mat > 0 and a > 0 and c > 0 and C > 0 and m > 0):
+        raise CommandError("crack_assessment: K_mat, a, c, C and m must be > 0")
+    if geometry == "cylinder" and not Ri > 0:
+        raise CommandError("crack_assessment: a cylinder needs its inner radius Ri > 0")
+    if geometry == "hole" and not hole_radius > 0:
+        raise CommandError("crack_assessment: a hole needs hole_radius > 0")
+    if weld_toe and not (weld_L > 0 and geometry in ("plate", "cylinder") and crack == "surface"):
+        raise CommandError("crack_assessment: weld_toe applies to a surface crack in a plate or cylinder and needs weld_L > 0")
+
+    def tensors(cs):
+        lin = path_results(self, analysis, start, end, points, cs, ["von Mises"]).get("linearization")
+        if lin is None:
+            raise CommandError(f"crack_assessment: analysis {analysis!r} has no stress tensor to linearize")
+        T = np.zeros((2, 3, 3))
+        for q, part in enumerate(("membrane", "bending")):
+            v = [lin[part][k] for k in VOIGT]
+            T[q] = [[v[0], v[3], v[4]], [v[3], v[1], v[5]], [v[4], v[5], v[2]]]
+        return T, lin["thickness_mm"]
+    T, t = tensors(case)
+    e = np.subtract(end, start, dtype=float)
+    e /= np.linalg.norm(e)
+    if normal is None:
+        P = np.eye(3) - np.outer(e, e)
+        n = np.linalg.eigh(P @ (T[0] + T[1]) @ P)[1][:, -1]
+    else:
+        n = np.asarray(normal, float) - np.dot(normal, e) * e
+        if not np.linalg.norm(n) > 1e-9:
+            raise CommandError("crack_assessment: the normal must not be along the path")
+        n /= np.linalg.norm(n)
+    sm, sb = (float(n @ X @ n) for X in T)
+    dT = T - tensors(case_min)[0] if case_min else range_factor * T
+    dsm, dsb = (float(n @ X @ n) for X in dT)
+    _v, mesh, _ = view_and_mesh(self, analysis)
+    pname = mesh.part_names[int(mesh.tet_part[mesh.locator().locate(np.array([start], float), far=None).elem[0]])]
+    mat = self.project.material_of(pname)
+    Re, Rm = float(Re or mat.Re), float(Rm or mat.Rm)
+    if not (Re > 0 and Rm >= Re):
+        raise CommandError(f"crack_assessment: give Re and Rm >= Re (material {mat.name!r} of part {pname!r})")
+    W = float(width)
+    t = float(D) if geometry == "bar" and D > 0 else t
+    flaw = Flaw(crack, t, W, geometry, float(Ri), location, orientation, float(hole_radius), int(cracks), float(d),
+                bool(bending_restrained), float(weld_L) if weld_toe else 0.0)
+    E = float(mat.E) if mat.E > 0 else None                  # the FAD line (mu, N) of the part material, not steel's E
+    kw = {"E": E} if E else {}
+    try:
+        r = assess(flaw, a, c, sm=sm, sb=sb, K_mat=K_mat, Re=Re, Rm=Rm, **kw)
+        s_crit = critical_size(flaw, a, c, sm=sm, sb=sb, K_mat=K_mat, Re=Re, Rm=Rm, **kw)
+        g = grow(flaw, a, c, dsm=dsm, dsb=dsb, C=C, m=m, dK_th=dK_th, sm=sm, sb=sb, K_mat=K_mat, Re=Re, Rm=Rm, **kw)
+    except FractureError as ex:
+        raise CommandError(f"crack_assessment: {ex}") from None
+    blocks = g["life"] / cycles_per_block if cycles_per_block > 0 else g["life"]
+    rows = [Row("fad", "K_r <= f(L_r) (BS 7910 Option 1 FAD)", r["K_r"], r["f_L_r"]),
+            Row("collapse", "L_r <= L_r,max", r["L_r"], r["L_r_max"]),
+            Row("load_factor", "1 <= load factor to the FAD line", 1.0, r["load_factor"], counts=False)]
+    if design_blocks > 0:
+        rows.append(Row("life", "design blocks <= life in blocks (Paris)", design_blocks, blocks, "blocks"))
+    gr = governing(rows)
+    sol = flaw.solution
+    return {"analysis": analysis, "case": case, "case_min": case_min, "part": pname, "geometry": geometry, "crack": crack,
+            "a_mm": a, "c_mm": c, "thickness_mm": t, "width_mm": W, "source": sol.source, "points": list(sol.points),
+            "flaw": {k: v for k, v in vars(flaw).items() if k not in ("crack", "t", "W")},
+            "notes": ["edge crack: reference stress with the section free to bend (the default; it was restrained before), "
+                      "bending_restrained=true gives the BS 7910 Annex P value"] if crack == "edge" and not bending_restrained else [], "normal": n.tolist(), "sigma_m": sm, "sigma_b": sb,
+            "delta_sigma_m": dsm, "delta_sigma_b": dsb, "K_mat": K_mat, "Re": Re, "Rm": Rm, **r,
+            "critical": None if s_crit is None else {"a_mm": s_crit * a, "c_mm": s_crit * c},
+            "life_cycles": g["life"], "life_blocks": blocks, "end": g["end"],
+            "growth": {"x": g["N"], "a": g["a"], "c": g["c"]},
+            "checks": [x.to_dict() for x in rows], "utilization": gr.utilization if gr else 0.0,
+            "pass": all(x.utilization <= 1.0 for x in rows if x.counts)}

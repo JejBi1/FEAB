@@ -2,6 +2,8 @@
 import numpy as np
 import pytest
 
+_trapz = getattr(np, "trapezoid", None) or np.trapz          # numpy 2 renamed trapz
+
 from feab.app import Session
 from feab.app.session import CommandError
 from feab.post.path import PathError, linearize, points, simpson, tresca
@@ -60,8 +62,8 @@ def test_thick_tube_linearization_matches_lame(tmp_path):
     A = p * a * a / (b * b - a * a)
     hoop = lambda r: A * (1 + b * b / (r * r))                  # noqa: E731
     r_ = np.linspace(a, b, 2001)
-    m_exact = np.trapz(hoop(r_), r_) / (b - a)
-    b_exact = 6 / (b - a) ** 2 * np.trapz(hoop(r_) * ((b - a) / 2 - (r_ - a)), r_)
+    m_exact = _trapz(hoop(r_), r_) / (b - a)
+    b_exact = 6 / (b - a) ** 2 * _trapz(hoop(r_) * ((b - a) / 2 - (r_ - a)), r_)
     assert lin["bending"]["yy"] == pytest.approx(b_exact, rel=0.02)
     assert lin["membrane"]["yy"] == pytest.approx(m_exact, rel=5e-3)
 

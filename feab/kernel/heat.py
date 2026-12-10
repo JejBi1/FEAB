@@ -13,26 +13,26 @@ from __future__ import annotations
 import numba as nb
 import numpy as np
 
-from feab.kernel.assembly import (ElementError, _find, add_blocks, det_jacobian, dof_pattern, element_G, free_numbering,
-                                  node_pattern, straight_det)
+from feab.kernel.assembly import (ElementError, _find, add_blocks, chunks, det_jacobian, dof_pattern, element_G, free_numbering,
+                                  node_pattern, owners, straight_det)
 from feab.kernel.elements import (TET_DN4, TET_DN64, TET_EDGES, TET_EXTRAP, TET_MREF, TET_N64, TET_W4, TET_W64, TRI_GAUSS6, TRI_N6,
                                   TRI_W6, tri6_dN, tri6_N)
 
 
-@nb.njit(cache=True)
-def _assemble(nodes, tets, mat_of, Ktab, cap, with_M, free, g, indptr, indices, dK, dM, rhs_g, DN4, w4, N64, DN64, w64, Mref):
-    X = np.empty((10, 3))
-    G = np.empty((3, 10))
-    KG = np.empty((3, 10))
-    Ke = np.empty((10, 10))
-    Me = np.empty((10, 10))
-    fr = np.empty(10, np.int64)
-    dmin = 1e300
-    for e in range(tets.shape[0]):
+@nb.njit(parallel=True, cache=True)
+def _batch_KM(nodes, tets, start, count, mat_of, Ktab, cap, with_M, DN4, w4, N64, DN64, w64, Mref, Ke_all, Me_all, dmins):
+    """Conductivity and capacity matrices of the elements start .. start + count in parallel into Ke_all, Me_all[:count]."""
+    for k in nb.prange(count):
+        e = start + k
+        X = np.empty((10, 3))
+        G = np.empty((3, 10))
+        KG = np.empty((3, 10))
+        Ke = Ke_all[k]
+        Me = Me_all[k]
+        dmin = 1e300
         kt = Ktab[mat_of[e]]
         for i in range(10):
             n = tets[e, i]
-            fr[i] = free[n]
             for c in range(3):
                 X[i, c] = nodes[n, c]
         for i in range(10):
@@ -67,22 +67,41 @@ def _assemble(nodes, tets, mat_of, Ktab, cap, with_M, free, g, indptr, indices, 
             for j in range(i):
                 Ke[i, j] = Ke[j, i]
                 Me[i, j] = Me[j, i]
-        for i in range(10):
-            fi = fr[i]
-            if fi < 0:
-                continue
-            for j in range(10):
-                fj = fr[j]
-                if fj < 0:
-                    gv = g[tets[e, j]]
-                    if gv != 0.0:
-                        rhs_g[fi] -= Ke[i, j] * gv          # prescribed temperatures are constant in time: no M term
-                elif fj >= fi:
-                    p = _find(indices, indptr[fi], indptr[fi + 1], fj)
-                    dK[p] += Ke[i, j]
-                    if with_M:
-                        dM[p] += Me[i, j]
-    return dmin
+        dmins[k] = dmin
+
+
+@nb.njit(parallel=True, cache=True)
+def _scatter_KM(tets, start, count, with_M, free, g, indptr, indices, dK, dM, rhs_g, Ke_all, Me_all, own, nt):
+    """Add the matrices of `_batch_KM` in element order; thread t writes the rows of its nodes (`assembly.owners`)."""
+    for t in nb.prange(nt):
+        fr = np.empty(10, np.int64)
+        for k in range(count):
+            e = start + k
+            mine = False
+            for i in range(10):
+                fr[i] = free[tets[e, i]]
+                mine |= own[tets[e, i]] == t
+            if mine:
+                _scatter_KM_rows(tets[e], fr, t, own, with_M, g, indptr, indices, dK, dM, rhs_g, Ke_all[k], Me_all[k])
+
+
+@nb.njit(cache=True)
+def _scatter_KM_rows(te, fr, t, own, with_M, g, indptr, indices, dK, dM, rhs_g, Ke, Me):
+    for i in range(10):
+        fi = fr[i]
+        if fi < 0 or own[te[i]] != t:
+            continue
+        for j in range(10):
+            fj = fr[j]
+            if fj < 0:
+                gv = g[te[j]]
+                if gv != 0.0:
+                    rhs_g[fi] -= Ke[i, j] * gv              # prescribed temperatures are constant in time: no M term
+            elif fj >= fi:
+                p = _find(indices, indptr[fi], indptr[fi + 1], fj)
+                dK[p] += Ke[i, j]
+                if with_M:
+                    dM[p] += Me[i, j]
 
 
 def face_mass(nodes: np.ndarray, tris: np.ndarray) -> np.ndarray:
@@ -189,8 +208,14 @@ def assemble(nodes, tets, mat_of, Ktab, cap, fixed, g, film_tris=None, film_h=No
     dK = np.zeros(len(indices))
     dM = np.zeros(len(indices) if capacity else 1)
     rhs_g = np.zeros(nf)
-    dmin = _assemble(nodes, tets.astype(np.int64), mat_of.astype(np.int64), Ktab, np.asarray(cap, float), capacity, free, g, indptr,
-                     indices, dK, dM, rhs_g, TET_DN4, TET_W4, TET_N64, TET_DN64, TET_W64, TET_MREF)
+    tets64, mat64, cap = tets.astype(np.int64), mat_of.astype(np.int64), np.asarray(cap, float)
+    size, parts = chunks(len(tets64))
+    Ke, Me, dm = np.empty((size, 10, 10)), np.empty((size, 10, 10)), np.empty(size)
+    dmin, (own, nt) = 1e300, owners(nn)
+    for s, c in parts:
+        _batch_KM(nodes, tets64, s, c, mat64, Ktab, cap, capacity, TET_DN4, TET_W4, TET_N64, TET_DN64, TET_W64, TET_MREF, Ke, Me, dm)
+        dmin = float(np.fmin.reduce(dm[:c], initial=dmin))
+        _scatter_KM(tets64, s, c, capacity, free, g, indptr, indices, dK, dM, rhs_g, Ke, Me, own, nt)
     if not dmin > 0:
         raise ElementError(f"inverted or degenerate element (smallest Jacobian {dmin:.3g})")
     if film_tris is not None and len(film_tris):
@@ -201,14 +226,15 @@ def assemble(nodes, tets, mat_of, Ktab, cap, fixed, g, film_tris=None, film_h=No
     return free, indptr, indices, dK, (dM if capacity else None), rhs_g
 
 
-@nb.njit(cache=True)
-def _recover(nodes, tets, mat_of, Ktab, T, DN4, w, EX, EDGES, Q, cnt, R):
+@nb.njit(parallel=True, cache=True)
+def _recover_batch(nodes, tets, start, count, mat_of, Ktab, T, DN4, w, EX, qc_all, r_all):
+    """Corner fluxes qc_all (count, 4, 3, nc) and the heat terms r_all (count, 4 points, 10, nc) of a batch, in parallel."""
     nc = T.shape[1]
-    X = np.empty((10, 3))
-    G = np.empty((3, 10))
-    qq = np.empty((4, 3, nc))
-    qc = np.empty((4, 3, nc))
-    for e in range(tets.shape[0]):
+    for kk in nb.prange(count):
+        e = start + kk
+        X = np.empty((10, 3))
+        G = np.empty((3, 10))
+        qq = np.empty((4, 3, nc))
         kt = Ktab[mat_of[e]]
         for i in range(10):
             for c in range(3):
@@ -226,23 +252,38 @@ def _recover(nodes, tets, mat_of, Ktab, T, DN4, w, EX, EDGES, Q, cnt, R):
                 for a in range(3):
                     qq[q, a, k] = -(kt[a, 0] * g0 + kt[a, 1] * g1 + kt[a, 2] * g2)
                 for i in range(10):                              # internal heat K T = -int G^T q
-                    R[tets[e, i], k] -= (G[0, i] * qq[q, 0, k] + G[1, i] * qq[q, 1, k] + G[2, i] * qq[q, 2, k]) * f
+                    r_all[kk, q, i, k] = (G[0, i] * qq[q, 0, k] + G[1, i] * qq[q, 1, k] + G[2, i] * qq[q, 2, k]) * f
         for c in range(4):
             for a in range(3):
                 for k in range(nc):
                     s = 0.0
                     for q in range(4):
                         s += EX[c, q] * qq[q, a, k]
-                    qc[c, a, k] = s
-        for i in range(10):
-            n = tets[e, i]
-            cnt[n] += 1
-            for a in range(3):
-                for k in range(nc):
-                    if i < 4:
-                        Q[n, a, k] += qc[i, a, k]
-                    else:
-                        Q[n, a, k] += 0.5 * (qc[EDGES[i - 4, 0], a, k] + qc[EDGES[i - 4, 1], a, k])
+                    qc_all[kk, c, a, k] = s
+
+
+@nb.njit(parallel=True, cache=True)
+def _recover_scatter(tets, start, count, EDGES, qc_all, r_all, Q, cnt, R, own, nt):
+    """Add a batch of `_recover_batch` in element order; thread t writes the values of its nodes (`assembly.owners`)."""
+    nc = R.shape[1]
+    for t in nb.prange(nt):
+        for kk in range(count):
+            e = start + kk
+            qc = qc_all[kk]
+            for i in range(10):
+                n = tets[e, i]
+                if own[n] != t:
+                    continue
+                for q in range(4):                           # the points in order: the sums of one thread
+                    for k in range(nc):
+                        R[n, k] -= r_all[kk, q, i, k]
+                cnt[n] += 1
+                for a in range(3):
+                    for k in range(nc):
+                        if i < 4:
+                            Q[n, a, k] += qc[i, a, k]
+                        else:
+                            Q[n, a, k] += 0.5 * (qc[EDGES[i - 4, 0], a, k] + qc[EDGES[i - 4, 1], a, k])
 
 
 def recover(nodes, tets, mat_of, Ktab, T: np.ndarray):
@@ -251,8 +292,13 @@ def recover(nodes, tets, mat_of, Ktab, T: np.ndarray):
     Q = np.zeros((nn, 3, nc))
     cnt = np.zeros(nn, np.int64)
     R = np.zeros((nn, nc))
-    _recover(nodes, tets.astype(np.int64), mat_of.astype(np.int64), Ktab, np.ascontiguousarray(T, float), TET_DN4, TET_W4, TET_EXTRAP,
-             TET_EDGES, Q, cnt, R)
+    tets64, mat64, T = tets.astype(np.int64), mat_of.astype(np.int64), np.ascontiguousarray(T, float)
+    size, parts = chunks(len(tets64), 8 * 52 * nc)
+    qc, r = np.empty((size, 4, 3, nc)), np.empty((size, 4, 10, nc))
+    own, nt = owners(nn)
+    for s, c in parts:
+        _recover_batch(nodes, tets64, s, c, mat64, Ktab, T, TET_DN4, TET_W4, TET_EXTRAP, qc, r)
+        _recover_scatter(tets64, s, c, TET_EDGES, qc, r, Q, cnt, R, own, nt)
     used = cnt > 0
     Q[used] /= cnt[used, None, None]
     return Q, R

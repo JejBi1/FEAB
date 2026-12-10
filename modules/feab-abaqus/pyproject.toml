@@ -1,0 +1,19 @@
+[project]
+name = "feab-abaqus"
+version = "0.1.0.dev0"
+description = "Optional FEAB module: Abaqus cross-check (input export, odb reader through abaqus python, comparison)"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = ["feab"]
+
+[project.entry-points."feab.modules"]
+abaqus = "feab_abaqus.commands"
+
+[tool.setuptools.packages.find]
+include = ["feab_abaqus*"]
+
+[tool.setuptools.package-data]
+feab_abaqus = ["odb_extract.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

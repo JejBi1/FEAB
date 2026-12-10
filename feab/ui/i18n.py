@@ -90,6 +90,7 @@ CS = {
     "Click a point on the model in probe mode.": "V režimu sondy klikněte na bod modelu.",
     # window: menus, toolbars and texts the code makes (templates with {values})
     "&Add": "&Přidat", "&Export": "&Export", "Part": "Díl", "Face": "Plocha", "Result": "Výsledek",
+    "Mesh quality": "Kvalita sítě", "Jacobian ratio": "Poměr Jacobiánů",
     "Show the supports, loads and connections of the analysis on the model": "Zobrazit na modelu podpory, zatížení a spoje analýzy",
     "deform x ": "deformace x ", "smooth": "plynule", "bands ": "pásma ", "min ": "min ", "max ": "max ",
     "Deformation scale: multiple of the automatic one (10 % of the model size); 0 = undeformed":
@@ -119,6 +120,20 @@ CS = {
     "Solve the analysis first": "Nejdřív analýzu vyřešte", "Export results ({fmt})": "Export výsledků ({fmt})",
     "Exported {path}": "Exportováno: {path}",
     "Replace &Geometry (STEP)...": "Nahradit &geometrii (STEP)...",
+    "&Pack for Another Computer...": "&Zabalit pro jiný počítač...", "Save Res&ults...": "Uložit &výsledky...",
+    "&Load Results...": "&Načíst výsledky...", "Pack for Another Computer": "Zabalit pro jiný počítač",
+    "Save Results": "Uložit výsledky", "Load Results": "Načíst výsledky", "Load it anyway?": "Přesto načíst?",
+    "Replace {path}?": "Nahradit {path}?",
+    "solve again (their mesh was replaced by the loaded one): {names}":
+        "spočítat znovu (jejich síť nahradila načtená): {names}",
+    "Saved results {path}": "Výsledky uloženy: {path}",
+    "Results file not loaded: {error}": "Soubor výsledků nenačten: {error}",
+    "Loaded results: {names}": "Načtené výsledky: {names}",
+    "not taken (the project changed since the solve): {names}": "nepřevzato (projekt se od výpočtu změnil): {names}",
+    "Packed {path}.\n\nOn the other computer:\n  python -m feab run {name} --save-results\n\nPut the file {results} "
+    "it writes beside this project: it is loaded when the project opens (or File > Load Results).":
+        "Zabaleno: {path}.\n\nNa druhém počítači:\n  python -m feab run {name} --save-results\n\nSoubor {results}, který "
+        "výpočet zapíše, dejte vedle tohoto projektu: načte se při otevření projektu (nebo Soubor > Načíst výsledky).",
     "Replace Geometry (STEP)": "Nahradit geometrii (STEP)",
     "Geometry replaced: {name}": "Geometrie nahrazena: {name}",
     "Section": "Řez",
@@ -194,7 +209,8 @@ CS = {
     "Meshing all {n} meshes": "Síťování všech sítí ({n})", "Meshing {name!r}": "Síťování {name!r}",
     "Solving {name!r}": "Řešení {name!r}", "Cancelling: {job}...": "Ruším: {job}...", "meshing": "síťování",
     "building the model": "sestavení modelu",
-    # inspector "Fix the marked fields first.": "Nejdřív opravte označená pole.", "Added.": "Přidáno.", "Applied.": "Použito.",
+    # inspector
+    "Fix the marked fields first.": "Nejdřív opravte označená pole.", "Added.": "Přidáno.", "Applied.": "Použito.",
     "Right-click for the menu: add a {what}.": "Pravým tlačítkem otevřete nabídku: přidat {what}.",
     "material": "materiál", "selection": "výběr", "csys": "souřadný systém", "coordinate system": "souřadný systém", "mesh": "síť",
     "analysis": "analýzu", "support": "podporu", "load": "zatížení", "connection": "spoj", "probe": "sondu",
@@ -225,6 +241,30 @@ CS = {
     "New {what} ({analysis})": "Nový prvek: {what} ({analysis})",
     "Load case: an existing one or a new name": "Zatěžovací stav: existující nebo nový název",
     "Parameters": "Parametry", "Options": "Volby", "Other": "Ostatní", "Identification": "Identifikace", "Elastic": "Pružnost",
+    "Peaks": "Špičky", "No cut": "Neořezávat", "Cut 0.1 % peaks": "Oříznout 0,1 % špiček", "Cut 0.5 % peaks": "Oříznout 0,5 % špiček",
+    "Cut 1 % peaks": "Oříznout 1 % špiček", "Cut 2 % peaks": "Oříznout 2 % špiček", "Cut 5 % peaks": "Oříznout 5 % špiček",
+    "Reverse": "Obrátit", "Grey outside": "Mimo rozsah šedě",
+    "Colour map upside down (high values blue)": "Barevná škála obráceně (vysoké hodnoty modře)",
+    "Values above or below the colour range grey (else the end colours)":
+        "Hodnoty nad a pod rozsahem škály šedě (jinak krajní barvy)",
+    "Lower end of the colour scale within the data range": "Dolní mez barevné škály v rozsahu dat",
+    "Upper end of the colour scale within the data range (pull down to see past a peak)":
+        "Horní mez barevné škály v rozsahu dat (stažením dolů uvidíte rozložení pod špičkou)",
+    "Automatic range without the highest (and lowest) values: singular peaks at corners, point loads and supports turn grey and the rest gets the whole colour scale":
+        "Automatický rozsah bez nejvyšších (a nejnižších) hodnot: singulární špičky v rozích, u bodových sil a podpor zešednou a zbytek dostane celou barevnou škálu",
+    "&Materials": "&Materiály", "Material &library...": "&Knihovna materiálů...", "&Compare standards...": "&Srovnání norem...",
+    "&New material...": "&Nový materiál...", "Material library": "Knihovna materiálů",
+    "Search: name, W.Nr., ASTM, ČSN, JIS ...": "Hledat: název, W.Nr., ASTM, ČSN, JIS ...", "All groups": "Všechny skupiny",
+    "Group": "Skupina", "Details": "Podrobnosti", "Add to project": "Přidat do projektu",
+    "Ctrl or Shift + click chooses more materials to compare.": "Ctrl nebo Shift + klik vybere víc materiálů ke srovnání.",
+    "Designation by standard": "Označení podle norem", "Properties": "Vlastnosti",
+    "Re / Rm by the standard of the grade": "Re / Rm podle normy dané jakosti", "Standard": "Norma", "Source": "Zdroj",
+    "Typical values for a first design; the equivalent grades are approximate: check the standard.":
+        "Typické hodnoty pro první návrh; ekvivalentní jakosti jsou přibližné: ověřte je v normě.",
+    "Density": "Hustota", "Thermal": "Tepelné vlastnosti", "Strength": "Pevnost", "Fatigue S-N curve": "Únava – Wöhlerova křivka",
+    "Fatigue strain-life": "Únava – deformační přístup", "Hyperelasticity": "Hyperelasticita", "Creep": "Tečení",
+    "Orthotropic": "Ortotropie", "Ply strength": "Pevnost vrstvy", "(choose a material)": "(vyberte materiál)",
+    "Temperature dependence": "Teplotní závislost", "Temperature table": "Teplotní tabulka",
     "(required)": "(povinné)",
     # model tree
     "Name": "Název", "Kind": "Druh", "State": "Stav", "solved": "vyřešeno", "stale": "neaktuální", "error": "chyba",
@@ -283,9 +323,9 @@ CS = {
     "Limit point": "Mezní bod", "Step": "Krok", "Load case": "Zatěžovací stav", "Increments": "Přírůstky",
     "Iterations": "Iterace", "Cutbacks": "Zkrácení kroku", "maximum": "maximum", "minimum": "minimum",
     # the ribbon (labels, group captions, why a tool is greyed)
-    "Tools": "Nástroje", "Hot spots": "Hotspoty", "Path": "Cesta", "Section force": "Síla v řezu", "Refine": "Zjemnit",
+    "Tools": "Nástroje", "Hot spots": "Horká místa", "Path": "Dráha", "Section force": "Řezová síla", "Refine": "Zjemnit",
     "Error": "Chyba", "Convergence": "Konvergence", "Assess": "Posudky", "Margins": "Rezervy", "Plasticity": "Plasticita",
-    "EN 1990": "EN 1990", "Bolts": "Šrouby", "Welds": "Svary", "Steel": "Ocel", "Sine": "Sinus", "Output": "Výstup",
+    "EN 1990": "EN 1990", "Bolts": "Šrouby", "Welds": "Svary", "Steel": "Ocel", "Members": "Pruty", "Bolt margins": "Rezervy šroubů", "Cross-section": "Průřez", "Sine": "Sinus", "Output": "Výstup",
     "Animation": "Animace", "CSV": "CSV", "VTU": "VTU", "PNG": "PNG",
     "Needs a {kinds} result (this one: {kind})": "Potřebuje výsledek {kinds} (tento: {kind})",
     "Wait for the running job": "Počkejte na dokončení běžící úlohy",
@@ -297,13 +337,64 @@ CS = {
     "Range and min / max of the surface nodes only (what can be seen)": "Rozsah a min / max jen z uzlů povrchu (co je vidět)",
     "Right": "Vpravo", "Left": "Vlevo", "Hidden": "Skrytá", "Where the legend stands in the view": "Kde je legenda v pohledu",
     "Show only from": "Zobrazit jen od", "Draw only the surface that reaches into the value range":
-        "Kreslit jen povrch, který zasahuje do rozsahu hodnot", "to ": "do ", "Reset": "Výchozí",
+        "Kreslit jen povrch, který zasahuje do rozsahu hodnot", "to ": "do ", "Reset": "Obnovit výchozí", "&Camera": "&Kamera", "View along X": "Pohled ve směru X",
+    "View along Y": "Pohled ve směru Y", "View along Z": "Pohled ve směru Z",
     "Compare": "Porovnat", "Compare with": "Porovnat s",
     "A second view beside this one: another analysis or case, the same camera and colours":
         "Druhý pohled vedle tohoto: jiná analýza nebo stav, stejná kamera a barvy",
     "The solved analysis shown beside the main view": "Vyřešená analýza zobrazená vedle hlavního pohledu",
     "&Icon size": "&Velikost ikon", "Small": "Malé", "Medium": "Střední", "Large": "Velké",
+    # the calculator window: ribbon groups and labels, the result for people
+    "Sections and beams": "Průřezy a nosníky", "Stability": "Stabilita", "Joints": "Spoje", "Plates": "Desky",
+    "Dynamics": "Dynamika", "Machine parts": "Strojní součásti", "Beam": "Nosník", "Continuous beam": "Spojitý nosník",
+    "Curved bar": "Zakřivený prut", "Ring": "Prstenec", "Torsion": "Krut", "Column": "Vzpěr", "Bolted joint": "Šroubový spoj",
+    "Bolt group": "Skupina šroubů", "Bonded joint": "Lepený spoj", "Press fit": "Lisovaný spoj", "Snap-fit": "Zaklapávací spoj",
+    "Plate": "Deska", "Frequencies": "Frekvence", "Damping": "Tlumení", "Friction": "Tření", "Springs": "Pružiny",
+    "Example": "Příklad", "Fill the form with a worked example": "Vyplnit formulář řešeným příkladem",
+    "Quantity": "Veličina", "Value": "Hodnota", "Unit": "Jednotka", "Utilization": "Využití", "Demand": "Účinek",
+    "Limit": "Mez", "Note": "Poznámka", "Checks": "Posudky", "Curves": "Průběhy", "Notes": "Poznámky",
+    "Not calculated": "Nespočítáno", "Self-check failed": "Samokontrola selhala", "Calculated": "Spočítáno",
+    "Calculated, but the self-check failed": "Spočítáno, ale samokontrola selhala",
+    "highest utilization {u} %": "nejvyšší využití {u} %", "no": "ne", "Position": "Poloha", "Adaptive": "Adaptivně", "Crack": "Trhlina",
+    # the start page
+    "Finite elements: one model, linked analyses": "Metoda konečných prvků: jeden model, propojené analýzy", "Open project...": "Otevřít projekt...", "Import STEP...": "Importovat STEP...", "Recent": "Naposledy otevřené", "Examples: open one, it is solved at once": "Ukázky: otevřete jednu, hned se vyřeší", "Start page": "Úvodní stránka",
+    # section picker (feab/ui/section_picker.py) and the column titles of the small tables of the forms
+    "name": "název", "part": "díl", "I section": "Profil I", "U channel": "Profil U", "L angle": "Úhelník L",
+    "T section": "Profil T", "Rectangle": "Obdélník", "Circle": "Kruh", "Tube": "Trubka",
+    "Hollow rectangle (SHS, RHS)": "Uzavřený profil (SHS, RHS)", "Bent C (sheet)": "Ohýbaný C (plech)",
+    "Own dimensions": "Vlastní rozměry", "Size": "Velikost", "Choose the type of the section": "Zvolte druh průřezu",
+    "choose the type of the section": "zvolte druh průřezu", "choose the size of the profile": "zvolte velikost profilu",
+    "dimension {k} is missing": "chybí rozměr {k}", "height h": "výška h", "width b": "šířka b",
+    "web thickness t_w": "tloušťka stojiny t_w", "flange thickness t_f": "tloušťka pásnice t_f", "thickness t": "tloušťka t",
+    "diameter d": "průměr d", "outer diameter D": "vnější průměr D", "root radius r": "poloměr zaoblení r",
+    "bottom flange width b_2": "šířka dolní pásnice b_2", "bottom flange thickness t_f2": "tloušťka dolní pásnice t_f2",
+    "outer corner radius r_o": "vnější poloměr rohu r_o", "inner radius r_i": "vnitřní poloměr r_i",
+    "root radius r_1": "poloměr zaoblení r_1", "toe radius r_2": "poloměr hrany r_2",
+    "L equal": "L rovnoramenný", "L unequal": "L nerovnoramenný", "CHS (circular hollow sections)": "CHS (kruhové trubky)",
+    "SHS (EN 10219, cold-formed)": "SHS (EN 10219, za studena)", "SHS (EN 10210, hot-finished)": "SHS (EN 10210, za tepla)",
+    "RHS (EN 10219, cold-formed)": "RHS (EN 10219, za studena)", "RHS (EN 10210, hot-finished)": "RHS (EN 10210, za tepla)",
+    "Choose...": "Vybrat...", "Choose the section of the selected row": "Vybrat průřez vybraného řádku",
+    # curved members of the frame editor (feab/ui/editors.py)
+    "Curved member (arc)": "Zakřivený prut (oblouk)", "Rise of the middle f": "Vzepětí středu f", "Radius R": "Poloměr R",
+    "Semicircle": "Půlkruh", "shorter arc": "kratší oblouk", "longer arc": "delší oblouk", "Given by": "Zadáno",
+    "Bulges towards": "Vyklenutí ke směru", "the radius is smaller than half of the chord ({c})": "poloměr je menší než polovina tětivy ({c})",
+    "radius R = {R}, angle {a}, middle point {p}": "poloměr R = {R}, úhel {a}, střední bod {p}",
+    "start and end are the same node": "začátek a konec jsou tentýž uzel", "Arc through x, y, z [mm]": "Oblouk přes x, y, z [mm]",
+    "A point of a curved member between its ends (empty = straight)": "Bod zakřiveného prutu mezi jeho konci (prázdné = přímý)",
+    "Add arc...": "Přidat oblouk...", "A curved member between two nodes: rise, radius or a semicircle":
+        "Zakřivený prut mezi dvěma uzly: vzepětí, poloměr nebo půlkruh",
+    "Add the two end nodes of the arc first": "Nejdřív přidejte oba koncové uzly oblouku",
+    # the model card of the analysis schematic (feab/ui/schematic.py)
+    "Add analysis on the mesh {mesh}...": "Přidat analýzu na síť {mesh}...", "Add material...": "Přidat materiál...",
+    "Add mesh...": "Přidat síť...", "Use the mesh": "Použít síť", "{name} uses the mesh {mesh}": "{name} používá síť {mesh}",
+    "No analyses yet — right-click the model or the empty area to add an analysis":
+        "Zatím žádné analýzy — klikněte pravým tlačítkem na model nebo na prázdné místo a přidejte analýzu",
 }
+
+# form field names (the schema's own names) and enum values shown in Czech; the raw name stays in the tooltip
+FIELDS_CS = {'ambient': 'Okolní teplota', 'amplitude': 'Amplituda', 'angular_acceleration': 'Úhlové zrychlení', 'axes': 'Osy', 'axial': 'Osová', 'axis': 'Osa', 'axis_point': 'Bod na ose', 'base_case': 'Výchozí zatěžovací stav', 'base_material': 'Základní materiál', 'base_state': 'Výchozí stav', 'basis': 'Modální báze', 'beams': 'Pruty', 'behavior': 'Chování', 'blocks': 'Bloky', 'bolt_class': 'Třída pevnosti šroubu', 'case': 'Zatěžovací stav', 'cg_tol': 'Tolerance těžiště', 'clamp_min': 'Mez sevření', 'clamp_phi': 'Úhel sevření', 'closed': 'Uzavřený', 'closed_blocks': 'Uzavřené bloky', 'combination': 'Kombinace', 'connection': 'Spoj', 'cp_candidates': 'Kandidáti roviny', 'cp_criterion': 'Kritérium kritické roviny', 'cp_directions': 'Směry v rovině', 'cp_planes': 'Počet rovin', 'cp_ratio': 'Poměr kritické roviny', 'creep_max_increment': 'Největší přírůstek tečení', 'creep_time': 'Doba tečení', 'creep_tol': 'Tolerance tečení', 'csys': 'Souřadný systém', 'curve': 'Časová křivka', 'cutoff_Hz': 'Mezní frekvence', 'damping': 'Tlumení', 'density': 'Hustota', 'desired_iterations': 'Žádaný počet iterací', 'direction': 'Směr', 'duration': 'Trvání', 'edges': 'Hrany', 'emissivity': 'Emisivita', 'en_estimate': 'Odhad deformačních parametrů', 'en_mean_stress': 'Vliv středního napětí', 'end_time': 'Konečný čas', 'equilibrium_tol': 'Tolerance rovnováhy', 'equivalent': 'Ekvivalentní napětí', 'exposure_s': 'Doba zatížení', 'expression': 'Výraz', 'failure_criterion': 'Kritérium porušení', 'fatigue': 'Únava', 'filler': 'Přídavný materiál', 'filter_radius': 'Poloměr filtru', 'fittings': 'Prvky', 'fixed': 'Pevné', 'fixed_increments': 'Pevné přírůstky', 'fluid_density': 'Hustota kapaliny', 'follow_source_time': 'Sledovat čas zdroje', 'force': 'Síla', 'frames': 'Snímky', 'free_modes': 'Volné tvary', 'gradient': 'Gradient', 'gravity': 'Tíže', 'head': 'Hlava', 'head_type': 'Typ hlavy', 'high': 'Horní', 'imperfection': 'Imperfekce', 'imperfection_amplitude': 'Amplituda imperfekce', 'imperfection_mode': 'Tvar imperfekce', 'include_preload': 'Včetně předpětí', 'inertia': 'Setrvačnost', 'initial_increment': 'Počáteční přírůstek', 'initial_temperature': 'Počáteční teplota', 'interference': 'Přesah', 'iterations': 'Iterace', 'joint': 'Spojení', 'k_normal': 'Normálová tuhost', 'k_peak': 'Součinitel špičky', 'k_random': 'Součinitel náhodného kmitání', 'k_tangential': 'Tečná tuhost', 'keep_boundary': 'Ponechat okraj', 'keep_files': 'Ponechat soubory', 'kind': 'Druh', 'life_model': 'Model životnosti', 'limit_load': 'Mezní zatížení', 'lines': 'Čáry', 'load_case': 'Zatěžovací stav', 'load_factor_max': 'Největší součinitel zatížení', 'location': 'Umístění', 'low': 'Dolní', 'marin': 'Marinovy součinitele', 'mass': 'Hmotnost', 'mass_tol': 'Tolerance hmotnosti', 'master': 'Řídicí plocha', 'material_temperature': 'Teplota materiálu', 'max_displacement': 'Největší posuv', 'max_increment': 'Největší přírůstek', 'max_increments': 'Nejvíce přírůstků', 'max_iterations': 'Nejvíce iterací', 'max_patches': 'Nejvíce plošek', 'max_steps': 'Nejvíce kroků', 'max_substeps': 'Nejvíce podkroků', 'mean': 'Střední', 'mean_stress': 'Střední napětí', 'member': 'Prut', 'members': 'Pruty', 'method': 'Metoda', 'min_increment': 'Nejmenší přírůstek', 'modes': 'Počet tvarů', 'moment': 'Moment', 'move': 'Posun', 'name': 'Název', 'nlgeom': 'Velké deformace', 'node': 'Uzel', 'notch': 'Vrub', 'nut': 'Matice', 'open_root': 'Otevřený kořen', 'origin': 'Počátek', 'output_interval': 'Interval výstupu', 'parts': 'Díly', 'patch_size': 'Velikost plošky', 'penalty': 'Penalta', 'per_area': 'Na plochu', 'phase_deg': 'Fáze', 'pitch': 'Stoupání', 'plasticity': 'Plasticita', 'point': 'Bod', 'points': 'Body', 'preload': 'Předpětí', 'preload_case': 'Stav předpětí', 'psd': 'Spektrální hustota (PSD)', 'quantities': 'Veličiny', 'radial': 'Radiální', 'rayleigh_a': 'Rayleigh a', 'rayleigh_b': 'Rayleigh b', 'rays': 'Paprsky', 'refine': 'Zjemnění', 'residual_tol': 'Tolerance rezidua', 'root_contact': 'Kontakt v kořeni', 'root_mu': 'Tření v kořeni', 'root_stiffness': 'Tuhost kořene', 'samples': 'Vzorky', 'saved_states': 'Uložené stavy', 'scale': 'Měřítko', 'sectors': 'Výseče', 'segments': 'Úseky', 'selection': 'Výběr', 'selections': 'Výběry', 'sequence': 'Posloupnost', 'sequence_memory': 'Paměť posloupnosti', 'shank': 'Dřík', 'shape': 'Tvar', 'slave': 'Podřízená plocha', 'slip_F_Q': 'Prokluz F_Q', 'solver': 'Řešič', 'source': 'Zdroj', 'space_temperature': 'Teplota prostoru', 'spacing': 'Rozteč', 'spectral_method': 'Spektrální metoda', 'speed': 'Otáčky', 'springs': 'Pružiny', 'srs': 'Spektrum odezvy (SRS)', 'stiffness': 'Tuhost', 'surface_point': 'Bod na povrchu', 'surface_pressure': 'Povrchový tlak', 'table': 'Tabulka', 'tangential': 'Tečná', 'target_cg_x': 'Cílové těžiště x', 'target_cg_y': 'Cílové těžiště y', 'target_cg_z': 'Cílové těžiště z', 'target_mass': 'Cílová hmotnost', 'thickness': 'Tloušťka', 'threads': 'Vlákna', 'time': 'Čas', 'time_step': 'Časový krok', 'tolerance': 'Tolerance', 'torsion': 'Krut', 'type': 'Typ', 'value': 'Hodnota', 'volume_fraction': 'Objemový podíl', 'washer_head': 'Podložka pod hlavou', 'washer_nut': 'Podložka pod maticí', 'width': 'Šířka', 'worst': 'Nejhorší', 'x_min': 'x min', 'theta': 'theta', 'fu': 'f_u', 'fy': 'f_y', 'gamma_M0': 'gamma_M0', 'gamma_M2': 'gamma_M2'}
+ENUMS_CS = {'static': 'Statika', 'heat': 'Vedení tepla', 'transient_heat': 'Přechodné vedení tepla', 'transient': 'Přechodová dynamika', 'explicit_dynamics': 'Explicitní dynamika', 'modal': 'Vlastní kmitání', 'harmonic': 'Harmonická odezva', 'random_vibration': 'Náhodné kmitání', 'response_spectrum': 'Spektrum odezvy', 'frame_static': 'Statika rámu', 'frame_modal': 'Vlastní kmitání rámu', 'frame_buckling': 'Vzpěr rámu', 'buckling': 'Vzpěr', 'arc_length': 'Délka oblouku (velké deformace)', 'topology': 'Topologická optimalizace', 'nonlinear_static': 'Nelineární statika', 'nonlinear_dynamic': 'Nelineární dynamika', 'shell_static': 'Statika skořepin', 'shell_modal': 'Vlastní kmitání skořepin', 'twod_static': '2D statika', 'twod_modal': '2D vlastní kmitání', 'model_check': 'Kontrola modelu', 'fatigue': 'Únava'}
+ROLES_CS = {'base_state': 'výchozí stav', 'basis': 'modální báze', 'source': 'zdroj', 'temperature': 'teplota', 'prestress': 'předpětí'}
 CATALOGS = {"cs": CS}
 _lang = "en"
 
@@ -325,6 +416,21 @@ def help_catalog(lang: str) -> dict[str, str]:
     if lang == "en" or not path.is_file():
         return {}
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def field_title(name: str) -> str:
+    """The label of a form field without a schema title: Czech words for the field name, a symbol (F, M, mu) as it is."""
+    return FIELDS_CS.get(name, name) if _lang == "cs" else name
+
+
+def enum_title(value) -> str:
+    """The label of an enum value: 'Statika (static)' in Czech for the known ones, the value itself otherwise."""
+    t = ENUMS_CS.get(value) if _lang == "cs" and isinstance(value, str) else None
+    return f"{t} ({value})" if t else str(value)
+
+
+def role_title(role: str) -> str:
+    return ROLES_CS.get(role, role) if _lang == "cs" else role
 
 
 def tr(text: str, **values) -> str:

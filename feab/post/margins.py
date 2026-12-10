@@ -81,10 +81,12 @@ def superpose(S_unit: np.ndarray, g: np.ndarray) -> np.ndarray:
     return np.einsum("nic,c->ni", S_unit, np.asarray(g, float))
 
 
-def part_margins(vm: np.ndarray, part: np.ndarray, Re: list, Rm: list, f: Factors, keep: np.ndarray | None = None) -> list[dict]:
+def part_margins(vm: np.ndarray, part: np.ndarray, Re: list, Rm: list, f: Factors, keep: np.ndarray | None = None,
+                 at_nodes: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None) -> list[dict]:
     """Margins per part for one case: vm (n,) von Mises of the limit load, part (n,) part index of each node (-1 = none),
     Re / Rm per part (0 = not given), keep (n,) bool = the nodes that count. Rows {part, node, sigma, sigma_design,
-    MoS_yield, MoS_ultimate} at the largest stress of the part."""
+    MoS_yield, MoS_ultimate} at the largest stress of the part. `at_nodes` = (Re (n,), Rm (n,), T (n,)): the strengths at
+    the node temperatures (temperature-dependent materials): the row is the node of the smallest margin, with its T."""
     f.check()
     keep = np.ones(len(vm), bool) if keep is None else keep
     rows = []
@@ -92,12 +94,22 @@ def part_margins(vm: np.ndarray, part: np.ndarray, Re: list, Rm: list, f: Factor
         idx = np.nonzero((part == p) & keep)[0]
         if not len(idx):
             continue
-        j = int(idx[np.argmax(vm[idx])])
+        re, rm = float(Re[p]), float(Rm[p])
+        if at_nodes is None:
+            j = int(idx[np.argmax(vm[idx])])
+        else:
+            R = at_nodes[0] if re > 0 else at_nodes[1]          # the yield governs where it is given (as the rows below)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                ratio = np.where(vm[idx] > 0, R[idx] / np.where(vm[idx] > 0, vm[idx], 1.0), np.inf)
+            j = int(idx[np.argmin(ratio)]) if np.isfinite(ratio).any() else int(idx[np.argmax(vm[idx])])
+            re, rm = (float(at_nodes[0][j]) if re > 0 else 0.0), (float(at_nodes[1][j]) if rm > 0 else 0.0)
         s = float(vm[j])
         sd = f.load * s
         row = {"part": p, "node": j, "sigma_MPa": s, "sigma_design_MPa": sd}
-        row["MoS_yield"] = (float(Re[p]) / (f.FOSY * sd) - 1.0) if Re[p] > 0 and sd > 0 else None
-        row["MoS_ultimate"] = (float(Rm[p]) / (f.FOSU * sd) - 1.0) if Rm[p] > 0 and sd > 0 else None
+        row["MoS_yield"] = (re / (f.FOSY * sd) - 1.0) if re > 0 and sd > 0 else None
+        row["MoS_ultimate"] = (rm / (f.FOSU * sd) - 1.0) if rm > 0 and sd > 0 else None
+        if at_nodes is not None:
+            row.update(Re=re, Rm=rm, T_degC=float(at_nodes[2][j]))
         rows.append(row)
     return rows
 

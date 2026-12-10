@@ -31,13 +31,17 @@ def duplicate(mesh: Mesh, pieces: list) -> tuple[Mesh, np.ndarray, np.ndarray, n
     """(split mesh, alias, part, share) for pieces [(part index, or a tuple of part indices that share the copies,
     nodes to copy for the elements of these parts)]."""
     alias, part, share, k = [], [], [], 0
+    in_part: dict[int, np.ndarray] = {}                 # part -> (n,) bool: a node of its elements (once per part)
     for ips, nodes in pieces:
         ips = tuple(int(i) for i in np.atleast_1d(ips))
         nodes = np.unique(np.asarray(nodes, np.int64))
         if not len(nodes):
             continue
         for ip in ips:
-            if not np.isin(nodes, np.unique(mesh.tets[mesh.tet_part == ip])).all():
+            if ip not in in_part:
+                in_part[ip] = np.zeros(len(mesh.nodes), bool)
+                in_part[ip][mesh.tets[mesh.tet_part == ip]] = True
+            if nodes.min() < 0 or nodes.max() >= len(mesh.nodes) or not in_part[ip][nodes].all():
                 raise MeshError(f"split: a node to copy is not a node of part {mesh.part_names[ip]!r}")
         alias.append(nodes)
         part.append(np.full(len(nodes), ips[0], np.int32))

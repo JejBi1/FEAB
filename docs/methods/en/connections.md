@@ -536,6 +536,14 @@ check.
   also the nodes on the perimeter of the contact and beyond the ends of the strips. A node that a third part also
   uses keeps its connection (no copy).
 - Bonded root (`open_root` false): the contact stays bonded over its full area (the model before the open root).
+- Root contact (`root_contact`, default true; only in the CalculiX analysis `nonlinear_static`): the open root gets a
+  surface-to-surface penalty contact pair, the same as the connection `contact` (pressure p = K x overclosure, K =
+  `root_stiffness`, 0 = 10 x the smallest E per mm; Coulomb friction `root_mu`, 0 = frictionless). Slave = the faces of
+  the elements of A on the open root (the copies), master = the faces of B on them. One pair per part pair (named
+  `Root A - B`). Thus the open root faces cannot pass through each other in compression and open freely in tension.
+  The linear analyses (static, modal, fatigue, ...) have no contact: there the open root faces may pass through each
+  other, and the strips carry all of the compression. `root_contact` false keeps this behaviour also in
+  `nonlinear_static`.
 - The connection `contact` with `parts` (A, B) opens a contact face with the same node copy, for the elements of part B
   ([analyses: nonlinear_static](analyses.md#nonlinear_static)). A weld and a contact on the same part pair are refused.
 - A weld line lies on the edge of the contact face. Give it as a polyline (`lines`), or as the common edge of two face
@@ -600,8 +608,13 @@ check.
 - Limitation: the strip is a model of the weld, not a weld body. The stiffness of the weld profile is not in the
   model, and the strip lies inside the contact (a real fillet weld is beside it). When the strips of the two lines of
   a narrow part overlap (web thickness <= 2 z), the full contact stays bonded. The result has the key `limitation`.
-- Limitation: the open contact transfers no pressure (no contact analysis). Under compression this is conservative
-  for the weld.
+- Limitation: in a linear analysis the open contact transfers no pressure (no contact analysis), the root faces may
+  pass through each other. Under compression this is conservative for the weld. The root contact of
+  `nonlinear_static` reuses the contact pair of the connection `contact` (no new mechanism): the deck writer, the
+  penalty and friction law and the contact fields of the results are the same.
+- Root contact: the root line (the edge of the strip) is a node line of both faces, slave and master share it. The
+  contact force there acts on the same node from both sides and cancels, but CalculiX counts it in the pair force CF.
+  Thus CF is a little larger than the force through the open root (1.7 % on the coarse mesh of the validation).
 - The in-plane line force f_o under tension of a T-joint is not an effect of the bonded middle of the contact. It
   stays with the open root and with nu = 0 (see Validation): it is the in-plane interaction of the strip and the
   flange.
@@ -644,11 +657,20 @@ check.
    case the segment table (s0, s1, force, f_n, f_o, f_l, sigma_perp, tau_perp, tau_par, sigma_eq, rows, utilization,
    governing row), the governing segment, the force of the weld, the force through the full contact, the share and
    the self-checks. Also a table weld x case with the governing segment, and `open_root` of the model.
-7. Hot-spot: once per weld (not per case) the toes of every segment and plate (toe, u, t and its source, points,
+7. Root contact (`nonlinear_static`, open root, `root_contact`): `Weld.discretize` (the split mesh, after
+   `split_pieces`) takes the faces of the elements of A with a copied corner node whose original nodes are a face of an
+   element of B: slave = the face of A, master = the face of B. They go to `Context.contacts` with `weld_root`
+   (parts) and `welds`; a second weld of the same pair only adds its name. `discrete._add_contacts` writes the arrays
+   `ct{i}_s`, `ct{i}_m`, `ct{i}_n` as for every pair, and the CalculiX deck writes the pair
+   ([analyses: nonlinear_static](analyses.md#nonlinear_static)). The result: the contact fields (pressure, opening,
+   slip, status) at the copied root nodes, the pair force in `info["contacts"]` and `info["weld_root_contact"]`
+   (pair name: parts and welds). `assess_welds` assesses static analyses only; its `limitation` says that a linear
+   analysis has no root contact.
+8. Hot-spot: once per weld (not per case) the toes of every segment and plate (toe, u, t and its source, points,
    scheme, h, elements, FAT after the thickness correction); then per case sigma_hs of every toe. Output per weld
    `hot_spot` (detail, FAT, exponent, limit, leg, sources, toes) and per segment and case `hot_spot` (sigma_hs, the two
    point stresses, scheme, t, h, FAT, D).
-8. Pairs: after the cases, from the stored throat stresses of every segment and case and the sigma_hs of the toes.
+9. Pairs: after the cases, from the stored throat stresses of every segment and case and the sigma_hs of the toes.
    Output per weld `fatigue_pairs`: per segment the root part (deltas, ranges, D or CV) and the toe parts (ranges, FAT,
    D), the utilization and the governing segment. The weld utilization is the largest of the cases and of the pairs;
    the table weld x case gets the line "fatigue pairs".
@@ -672,6 +694,9 @@ check.
 - Fatigue settings without a spectrum and without pairs; a pair with an unknown case, without case_a or with cycles
   <= 0; IIW constant amplitude with more than one pair: error. Pairs of the weld with a case that is not assessed
   (argument `cases`), or pairs of the command for a weld without fatigue settings: warning, not assessed.
+- Root contact: only in `nonlinear_static`, only with the open root and only when the root has copied nodes (a
+  butt weld without `width` or overlapping strips: no pair). The pair is checked as every contact pair (faces of
+  elements).
 - Hot-spot: a butt weld (warning, not assessed); no plate thickness (the ray does not leave the part) or a reference
   point outside the part (a short plate): warning, the toe is not assessed.
 
@@ -715,6 +740,18 @@ check.
   - `assess_welds` through the session; the split model in CalculiX (cross-check): displacements 2.3e-7, von Mises
     1.0e-5, reactions 1.1e-8 (agrees). The Nastran export writes the copies as their own GRID (the comparison matches
     by GRID id; matching by coordinates is not possible with coincident nodes).
+- `tests/test_fe_weld_root_contact.py`, root contact in `nonlinear_static` (CalculiX): T-joint flange 60 x 20 x 10,
+  web 20 x 20 x 30, element 5 x 10 x 5 mm, one fillet weld a = 3 at x = 20 (bonded column x 20 ... 25, open root
+  x 25 ... 40), flange bottom clamped, web top pushed and then pulled by 20 kN. Measured and checked:
+  - the pair has 12 slave and 12 master faces, every copied root node is a slave node; without `root_contact` and in
+    no other analysis type there is no pair;
+  - push without the root contact: the copied nodes move 0.210 mm into the flange; with it the penetration is
+    5.6e-5 mm (= p / K, p max 85 MPa, K = 2.1e6 MPa/mm), the largest |u| falls from 0.346 to 0.009 mm;
+  - push, statics of the web: the force at the copies (13 847 N) + the force through the bonded strip (6153 N) = 20 kN
+    to 1e-5; the pair force CF = 14 082 N = the force at the copies + 1.7 % at the shared root line (see Why this
+    option); tangential force 0.09 N;
+  - pull: the root opens, the contact pressure and the pair force are 0, and the displacements are the same as
+    without the root contact (difference 0).
 - `tests/test_weld_hot_spot.py`, pairs on the T-joint: the pair damage of every segment = `welds.damage` of the hand
   differences of the segment stresses to 1e-12; the pair "Tension - zero, 1e6 cycles" = the spectrum row of the case
   to 1e-12; the command pairs replace the weld pairs.

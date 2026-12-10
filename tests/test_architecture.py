@@ -217,11 +217,12 @@ def test_the_public_session_api_exists():
 
 def test_no_import_of_a_private_name_of_another_package():
     """`from feab.kernel.solver import _Upper` ties the caller to something its owner may change at will: the name is public or
-    the caller does not use it (same package: allowed)."""
+    the caller does not use it (same package: allowed). The optional modules (modules/*/feab_*) are checked too."""
     bad = []
-    for top in ("feab", "feab_plugins"):
-        for f in sorted((ROOT / top).rglob("*.py")):
-            rel = f.relative_to(ROOT).with_suffix("").parts
+    tops = [ROOT / "feab", ROOT / "feab_plugins", *sorted(ROOT.glob("modules/*/feab_*"))]
+    for top in tops:
+        for f in sorted(top.rglob("*.py")):
+            rel = f.relative_to(top.parent).with_suffix("").parts
             for node in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
                 if not (isinstance(node, ast.ImportFrom) and node.module and node.level == 0 and node.module.split(".")[0] in ("feab", "feab_plugins")):
                     continue
@@ -256,6 +257,7 @@ def test_no_unused_imports_variables_or_arguments():
     import pytest
     if importlib.util.find_spec("vulture") is None:
         pytest.skip("vulture is not installed")
-    r = subprocess.run([sys.executable, "-m", "vulture", "feab", "feab_plugins", "--min-confidence", "80"], capture_output=True,
+    mods = [str(p.relative_to(ROOT)) for p in sorted(ROOT.glob("modules/*/feab_*"))]
+    r = subprocess.run([sys.executable, "-m", "vulture", "feab", "feab_plugins", *mods, "--min-confidence", "80"], capture_output=True,
                        text=True, cwd=ROOT)
     assert r.returncode == 0, r.stdout + r.stderr

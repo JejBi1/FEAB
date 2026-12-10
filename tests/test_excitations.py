@@ -9,7 +9,8 @@ SINE = {"direction": [0, 0, 1], "g": 1.0}
 FEATURES = {"sine_base": SINE, "random_base": {"direction": [0, 0, 1], "psd": [[20, 0.01], [2000, 0.01]]},
             "shock_base": {"direction": [0, 0, 1], "srs": [[100, 10], [1000, 50]]},
             "base_acceleration_history": {"direction": [0, 0, 1], "table": [[0, 0], [0.01, 1]]},
-            "load_history": {"load_case": "Load", "points": [[0, 0], [1, 1]]}}
+            "load_history": {"load_case": "Load", "points": [[0, 0], [1, 1]]},
+            "initial_velocity": {"v": [0, 0, -1000], "parts": ["Block"]}}
 
 
 def test_every_excitation_feature_has_an_analysis_type():

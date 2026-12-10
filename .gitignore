@@ -1,10 +1,13 @@
-# Reference books of the owner: never in git, never in a package (copyright)
+# Local PDF documents
 *.pdf
-# Third-party binaries (MYSTRAN)
+
+# Third-party solver binaries
 tools/
-# Temporary files of agents (excluded from the Synology backup)
+
+# Temporary and scratch files
 .scratch/
-# Python / tool caches
+
+# Python and build artifacts
 __pycache__/
 *.py[cod]
 *.egg-info/
@@ -13,10 +16,12 @@ dist/
 .venv/
 .pytest_cache/
 .ruff_cache/
-# Local agent / MCP configuration of this machine
+
+# Local editor and tool configuration
 .codex/
-.claude/settings.local.json
-# Launchers written by installer/install.py
+.claude/
+
+# Local launchers created by installer/install.py
 /FEAB.bat
 /FEAB MCP.bat
 /FEAB shell.bat

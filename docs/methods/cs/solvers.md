@@ -50,6 +50,8 @@ Stejná cesta funguje pro komplexní symetrické matice (A = A^T, ne hermitovsk�
 7. Každé řešení zpřesňuje výsledek ve float64, dokud zpětná chyba neklesne na 1e-12 (viz `memory_plan_precision`).
    Když zpřesňování skončí na limitu kroků mezi 1e-12 a 1e-8, řešení se přijme a jeho info má `warning`
    (také v `Factorization.warnings`). Nad 1e-8 je řešení chyba.
+   Rozklad float32 musí navíc zajistit konvergenci zpřesňování (odhad relativní chyby X nejvýše 1e-8); jinak se rozklad
+   zopakuje ve float64 (když se vejde do rozpočtu, jinak `SolverError`) a řešení začne znovu.
 
 `Factorization.refactor(data)` rozloží nové hodnoty se stejnou strukturou. Ponechá symbolickou analýzu, plán paměti
 a přesnost a použije stejnou kontrolu inerce a stejné opakování float32.
@@ -92,7 +94,7 @@ Co uživatel nevidí:
 - Inerce každého rozkladu (také po `refactor`): (n, 0, 0) a žádný porušený pivot, jinak `SolverError`
   (float32: nejdříve opakování ve float64).
 - Zpětná chyba po zpřesnění: nad 1e-8 je chyba („the system is nearly singular“);
-  mezi tolerancí a 1e-8 varování v info řešení.
+  mezi tolerancí a 1e-8 varování v info řešení. float32: zpřesňování musí konvergovat, jinak float64.
 - Varování každého rozkladu a průchodu (float32 zopakovaný ve float64, přijatá zpětná chyba) se dostanou do
   výsledků každé analýzy: `info["warnings"]` s předponou rozkladu („stiffness factor: ...“) a do kontrol
   její karty projektu (`tests/test_solver_warnings.py`).
@@ -203,6 +205,10 @@ Info výsledku zaznamená metodu, posun, počet řešení, Sturmovu mez a pokusy
 - Neúplnost po 4 pokusech: `EigenError`.
 - Každá dvojice: relativní reziduum ||K phi - lambda B phi|| / max(||K phi||, |lambda| ||B phi||) <= 1e-8 (`RES_TOL`),
   nebo zpětná chyba ||r|| / ((||K||_1 + |lambda| ||B||_1) ||phi||) <= 1e-12 (`BACKWARD_TOL`).
+- Téměř nulový tvar (lambda < 1e-6 měřítka, tuhý pohyb, který podpory nechaly volný) nemá smysluplné relativní
+  reziduum, proto se posuzuje jen zpětnou chybou. Když má podepřené těleso takové tvary, řešení se zopakuje s posunem
+  volného tělesa (1e-6 místo 1e-9 z min(Kii / Mii), `info["zero_modes_shift"]`): s malým posunem je rozklad téměř
+  singulární a rezidua pružných dvojic rostou asi na eps lambda / posun. Chybná dvojice dál neprojde.
 
 ### Ověření
 - `tests/test_modal.py::test_sparse_path_equals_the_dense_solution`: asi 2 300 volných stupňů volnosti, vlastní čísla jako LAPACK s rtol 1e-8 (změřeno 6e-10), součty efektivních hmot s rtol 1e-7.

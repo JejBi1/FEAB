@@ -27,7 +27,8 @@ def test_calculator_kinds_describe_their_fields():
     k = s.run("calculator_kinds")
     assert set(k) == {"section", "beam", "continuous_beam", "curved_beam", "column", "ring", "bolt_joint", "bolt_group",
                       "weld", "plate", "press_fit", "natural_frequency", "torsion_section", "helical_spring", "bonded_lap",
-                      "snap_fit", "friction", "damping"}
+                      "snap_fit", "friction", "damping", "key_spline", "pin", "rivet", "flange", "fatigue_life", "hardness",
+                      "shaft", "critical_speed", "rolling_bearing", "beam_torsion"}
     assert k["beam"]["properties"]["E"]["unit"] == "MPa"
     assert k["beam"]["required"] == ["length", "E"]
     assert k["column"]["properties"]["curve"]["enum"] == ["a0", "a", "b", "c", "d"]

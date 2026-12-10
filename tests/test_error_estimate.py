@@ -1,5 +1,6 @@
 """Zienkiewicz-Zhu error estimate: zero for an exactly represented field, decreasing with refinement, the session command."""
 import numpy as np
+import pytest
 
 from feab.analyses import static
 from feab.discrete import build
@@ -28,7 +29,7 @@ def test_gauss_stresses_equal_the_recovery_and_uniform_tension_has_no_error():
     S, _ = recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, r.U[:, :, 0].reshape(-1, 1))
     assert np.allclose(S[:, :, 0], r.S[:, :, 0])
     e = zz(dm, r)
-    assert e["eta"] < 1e-9 and e["node_eta"].max() < 1e-6
+    assert e["eta"] < 1e-9 and e["element_eta"].max() < 1e-6
 
 
 def test_the_error_of_a_cantilever_decreases_with_refinement():
@@ -48,3 +49,29 @@ def test_error_estimate_command_names_the_worst_elements(tmp_path):
     assert 0 < c["eta"] < 1 and len(c["worst"]) == 3
     assert c["worst"][0]["eta_e"] >= c["worst"][1]["eta_e"] >= c["worst"][2]["eta_e"]
     assert c["worst"][0]["centroid"][2] < 20.0              # the clamped end governs
+
+
+@pytest.mark.slow
+def test_adapt_mesh_refines_where_the_error_is_and_the_error_falls(tmp_path):
+    from feab.app import CommandError, Session
+    s = Session(workdir=tmp_path, in_process=True)
+    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 20, 20, 100]])
+    s.run("set_mesh", size=10.0)
+    s.run("add_material", name="Steel", E=210000.0, nu=0.3)
+    s.run("add_selection", name="Root", plane={"point": [0, 0, 0], "normal": [0, 0, 1]})
+    s.run("add_selection", name="Tip", plane={"point": [0, 0, 100], "normal": [0, 0, 1]})
+    s.run("add_analysis", name="S", type="static")
+    s.run("add_support", analysis="S", kind="fixed", selection="Root")
+    s.run("add_load", analysis="S", case="F", kind="force", selection="Tip", F=[0, 1000.0, 0])
+    out = s.run("adapt_mesh", analysis="S", target=1e-3, cycles=2, spheres=8)
+    rows = out["cycles"]
+    assert len(rows) == 3 and not out["reached"] and out["spheres_added"] > 0
+    assert rows[0]["eta"] > rows[1]["eta"] > rows[2]["eta"] and rows[2]["nodes"] > rows[0]["nodes"]
+    sp = s.project_data().mesh.spheres
+    assert len(sp) == out["spheres_added"] and min(c.center[2] for c in sp) < 30.0       # at the clamped end first
+    assert s.state("S") == "up_to_date"                                                  # the refined mesh stays, solved
+    done = s.run("adapt_mesh", analysis="S", target=0.9, cycles=3)
+    assert done["reached"] and len(done["cycles"]) == 1                                  # already below: nothing to do
+    with pytest.raises(CommandError, match="target"):
+        s.run("adapt_mesh", analysis="S", target=2.0)
+    s.close()

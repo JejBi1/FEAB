@@ -186,22 +186,38 @@ def solve_static(dm, budget_gb=None):
         hotn = np.zeros(n, bool)
         hotn[dm.arrays["twod_tris"][s["hot"]]] = True
         dTn = np.where(hotn[:, None], dT[None, :nc], 0.0)
-    return StaticResults(list(dm.case_names), U, S, von_mises(S), reactions, balance, info, dTn)
+    res = StaticResults(list(dm.case_names), U, S, von_mises(S), reactions, balance, info, dTn)
+    return res.with_sides(stress_sides(dm, u, s))
 
 
-def _stresses(dm, s, u, dT):
-    """(n, 6, nc) the nodal stresses, mean over the elements at a node (see the module text)."""
+def stress_sides(dm, u, s=None):
+    """At the nodes shared by several parts: the nodal stresses averaged over the elements of each part alone
+    (`feab.kernel.recovery.part_sides`); None without such a node. `u` (3n, nc), `s` = the `system` of the solve."""
+    from feab.kernel.recovery import part_sides
+    part = dm.arrays.get("twod_part")
+    if part is None or len(np.unique(part)) < 2:
+        return None
+    s = system(dm) if s is None else s
+    dT = dm.arrays["twod_dT"]
+    return part_sides(dm.arrays["twod_tris"], part, len(dm.nodes), lambda sel: _stresses(dm, s, u, dT[:u.shape[1]], sel))
+
+
+def _stresses(dm, s, u, dT, els=None):
+    """(n, 6, nc) the nodal stresses, mean over the elements at a node (see the module text); `els` = only these
+    elements (the per-part average at the nodes shared by parts)."""
     kind = dm.info["kind"]
-    tris = dm.arrays["twod_tris"]
+    els = np.arange(len(dm.arrays["twod_tris"])) if els is None else np.asarray(els)
+    tris = dm.arrays["twod_tris"][els]
     X = dm.nodes[tris][:, :, :2]
     n, nc = len(dm.nodes), u.shape[1]
-    D, E, nu, alpha, hot = s["D"], s["E"], s["nu"], s["alpha"], s["hot"]
+    D, E, nu, alpha, hot = s["D"][els], s["E"][els], s["nu"][els], s["alpha"][els], s["hot"][els]
+    dofs = s["dofs"][els]
     S = np.zeros((n, 6, nc))
     cnt = np.bincount(tris.ravel(), minlength=n).astype(float)
     for a, (xi, eta) in enumerate(NODE_NAT):
         B, _, _, _ = _B(kind, X, xi, eta)
         for k in range(nc):
-            eps = np.einsum("mij,mj->mi", B, u[s["dofs"], k])
+            eps = np.einsum("mij,mj->mi", B, u[dofs, k])
             eth = _thermal_strain(kind, nu, alpha, dT[k]) * hot[:, None]
             sig = np.einsum("mij,mj->mi", D, eps - eth)
             out = np.zeros((len(tris), 6))
@@ -211,7 +227,8 @@ def _stresses(dm, s, u, dT):
                 out[:, [0, 1, 3]] = sig
                 if kind == "plane_strain":
                     out[:, 2] = nu * (sig[:, 0] + sig[:, 1]) - E * alpha * dT[k] * hot
-            np.add.at(S[:, :, k], tris[:, a], out)
+            for c in range(6):
+                S[:, c, k] += np.bincount(tris[:, a], out[:, c], minlength=n)
     return S / np.maximum(cnt, 1)[:, None, None]
 
 

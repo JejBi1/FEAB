@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from feab.mesh.small import inv2
+
 CRITERIA = ("tsai_wu", "tsai_hill", "max_stress")
 
 
@@ -118,7 +120,7 @@ def tri6_surface_strain(X: np.ndarray, u: np.ndarray, e1: np.ndarray, e2: np.nda
     dN = tri6_dN(1 / 3, 1 / 3)                                          # (2, 6)
     P = np.stack([e1, e2], axis=1)                                      # (3, 2)
     J = np.einsum("ai,mib->mab", dN, X @ P)                             # (m, 2, 2) d(x, y) / d(r, s)
-    G = np.linalg.solve(J, np.broadcast_to(dN, (len(X), 2, 6)))         # (m, 2, 6) d N / d(x, y)
+    G = inv2(J)[0] @ dN                                                 # (m, 2, 6) d N / d(x, y)
     ul = u @ P                                                          # (m, 6, 2)
     g = np.einsum("mai,mib->mab", G, ul)                                # (m, 2 (d/dx, d/dy), 2 (u_x, u_y))
     return np.stack([g[:, 0, 0], g[:, 1, 1], g[:, 1, 0] + g[:, 0, 1]], axis=1)

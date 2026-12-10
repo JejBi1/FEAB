@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from feab.model import field_role
+from feab.ui.richtext import symbol_html
 from feab.ui import i18n
 
 BIG = 1e300
@@ -169,7 +170,7 @@ class EnumEditor(Editor):
             self.combo.addItem("", None)
         labels = _ENUM_LABELS.get(tuple(spec["enum"]), {})
         for c in spec["enum"]:
-            self.combo.addItem(labels.get(c, str(c)), c)
+            self.combo.addItem(labels.get(c, i18n.enum_title(c)), c)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.combo, 1)
@@ -565,6 +566,7 @@ class _Col:
     choices: list[str] = dc_field(default_factory=list)
     lo: float | None = None
     hi: float | None = None
+    nullable: bool = False         # an empty cell of a number column = not given (None)
 
 
 class _ComboDelegate(QStyledItemDelegate):
@@ -595,8 +597,9 @@ class TableEditor(Editor):
         super().__init__(parent)
         self.cols, self.decode, self.encode, self.new_row, self.spec, self.mapping = cols, decode, encode, new_row, spec, mapping
         self.table = QTableWidget(0, len(cols), self)
-        self.table.setHorizontalHeaderLabels([c.title for c in cols])
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.table.setHorizontalHeaderLabels(["\n".join(i18n.tr(ln) for ln in c.title.split("\n")) for c in cols])
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)   # whole headers and values
+        self.table.horizontalHeader().setStretchLastSection(True)
         self.table.verticalHeader().setDefaultSectionSize(24)
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -654,7 +657,7 @@ class TableEditor(Editor):
             cells = [(self.table.item(r, c).text().strip() if self.table.item(r, c) else "") for c in range(len(self.cols))]
             for col, text in zip(self.cols, cells):
                 try:
-                    if col.kind in ("number", "int"):
+                    if col.kind in ("number", "int") and not (col.nullable and not text):
                         try:
                             v = float(text)
                         except ValueError:
@@ -706,9 +709,18 @@ def _titled(name: str, unit: str) -> str:
     return f"{name} [{unit}]" if unit else name
 
 
+HEAD_WIDTH = 12                     # characters per line of a table header (a readable title wraps, it is not clipped)
+
+
 def _head(name: str, unit: str) -> str:
-    """The header of a table column: the unit on a second line (a narrow panel clips a long title)."""
-    return f"{name}\n[{unit}]" if unit else name
+    """The header of a table column: the title wrapped at spaces, the unit on its own line."""
+    lines: list[str] = []
+    for word in name.split():
+        if lines and len(lines[-1]) + 1 + len(word) <= HEAD_WIDTH:
+            lines[-1] += " " + word
+        else:
+            lines.append(word)
+    return "\n".join(lines + ([f"[{unit}]"] if unit else []))
 
 
 def _is_vec(spec: dict) -> bool:
@@ -743,13 +755,14 @@ def _table_for(name: str, spec: dict, ctx: FormContext) -> TableEditor | None:
         flat: list[tuple[str, int | None, _Col]] = []                           # (property, component of a vector or None, column)
         for k, s in items["properties"].items():
             role = TABLE_ROLES.get(f"{name}.{k}", "") or field_role(k)
+            head = str(s.get("title") or k)
             if s.get("enum"):
-                flat.append((k, None, _Col(_head(k, s.get("unit", "")), "choice", [str(c) for c in s["enum"]])))
-            elif s.get("type") in ("number", "integer") and not s.get("nullable"):
-                flat.append((k, None, _Col(_head(k, s.get("unit", "")), "int" if s["type"] == "integer" else "number",
-                                           lo=s.get("minimum"), hi=s.get("maximum"))))
+                flat.append((k, None, _Col(_head(head, s.get("unit", "")), "choice", [str(c) for c in s["enum"]])))
+            elif s.get("type") in ("number", "integer"):
+                flat.append((k, None, _Col(_head(head, s.get("unit", "")), "int" if s["type"] == "integer" else "number",
+                                           lo=s.get("minimum"), hi=s.get("maximum"), nullable=bool(s.get("nullable")))))
             elif s.get("type") == "string" and not s.get("nullable"):
-                flat.append((k, None, _Col(k, "choice" if role in ROLE_CONTEXT else "text", ctx.choices(role) if role in ROLE_CONTEXT else [])))
+                flat.append((k, None, _Col(head, "choice" if role in ROLE_CONTEXT else "text", ctx.choices(role) if role in ROLE_CONTEXT else [])))
             elif _is_vec(s) and not s.get("nullable"):
                 n = int(s["minItems"])
                 flat += [(k, i, _Col(_head(f"{k}.{AXES[i] if n <= 3 else i + 1}", s.get("unit", "") if i == n - 1 else ""))) for i in range(n)]
@@ -761,13 +774,17 @@ def _table_for(name: str, spec: dict, ctx: FormContext) -> TableEditor | None:
             out = []
             for k, comp, col in flat:
                 v = row.get(k, default_for(props[k]))
-                out.append(fmt(v[comp]) if comp is not None else (fmt(v) if col.kind in ("number", "int") else str(v)))
+                out.append(fmt(v[comp]) if comp is not None else "" if v is None else
+                           (fmt(v) if col.kind in ("number", "int") else str(v)))
             return out
+
+        enum_value = {k: {str(c): c for c in s["enum"]} for k, s in props.items() if s.get("enum")}   # text of a cell -> value
 
         def encode(cells: list[str]) -> dict:
             row: dict = {}
             for (k, comp, col), text in zip(flat, cells):
-                v = (int(float(text)) if col.kind == "int" else float(text)) if col.kind in ("number", "int") else text
+                v = None if col.nullable and not text else (int(float(text)) if col.kind == "int" else float(text)) if col.kind in ("number", "int") \
+                    else enum_value[k].get(text, text) if k in enum_value else text
                 if comp is None:
                     row[k] = v
                 else:
@@ -803,7 +820,8 @@ class ObjectEditor(Editor):
             ed = make_editor(k, s, ctx, required=k in req)
             ed.set(default_for(s))
             ed.changed.connect(self.changed)
-            lab = QLabel(_titled(k, s.get("unit", "")) if s.get("type") not in ("array",) else k)
+            name = str(s.get("title") or k)
+            lab = QLabel(_titled(name, s.get("unit", "")) if s.get("type") not in ("array",) else name)
             if s.get("description"):
                 lab.setToolTip(str(s["description"]))
             form.addRow(lab, ed)
@@ -830,6 +848,48 @@ class ObjectEditor(Editor):
             self.box.setChecked(value is not None)
         for k, (ed, _l) in self.fields.items():
             ed.set((value or {}).get(k, default_for(self.props[k])))
+
+
+SECTION_FIELDS = ("profile", "shape", "dims")
+
+
+def is_section(props: dict) -> bool:
+    """The fields of a section (`SectionInput`: an EN profile or a parametric shape with its dimensions)."""
+    return set(SECTION_FIELDS) <= set(props) and (props.get("dims") or {}).get("type") == "object"
+
+
+class SectionFieldEditor(Editor):
+    """A section: the picker of `feab.ui.section_picker` (type buttons with sketches, EN profile or own dimensions); an
+    optional one in a group with a switch (off = None). `spread`: the value is the fields of the form themselves
+    (a calculator whose schema IS the section), see `SchemaForm`."""
+
+    def __init__(self, spec: dict, spread: bool = False, parent=None) -> None:
+        super().__init__(parent)
+        from feab.ui.section_picker import SectionEditor
+        self.nullable, self.spread = bool(spec.get("nullable")), spread
+        self.picker = SectionEditor()
+        self.picker.changed.connect(self.changed)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        if self.nullable:
+            self.box = QGroupBox(self)
+            self.box.setCheckable(True)
+            self.box.setChecked(False)
+            QVBoxLayout(self.box).addWidget(self.picker)
+            self.box.toggled.connect(lambda _on: self.changed.emit())
+            lay.addWidget(self.box)
+        else:
+            lay.addWidget(self.picker)
+
+    def get(self) -> dict | None:
+        if self.nullable and not self.box.isChecked():
+            return None
+        return self.picker.get()
+
+    def set(self, value: Any) -> None:
+        if self.nullable:
+            self.box.setChecked(value is not None)
+        self.picker.set(value)
 
 
 def make_editor(name: str, spec: dict, ctx: FormContext, *, required: bool = False) -> Editor:
@@ -862,6 +922,8 @@ def make_editor(name: str, spec: dict, ctx: FormContext, *, required: bool = Fal
         t = _table_for(name, spec, ctx)
         return t if t is not None else JsonEditor(spec)
     if tp == "object":
+        if is_section(spec.get("properties") or {}):
+            return SectionFieldEditor(spec)
         if spec.get("properties"):
             return ObjectEditor(name, spec, ctx)
         t = _table_for(name, spec, ctx)
@@ -878,7 +940,7 @@ class CollapsibleBox(QWidget):
         self.button.setStyleSheet("QToolButton {border: none; font-weight: bold;}")
         self.button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.button.setCheckable(True)
-        self.title = title
+        self.title = i18n.tr(title)                     # shown in the language of the window (each toggle sets the text)
         self.body = QWidget(self)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 2, 0, 2)
@@ -930,6 +992,13 @@ class SchemaForm(QWidget):
                                           list(members))
         self.validator = validator
         self._props: dict[str, dict] = dict(schema.get("properties") or {})
+        self._section_of: dict[str, str] = {}           # a field of the section picker -> its row (a section at the top level)
+        if is_section(self._props):                     # one picker in place of profile, shape, dims
+            row = SECTION_FIELDS[0]
+            self._props = {(row if k == row else k): ({"type": "object", "title": i18n.tr("Cross-section"), "x-section": True}
+                                                      if k == row else v)
+                           for k, v in self._props.items() if k not in SECTION_FIELDS[1:]}
+            self._section_of = dict.fromkeys(SECTION_FIELDS, row)
         self.required = required_fields(schema)
         self.rows: dict[str, _Row] = {}
         self._valid = True
@@ -984,12 +1053,20 @@ class SchemaForm(QWidget):
         for name in names:
             spec = self._props[name]
             required = name in self.required
-            ed = make_editor(name, spec, self.ctx, required=required)
-            ed.set(init[name] if name in init else default_for(spec))
+            if spec.get("x-section"):
+                ed = SectionFieldEditor({}, spread=True)
+                ed.set({k: init[k] for k in SECTION_FIELDS if k in init})
+                required = True
+            else:
+                ed = make_editor(name, spec, self.ctx, required=required)
+                ed.set(init[name] if name in init else default_for(spec))
             unit = spec.get("unit", "") if spec.get("type") in ("number", "integer") or _is_vec(spec) else ""
-            title = name + (" *" if required and spec.get("type") != "boolean" else "")
-            label = QLabel(title)
+            title = str(spec.get("title") or i18n.field_title(name)) + (" *" if required and spec.get("type") != "boolean" else "")
+            label = QLabel(symbol_html(title))                  # indices as subscripts, Greek letters
+            label.setTextFormat(Qt.TextFormat.RichText)
             tip = str(spec.get("description") or "")
+            if spec.get("title") or i18n.field_title(name) != name:   # a readable label: the field name (commands, MCP) in the tip
+                tip = f"{name}: {tip}" if tip else name
             lo, hi = spec.get("minimum"), spec.get("maximum")
             if lo is not None or hi is not None:
                 tip += f"{' ' if tip else ''}[{'' if lo is None else fmt(lo)} .. {'' if hi is None else fmt(hi)}]"
@@ -1009,11 +1086,15 @@ class SchemaForm(QWidget):
             line.addWidget(ed, 1)
             if unit:
                 ul = QLabel(unit)
-                ul.setStyleSheet("color: gray;")
+                ul.setStyleSheet("color: gray; padding-left: 4px;")
                 line.addWidget(ul)
             col.addLayout(line)
             col.addWidget(err)
-            lay.addRow(label, cell)
+            if isinstance(ed, (TableEditor, SectionFieldEditor)):   # a table gets the whole width, its title above it
+                lay.addRow(label)
+                lay.addRow(cell)
+            else:
+                lay.addRow(label, cell)
             self.rows[name] = _Row(name, spec, ed, label, err)
             ed.changed.connect(lambda n=name: self._on_changed(n))
         return w
@@ -1032,7 +1113,8 @@ class SchemaForm(QWidget):
 
     def values(self, *, omit_none: bool = True) -> dict:
         """The JSON data of the form. A field with an invalid value raises ValueError (message `field: reason`). A nullable field
-        that is None is left out unless `omit_none` is False (a command that changes a feature needs the None to clear it)."""
+        that is None (or an empty list where the default is None) is left out unless `omit_none` is False (a command that changes
+        a feature needs the None to clear it)."""
         out = {}
         for name, row in self.rows.items():
             try:
@@ -1041,16 +1123,37 @@ class SchemaForm(QWidget):
                 self._show_all = True                    # a refused Apply shows every error
                 self.validate()
                 raise ValueError(f"{name}: {e}") from None
-            if v is None and omit_none and row.spec.get("nullable"):
+            if omit_none and row.spec.get("nullable") and (v is None or (v == [] and row.spec.get("default") is None)):
+                continue                                 # an empty list of a field whose default is None = not given
+            if getattr(row.editor, "spread", False):
+                out.update(v)
                 continue
             out[name] = v
+        return out
+
+    def quiet_values(self) -> dict:
+        """The values that are valid now, without showing an error (the fields being typed are left out)."""
+        out = {}
+        for name, row in self.rows.items():
+            try:
+                v = row.editor.get()
+            except (ValueError, TypeError):
+                continue
+            if getattr(row.editor, "spread", False):
+                out.update(v)
+            else:
+                out[name] = v
         return out
 
     def set_values(self, values: dict) -> None:
         """Show values (fields that are not in `values` keep what they show)."""
         self._busy = True
+        sec = {k: v for k, v in values.items() if k in self._section_of}
+        if sec:                                          # the picker takes the whole section at once
+            row = self._section_of[next(iter(sec))]
+            self.rows[row].editor.set(sec if any(sec.get(k) for k in SECTION_FIELDS) else {})
         for name, v in values.items():
-            if name in self.rows:
+            if name in self.rows and name not in self._section_of:
                 self.rows[name].editor.set(v)
         self._busy = False
         self.validate()
@@ -1058,7 +1161,7 @@ class SchemaForm(QWidget):
 
     def reset(self) -> None:
         """Back to the defaults of the schema."""
-        self.set_values({n: r.default for n, r in self.rows.items()})
+        self.set_values({n: ({} if n in self._section_of else r.default) for n, r in self.rows.items()})
 
     def errors(self) -> dict[str, str]:
         """The current errors: field -> message; the key '' = the message of the validator about the whole object."""
@@ -1067,7 +1170,9 @@ class SchemaForm(QWidget):
         for name, row in self.rows.items():
             try:
                 v = row.editor.get()
-                if v is not None or not row.spec.get("nullable"):
+                if getattr(row.editor, "spread", False):
+                    vals.update(v)
+                elif v is not None or not row.spec.get("nullable"):
                     vals[name] = v
             except ValueError as e:
                 errs[name] = str(e)

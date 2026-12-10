@@ -1,0 +1,152 @@
+{
+ "version": 2,
+ "geometry": {
+  "kind": "boxes",
+  "path": "",
+  "feature_angle": 40.0,
+  "boxes": [
+   [
+    0.0,
+    0.0,
+    0.0,
+    100.0,
+    10.0,
+    10.0
+   ]
+  ]
+ },
+ "mesh": {
+  "size": 5.0,
+  "min_size": 0.0,
+  "part_sizes": {},
+  "algorithm": 10,
+  "algorithm_2d": 6,
+  "threads": 1
+ },
+ "materials": [
+  {
+   "name": "Steel",
+   "E": 210000.0,
+   "nu": 0.3,
+   "rho": 7.2e-09,
+   "alpha": 0.0,
+   "k": 35.0,
+   "cp": 440.5,
+   "Re": 0.0,
+   "Rm": 0.0,
+   "plastic_Et": 0.0,
+   "plastic_curve": [],
+   "plastic_hardening": "isotropic",
+   "plastic_kinematic_share": 0.5,
+   "fatigue_SD": 0.0,
+   "fatigue_ND": 1000000.0,
+   "fatigue_k": 0.0,
+   "fatigue_k2": 0.0,
+   "en_sigma_f": 0.0,
+   "en_b": 0.0,
+   "en_eps_f": 0.0,
+   "en_c": 0.0,
+   "en_K": 0.0,
+   "en_n": 0.0,
+   "en_tau_f": 0.0,
+   "en_b0": 0.0,
+   "en_gamma_f": 0.0,
+   "en_c0": 0.0,
+   "en_k_fs": 0.0,
+   "en_sigma_y": 0.0,
+   "en_bm_s": 0.5,
+   "ply_Xt": 0.0,
+   "ply_Xc": 0.0,
+   "ply_Yt": 0.0,
+   "ply_Yc": 0.0,
+   "ply_S": 0.0
+  }
+ ],
+ "assignment": {},
+ "default_material": "Steel",
+ "selections": [
+  {
+   "name": "A",
+   "faces": [],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": {
+    "point": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "normal": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "tol": 1e-06
+   },
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "B",
+   "faces": [],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": {
+    "point": [
+     100.0,
+     0.0,
+     0.0
+    ],
+    "normal": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "tol": 1e-06
+   },
+   "box": null,
+   "sphere": null
+  }
+ ],
+ "analyses": [
+  {
+   "name": "H",
+   "type": "transient_heat",
+   "supports": [
+    {
+     "kind": "temperature",
+     "selection": "A",
+     "value": 0.0,
+     "curve": null
+    },
+    {
+     "kind": "temperature",
+     "selection": "B",
+     "value": 100.0,
+     "curve": {
+      "shape": "sine",
+      "points": [],
+      "start": 0.0,
+      "duration": 0.0,
+      "frequency": 0.0125
+     }
+    }
+   ],
+   "connections": [],
+   "probes": [],
+   "cases": [],
+   "combinations": [],
+   "links": {},
+   "settings": {
+    "end_time": 32.0,
+    "dt": 0.25,
+    "theta": 0.5,
+    "frames": 32.0,
+    "initial_temperature": 0.0
+   }
+  }
+ ],
+ "frame": null
+}

@@ -50,6 +50,8 @@ A solve is two triangular solves and one block-diagonal solve per right-hand sid
 7. Each solve refines the solution in float64 until the backward error is at most 1e-12 (see `memory_plan_precision`).
    When the refinement limit stops it between 1e-12 and 1e-8, the solve is accepted and its info has a `warning`
    (also in `Factorization.warnings`). Above 1e-8 the solve is an error.
+   A float32 factor must in addition make the refinement converge (estimated relative error of X at most 1e-8);
+   otherwise the factor is repeated in float64 (when it fits the budget, else `SolverError`) and the solve starts again.
 
 `Factorization.refactor(data)` factors new values on the same pattern. It keeps the symbolic analysis, the memory plan
 and the precision, and it applies the same inertia check and the same float32 retry.
@@ -92,7 +94,7 @@ What the user does not see:
 - Inertia of every factor (also after `refactor`): (n, 0, 0) and no perturbed pivot, else `SolverError`
   (float32: first the repeat in float64).
 - Backward error after the refinement: above 1e-8 is an error ("the system is nearly singular");
-  between the tolerance and 1e-8 a warning in the solve info.
+  between the tolerance and 1e-8 a warning in the solve info. float32: the refinement must converge, else float64.
 - The warnings of every factorization and sweep (float32 repeated in float64, an accepted backward error) reach the
   results of every analysis: `info["warnings"]`, prefixed with the factorization ("stiffness factor: ..."), and the
   checks of its project card (`tests/test_solver_warnings.py`).
@@ -202,6 +204,11 @@ The info of a result records the method, the shift, the number of solves, the St
 - Incomplete after 4 attempts: `EigenError`.
 - Every pair: relative residual ||K phi - lambda B phi|| / max(||K phi||, |lambda| ||B phi||) <= 1e-8 (`RES_TOL`),
   or backward error ||r|| / ((||K||_1 + |lambda| ||B||_1) ||phi||) <= 1e-12 (`BACKWARD_TOL`).
+- A near-zero mode (lambda < 1e-6 of the scale, a rigid motion left by the supports) has a meaningless relative
+  residual, so it is judged by the backward error alone. When a supported body has such modes, the solve is repeated
+  with the free-body shift (1e-6 instead of 1e-9 of min(Kii / Mii), `info["zero_modes_shift"]`): with the small shift
+  the factor is nearly singular and the residuals of the elastic pairs grow to about eps lambda / shift. A wrong pair
+  still fails.
 
 ### Validation
 - `tests/test_modal.py::test_sparse_path_equals_the_dense_solution`: about 2 300 free DOFs, eigenvalues equal LAPACK to rtol 1e-8 (measured 6e-10), sums of effective masses to rtol 1e-7.

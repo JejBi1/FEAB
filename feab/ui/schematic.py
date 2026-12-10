@@ -1,4 +1,8 @@
-"""Workbench-style Analysis Schematic (`Schéma analýzy`) driven by `session.run("project_graph")` with mouse linking."""
+"""Workbench-style Analysis Schematic (`Schéma analýzy`) driven by `session.run("project_graph")` with mouse linking.
+
+On the left the card of the model (geometry, materials, one row per named mesh) that is made first; the analyses hang on
+it by their mesh (a line from the mesh row). A drag from a mesh row onto an analysis gives it that mesh, a drag between
+analyses links them (an input role), the context menu of the model adds a material, a mesh or an analysis on a mesh."""
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
@@ -42,6 +46,8 @@ class SchematicWidget(QWidget):
     deleteRequested = Signal(str)
     addRequested = Signal()
     statusMessage = Signal(str)
+    modelRequested = Signal(str, str)      # (what: geometry | materials | material | mesh | add_mesh | mesh_all | analysis, mesh)
+    meshAssignRequested = Signal(str, str)  # (analysis, mesh)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -50,6 +56,9 @@ class SchematicWidget(QWidget):
         self._theme = "light"
         self._hitboxes: list[tuple[QRectF, str, str]] = []
         self._card_rects: dict[str, QRectF] = {}
+        self._model_rect = QRectF()
+        self._model_rows: list[tuple[QRectF, str, str]] = []        # (row, what, mesh)
+        self._mesh_rows: dict[str, QRectF] = {}
         self._drag_from: str = ""
         self._press_pos: QPointF | None = None
         self._drag_pos: QPointF | None = None
@@ -76,6 +85,26 @@ class SchematicWidget(QWidget):
             if r.contains(pos):
                 return name
         return ""
+
+    def _model_row_at(self, pos: QPointF) -> tuple[str, str] | None:
+        for r, what, mesh in self._model_rows:
+            if r.contains(pos):
+                return what, mesh
+        return None
+
+    def _model_lines(self) -> list[tuple[str, str, str]]:
+        """The rows of the model card: (label, state, what, mesh)."""
+        m = self._graph.get("model") or {}
+        g = m.get("geometry") or {}
+        has_geo = bool(g.get("path")) if g.get("kind") == "step" else bool(g.get("kind"))
+        mats = list(m.get("materials") or [])
+        rows = [(f"{i18n.tr('Geometry')}" + (f": {g.get('path', '').replace(chr(92), '/').rsplit('/', 1)[-1]}"
+                                               if g.get("kind") == "step" and g.get("path") else ""),
+                 "up_to_date" if has_geo else "input_missing", "geometry", ""),
+                (f"{i18n.tr('Materials')} ({len(mats)})", "up_to_date" if mats else "input_missing", "materials", "")]
+        for name, st in (m.get("meshes") or {"default": m.get("mesh_state", "needs_update")}).items():
+            rows.append((f"{i18n.tr('Mesh')}: {name}", st, "mesh", name))
+        return rows
 
     def _columns(self) -> list[list[dict]]:
         cards = list(self._graph.get("analyses", []))
@@ -113,17 +142,23 @@ class SchematicWidget(QWidget):
         self._hitboxes.clear()
         self._card_rects.clear()
 
+        self._model_rows.clear()
+        self._mesh_rows.clear()
         cols = self._columns()
-        if not cols:
-            p.setPen(QColor(pal["muted"]))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
-                       i18n.tr("No analyses yet — right-click to add an analysis"))
-            return
-
         card_w, row_h, head_h = 188.0, 24.0, 26.0
         gap_x, gap_y = 56.0, 24.0
-        total_w = len(cols) * card_w + max(0, len(cols) - 1) * gap_x
-        x0 = max(24.0, (self.width() - total_w) / 2.0)
+        total_w = (len(cols) + 1) * card_w + len(cols) * (gap_x + 24.0)
+        xm = max(24.0, (self.width() - total_w) / 2.0)
+        lines = self._model_lines()
+        mh = head_h + len(lines) * row_h
+        self._model_rect = QRectF(xm, max(24.0, (self.height() - mh) / 2.0), card_w, mh)
+        self._draw_model(p, self._model_rect, lines, pal, head_h, row_h)
+        x0 = xm + card_w + gap_x + 24.0
+        if not cols:
+            p.setPen(QColor(pal["muted"]))
+            p.drawText(QRectF(x0, 0, max(200.0, self.width() - x0 - 16), self.height()),
+                       Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap,
+                       i18n.tr("No analyses yet — right-click the model or the empty area to add an analysis"))
 
         idx = 0
         for ci, col in enumerate(cols):
@@ -138,6 +173,11 @@ class SchematicWidget(QWidget):
                 idx += 1
                 y += h + gap_y
 
+        p.setPen(QPen(QColor(pal["muted"]), 1.3, Qt.PenStyle.DashLine))   # the mesh of each analysis
+        for card in self._graph.get("analyses", []):
+            mr, cr = self._mesh_rows.get(card.get("mesh") or "default"), self._card_rects.get(card["name"])
+            if mr is not None and cr is not None:
+                self._draw_bezier(p, QPointF(mr.right(), mr.center().y()), QPointF(cr.left(), cr.top() + head_h + 1.5 * row_h))
         p.setPen(QPen(QColor(pal["sel_bg"]), 1.8))
         for lk in self._graph.get("links", []):
             src, dst = self._card_rects.get(lk.get("from", "")), self._card_rects.get(lk.get("to", ""))
@@ -145,8 +185,9 @@ class SchematicWidget(QWidget):
                 continue
             self._draw_bezier(p, QPointF(src.right(), src.center().y()), QPointF(dst.left(), dst.center().y()))
 
-        if self._dragging and self._drag_from in self._card_rects and self._drag_pos is not None:
-            src = self._card_rects[self._drag_from]
+        start = self._card_rects.get(self._drag_from) or self._mesh_rows.get(self._drag_from.removeprefix("mesh:"))
+        if self._dragging and start is not None and self._drag_pos is not None:
+            src = start
             pen = QPen(QColor(pal["accent"]), 2.0, Qt.PenStyle.DashLine)
             p.setPen(pen)
             self._draw_bezier(p, QPointF(src.right(), src.center().y()), self._drag_pos)
@@ -156,7 +197,31 @@ class SchematicWidget(QWidget):
         mid_x = (p1.x() + p2.x()) / 2.0
         path = QPainterPath(p1)
         path.cubicTo(QPointF(mid_x, p1.y()), QPointF(mid_x, p2.y()), p2)
+        p.setBrush(Qt.BrushStyle.NoBrush)                     # a line, not a filled shape
         p.drawPath(path)
+
+    def _draw_model(self, p: QPainter, r: QRectF, lines: list, pal: dict, head_h: float, row_h: float) -> None:
+        """The card of the model: geometry, materials and the meshes, each row with its state."""
+        p.setBrush(QColor(pal["input"]))
+        p.setPen(QPen(QColor(pal["border"]), 1.0))
+        p.drawRect(r)
+        hr = QRectF(r.left(), r.top(), r.width(), head_h)
+        p.fillRect(hr, QColor(pal["accent"]))
+        p.setPen(QColor(pal["sel_fg"]))
+        p.drawText(hr.adjusted(8, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, i18n.tr("Model"))
+        for i, (label, st, what, mesh) in enumerate(lines):
+            rr = QRectF(r.left(), r.top() + head_h + i * row_h, r.width(), row_h)
+            p.setPen(QColor(pal["border_soft"]))
+            p.drawLine(rr.bottomLeft(), rr.bottomRight())
+            p.setPen(QColor(pal["text"]))
+            p.drawText(rr.adjusted(8, 0, -24, 0), Qt.AlignmentFlag.AlignVCenter,
+                       p.fontMetrics().elidedText(f"{i + 1}. {label}", Qt.TextElideMode.ElideRight, int(rr.width() - 32)))
+            mark, col = _STATE_MARK.get(st, ("↻", pal["muted"]))
+            p.setPen(QColor(col))
+            p.drawText(rr.adjusted(0, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, mark)
+            self._model_rows.append((rr, what, mesh))
+            if what == "mesh":
+                self._mesh_rows[mesh] = rr
 
     def _draw_card(self, p: QPainter, r: QRectF, card: dict, idx: int, pal: dict, head_h: float, row_h: float) -> None:
         letter = chr(ord("A") + (idx % 26))
@@ -176,7 +241,9 @@ class SchematicWidget(QWidget):
 
         steps = [
             (f"1. {i18n.tr('Geometry')}", "up_to_date", "model"),
-            (f"2. {i18n.tr('Mesh')}", "up_to_date" if meshed else "needs_update", "model"),
+            (f"2. {i18n.tr('Mesh')}: {card.get('mesh') or 'default'}",
+             (self._graph.get("model") or {}).get("meshes", {}).get(card.get("mesh") or "default",
+                                                                     "up_to_date" if meshed else "needs_update"), "model"),
             (f"3. {i18n.tr('Setup')}", "input_missing" if state == "input_missing" else "up_to_date", "setup"),
             (f"4. {i18n.tr('Results')}", state, "results"),
         ]
@@ -195,7 +262,8 @@ class SchematicWidget(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position()
             self._press_pos = pos
-            self._drag_from = self._card_at(pos)
+            row = self._model_row_at(pos)
+            self._drag_from = f"mesh:{row[1]}" if row and row[0] == "mesh" else self._card_at(pos)
             self._drag_pos = pos
             self._dragging = False
         super().mousePressEvent(event)
@@ -217,10 +285,17 @@ class SchematicWidget(QWidget):
                 source = self._drag_from
                 self._drag_from, self._dragging, self._drag_pos, self._press_pos = "", False, None, None
                 self.update()
-                if target and target != source:
+                if source.startswith("mesh:"):
+                    if target:
+                        self.meshAssignRequested.emit(target, source.removeprefix("mesh:"))
+                elif target and target != source:
                     self._finish_link(source, target, event.globalPosition().toPoint())
                 return
             self._drag_from, self._dragging, self._drag_pos, self._press_pos = "", False, None, None
+            row = self._model_row_at(pos)
+            if row is not None:
+                self.modelRequested.emit(*row)
+                return
             for r, name, phase in self._hitboxes:
                 if r.contains(pos):
                     self.stepActivated.emit(name, phase)
@@ -240,7 +315,7 @@ class SchematicWidget(QWidget):
             return
         menu = QMenu(self)
         for r in roles:
-            menu.addAction(f"{r}: {source} -> {target}", lambda role=r: self.linkRequested.emit(source, target, role))
+            menu.addAction(f"{i18n.role_title(r)}: {source} -> {target}", lambda role=r: self.linkRequested.emit(source, target, role))
         menu.exec(global_pos)
 
     def contextMenuEvent(self, event) -> None:               # noqa: N802 (Qt name)
@@ -248,7 +323,18 @@ class SchematicWidget(QWidget):
         name = self._card_at(pos)
         menu = QMenu(self)
         if not name:
-            menu.addAction(i18n.tr("Add analysis..."), lambda: self.addRequested.emit())
+            row = self._model_row_at(pos)
+            meshes = list(((self._graph.get("model") or {}).get("meshes") or {"default": ""}))
+            if row and row[0] == "mesh":
+                meshes = [row[1]]
+            for m in meshes:
+                menu.addAction(i18n.tr("Add analysis on the mesh {mesh}...", mesh=m),
+                               lambda m=m: self.modelRequested.emit("analysis", m))
+            menu.addSeparator()
+            menu.addAction(i18n.tr("Import STEP..."), lambda: self.modelRequested.emit("geometry", ""))
+            menu.addAction(i18n.tr("Add material..."), lambda: self.modelRequested.emit("material", ""))
+            menu.addAction(i18n.tr("Add mesh..."), lambda: self.modelRequested.emit("add_mesh", ""))
+            menu.addAction(i18n.tr("Mesh all"), lambda: self.modelRequested.emit("mesh_all", ""))
             menu.exec(event.globalPos())
             return
         card = self._card_info(name) or {}
@@ -259,7 +345,12 @@ class SchematicWidget(QWidget):
         if sources:
             sub = menu.addMenu(i18n.tr("Link from"))
             for src, role in sources:
-                sub.addAction(f"{src} ({role})", lambda s=src, r=role: self.linkRequested.emit(s, name, r))
+                sub.addAction(f"{src} ({i18n.role_title(role)})", lambda s=src, r=role: self.linkRequested.emit(s, name, r))
+        meshes = [m for m in ((self._graph.get("model") or {}).get("meshes") or {}) if m != (card.get("mesh") or "default")]
+        if meshes:
+            sub = menu.addMenu(i18n.tr("Use the mesh"))
+            for m in meshes:
+                sub.addAction(m, lambda m=m: self.meshAssignRequested.emit(name, m))
         menu.addSeparator()
         menu.addAction(i18n.tr("Duplicate"), lambda: self.duplicateRequested.emit(name))
         menu.addAction(i18n.tr("Delete"), lambda: self.deleteRequested.emit(name))

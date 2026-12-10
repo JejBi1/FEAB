@@ -88,3 +88,42 @@ def test_a_backward_error_above_the_tolerance_but_accepted_gives_a_warning():
     assert fac.warnings == [info["warning"]]
     _, info = fac.solve(b)
     assert "warning" not in info
+
+
+def dirichlet_laplacian(n: int):
+    """Upper CSR of the 1D Laplacian with fixed ends (condition about 0.4 n^2): the float32 refinement converges slowly
+    (n 1e4) or not at all (n 3e4) while the backward error already passes 1e-12."""
+    A = sp.diags([-np.ones(n - 1), 2.0 * np.ones(n), -np.ones(n - 1)], [-1, 0, 1]).tocsr()
+    U = sp.triu(A).tocsr()
+    U.sort_indices()
+    return U.indptr, U.indices, U.data.copy()
+
+
+def test_a_float32_solve_is_accepted_only_when_the_refinement_has_converged():
+    """Regression: the backward error alone accepted a float32 solution 6.6e-6 (n 1e4) or 8.6e-5 (n 3e4, no warning)
+    off the float64 one; the thin plate 300 x 300 x 0.5 mm was 10 % off with backward error 4e-10."""
+    for n, stays32 in ((10_000, True), (30_000, False)):
+        indptr, indices, data = dirichlet_laplacian(n)
+        b = np.linspace(-1.0, 1.0, n)[:, None] ** 3
+        x64, _ = Factorization(n, indptr, indices, data, precision="float64").solve(b)
+        fac = Factorization(n, indptr, indices, data, precision="float32")
+        assert fac.plan.precision == "float32"
+        x, info = fac.solve(b)
+        assert np.abs(x - x64).max() <= 1e-8 * np.abs(x64).max()
+        if stays32:                                         # converged: the estimated error is reported
+            assert fac.plan.precision == "float32" and info["correction"] <= 1e-8 and not fac.warnings
+        else:                                               # stagnates: the factor is repeated in float64
+            assert fac.plan.precision == "float64" and fac.plan.retried_float64
+            assert any("did not converge" in w and "repeated in float64" in w for w in fac.warnings)
+            x2, _ = fac.solve(b)                            # later solves use the float64 factor
+            assert np.array_equal(x2, x)
+
+
+def test_a_float32_refinement_that_does_not_converge_is_an_error_when_float64_does_not_fit():
+    n = 30_000
+    indptr, indices, data = dirichlet_laplacian(n)
+    plan = Factorization(n, indptr, indices, data, precision="float64")._plan_gb     # the plans of the same analysis
+    fac = Factorization(n, indptr, indices, data, precision="auto", budget_gb=0.5 * (plan["float32"] + plan["float64"]))
+    assert fac.plan.precision == "float32"
+    with pytest.raises(SolverError, match="did not converge.*does not fit the budget"):
+        fac.solve(np.linspace(-1.0, 1.0, n)[:, None] ** 3)

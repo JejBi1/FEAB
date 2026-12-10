@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from feab.mesh.small import inv2
+
 DRILL_PENALTY = 1.0                      # gamma of the drilling penalty (x G t A; Hughes and Brezzi: gamma = G)
 # 3-point rule (area coordinates of the mid-sides, weight 1/3 of the area): exact for quadratic integrands
 G3 = (np.array([[0.5, 0.0], [0.5, 0.5], [0.0, 0.5]]), np.full(3, 1.0 / 3.0))
@@ -130,7 +132,7 @@ def _surface_gradient(X6: np.ndarray, r: float, s: float, R: np.ndarray) -> np.n
     dN = _tri6_dN_rs(r, s)                                     # (2, 6)
     g = np.einsum("ka,nai->nki", dN, X6)                       # (n, 2, 3): dX/dr, dX/ds
     J = np.stack([np.einsum("nki,ni->nk", g, R[:, 0]), np.einsum("nki,ni->nk", g, R[:, 1])], axis=2)   # (n, rs, x1 x2)
-    return np.einsum("nck,ka->nca", np.linalg.inv(J), dN)
+    return np.einsum("nck,ka->nca", inv2(J)[0], dN)
 
 
 def membrane_B(X6: np.ndarray, r: float, s: float, R: np.ndarray) -> np.ndarray:

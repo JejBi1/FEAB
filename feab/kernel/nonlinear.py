@@ -8,14 +8,15 @@ At a Gauss point of the reference element (the 4 points of the linear stiffness,
                                  F_a1 G_2i + F_a2 G_1i)          (the variation of E; F = I gives the linear B)
     f_int = int B^T S dV,   K_T = int B^T C B dV + K_sigma,   K_sigma[3i + a, 3j + b] = delta_ab int G_i^T S G_j dV.
 The loads are dead loads on the reference configuration (consistent nodal forces of `dm.F`: a force on a face is a
-nominal traction). Deterministic: elements in ascending order on one thread, like the linear assembly.
+nominal traction). Deterministic: the element matrices of a batch are computed in parallel and added in ascending element
+order on one thread, like the linear assembly.
 """
 from __future__ import annotations
 
 import numba as nb
 import numpy as np
 
-from feab.kernel.assembly import _find, element_G
+from feab.kernel.assembly import _scatter_rows, chunks, element_G, owners
 from feab.kernel.elements import TET_DN4, TET_W4
 
 
@@ -94,43 +95,46 @@ def element_tl(X, C, ue, DN4, w, Ke, fe, G, B, CB, Smean):
     return dmin
 
 
-@nb.njit(cache=True)
-def _assemble_tl(nodes, tets, mat_of, Ctab, U, free, indptr, indices, data, fint, Sel, DN4, w):
-    X = np.empty((10, 3))
-    ue = np.empty(30)
-    Ke = np.empty((30, 30))
-    fe = np.empty(30)
-    G = np.empty((3, 10))
-    B = np.empty((6, 30))
-    CB = np.empty((6, 30))
-    Sm = np.empty(6)
-    fr = np.empty(30, np.int64)
-    dmin = 1e300
-    for e in range(tets.shape[0]):
+@nb.njit(parallel=True, cache=True)
+def _batch_tl(nodes, tets, start, count, mat_of, Ctab, U, DN4, w, Ke_all, fe_all, Sel, dmins):
+    """`element_tl` of the elements start .. start + count in parallel (Sel: the row of each element)."""
+    for k in nb.prange(count):
+        e = start + k
+        X = np.empty((10, 3))
+        ue = np.empty(30)
+        G = np.empty((3, 10))
+        B = np.empty((6, 30))
+        CB = np.empty((6, 30))
         for i in range(10):
             n = tets[e, i]
             for c in range(3):
                 X[i, c] = nodes[n, c]
                 ue[3 * i + c] = U[3 * n + c]
-                fr[3 * i + c] = free[3 * n + c]
-        d = element_tl(X, Ctab[mat_of[e]], ue, DN4, w, Ke, fe, G, B, CB, Sm)
-        if d < dmin:
-            dmin = d
-        for r in range(6):
-            Sel[e, r] = Sm[r]
-        for i in range(10):
-            for c in range(3):
-                fint[3 * tets[e, i] + c] += fe[3 * i + c]
-        for i in range(30):
-            fi = fr[i]
-            if fi < 0:
-                continue
-            for j in range(30):
-                fj = fr[j]
-                if fj >= fi:
-                    p = _find(indices, indptr[fi], indptr[fi + 1], fj)
-                    data[p] += Ke[i, j]
-    return dmin
+        dmins[k] = element_tl(X, Ctab[mat_of[e]], ue, DN4, w, Ke_all[k], fe_all[k], G, B, CB, Sel[e])
+
+
+@nb.njit(parallel=True, cache=True)
+def _scatter_tl(tets, start, count, free, indptr, indices, data, fint, Ke_all, fe_all, g0, own, nt):
+    """Add a batch of `_batch_tl` in element order; thread t writes the rows and forces of its nodes (`assembly.owners`).
+    g0 = zeros (3n,): no prescribed values (the tangent of the Newton correction)."""
+    for t in nb.prange(nt):
+        dof = np.empty(30, np.int64)
+        fr = np.empty(30, np.int64)
+        rhs0 = np.zeros(1)
+        for k in range(count):
+            e = start + k
+            mine = False
+            for i in range(10):
+                n = tets[e, i]
+                for c in range(3):
+                    dof[3 * i + c] = 3 * n + c
+                    fr[3 * i + c] = free[3 * n + c]
+                if own[n] == t:
+                    mine = True
+                    for c in range(3):
+                        fint[3 * n + c] += fe_all[k, 3 * i + c]
+            if mine:
+                _scatter_rows(Ke_all[k], dof, fr, t, own, g0, indptr, indices, data, rhs0)
 
 
 def tangent(nodes, tets, mat_of, Ctab, U: np.ndarray, free, indptr, indices) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
@@ -139,6 +143,12 @@ def tangent(nodes, tets, mat_of, Ctab, U: np.ndarray, free, indptr, indices) -> 
     data = np.zeros(len(indices))
     fint = np.zeros(3 * len(nodes))
     Sel = np.zeros((len(tets), 6))
-    dmin = _assemble_tl(nodes, tets.astype(np.int64), mat_of.astype(np.int64), Ctab, np.ascontiguousarray(U, float), free,
-                        indptr, indices, data, fint, Sel, TET_DN4, TET_W4)
-    return data, fint, Sel, float(dmin)
+    tets64, mat64, U = tets.astype(np.int64), mat_of.astype(np.int64), np.ascontiguousarray(U, float)
+    size, parts = chunks(len(tets64))
+    Ke, fe, dm = np.empty((size, 30, 30)), np.empty((size, 30)), np.empty(size)
+    dmin, g0, (own, nt) = 1e300, np.zeros(3 * len(nodes)), owners(len(nodes))
+    for s, c in parts:
+        _batch_tl(nodes, tets64, s, c, mat64, Ctab, U, TET_DN4, TET_W4, Ke, fe, Sel, dm)
+        dmin = float(np.fmin.reduce(dm[:c], initial=dmin))
+        _scatter_tl(tets64, s, c, free, indptr, indices, data, fint, Ke, fe, g0, own, nt)
+    return data, fint, Sel, dmin

@@ -101,9 +101,11 @@ def _beam_elements(dm):
     bm = dm.info["beams"]
     els, own = dm.arrays["beam_elements"], dm.arrays["beam_member"]
     rows = []
+    first_of = {int(o): k for k, o in reversed(list(enumerate(own)))}     # the first and last element of every member
+    last_of = {int(o): k for k, o in enumerate(own)}
     for k, e in enumerate(els):
         m = bm["members"][own[k]]
-        first, last = k == np.nonzero(own == own[k])[0][0], k == np.nonzero(own == own[k])[0][-1]
+        first, last = k == first_of[int(own[k])], k == last_of[int(own[k])]
         R0 = dm.arrays["beam_axes"][k]
         for h, (a, b) in enumerate(((e[0], e[1]), (e[1], e[2]))):
             d = dm.nodes[b] - dm.nodes[a]
@@ -160,12 +162,15 @@ def _solid_embed(dm, n6: int, data_fn) -> sp.csr_matrix:
     nn = len(dm.nodes)
     free, indptr, indices, data, _ = assemble(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, np.zeros(3 * nn, bool), np.zeros(3 * nn))
     data = data_fn(free, indptr, indices, data)
-    U = sp.csr_matrix((data, indices, indptr), shape=(3 * nn, 3 * nn))
-    full = (U + U.T - sp.diags(U.diagonal())).tocoo()
-    m6 = lambda d: 6 * (free_inv[d] // 3) + free_inv[d] % 3        # noqa: E731
-    free_inv = np.empty(3 * nn, np.int64)
-    free_inv[free[free >= 0]] = np.nonzero(free >= 0)[0]
-    return sp.coo_matrix((full.data, (m6(full.row), m6(full.col))), shape=(n6, n6)).tocsr()
+    U = sp.csr_matrix((data, indices, indptr), shape=(3 * nn, 3 * nn))     # no DOF fixed: the free numbering is the identity
+    full = (U + U.T - sp.diags(U.diagonal())).tocsr()
+    full.sort_indices()
+    # DOF d -> 6 (d // 3) + d % 3 is increasing: the rows and the sorted columns of the CSR keep their order
+    rows6 = np.arange(3 * nn) + 3 * (np.arange(3 * nn) // 3)
+    counts = np.zeros(n6, np.int64)
+    counts[rows6] = np.diff(full.indptr)
+    ind = full.indices.astype(np.int64)
+    return sp.csr_matrix((full.data, ind + 3 * (ind // 3), np.concatenate([[0], np.cumsum(counts)])), shape=(n6, n6))
 
 
 def system(dm, mass: bool = False) -> dict:
@@ -289,42 +294,36 @@ def _joint_rows(dm, nodes_rot: np.ndarray) -> tuple[np.ndarray, sp.csr_matrix]:
         return joint, sp.csr_matrix((0, 6 * len(dm.nodes)))
     nat = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [0.5, 0, 0], [0.5, 0.5, 0], [0, 0.5, 0], [0, 0, 0.5],
                     [0.5, 0, 0.5], [0, 0.5, 0.5]], float)                   # FEAB tet10 nodes (r, s, t)
-    dNs = [np.asarray(tet10_dN(*p), float) for p in nat]                   # (3, 10) each
-    where = {int(j): k for k, j in enumerate(joint)}
-    acc = {}
-    cnt = np.zeros(len(joint))
-    for e, tet in enumerate(tets):
-        for a, node in enumerate(tet):
-            k = where.get(int(node))
-            if k is None:
-                continue
-            X = dm.nodes[tet]
-            Jm = dNs[a] @ X                                                 # (3, 3) d X / d (r s t)
-            G = np.linalg.solve(Jm, dNs[a])                                 # (3, 10) d N / d X
-            # theta = 1/2 curl u: tx = 1/2 (du_z/dy - du_y/dz), ty = 1/2 (du_x/dz - du_z/dx), tz = 1/2 (du_y/dx - du_x/dy)
-            for comp, (i, j, gi, gj) in enumerate(((2, 1, 1, 2), (0, 2, 2, 0), (1, 0, 0, 1))):
-                row = acc.setdefault((k, comp), {})
-                for b, nb in enumerate(tet):
-                    row[6 * int(nb) + i] = row.get(6 * int(nb) + i, 0.0) + 0.5 * G[gi, b]
-                    row[6 * int(nb) + j] = row.get(6 * int(nb) + j, 0.0) - 0.5 * G[gj, b]
-            cnt[k] += 1
+    dNs = np.stack([np.asarray(tet10_dN(*p), float) for p in nat])         # (10, 3, 10)
+    where = np.full(len(dm.nodes), -1, np.int64)
+    where[joint] = np.arange(len(joint))
+    e, a = np.nonzero(where[tets] >= 0)                                    # every (element, local node) at a joint node
+    k = where[tets[e, a]]
+    D = dNs[a]                                                             # (q, 3, 10)
+    Jm = D @ dm.nodes[tets[e]]                                             # (q, 3, 3) d X / d (r s t)
+    G = np.linalg.solve(Jm, D)                                             # (q, 3, 10) d N / d X
+    cnt = np.bincount(k, minlength=len(joint)).astype(float)
+    w = 0.5 / cnt[k]
+    # theta = 1/2 curl u: tx = 1/2 (du_z/dy - du_y/dz), ty = 1/2 (du_x/dz - du_z/dx), tz = 1/2 (du_y/dx - du_x/dy)
     rows, cols, vals = [], [], []
-    for (k, comp), row in acc.items():
-        for c, v in row.items():
-            rows.append(3 * k + comp)
-            cols.append(c)
-            vals.append(v / cnt[k])
+    for comp, (i, j, gi, gj) in enumerate(((2, 1, 1, 2), (0, 2, 2, 0), (1, 0, 0, 1))):
+        r = np.broadcast_to((3 * k + comp)[:, None], (len(k), 10))
+        rows += [r, r]
+        cols += [6 * tets[e] + i, 6 * tets[e] + j]
+        vals += [w[:, None] * G[:, gi], -w[:, None] * G[:, gj]]
+    rows, cols, vals = (np.concatenate([x.ravel() for x in v]) for v in (rows, cols, vals))
     return joint, sp.coo_matrix((vals, (rows, cols)), shape=(3 * len(joint), 6 * len(dm.nodes))).tocsr()
 
 
 def reduction(dm, K: sp.csr_matrix) -> dict:
     """The map of the unknowns: u_local = T u_r + u_p (fixed DOFs at their values, slaves of the rigid joint), with
-    u_global = Q u_local."""
+    u_global = Q u_local; Kl = Q^T K Q."""
     n6 = K.shape[0]
     Q = _frames(dm)
     fixed = np.asarray(dm.fixed, bool).copy()
     g = np.asarray(dm.g, float).copy()
-    diag = np.abs((Q.T @ K @ Q).diagonal())
+    Kl = K.tocsr() if dm.arrays.get("shell_frames") is None else (Q.T @ K @ Q).tocsr()   # K in the node axes (Q = I: K)
+    diag = np.abs(Kl.diagonal())
     rot_dofs = (6 * np.arange(n6 // 6)[:, None] + np.arange(3, 6)[None, :]).ravel()
     unused = np.zeros(n6, bool)
     unused[rot_dofs] = diag[rot_dofs] <= 1e-12 * max(diag.max(initial=0.0), 1e-300)   # nodes without rotation
@@ -342,7 +341,9 @@ def reduction(dm, K: sp.csr_matrix) -> dict:
         if len(joint):
             T = dm.arrays.get("shell_frames")
             Tj = np.eye(3)[None].repeat(len(joint), 0) if T is None else T[joint]
-            Cl = (sp.block_diag([t.T for t in Tj]) @ Cg @ Q).tocsr()       # local slave rotations from local DOFs
+            nj = len(joint)
+            Bt = sp.bsr_matrix((Tj.transpose(0, 2, 1), np.arange(nj), np.arange(nj + 1)), shape=(3 * nj, 3 * nj))
+            Cl = (Bt.tocsr() @ Cg @ Q).tocsr()                             # local slave rotations from local DOFs
             slave[(6 * joint[:, None] + np.arange(3, 6)).ravel()] = True
     kept = ~fixed & ~slave
     idx = np.full(n6, -1, np.int64)
@@ -355,9 +356,9 @@ def reduction(dm, K: sp.csr_matrix) -> dict:
         if (Cl[:, slave]).nnz:
             raise DiscretizationError("rigid joint: a solid node of a joint is a joint node itself (chained constraints)")
         up[sl] = Cl @ up
-        Ck = Cl[:, kept]
-        T = (eye + sp.coo_matrix((Ck.tocoo().data, (sl[Ck.tocoo().row], Ck.tocoo().col)), shape=(n6, kept.sum()))).tocsr()
-    return {"Q": Q, "T": T, "u_p": up, "fixed": fixed, "kept": kept, "slave": slave, "joint_nodes": joint, "unused": unused}
+        Ck = Cl[:, kept].tocoo()
+        T = (eye + sp.coo_matrix((Ck.data, (sl[Ck.row], Ck.col)), shape=(n6, kept.sum()))).tocsr()
+    return {"Q": Q, "T": T, "Kl": Kl, "u_p": up, "fixed": fixed, "kept": kept, "slave": slave, "joint_nodes": joint, "unused": unused}
 
 
 def _upper(A: sp.csr_matrix):
@@ -369,13 +370,24 @@ def _upper(A: sp.csr_matrix):
 def _common_pattern(n: int, mats) -> tuple[np.ndarray, np.ndarray, list[np.ndarray]]:
     """One upper CSR pattern (indptr, indices) of several symmetric matrices and the data of each on it (zeros where a
     matrix has no entry): the eigen driver takes K and M on one pattern."""
-    ups = [sp.triu(A, format="coo") for A in mats]
-    keys = np.unique(np.concatenate([u.row.astype(np.int64) * n + u.col for u in ups]))
+    ups = []
+    for A in mats:
+        A = sp.csr_matrix(A)
+        A.sum_duplicates()                                           # one entry per position (sorted rows: sorted keys)
+        ups.append(sp.triu(A, format="coo"))
+    allk = np.concatenate([u.row.astype(np.int64) * n + u.col for u in ups])
+    order = np.argsort(allk, kind="stable")                         # sorted runs: a merge
+    sk = allk[order]
+    new = np.concatenate([[True], sk[1:] != sk[:-1]]) if len(sk) else np.zeros(0, bool)
+    keys = sk[new]
+    slot = np.empty(len(allk), np.int64)
+    slot[order] = np.cumsum(new) - 1                                # the place of every entry in the common pattern
     rows, cols = keys // n, keys % n
-    data = []
+    data, at = [], 0
     for u in ups:
         d = np.zeros(len(keys))
-        np.add.at(d, np.searchsorted(keys, u.row.astype(np.int64) * n + u.col), u.data)
+        d[slot[at:at + u.nnz]] = u.data
+        at += u.nnz
         data.append(d)
     indptr = np.concatenate([[0], np.cumsum(np.bincount(rows, minlength=n))]).astype(np.int64)
     return indptr, cols.astype(np.int64), data
@@ -394,7 +406,7 @@ def solve_static(dm, budget_gb=None):
     Fg = dm.F + _beam_loads(dm, s) + _offset_moments(dm, dm.F)
     r = reduction(dm, K)
     Q, T = r["Q"], r["T"]
-    Kl = (Q.T @ K @ Q).tocsr()
+    Kl = r["Kl"]
     Fl = Q.T @ Fg
     Kr = (T.T @ Kl @ T).tocsr()
     rhs = T.T @ (Fl - (Kl @ r["u_p"])[:, None])
@@ -484,7 +496,8 @@ def _shell_stresses(dm, s, ug):
     Qtop, Qbot = _layup_faces(dm)
     dofs = (6 * tris[:, :, None] + np.arange(6)[None, None, :]).reshape(len(tris), 36)
     out = [np.zeros((n, 6, nc)) for _ in range(3)]
-    cnt = np.zeros(n)
+    corners = tris[:, SH.TRI6_SUB].transpose(1, 0, 2).ravel()                  # the facet corners, facet by facet
+    cnt = np.bincount(corners, minlength=n).astype(float)
     for k in range(nc):
         eps, kap = SH.element_strains(X6, ug[dofs, k], axes)                  # (m, 4, 3, 3)
         for which, z in enumerate((z_m + t / 2, z_m, z_m - t / 2)):
@@ -499,11 +512,9 @@ def _shell_stresses(dm, s, ug):
                     + sig[..., 1, None, None] * np.einsum("mi,mj->mij", e2, e2)[:, None, None]
                     + sig[..., 2, None, None] * (np.einsum("mi,mj->mij", e1, e2) + np.einsum("mi,mj->mij", e2, e1))[:, None, None])
             voigt = tens[..., [0, 1, 2, 0, 0, 1], [0, 1, 2, 1, 2, 2]]           # xx yy zz xy xz yz
-            for f, sub in enumerate(SH.TRI6_SUB):
-                nodes = tris[:, sub]                                            # (m, 3)
-                np.add.at(out[which][:, :, k], nodes.ravel(), voigt[:, f].reshape(-1, 6))
-                if k == 0 and which == 0:
-                    np.add.at(cnt, nodes.ravel(), 1.0)
+            vals = voigt.transpose(1, 0, 2, 3).reshape(-1, 6)
+            for c in range(6):
+                out[which][:, c, k] += np.bincount(corners, vals[:, c], minlength=n)
     for A_ in out:
         A_[cnt > 0] /= cnt[cnt > 0, None, None]
     return out[0], out[1], out[2], node_normals(dm.nodes, tris)
@@ -607,7 +618,7 @@ def solve_modal(dm, budget_gb=None):
     K, M = s["K"], s["M"]
     r = reduction(dm, K)
     Q, T = r["Q"], r["T"]
-    Kl, Ml = (Q.T @ K @ Q).tocsr(), (Q.T @ M @ Q).tocsr()
+    Kl, Ml = r["Kl"], M.tocsr() if dm.arrays.get("shell_frames") is None else (Q.T @ M @ Q).tocsr()
     Kr, Mr = (T.T @ Kl @ T).tocsr(), (T.T @ Ml @ T).tocsr()
     if (Mr.diagonal() <= 0).any():
         raise DiscretizationError("a free DOF has no mass (every material needs a density)")

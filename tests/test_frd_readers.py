@@ -78,6 +78,41 @@ def test_frd_blocks_fast_and_line_by_line_agree(tmp_path):
     assert np.array_equal(h.node_ids, ids) and h.values.tobytes() == b[0].values.tobytes()
 
 
+def test_frd_with_crlf_line_ends_and_blocks_on_demand(tmp_path):
+    """ccx on Windows writes CRLF: the blocks equal those of the LF file and of the text route (`parse_frd`); `FrdFile`
+    lists the blocks without parsing them and reads one; a line of another length goes the text route."""
+    rng = np.random.default_rng(4)
+    ids = np.arange(1, 31)
+    rows = [list(zip(ids, rng.normal(size=(30, n)) * 10.0 ** rng.integers(-25, 25, (30, n)))) for n in (3, 6, 8)]
+    f = tmp_path / "lf.frd"
+    write_frd(f, [("DISP", ["D1", "D2", "D3"], rows[0], 10), ("STRESS", ["SXX", "SYY", "SZZ", "SXY", "SYZ", "SZX"], rows[1], 10),
+                  ("VEC8", [f"C{i}" for i in range(8)], rows[2], 10), ("STRESS", ["SXX", "SYY", "SZZ", "SXY", "SYZ", "SZX"], rows[1], 8)])
+    f.write_bytes(f.read_bytes().replace(b"\r\n", b"\n"))                     # LF (write_text gives CRLF on Windows)
+    g = tmp_path / "crlf.frd"
+    g.write_bytes(f.read_bytes().replace(b"\n", b"\r\n"))
+    gg = tmp_path / "crcrlf.frd"                                             # CR CR LF: blank lines of the text route
+    gg.write_bytes(f.read_bytes().replace(b"\n", b"\r\r\n"))
+    h = tmp_path / "odd.frd"                                                 # a value line (not the first) with trailing blanks
+    h.write_bytes(g.read_bytes().replace(b"\r\n -1         3", b"   \r\n -1         3", 1))
+    want = frd.parse_frd(frd.read_text(f))
+    for read in (frd.read_frd, lambda x: frd.parse_frd(frd.read_text(x))):    # a blank line after the header: refused alike
+        with pytest.raises(ValueError, match="no ' -4' line"):
+            read(gg)
+    for path in (f, g, h):
+        got = frd.read_frd(path)
+        assert [(b.name, b.components, b.numstp, b.time) for b in got] == [(b.name, b.components, b.numstp, b.time) for b in want]
+        for a, b in zip(got, want):
+            assert a.node_ids.tobytes() == b.node_ids.tobytes() and a.values.tobytes() == b.values.tobytes()
+    with frd.FrdFile(g) as fr:
+        assert [r.name for r in fr.refs] == ["DISP", "STRESS", "VEC8", "STRESS"]
+        last = fr.read([r for r in fr.refs if r.name == "STRESS"][-1])
+    assert last.values.tobytes() == want[3].values.tobytes()
+    g.unlink()                                                               # closed: the file can go (Windows)
+    empty = tmp_path / "empty.frd"
+    empty.write_bytes(b"")
+    assert frd.read_frd(empty) == []
+
+
 def test_frd_without_a_header_line_4_is_refused(tmp_path):
     f = tmp_path / "c.frd"
     f.write_text("  100CL  101 1.000000000           2                     0    1           1\n -3\n", encoding="latin-1")
@@ -118,6 +153,26 @@ def test_dat_blocks(tmp_path):
     assert np.array_equal(ccs.read_dat(f, "displacements", 9, 2)[:, :, 1][[6, 8]], [[1, 2, 3], [1.5, 2.5, 3.5]])
     with pytest.raises(ccs.DeckError, match="3 expected"):
         ccs.read_dat(f, "displacements", 9, 3)
+
+
+def test_dat_blocks_in_the_ccx_layout_with_crlf(tmp_path):
+    """The columns of ccx (node id, 3 x E14.6) are read by position: equal to float() of the printed text also for
+    exponents beyond +-22, with LF and CRLF; another layout (a 'D' exponent) goes the text route."""
+    rng = np.random.default_rng(5)
+    v = rng.normal(size=(200, 3)) * 10.0 ** rng.integers(-40, 40, (200, 3))
+    lines = "".join(f"{i:10d}" + "".join(f"{x:14.6E}" for x in r) + "\n" for i, r in enumerate(v, 1))
+    txt = f"\n displacements (vx,vy,vz) for set NALL and time  0.1000000E+01\n\n{lines}\n"
+    txt += f" forces (fx,fy,fz) for set NALL and time  0.1000000E+01\n\n{lines.replace('E', 'D', 3)}\n"
+    want = np.array([[float(ln[10 + 14 * j:24 + 14 * j]) for j in range(3)] for ln in lines.splitlines()])
+    for name, data in (("lf.dat", txt.encode()), ("crlf.dat", txt.replace("\n", "\r\n").encode())):
+        (tmp_path / name).write_bytes(data)
+        d = frd.read_dat_blocks(tmp_path / name)
+        assert np.array_equal(d["displacements"][0][1], np.arange(1, 201)) and d["displacements"][0][2].tobytes() == want.tobytes()
+        assert d["forces"][0][2].tobytes() == want.tobytes()
+        assert frd.read_dat_blocks(tmp_path / name, text=frd.read_dat_text(tmp_path / name))["forces"][0][2].tobytes() == want.tobytes()
+    (tmp_path / "crcrlf.dat").write_bytes(txt.replace("\n", "\r\r\n").encode())   # CR CR LF: as a text-mode read
+    d, ref = frd.read_dat_blocks(tmp_path / "crcrlf.dat"), frd.parse_dat_nodes(frd.read_text(tmp_path / "crcrlf.dat"))
+    assert [(t, i.tobytes(), v.tobytes()) for t, i, v in d["forces"]] == [(t, i.tobytes(), v.tobytes()) for t, i, v in ref["forces"]]
 
 
 def elem_block(rows, nodes):

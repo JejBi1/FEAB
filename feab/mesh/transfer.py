@@ -22,6 +22,8 @@ import dataclasses as dc
 
 import numpy as np
 
+from feab.mesh.small import solve_small
+
 INSIDE_TOL = 1e-9         # smallest barycentric coordinate of a point inside an element (rounding)
 ROUND_REL = 1e-9          # a projected point closer than ROUND_REL x the size of the source mesh is not reported
 FAR_REL = 0.5             # refused: a point farther than FAR_REL x the size of its nearest element
@@ -72,7 +74,7 @@ def local_coordinates(X: np.ndarray, p: np.ndarray) -> np.ndarray:
     xi = np.full((len(p), 3), np.nan)
     if not ok.any():
         return xi
-    xi[ok] = np.linalg.solve(A[ok], (p - X[:, 0])[ok][..., None])[..., 0]
+    xi[ok] = solve_small(A[ok], (p - X[:, 0])[ok])
     scale = np.abs(A).reshape(len(p), -1).max(axis=1) + 1e-300
     act = ok.copy()
     for _ in range(NEWTON_ITERS):
@@ -91,7 +93,7 @@ def local_coordinates(X: np.ndarray, p: np.ndarray) -> np.ndarray:
         good = np.abs(np.linalg.det(Jt)) > 1e-300
         d = np.zeros((len(idx), 3))
         if good.any():
-            d[good] = np.linalg.solve(Jt[good], r[good][..., None])[..., 0]
+            d[good] = solve_small(Jt[good], r[good])
         xi[idx] += d
         bad = ~good | ~np.isfinite(xi[idx]).all(axis=1) | (np.abs(xi[idx]).max(axis=1) > 10)
         xi[idx[bad]] = np.nan
@@ -140,7 +142,7 @@ def closest_on_tet(C: np.ndarray, p: np.ndarray) -> np.ndarray:
         ok = np.abs(np.linalg.det(G)) > 0
         st = np.full((k, 2), -1.0)
         if ok.any():
-            st[ok] = np.linalg.solve(G[ok], rhs[ok][..., None])[..., 0]
+            st[ok] = solve_small(G[ok], rhs[ok])
         inside = (st[:, 0] >= 0) & (st[:, 1] >= 0) & (st.sum(axis=1) <= 1)
         b4 = np.zeros((k, 4))
         b4[:, i], b4[:, j], b4[:, m] = 1 - st.sum(axis=1), st[:, 0], st[:, 1]

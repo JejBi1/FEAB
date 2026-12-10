@@ -52,9 +52,18 @@ def incident_elements(mesh, nodes: np.ndarray, part: int | None = None) -> np.nd
 def element_forces(nodes, tets, mat_of, Ctab, elems: np.ndarray, U: np.ndarray, alpha=None, dT=None) -> np.ndarray:
     """Internal nodal forces (3n, nc) of the elements `elems` alone for the nodal displacements U (3n, nc). The force at a
     node is the sum over its elements in element order, so with all the elements of a node it equals the one of the
-    whole-mesh recovery (bit for bit)."""
-    return recover(nodes, tets[elems], mat_of[elems], Ctab, np.ascontiguousarray(U), alpha,
-                   None if dT is None else np.ascontiguousarray(dT))[1]
+    whole-mesh recovery (bit for bit). The recovery runs on the nodes of `elems` only (renumbered, the same order of the
+    sums): its cost follows the elements, not the mesh."""
+    U = np.asarray(U)
+    F = np.zeros((3 * len(nodes), U.shape[1]))
+    T = np.asarray(tets)[elems]
+    if not len(T):
+        return F
+    used, inv = np.unique(T, return_inverse=True)
+    dof = (3 * used[:, None] + np.arange(3)).ravel()
+    F[dof] = recover(nodes[used], inv.reshape(T.shape), mat_of[elems], Ctab, np.ascontiguousarray(U[dof]), alpha,
+                     None if dT is None else np.ascontiguousarray(np.asarray(dT)[used]))[1]
+    return F
 
 
 def required(meta: dict) -> dict:
@@ -195,15 +204,16 @@ class Clamp:
         return sp.csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
                              shape=(n_bolts, 3 * len(dm.nodes)))
 
-    def opening(self, j: int, S: np.ndarray) -> dict:
-        """Normal stress of the nodal stresses S (n, 6) on the interface faces of the cell j (n outward of the upper part)."""
+    def opening(self, j: int, St: np.ndarray) -> dict:
+        """Normal stress of the nodal stresses on the interface faces of the cell j (n outward of the upper part); St (k, 6, 6)
+        = S[tris] of the nodal stresses S (n, 6) at the nodes of those faces."""
         tris = self.get("tris", j)
         if not len(tris):
             return {"area_mm2": 0.0, "tension_area_mm2": 0.0, "F_tension": 0.0, "F_compression": 0.0, "sigma_nn_max": None}
         x, a = integrate.face_geometry(self.dm.nodes, tris)
         w = np.linalg.norm(a, axis=2)                                   # (k, q)
         nrm = a / np.maximum(w, 1e-300)[:, :, None]
-        s = np.einsum("qi,kir->kqr", TRI_N6, S[tris])                     # Voigt xx yy zz xy xz yz at the points
+        s = np.einsum("qi,kir->kqr", TRI_N6, St)                          # Voigt xx yy zz xy xz yz at the points
         T = np.stack([np.stack([s[..., 0], s[..., 3], s[..., 4]], -1), np.stack([s[..., 3], s[..., 1], s[..., 5]], -1),
                       np.stack([s[..., 4], s[..., 5], s[..., 2]], -1)], -2)
         snn = np.einsum("kqi,kqij,kqj->kq", nrm, T, nrm)
@@ -238,11 +248,12 @@ def static_report(dm, names: list[str], U: np.ndarray, S: np.ndarray, dT, forces
         FV = float(F_V[b]) if kp is not None else 0.0
         cases = {}
         mphi = (beams[b] if b < len(beams) else {}).get("clamp_phi")
+        St = S[cl.get("tris", j)]                                            # (k, 6, 6, nc): the stresses of the faces only
         for k, c in enumerate(names):
             pre = kp is not None and k != kp
             state = float(FK[k] + (FK[kp] if pre else 0.0))
             Rs = R[:, k] + (R[:, kp] if pre else 0.0)
-            Sk = S[:, :, k] + (S[:, :, kp] if pre else 0.0)
+            Sk = St[..., k] + (St[..., kp] if pre else 0.0)
             dN = float(forces[nm][c]["F_axial"]) - (FV if k == kp else 0.0)
             dK = float(FK[k]) - (FV if k == kp else 0.0)
             FA = dN - dK                                                     # head-side part: dN = F_A + dF_K

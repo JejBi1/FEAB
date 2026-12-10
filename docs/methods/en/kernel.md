@@ -7,7 +7,7 @@ The kernel functions are compiled with numba (`cache=True`) and run on one threa
 ## tet10
 
 ### Purpose
-The tet10 element is the only volume element of FEAB. It carries the structural analyses (3 DOFs per node)
+The tet10 element is the only volume element of the own kernel (hex20 / wedge15 meshes go to CalculiX, see `hex20`). It carries the structural analyses (3 DOFs per node)
 and the heat analyses (1 DOF per node).
 
 ### Method
@@ -53,6 +53,74 @@ Smallest det J <= 0 at a Gauss point: `ElementError` "inverted or degenerate ele
 4. M. G. Duffy: Quadrature over a pyramid or cube of integrands with a singularity at a vertex. SIAM Journal on Numerical Analysis 19 (6), 1260-1262, 1982.
 5. A. H. Stroud: Approximate Calculation of Multiple Integrals. Prentice-Hall, Englewood Cliffs NJ, 1971 (conical product rules).
 6. D. A. Dunavant: High degree efficient symmetrical Gaussian quadrature rules for the triangle. International Journal for Numerical Methods in Engineering 21, 1129-1148, 1985.
+
+## hex20
+
+### Purpose
+Quadratic hexahedra (CalculiX C3D20R, or C3D20) and wedges (C3D15) for parts that can be meshed structured (blocks,
+extrusions, revolutions of a block). Only the analyses that run in CalculiX take them: `static` and `modal` (solved in
+CalculiX instead of the own kernel) and `nonlinear_static`. The own kernel stays tet10 only.
+
+### Method
+Mesh setting `element` = "hex20" (default "tet10"; `hex_full_integration` true = C3D20). The Gmsh child process
+(`feab/mesh/worker.py`, `structure`) makes every volume transfinite: 6 four-sided faces give hexahedra, 2 three-sided and
+3 four-sided faces give wedges (the triangle has a collapsed corner, its two curves at that corner and the matching
+corner of the other triangle get the same node count). The node count of a curve comes from the element size (`size`,
+`part_sizes`); opposite curves of a four-sided face share one count (union-find, the largest count wins). Second order
+incomplete (serendipity): 20-node hexahedra and 15-node wedges, 8-node quadrilaterals on the faces.
+
+Node orders: Gmsh hex20 mid-side nodes 8..19 lie on the edges 01 03 04 12 15 23 26 37 45 47 56 67, CalculiX C3D20 on
+01 12 23 30 45 56 67 74 04 15 26 37; the prism15 of Gmsh has 01 02 03 12 14 25 34 35 45, C3D15 01 12 20 34 45 53 03 14
+25. The mesh stores the CalculiX order (`GMSH_TO_CCX_HEX`, `GMSH_TO_CCX_WEDGE`); the corners are equal. The CalculiX
+order is also the VTK order (types 25, 26), used by `export_results`.
+
+The loads stay the consistent nodal forces of FEAB (*CLOAD): quad8 faces with the 3 x 3 Gauss rule, tri6 wedge ends with
+the 6-point rule, body forces with 3 x 3 x 3 Gauss (hex20) and 6 x 3 points (wedge15) (`feab/kernel/integrate.py`, shape
+functions in `feab/kernel/elements.py`, derivatives by the complex step).
+
+### Why this option
+- A structured hex20 mesh carries bending with fewer nodes than tet10 and gives smooth stresses in thin walls.
+- CalculiX has the elements, so FEAB writes no own hexahedron stiffness; the deck, the loads, the reactions and the
+  equilibrium check are the same as for tet10.
+- No mixed tet / hex mesh: a quad8 face cannot meet a tet10 face without pyramids, which CalculiX does not have.
+- The own transfinite set-up (instead of Gmsh `setTransfiniteAutomatic`, which skips 5-sided volumes) also gives wedges
+  and names the volume it cannot structure.
+
+### Internal procedure
+- `Mesh.cells` (c, 20): hex20 rows, wedge15 rows padded with -1; `Mesh.quads` (k, 8): quad8 faces outward, tri6 ends padded
+  with -1; tets and tris are empty. `Mesh.surface` gives the faces of either kind to the selections, the loads and the view
+  (a quad8 is drawn as 6 linear triangles).
+- `static.solve` / `modal.solve` of a hex mesh go to `feab/analyses/_hex.py`: the linear deck of
+  `feab/backends/calculix/deck.py`, U and RF from the .dat, nodal stresses from the .frd, the own equilibrium check.
+  Modal participation factors and effective masses use the lumped nodal masses (an estimate; the frequencies and shapes
+  are those of ccx).
+- Refusals in one place each: the analysis types without `HEX20` (`feab.discrete.build`, capability "hex20") and the
+  commands registered with `@command(tet10=True)` (error estimate, adaptive and hot-spot refinement, convergence, paths,
+  section forces, crack assessment, bolt and weld assessments, cross-check) raise an error that says to use a tet10 mesh.
+  Connections (bolts, welds, contacts, tied faces), refinement spheres, face sizes and imprints are refused on a hex mesh.
+
+### Checks
+- A volume that is not a 6-sided or a 5-sided block: the mesh fails with "hex20 cannot structure volume N (part P)".
+- Another element type in a volume after meshing: the same kind of error.
+- `Mesh.check`: the padding only in the padded columns, node numbers in range.
+
+### Validation
+- `tests/test_hex20.py::test_node_orders_faces_and_measures_of_a_mixed_hex_wedge_mesh`: every mid-side node halfway between
+  the corners CalculiX pairs it with, positive volumes, volume and surface area to 1e-12, closed outward surface, force and
+  weight resultants exact.
+- `test_patch_test_of_a_distorted_hex20_block` (2 x 2 x 2 hex20, middle node moved) and `test_patch_test_of_wedge15_prism`:
+  the linear displacement of uniaxial pressure to 1e-6, the uniform stress to 1e-4 (the .frd stresses of ccx).
+- `test_cantilever_box_hex20_vs_tet10_vs_beam_theory`: tip deflection C3D20R and C3D20 vs tet10 within 2e-3 (measured
+  1e-4), vs Timoshenko within 2 % (measured 0.8 %, the clamped end).
+- `test_prism_of_wedges_vs_tet10`: a triangular prism under force, pressure and gravity, within 5e-3 of tet10 (measured 1.7e-4).
+- `test_first_frequency_of_the_box_hex20_vs_tet10`: the first four frequencies within 2e-3 of tet10 (measured 1e-4).
+
+### Sources
+1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.22, sections "Twenty-node brick element (C3D20)" and
+   "Fifteen-node wedge element (C3D15)". https://www.dhondt.de/ccx_2.22.pdf
+2. C. Geuzaine, J.-F. Remacle: Gmsh Reference Manual, sections "Node ordering" and "Transfinite meshes". https://gmsh.info/doc/texinfo/gmsh.html
+3. O. C. Zienkiewicz, R. L. Taylor, J. Z. Zhu: The Finite Element Method: Its Basis and Fundamentals, 7th edition. Butterworth-Heinemann, 2013 (serendipity elements). (not verified)
+4. J. R. R. A. Martins, P. Sturdza, J. J. Alonso: The complex-step derivative approximation. ACM Transactions on Mathematical Software 29 (3), 245-262, 2003.
 
 ## orthotropic_material
 
@@ -102,6 +170,139 @@ eps^T C eps is the same in both axes [2]. Conductivity: K_global = R^T diag(k, k
 1. R. M. Jones: Mechanics of Composite Materials, 2nd edition. Taylor & Francis, 1999, chapter 2. (not verified)
 2. T. C. T. Ting: Anisotropic Elasticity. Oxford University Press, 1996, chapter 2 (transformation of the elasticity). (not verified)
 3. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.22, *ELASTIC (TYPE=ANISO). https://www.dhondt.de/ccx_2.22.pdf
+
+## temperature_dependent_material
+
+### Purpose
+Material properties that change with the temperature (steels above 300 degC, aluminium, polymers): E, nu, the thermal
+expansion, the conductivity, the specific heat and the strengths Re, Rm as tables in T, used wherever the analysis knows the
+temperature.
+
+### Method
+`Material.temperature_table` = rows {T, E, nu, alpha, k, cp, Re, Rm}; an empty cell = the property is not given at that T.
+Each property has its own points (the rows that give it): linear between them, constant below the first and above the last
+(the convention of CalculiX and Abaqus [1]); a property that no row gives is the constant of the material. An empty table =
+the constants everywhere, the same project file, cache key and solution path as before (nothing is interpolated).
+
+The thermal expansion is the secant coefficient from the strain-free reference temperature T_ref of the temperature load:
+eps_th = alpha(T) (T - T_ref) (CalculiX `*EXPANSION, ZERO = T_ref` with the initial temperature T_ref [1]); the table values
+must be secant values from that T_ref (handbooks list them from 20 degC).
+
+Per element the properties are evaluated once per temperature field at its volume mean temperature
+T_e = -1/20 sum T_corner + 1/5 sum T_mid (exact for a straight tet10: int N_corner dV = -V/20, int N_mid dV = V/5).
+- Statics (`static` on tet10): T = T_ref + dT of the load case; E(T_e), nu(T_e) give a C per element, alpha(T_e) the thermal
+  forces and the stresses C (eps - alpha dT). The cases of one temperature field share one stiffness; a case without a
+  temperature load is at T_ref; other fields are solved one after another.
+- Steady heat: k(T_e) makes conduction nonlinear. Picard iteration with the secant matrix K(T) + H (films): T_n+1 =
+  K(T_n)^-1 F, written as the Newton loop of the radiation (residual F - K(T) T, correction K(T)^-1 r, backtracking line
+  search, same tolerances); with radiation the radiation part keeps its Newton tangent.
+- Transient heat (implicit): K(T) and rho cp of every element per step, cp as the enthalpy secant
+  (H(T_n+1) - H(T_n)) / (T_n+1 - T_n), H = int cp dT exact for the piecewise linear cp: every step stores exactly the
+  enthalpy change of each element (energy balance); Picard per step and case on M(T)/dt + theta K(T).
+- Transient heat (explicit, theta = 0): K(T), the lumped rho cp(T) and -K_fc(T) g at the element temperatures of the start
+  of every step, kept over its sub-steps; the stable step from the largest k and the smallest cp of every material over
+  its table (a bound for any temperature the solution reaches).
+- CalculiX (linear static of a hex20 mesh, cross-check, nonlinear_static): `*ELASTIC` (E, nu, T) and `*EXPANSION, ZERO=T_ref`
+  (alpha, T) at the points of the table, `*INITIAL CONDITIONS` T_ref, `*TEMPERATURE` T_ref + dT; nonlinear_static: `*PLASTIC`
+  (isotropic, kinematic and combined, with `*CYCLIC HARDENING`) per point of the Re column, the tables scaled to Re(T)
+  (CalculiX interpolates the hardening data in T [1]).
+- Modal, buckling (`_temperature.at_nodes`): a linked static base state solved with temperature-dependent materials gives
+  E(T), nu(T), alpha(T) per element at the temperature of its case: K, M, K_G and the prestress stresses as in the static.
+  The modes carry the nodal temperature (`ModalResults.T`) to harmonic, random_vibration and response_spectrum, which
+  rebuild K (static correction) and the stresses with the same E(T). Modal without a base state: the setting
+  `material_temperature` (all parts at one temperature, `_temperature.uniform`: Ctab per material, also for hex20 in CalculiX).
+- Shells (`shell_static`, `shell_modal`, own solver and CalculiX) and `twod_modal`: the setting `material_temperature` [degC]
+  (Ctab per material at that temperature, no thermal strain: shells have no temperature load). Plies of layups and frame
+  members keep their constants (a warning).
+- `twod_static` with `twod_temperature`: the heated parts at T_ref + dT, the others at T_ref (setting `T_ref`, default
+  20 degC); per distinct dT one solve with the materials doubled (not heated / heated), E, nu and the secant alpha of the
+  tables; both solvers (`_twod.by_temperature`).
+- transient, explicit_dynamics with a temperature load: E, nu, alpha of every material at T_ref (the field changes in time
+  and is not evaluated), with a warning.
+- Assessments at the node temperatures of the result (`results_api.node_temperatures`: T_ref + dT, or the uniform
+  material temperature): `safety_rows` (result panel, report, MCP), `plasticity_assessment` (E(T) for the Neuber / Glinka
+  curve), `margins` (Re(T), Rm(T) of every node, the row at the node of the smallest margin; superposed unit cases and
+  combinations: the hottest of their cases), `assess_welds` (f_u, f_y = the smallest Rm(T), Re(T) on the weld lines over the
+  assessed cases; a given f_u, f_y and the filler class stay), fatigue from a static source (Rm(T) of the hottest assessed
+  case per node: the mean-stress correction, the S-N estimate S_D = 0.5 Rm(T), the strain-life estimate from Rm(T), E(T)).
+- The nodal forces and stresses the bolt and weld assessments, the section forces and the ZZ estimate rebuild from U use the
+  C and alpha of the solution (`temperature.result_elasticity`).
+
+Coverage (where the temperature is known the tables are evaluated; otherwise the result and `check_setup` warn):
+
+| Analysis / assessment | Temperature | Properties |
+|---|---|---|
+| static, nonlinear_static (tet10, hex20) | temperature load T_ref + dT | E, nu, alpha per element / CalculiX per T; Re(T) hardening |
+| heat, transient_heat (implicit, explicit) | the solution | k(T), cp(T) |
+| modal, buckling | the linked static base state; modal: setting material_temperature | E, nu, alpha per element |
+| harmonic, random_vibration, response_spectrum | the modal basis (`ModalResults.T`) | E, nu per element |
+| shell_static, shell_modal, twod_modal | setting material_temperature | E, nu per material |
+| twod_static | twod_temperature + setting T_ref | E, nu, alpha per case and part |
+| transient, explicit_dynamics | T_ref of the temperature load | E, nu, alpha at T_ref (warning) |
+| safety rows, plasticity, margins, welds, fatigue (static source) | node temperatures of the result | Re(T), Rm(T), E(T) |
+| no temperature state, topology, arc_length, frames, bolt property classes, plies, members | none | the constants (warning) |
+
+### Why this option
+- Element mean instead of the Gauss points: one C per element fits the existing kernels (`Ctab` indexed per element, the
+  thermal forces and the recovery unchanged), the error is that of a piecewise constant property and falls with the
+  element size (Kirchhoff slab: 0.6 % with 4, 0.16 % with 10 elements).
+- Picard instead of Newton for k(T): the exact tangent of k(T_e) adds unsymmetric terms, the solver factors symmetric
+  matrices. Picard keeps the pattern and the symbolic analysis; it converges linearly (about 10 iterations for k
+  doubling over the range).
+- Enthalpy secant for cp(T): the capacity at T_n+1 alone would not conserve the energy of a step.
+
+### Internal procedure
+- `feab/kernel/temperature.py`: `property_at`, `enthalpy`, `secant_cp`, `element_mean`, `element_elasticity`,
+  `element_conductivity` (plain NumPy).
+- `feab.discrete.build` puts the tables and the constants into `dm.info` (`temperature_tables`, `material_constants`) when a
+  material has a table: structural always (with a temperature load also `arrays["T_ref"]`, one T_ref of all temperature
+  loads of the analysis; a type without the capability "temperature_field" gets Ctab at T_ref; without a temperature load
+  the warning of the constants, which `feab/analyses/_temperature.py` drops when a state arrives), heat with a k column,
+  transient heat with k or cp. Nothing is added without a table (the same model, file and cache key).
+- `feab/analyses/static.py` (`_by_temperature`), `heat.py` (`Conduction`, `_solve_radiation` with `cond`),
+  `transient_heat.py` (`_implicit_radiation` with `cond`), `feab/backends/calculix/deck.py` (`temperature_cards`,
+  `reference_temperature`), `nonlinear.py` (`plastic_temperatures`), `feab/app/results_api.py` (`node_temperatures`,
+  `safety_rows`), `feab/post/plasticity.py` (`at_temperature`), `feab/analyses/_temperature.py` (`at_nodes`, `uniform`,
+  `settle`, `coverage`), `buckling.attach`, `modal.attach`, `_response.attach`, `_twod.by_temperature`, `heat.Conduction`
+  (`bounds`, `explicit`), `fatigue._at_temperature`, `feab/post/margins.py` (`part_margins` with `at_nodes`),
+  `weld_assessment.strengths`, `bolt_assessment.CaseState`, `feab/app/checks.py` (code `temperature_table`).
+- Not covered (warned): prescribed temperatures with a time curve and the explicit scheme with radiation refuse k(T) /
+  cp(T) (an error); several temperature fields with bolts, springs or load combinations (an error); the field of a
+  transient / explicit dynamics (values at T_ref); the strengths of bolt property classes, plies and frame members; the
+  shear parameters of the strain-life critical plane (sigma_y = Re); no CalculiX heat deck exists (*CONDUCTIVITY /
+  *SPECIFIC HEAT not written); the material library has constants only.
+
+### Checks
+- `SchemaError`: temperatures not rising, E, k or cp not positive, nu outside -0.99 .. 0.4999, a row without a property,
+  E or nu of an orthotropic material, a k / cp column without a positive constant k / cp.
+- `DiscretizationError`: temperature loads with different T_ref in one analysis; several temperature fields together with
+  bolts, springs or load combinations; a setting material_temperature that is not a number. Modal: the setting together with
+  a temperature-dependent base state. The bolt / weld assessments refuse assessed cases of different temperature fields.
+- Warnings (result info and `check_setup` code `temperature_table`): a material with a table where the analysis uses the
+  constants or the values at T_ref, with the reason.
+- The equilibrium and heat balance checks of the analyses hold for the evaluated properties (relative 1e-6 / 1e-10).
+
+### Validation
+- `tests/test_temperature_dependent.py`: interpolation per column and beyond the ends, the exact enthalpy and element mean;
+  empty table = the same file, cache key and path; a table equal to the constants gives the constant results; steady slab
+  with k = k0 (1 + beta T) against the Kirchhoff solution (0.16 % with 10 elements, flux 1 %); transient with cp(T)
+  against the backward-Euler enthalpy balance (1e-4); free bar alpha_sec(T) (T - T_ref) L exact, held bar
+  -E(T) alpha(T) dT exact per field; bar with a linear temperature against the 1D integral (1 %); the same model in
+  CalculiX (U 1e-7, von Mises 1e-5); Re(T), Rm(T) in the safety rows and the plasticity assessment.
+- `tests/test_temperature_coverage.py`: a heated bar on symmetry planes - modal frequencies from the base state = those of a
+  constant E(320) (1e-6), ratio sqrt(E(T) / E) (1e-6), the setting material_temperature the same (1e-9); a heated column
+  with a held foot - buckling factor = that of E(320) (1e-6); harmonic over the heated basis = over the constant-E(320)
+  basis (von Mises 1e-5); explicit dynamics at T_ref; cantilever shell strip (own solver and CalculiX) at 320 degC = E(320)
+  (1e-6), Re(T) in the safety rows; held 2D strip (both solvers) sigma = -E(T) alpha(T) dT / (1 - nu) per case (1e-4),
+  twod_modal ratio sqrt(E(T) / E) (1e-6); margins with Re(T), Rm(T) exact, ZZ eta < 1e-6 for a uniform heated stress (the
+  C of the solution); weld strengths at the weld temperatures; fatigue S-N estimate of Rm(T); explicit against
+  Crank-Nicolson transient heat with k(T), cp(T) (1 % of the rise); combined hardening per temperature in the deck; the
+  warnings and an empty table = the same results bit for bit.
+
+### Sources
+1. G. Dhondt: CalculiX CrunchiX User's Manual, version 2.22, *ELASTIC, *EXPANSION (ZERO), *PLASTIC, *INITIAL CONDITIONS. https://www.dhondt.de/ccx_2.22.pdf
+2. M. N. Ozisik: Heat Conduction, 2nd edition. Wiley, 1993, chapter 11 (Kirchhoff transformation). (not verified)
+3. EN 1993-1-2: Design of steel structures, structural fire design, 3.2 (temperature-dependent E, fy, alpha, k, cp of steel). (not verified)
 
 ## constraint_elimination
 
@@ -265,7 +466,11 @@ The von Mises stress is sqrt(0.5 ((sx - sy)^2 + (sy - sz)^2 + (sz - sx)^2) + 3 (
 
 ### Internal procedure
 - All load cases (columns) are recovered together.
-- The plain average does not weight by volume. At a material interface the nodal stress is the mean of both materials.
+- The plain average does not weight by volume. At a node shared by two parts it is the mean of both parts; the static
+  analysis therefore also keeps one value per part at such nodes (`part_sides` / `recover_sides`: the same recovery over
+  the elements of each part only, `StaticResults.side_node`, `side_part`, `side_S`). `probe_point`, the field tables,
+  the overview extremes and the safety rows use the value of the part, so a stress jump at an interface is not smeared.
+  The view colours the plain average. CalculiX results have no sides (CalculiX averages over all elements).
 - The stress of heat is the flux q = -k grad T with the same extrapolation (`feab.kernel.heat.recover`).
 
 ### Checks
@@ -544,7 +749,9 @@ The same points as the stiffness and the recovery keep the equilibrium check exa
 This is also the rule of CalculiX, so the results compare node for node.
 
 ### Internal procedure
-- The nodal dT comes from `uniform_temperature` or from `temperature_field` (a heat analysis, see [links](links.md#temperature_field)).
+- The nodal dT comes from `uniform_temperature`, from `temperature_expression` (T(x, y, z, r) - T_ref, r = sqrt(x^2 + y^2),
+  evaluated by the safe evaluator `feab.kernel.expression`: numbers, the variables, + - * / ** %, comparisons and a fixed
+  list of functions, no `eval`) or from `temperature_field` (a heat analysis, see [links](links.md#temperature_field)).
 - dT of a node is the sum of all temperature loads of the case.
 - alpha is isotropic, per material. A material without alpha is refused when a case has a temperature change.
 - The integrand B^T C N dT is degree 3 on a straight element; the 4-point rule (degree 2) is not exact for it, but it is
@@ -648,9 +855,28 @@ Precision rule (`Factorization`, precision "auto"):
 2. float32 with iterative refinement in float64 when only float32 fits,
 3. else `MemoryPlanError` with the numbers. A solve that would page is never started.
 
+A caller that solves a large model only a few times asks for float32 already when the float64 plan needs at least
+`mixed_above_gb` (it fits, but float32 is cheaper): the static analysis from `MIXED_GB` = 2 GB, the iterations of the
+topology optimization from 0.5 GB (`topology.ITERATION_MIXED_GB`; its final design is solved by the plain rule).
+Analyses with many solves per factor (time stepping, Newton iterations) and the eigen solvers keep the plain rule.
+Measured (box 100 x 100 x 300 mm, 313 632 DOF, 2 load cases): float64 peak 4.3 GB, factor 21.6 s, solve 1.1 s;
+float32 peak 2.3 GB, factor 12.3 s, solve with 5 refinements 2.9 s, solution equal to 2.5e-12.
+At 79 380 DOF (plan 0.8 GB) float32 saves only 0.4 s of 2.1 s, so the static solve keeps float64 there.
+
 Iterative refinement [1]: X <- X + A^-1 (B - A X) with the factor, until the normwise backward error
 max_k ||r_k||_inf / (||A||_1 ||x_k||_inf + ||b_k||_inf) <= 1e-12, at most 50 steps.
 For a symmetric matrix the 1-norm equals the infinity norm.
+
+A float32 factor needs more: the backward error alone does not bound the error of X. The error of X is about
+cond(A) times the backward error, and with a float32 factor the refinement can stall while the backward error is
+already small (thin plate 300 x 300 x 0.5 mm: backward error 4e-10 after 50 steps, displacement 10 % off; two materials
+with E ratio 1e6: backward error 4e-14 at once, X off 2.5e-5). So a float32 solve is accepted only when the refinement
+converges: the corrections shrink (rate q = |dX_k| / |dX_k-1| < 1) and the error left after the last correction,
+estimated as max|dX| / max|X| (per column) times max(1, q / (1 - q)), is at most `FORWARD_TOL` = 1e-8.
+Why 1e-8: when the float32 refinement converges at all, cond(A) u32 < 1 (u32 = 6e-8), so the float64 limit
+cond(A) u64 is below u64 / u32 = 2e-9 and 1e-8 is always reachable; it is also far below any engineering accuracy.
+When the predicted number of steps exceeds the limit, the corrections stop shrinking, or the limit is reached, the
+factor is repeated in float64 (when that plan fits the budget, else `SolverError`) and the solve starts again.
 
 ### Why this option
 - float32 halves the factor memory. In FEA Studio float32 plus refinement took 0.42-0.50 of the float64 time on compact bodies.
@@ -662,18 +888,24 @@ For a symmetric matrix the 1-norm equals the infinity norm.
 - The plan uses `memory_plan(precision, nrhs)` of the symbolic analysis for the number of right-hand sides.
 - A solve is accepted between 1e-12 and 1e-8 when the 50 steps do not reach 1e-12; the info records the backward error
   and a `warning`. The heat analyses copy the solver warnings to `info["warnings"]` (the result checks of the session).
-- A float32 factor that the engine refuses is repeated in float64 when the float64 plan fits the budget
-  ([solvers: rslab](solvers.md#rslab)).
+- A float32 factor that the engine refuses, or whose refinement does not converge, is repeated in float64 when the
+  float64 plan fits the budget ([solvers: rslab](solvers.md#rslab)); the plan then stays float64 (also for `refactor`).
+- A NaN backward error (a diverged refinement) is an error, not an accepted solve.
 - The eigen driver and the frame analyses always use float64.
 - The norm of the matrix is calculated once and kept for all later solves (time stepping).
 
 ### Checks
 - Backward error above 1e-8 after the refinement: `SolverError` "the system is nearly singular".
+- float32: a refinement that does not converge to 1e-8 and a float64 plan above the budget: `SolverError`
+  "the refinement of the float32 factor did not converge ... does not fit the budget".
 - `MemoryPlanError` when the chosen precision does not fit.
 
 ### Validation
 Every solving test checks results that need a backward error near round-off, for example `tests/test_static.py::test_uniform_tension_is_exact` (rtol 1e-9).
 `tests/test_solver.py` forces the float32 path (precision argument and a budget between the two plans) and the warning.
+`tests/test_solver.py::test_a_float32_solve_is_accepted_only_when_the_refinement_has_converged`: 1D Laplacians with
+10 000 and 30 000 unknowns, where the backward error alone accepted float32 solutions 6.6e-6 and 8.6e-5 off: now within
+1e-8 of float64 (the second one repeated in float64); with float64 above the budget it is a `SolverError`.
 
 ### Sources
 1. N. J. Higham: Accuracy and Stability of Numerical Algorithms, 2nd edition. SIAM, Philadelphia, 2002 (chapter 12, iterative refinement).
@@ -744,6 +976,10 @@ Procedure of Celik et al. [3] after Roache [1, 2], with Richardson extrapolation
 - p is computed from the three finest meshes; with more levels `p_triplets` gives p of every triplet.
 - After the run the mesh settings and the cached results are restored. The first level is the current mesh, so its results stay.
 - All values are JSON (MCP).
+- Adaptive refinement (`adapt_mesh`): solve, the Zienkiewicz-Zhu estimate of every case; while the largest relative
+  error eta exceeds the target, refinement spheres go on the `spheres` elements with the largest indicator eta_e (at least
+  two median element sizes apart; radius 2 h, size `factor` h of that element) and the analysis is solved again. Unlike
+  `convergence` the refined mesh stays. A singular point keeps its error: the cycles then end above the target.
 
 ### Checks
 - Warning: r21 below 1.3.
@@ -771,3 +1007,76 @@ Procedure of Celik et al. [3] after Roache [1, 2], with Richardson extrapolation
 5. F. Stern, R. V. Wilson, H. W. Coleman, E. G. Paterson: Comprehensive approach to verification and validation of CFD simulations - Part 1. Journal of Fluids Engineering 123 (4), 793-802, 2001. (pages not verified)
 6. G. Strang, G. J. Fix: An Analysis of the Finite Element Method. Prentice-Hall, 1973 (error orders of displacements, stresses and eigenvalues). (chapter not verified)
 7. K. F. Graff: Wave Motion in Elastic Solids. Ohio State University Press, 1975 (longitudinal waves). (not verified)
+
+## mesh_quality
+
+### Purpose
+A distorted mesh solves without an error and gives wrong stresses. The mesh quality check finds the inverted, folded and
+badly shaped tet10 elements of a generated mesh before the solve: in the setup check, in the command `mesh_quality` and in the
+window colouring Mesh quality.
+
+### Method
+Three measures of every tet10 element (`feab/mesh/quality.py`):
+- Jacobian ratio = min det J / max |det J| of the isoparametric map x(r, s, t) = sum N_j x_j, sampled at the 4 Gauss points of
+  the stiffness rule and at the 4 corners. With the mid-side nodes at the middle of straight edges det J is constant (ratio 1).
+  Curved or shifted mid-side nodes make it vary. Ratio <= 0: det J changes sign, the element is inverted or folded. This is
+  minJ / maxJ of Gmsh for high-order elements [1] and the reciprocal of the ANSYS MAPDL Jacobian ratio (max / min) [2].
+  A mid-side node of one edge moved to alpha times the edge gives exactly (4 alpha - 1) / (3 - 4 alpha); the quarter point
+  (alpha = 1/4) gives 0.
+- Radius ratio = 3 r_in / R_circ of the corner tetrahedron: 1 for the regular tetrahedron, towards 0 for a sliver, needle, wedge
+  or cap. It is the gamma measure of Gmsh [1].
+- The smallest and the largest dihedral angle of the corner tetrahedron (70.53 deg for the regular one). An angle near 180 deg
+  spoils the gradient of the interpolation (strains, stresses); an angle near 0 deg spoils the conditioning of the stiffness
+  matrix [3].
+
+Thresholds (constants of `feab/mesh/quality.py`):
+
+| Measure | Poor | Invalid | Source |
+|---|---|---|---|
+| Jacobian ratio | < 0.1 | <= 0 | Gmsh optimises high-order elements below `Mesh.HighOrderThresholdMin` = 0.1 [1]; ANSYS warns at max / min > 30 [2]; every solver stops on det J <= 0 (CalculiX, Abaqus "negative Jacobian") |
+| Radius ratio | < 0.1 | - | Gmsh optimises tets below gamma = 0.3 (`Mesh.OptimizeThreshold`) [1]; 0.1 marks a degenerate tet |
+| Dihedral angle | < 5 deg or > 170 deg | - | the face-angle limits of Abaqus/CAE Verify Mesh (5 / 170 deg) [4], applied to the dihedral angles [3] |
+
+### Why this option
+- The Jacobian ratio is the only measure that sees the mid-side nodes: a straight-sided sliver has ratio 1, a perfectly shaped
+  corner tet with a folded curved edge has ratio < 0. The corner shape measures see what the Jacobian does not. Both are needed.
+- The samples are the points where the stiffness is integrated (a negative det J there is a wrong stiffness) and the corners
+  (where the stresses are extrapolated to and where a curved edge folds first).
+- Thresholds from the mesher and the solvers in use: a mesh that Gmsh would still optimise is reported.
+
+### Internal procedure
+- `tet10_quality(nodes, tets)` is vectorised NumPy in chunks of 200000 elements (one matrix product for the 8 Jacobians,
+  cross products written out). A mesh without tets (hex20, surface parts) gives an empty result.
+- `mesh_quality_of(mesh)` keeps the result on the mesh object: one computation per generated mesh (the session keeps one mesh
+  object per mesh key), however often the setup check runs.
+- `check_setup`: an inverted element = error `mesh_inverted`; a Jacobian ratio below 0.1 = warning `mesh_distorted`; poor
+  shapes in 1 % of the elements or more = warning `mesh_poor_shape`, fewer = a note. Each message gives the count, the worst
+  element with its place and the fixes: a finer mesh or a local refinement, `curvature_elements`, `high_order_optimize` or
+  `second_order_linear`, removing small features from the geometry.
+- `mesh_quality(mesh, per_element, worst)`: thresholds, counts (all and per part), min / mean / max of each measure, the worst
+  elements (0-based index, part, value, centroid); the arrays of all elements only with `per_element`.
+- Window: the colouring Mesh quality shows per surface node the smallest Jacobian ratio of the elements at that node, with the
+  legend of the results.
+- Time: 0.45 s for 100 000 elements, 4.5 s for 1 000 000 (once per mesh).
+
+### Checks
+- The setup check blocks the solve on inverted elements (error) and asks on distorted ones (warning).
+- The kernel stops with `ElementError` on det J <= 0 at a Gauss point (see [tet10](#tet10)); the check finds it earlier, also
+  at the corners and for the CalculiX analyses.
+
+### Validation
+- `tests/test_mesh_quality.py::test_regular_tet10_is_perfect`: ratio 1, radius ratio 1, dihedral 70.53 deg; scale, rotation and
+  translation do not change them.
+- `tests/test_mesh_quality.py::test_shifted_mid_side_node_gives_the_exact_jacobian_ratio`: (4 alpha - 1) / (3 - 4 alpha) for
+  alpha = 0.4, 0.3, 0.28 to 1e-6.
+- `tests/test_mesh_quality.py::test_inverted_and_folded_elements_are_invalid`: swapped corners -1, quarter point 0, past it < 0.
+- `tests/test_mesh_quality.py::test_sliver_has_a_poor_shape_but_a_perfect_jacobian`.
+- `tests/test_mesh_quality.py::test_check_setup_errors_on_inverted_and_warns_on_distorted_elements`,
+  `test_check_setup_warns_on_many_slivers`, `test_quality_is_computed_once_per_mesh`,
+  `test_window_colours_the_surface_by_mesh_quality`.
+
+### Sources
+1. C. Geuzaine, J.-F. Remacle: Gmsh reference manual (options Mesh.HighOrderThresholdMin, Mesh.OptimizeThreshold; plugin AnalyseMeshQuality). https://gmsh.info/doc/texinfo/gmsh.html
+2. Ansys Mechanical APDL Theory Reference, section "Element shape testing" (Jacobian ratio; SHPP limits). (section number not verified)
+3. J. R. Shewchuk: What is a good linear finite element? Interpolation, conditioning, anisotropy, and quality measures. University of California at Berkeley, 2002.
+4. Abaqus/CAE User's Guide, "Verifying your mesh" (default shape criteria). (not verified)

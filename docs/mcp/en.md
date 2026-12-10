@@ -81,6 +81,8 @@ Client configuration (stdio), for clients that use the `mcpServers` format:
 Workflow of a static analysis:
 1. `feab_set_geometry` (STEP file or boxes).
 2. `feab_add_material`, then `feab_assign_material` when the parts have different materials.
+   Temperature-dependent properties: `temperature_table` = rows `{"T": 20, "E": 210000, "alpha": 1.2e-5, ...}` (any of E, nu, alpha,
+   k, cp, Re, Rm; linear in T, constant beyond the ends; alpha = secant from T_ref of the temperature load).
 3. `feab_add_selection` (faces by plane, box, parts or face numbers).
 4. `feab_add_analysis` (types: `feab_analysis_types`).
 5. `feab_add_support` and `feab_add_load` (schemas: `feab_feature_kinds`); bolts with `feab_add_connection`
@@ -94,7 +96,11 @@ with `feab_add_connection(kind='contact', slave, master, mu)`. `feab_summary` gi
 
 Links: `feab_link_analysis(analysis, role, source)`, for example role `basis` to a modal analysis. The session solves the source first.
 Named meshes: `feab_add_mesh(name, copy_from, settings)`, `feab_set_mesh(mesh, settings)` (also the local refinement `spheres` and
-`face_sizes`), `feab_set_analysis_mesh(analysis, mesh)`, `feab_list_meshes`, `feab_remove_mesh`. A temperature_field or a
+`face_sizes`), `feab_set_analysis_mesh(analysis, mesh)`, `feab_list_meshes`, `feab_remove_mesh`. The setting `element` = "hex20" gives a structured hex20 / wedge15 mesh (every volume a block of 6 or 5 faces) used only by
+static, modal and nonlinear_static (in CalculiX); the other analyses and the tet10 post-processing refuse it. Element quality of a generated
+mesh: `feab_mesh_quality(mesh, per_element, worst)` (read-only; Jacobian ratio, radius ratio, dihedral angles: the counts below the
+thresholds per part and the worst elements with their place; the arrays of all elements only with `per_element=true`).
+`feab_check_setup` reports inverted elements as an error and distorted or many badly shaped ones as a warning. A temperature_field or a
 base_state of modal / buckling on another mesh is interpolated (tet10 shape functions); the other links need one mesh.
 Refinement at the stress peaks of a static result: `feab_refine_hot_spots`; a mesh convergence series with Richardson
 extrapolation and the GCI: `feab_convergence`.
@@ -106,14 +112,24 @@ and checks them by its schema (the kind cannot change); `feab_rename(kind, name,
 analysis, mesh, load case, connection or probe and rewrites every reference; `feab_duplicate_analysis(name, new_name)`.
 A selection, material or analysis that is still used is refused with the list of its users; `force=true` removes it together with
 them (a frame section that uses a material is never removed this way). `feab_set_geometry` checks that the STEP file exists.
-Materials: `feab_list_materials(query, group)` lists the built-in library (steels, stainless steel, aluminium, cast iron, titanium,
-copper, POM, PA6) in the project units with the source of the values, `feab_add_library_material(key, name)` adds an entry.
+Materials: `feab_list_materials(query, group)` lists the built-in library (68 grades: structural, engineering and stainless steel,
+cast iron and cast steel, aluminium, copper alloys, titanium, nickel, magnesium, plastics, concrete, glass, timber) in the project
+units with the source of the values and the nearest grades by EN, W.Nr., CSN, old DIN, ASTM / AISI, UNS, JIS and GB (the query
+finds any of them), `feab_compare_materials(keys)` puts entries side by side (designations, properties, Re / Rm by the standard
+of each equivalent grade), `feab_add_library_material(key, name)` adds an entry. The equivalents are approximate: check the standard.
 Calculators: `feab_calculator_kinds`, then `feab_calculate(kind, fields)`.
 Point responses: `feab_add_probe(analysis, name, point | selection, quantities)` before the solve, then `feab_probe_curves(analysis, probe, quantity, case)`.
 Bolt section forces in the response and time-integration analyses: `feab_bolt_curves(analysis, bolt, case)`. The component
 `F_clamp` is the clamp force of the joint interface (> 0 = compression). The static clamp force of every joint plane, the
 VDI 2230 estimate and the opening indicator are in `feab_summary` (`info.bolts.clamp`). The bolt fields `clamp_min`,
 `slip_F_Q`, `mu_T`, `q_F`, `k_peak`, `k_random` and `clamp_phi` set the required clamp force and the separation check.
+Crack assessment (BS 7910 Option 1 FAD, critical size, Paris growth) on a path through the wall of a static result:
+`feab_crack_assessment(analysis, start, end, K_mat, a, c, geometry, crack, ...)`, `start` = the cracked surface. `geometry`
+'plate' (crack 'surface', 'embedded' with `d`, 'corner', 'through', 'edge' with `bending_restrained`, default free to
+bend), 'cylinder' (`Ri`, `location` inside / outside, `orientation` axial / circumferential; 'surface', 'through'), 'bar'
+(`D`; 'surface', 'circumferential'), 'hole' (`hole_radius`, `cracks` 1 / 2, `width`; 'through'); `weld_toe` with `weld_L`
+adds M_k to a surface crack. A size outside the validity range of the solution is an error that names the limit; the
+result gives `source` and the growth history. Table of solutions: `docs/methods/en/results.md#crack_assessment`.
 Units: mm, N, t, s, MPa; heat in degC, W, W/m^2, W/(m K), J/(kg K).
 
 ## Security

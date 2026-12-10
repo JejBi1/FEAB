@@ -24,7 +24,12 @@ střední a dolní ploše a reakce podpor s jejich momenty.
 - Podpory (`shell_support`): `fixed` = všech 6 stupňů volnosti, `pinned` = ux uy uz, `symmetry` = posuv kolmo k rovině
   výběru a natočení kolem dvou os v této rovině, `roller` = posuv ve směru `direction`. Normála roviny nebo směr, který
   neleží v globální ose, se drží v místních osách uzlu (`*TRANSFORM`) [1]. Držené natočení kolem normály skořepiny
-  (vrtací) zůstává volné, pokud nejsou držena všechna tři natočení uzlu: CalculiX je samotné držet neumí [1].
+  (vrtací) zůstává volné, pokud nejsou držena všechna tři natočení uzlu: CalculiX je samotné držet neumí [1]. Dvě
+  držená natočení, jejichž rovina obsahuje normálu uzlu (do 0.1, normála se do té roviny promítne), by s sebou držela
+  i vrtací natočení: po všech podporách dostane uzel osy (n x w, n, w), w = osa volného natočení, a drží jen natočení
+  kolem n x w (`symmetry` z = konst. napříč hranou střechy: rx, ry -> natočení kolem tečny hrany). Držení obou dělalo
+  střechu Scordelis-Lo v CalculiX 8-11x tužší (11.1 mm místo 91.6 mm); nyní 91.9 mm, vlastní řešič 91.6 mm v obou
+  verzích.
 - Předepsané posuvy (`shell_displacement`): zadané složky ux uy uz rx ry rz (globální osy) uzlů výběru; prázdná složka
   zůstává volná. Působí ve všech zatěžovacích stavech.
 - Zatížení: `shell_force` = celková síla rozložená rovnoměrně po plochách výběru (podle plochy), nebo po hranách prvků

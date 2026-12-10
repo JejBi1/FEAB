@@ -35,11 +35,11 @@ import numba as nb
 import numpy as np
 import scipy.sparse as sp
 
-from feab.kernel.assembly import (ElementError, _find, add_blocks, dof_pattern, element_K, free_numbering, group_pairs,
-                                   node_pattern)
+from feab.kernel.assembly import (ElementError, _batch_K, _find, add_blocks, chunks, dof_pattern, free_numbering,
+                                   group_pairs_csr, node_pattern, owners)
 from feab.kernel.cache import memo
 from feab.kernel.elements import TET_DN4, TET_DN64, TET_MREF, TET_N64, TET_W4, TET_W64, TET_WSUM
-from feab.kernel.mass import _element_m
+from feab.kernel.mass import batch_m
 
 PREFIX = "con_"
 FIELDS = ("extra_xyz", "dep", "ptr", "col", "val", "c", "beam_dofs", "beam_k", "beam_R", "beam_axial", "beam_preload",
@@ -132,15 +132,19 @@ class Builder:
         `alpha` (scalar or per node of `idx`) = the body expands with a temperature change: in a load case with the mean
         temperature change dT of its nodes, u = u_ref + theta x (x - p) + alpha dT (x - p) (`thermal_offsets`).
         `fixed` (3n bool, the supports so far): a held component of a face node stays held and is not made dependent."""
-        for n in idx:
-            other = self.owner.get(int(n))
-            if other is not None:
-                raise ConstraintError(f"node {int(n)} is in two rigid bodies ({other!r} and {label!r}): the faces touch")
-            for c in range(3):
-                o = self.dep_owner.get(3 * int(n) + c)
-                if o is not None:
-                    raise ConstraintError(f"node {int(n)} of {label!r} is already tied by {o!r}")
-            self.owner[int(n)] = label
+        ids = np.asarray(idx, np.int64).ravel().tolist()
+        if (len(set(ids)) != len(ids) or not self.owner.keys().isdisjoint(ids)
+                or not self.dep_owner.keys().isdisjoint([3 * n + c for n in ids for c in range(3)])):
+            for n in ids:                                    # a clash: the first one in the order of `idx` is reported
+                other = self.owner.get(n)
+                if other is not None:
+                    raise ConstraintError(f"node {n} is in two rigid bodies ({other!r} and {label!r}): the faces touch")
+                for c in range(3):
+                    o = self.dep_owner.get(3 * n + c)
+                    if o is not None:
+                        raise ConstraintError(f"node {n} of {label!r} is already tied by {o!r}")
+                self.owner[n] = label
+        self.owner.update(dict.fromkeys(ids, label))
         pair = len(self.extra) // 2
         p = np.asarray(point, float)
         self.extra += [p, p]
@@ -150,13 +154,15 @@ class Builder:
         if alpha is not None:
             self.bodies.append({"nodes": np.asarray(idx, np.int64), "r": r.copy(),
                                 "alpha": np.broadcast_to(np.asarray(alpha, float), (len(idx),)).copy()})
-        for n, (rx, ry, rz) in zip(idx, r):
-            for d, terms in ((3 * n + 0, [(e0 + 0, 1.0), (e1 + 1, rz), (e1 + 2, -ry)]),
-                             (3 * n + 1, [(e0 + 1, 1.0), (e1 + 2, rx), (e1 + 0, -rz)]),
-                             (3 * n + 2, [(e0 + 2, 1.0), (e1 + 0, ry), (e1 + 1, -rx)])):
-                if fixed is None or not fixed[d]:
-                    self.rows.append((int(d), terms, 0.0))
-                    self.dep_owner[int(d)] = label
+        held = (np.zeros((len(ids), 3), bool) if fixed is None else
+                np.asarray(fixed)[3 * np.asarray(ids, np.int64)[:, None] + np.arange(3)]).tolist()
+        for n, (rx, ry, rz), h in zip(ids, r.tolist(), held):
+            for c, terms in ((0, [(e0 + 0, 1.0), (e1 + 1, rz), (e1 + 2, -ry)]),
+                             (1, [(e0 + 1, 1.0), (e1 + 2, rx), (e1 + 0, -rz)]),
+                             (2, [(e0 + 2, 1.0), (e1 + 0, ry), (e1 + 1, -rx)])):
+                if not h[c]:
+                    self.rows.append((3 * n + c, terms, 0.0))
+                    self.dep_owner[3 * n + c] = label
         return pair
 
     def pair_dofs(self, pair: int) -> np.ndarray:
@@ -272,66 +278,66 @@ def to_global(K_loc: np.ndarray, R: np.ndarray) -> np.ndarray:
 
 
 # ------------------------------------------------------------------------------------------------ assembly
-@nb.njit(cache=True)
-def _assemble_mapped(nodes, tets, mat_of, Ctab, mptr, mcol, mval, moff, indptr, indices, data, rhs, DN4, w):
-    """Add T_e^T Ke T_e of every element: mesh DOF d -> reduced unknowns mcol[mptr[d]:mptr[d+1]] (coefficients mval) +
-    offset moff[d]; rhs -= T^T Ke (offsets). Returns the smallest det J."""
-    X = np.empty((10, 3))
-    Ke = np.empty((30, 30))
-    G = np.empty((3, 10))
-    CBt = np.empty((30, 6))
-    dof = np.empty(30, np.int64)
-    dmin = 1e300
-    for e in range(tets.shape[0]):
-        for i in range(10):
-            n = tets[e, i]
-            for c in range(3):
-                X[i, c] = nodes[n, c]
-                dof[3 * i + c] = 3 * n + c
-        d = element_K(X, Ctab[mat_of[e]], DN4, w, Ke, G, CBt)
-        if d < dmin:
-            dmin = d
-        for i in range(30):
-            di = dof[i]
-            for p in range(mptr[di], mptr[di + 1]):
-                ri, ai = mcol[p], mval[p]
-                for j in range(30):
-                    dj = dof[j]
-                    kij = ai * Ke[i, j]
-                    if moff[dj] != 0.0:
-                        rhs[ri] -= kij * moff[dj]
-                    for q in range(mptr[dj], mptr[dj + 1]):
-                        rj = mcol[q]
-                        if rj >= ri:
-                            data[_find(indices, indptr[ri], indptr[ri + 1], rj)] += kij * mval[q]
-    return dmin
-
-
-@nb.njit(cache=True)
-def _assemble_mapped_M(nodes, tets, coef, mptr, mcol, mval, indptr, indices, data, N64, DN64, w64, Mref, wsum):
-    """Add T_e^T M_e T_e of the consistent mass of every element (coef = density per element) on the reduced pattern: the mass
-    couples equal components of two nodes (M_e = m_e (x) I3), so mesh DOF d = 3 node + a only meets 3 node' + a."""
-    X = np.empty((10, 3))
-    me = np.empty((10, 10))
-    for e in range(tets.shape[0]):
-        if coef[e] == 0.0:
-            continue
-        for i in range(10):
-            for c in range(3):
-                X[i, c] = nodes[tets[e, i], c]
-        _element_m(X, N64, DN64, w64, Mref, wsum, me)
-        for i in range(10):
-            for a in range(3):
-                di = 3 * tets[e, i] + a
+@nb.njit(parallel=True, cache=True)
+def _scatter_mapped(tets, start, count, mptr, mcol, mval, moff, indptr, indices, data, rhs, Ke_all, own, nt):
+    """Add T_e^T Ke T_e of the element matrices Ke_all[:count] (`assembly._batch_K`) in element order: mesh DOF d -> reduced
+    unknowns mcol[mptr[d]:mptr[d+1]] (coefficients mval) + offset moff[d]; rhs -= T^T Ke (offsets). Thread t writes the
+    reduced rows it owns (`assembly.owners` of the rows), each in element order."""
+    for t in nb.prange(nt):
+        dof = np.empty(30, np.int64)
+        for k in range(count):
+            e = start + k
+            Ke = Ke_all[k]
+            for i in range(10):
+                for c in range(3):
+                    dof[3 * i + c] = 3 * tets[e, i] + c
+            for i in range(30):
+                di = dof[i]
                 for p in range(mptr[di], mptr[di + 1]):
                     ri, ai = mcol[p], mval[p]
-                    for j in range(10):
-                        dj = 3 * tets[e, j] + a
-                        mij = ai * (coef[e] * me[i, j])
+                    if own[ri] != t:
+                        continue
+                    last = -1                                # the entry of the row used last
+                    for j in range(30):
+                        dj = dof[j]
+                        kij = ai * Ke[i, j]
+                        if moff[dj] != 0.0:
+                            rhs[ri] -= kij * moff[dj]
                         for q in range(mptr[dj], mptr[dj + 1]):
                             rj = mcol[q]
                             if rj >= ri:
-                                data[_find(indices, indptr[ri], indptr[ri + 1], rj)] += mij * mval[q]
+                                if last >= 0 and last + 1 < indptr[ri + 1] and indices[last + 1] == rj:
+                                    last += 1                # the next component of a node: the next entry of the row
+                                else:
+                                    last = _find(indices, indptr[ri], indptr[ri + 1], rj)
+                                data[last] += kij * mval[q]
+
+
+@nb.njit(parallel=True, cache=True)
+def _scatter_mapped_M(tets, start, count, coef, mptr, mcol, mval, indptr, indices, data, me_all, own, nt):
+    """Add T_e^T M_e T_e of the consistent masses me_all[:count] (`mass.batch_m`, coef = density per element) in element
+    order on the reduced pattern, thread t the rows it owns: the mass couples equal components of two nodes
+    (M_e = m_e (x) I3), so mesh DOF d = 3 node + a only meets 3 node' + a."""
+    for t in nb.prange(nt):
+        for k in range(count):
+            e = start + k
+            if coef[e] == 0.0:
+                continue
+            me = me_all[k]
+            for i in range(10):
+                for a in range(3):
+                    di = 3 * tets[e, i] + a
+                    for p in range(mptr[di], mptr[di + 1]):
+                        ri, ai = mcol[p], mval[p]
+                        if own[ri] != t:
+                            continue
+                        for j in range(10):
+                            dj = 3 * tets[e, j] + a
+                            mij = ai * (coef[e] * me[i, j])
+                            for q in range(mptr[dj], mptr[dj + 1]):
+                                rj = mcol[q]
+                                if rj >= ri:
+                                    data[_find(indices, indptr[ri], indptr[ri + 1], rj)] += mij * mval[q]
 
 
 @dc.dataclass
@@ -415,9 +421,13 @@ class System:
         The beam blocks are not in it (`add_beams`)."""
         def make():
             data = np.zeros(len(self.indices))
-            _assemble_mapped_M(nodes, tets.astype(np.int64), np.asarray(coef, float), self.M.indptr.astype(np.int64),
-                               self.M.indices.astype(np.int64), self.M.data, self.indptr, self.indices, data, TET_N64, TET_DN64,
-                               TET_W64, TET_MREF, TET_WSUM)
+            tets64, cf = tets.astype(np.int64), np.asarray(coef, float)
+            mptr, mcol = self.M.indptr.astype(np.int64), self.M.indices.astype(np.int64)
+            size, parts = chunks(len(tets64))
+            me, (own, nt) = np.empty((size, 10, 10)), owners(self.nr)
+            for s, c in parts:
+                batch_m(nodes, tets64, s, c, cf, TET_N64, TET_DN64, TET_W64, TET_MREF, TET_WSUM, me)
+                _scatter_mapped_M(tets64, s, c, cf, mptr, mcol, self.M.data, self.indptr, self.indices, data, me, own, nt)
             return data
         return memo("Mc", (nodes, tets, coef, self.M.indptr, self.M.indices, self.M.data, self.indptr, self.indices), make)
 
@@ -490,27 +500,47 @@ def _assemble_parts(nodes, tets, mat_of, Ctab, fixed, g, con: Constraints, group
                        (np.concatenate([own, rows_d[keep]]), np.concatenate([free[own], mf[keep]]))), shape=(n3, nr))
     M.sum_duplicates()
     M.sort_indices()
-    # pattern: elements touching a dependent node couple all their nodes with the masters' nodes; beams couple their 4 nodes
-    masters: dict[int, set[int]] = {}
-    for d, m in zip(rows_d, con.col):
-        masters.setdefault(int(d) // 3, set()).add(int(m) // 3)
-    isdep = np.zeros(nn, bool)
-    isdep[list(masters)] = True
-    # node sets: the elements and the blocks with dependent nodes (+ the masters' nodes), every bolt beam (its 4 nodes)
-    sets = [np.fromiter(set(t.tolist()).union(*(masters.get(int(n), ()) for n in t)), np.int64)
-            for t in [*tets[isdep[tets].any(axis=1)], *groups]]
-    extra = group_pairs([*sets, *(d // 3 for d in con.beam_dofs)])
-    nptr, ncol = node_pattern(nn + con.n_extra, tets, extra)
+    nptr, ncol = node_pattern(nn + con.n_extra, tets, _coupled_pairs(tets, groups, con, rows_d))
     indptr, indices = dof_pattern(nn + con.n_extra, nptr, ncol, free, 3)
     data = np.zeros(len(indices))
     rhs_g = np.zeros(nr)
-    dmin = _assemble_mapped(nodes, tets.astype(np.int64), mat_of.astype(np.int64), Ctab, M.indptr.astype(np.int64),
-                            M.indices.astype(np.int64), M.data, off, indptr, indices, data, rhs_g, TET_DN4, TET_W4)
+    tets64, mat64 = tets.astype(np.int64), mat_of.astype(np.int64)
+    mptr, mcol = M.indptr.astype(np.int64), M.indices.astype(np.int64)
+    size, parts = chunks(len(tets64))
+    Ke, dm = np.empty((size, 30, 30)), np.empty(size)
+    dmin, (own, nt) = 1e300, owners(nr)
+    for s, c in parts:
+        _batch_K(nodes, tets64, s, c, mat64, Ctab, TET_DN4, TET_W4, Ke, dm)
+        dmin = float(np.fmin.reduce(dm[:c], initial=dmin))
+        _scatter_mapped(tets64, s, c, mptr, mcol, M.data, off, indptr, indices, data, rhs_g, Ke, own, nt)
     if not dmin > 0:
         raise ElementError(f"inverted or degenerate element (smallest Jacobian {dmin:.3g})")
     if len(con.beam_dofs):
         add_blocks(con.beam_dofs, con.beam_k, free, g_ext, indptr, indices, data, rhs_g)
     return free, M, off, indptr, indices, data, rhs_g
+
+
+def _coupled_pairs(tets, groups, con: Constraints, rows_d) -> tuple[np.ndarray, np.ndarray] | None:
+    """The node pairs that the pattern couples besides the elements: every element and every group (`groups`) with a dependent
+    node couples its nodes and the master nodes of its dependent nodes; every beam couples its 4 nodes."""
+    N = con.n_mesh + con.n_extra
+    key = np.unique((rows_d // 3) * N + con.col // 3)                 # (dependent node, master node), sorted
+    dn, mn = key // N, key % N
+    mcount = np.bincount(dn, minlength=N)
+    mstart = np.cumsum(mcount) - mcount
+    E = tets[(mcount[tets] > 0).any(axis=1)]
+    sizes = np.array([E.shape[1]] * len(E) + [len(s) for s in groups], np.int64)
+    base = np.concatenate([E.ravel().astype(np.int64), *groups])       # the node sets, then the masters of their nodes
+    gid = np.repeat(np.arange(len(sizes)), sizes)
+    c = mcount[base]
+    tot = np.cumsum(c)
+    masters = mn[np.repeat(mstart[base] - (tot - c), c) + np.arange(tot[-1] if len(tot) else 0)]
+    g = np.concatenate([gid, np.repeat(gid, c), np.repeat(len(sizes) + np.arange(len(con.beam_dofs)), 12)])
+    items = np.concatenate([base, masters, con.beam_dofs.ravel() // 3])[np.argsort(g, kind="stable")]
+    if not len(g):
+        return None
+    ptr = np.concatenate([[0], np.cumsum(np.bincount(g, minlength=len(sizes) + len(con.beam_dofs)))]).astype(np.int64)
+    return group_pairs_csr(ptr, items.astype(np.int64))
 
 
 def all_dof_pattern(n_mesh: int, tets: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

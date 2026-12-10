@@ -1,19 +1,42 @@
-"""Consistent nodal loads: exact Gauss integration over curved tri6 faces and tet10 volumes."""
+"""Consistent nodal loads: exact Gauss integration over curved tri6 faces and tet10 volumes.
+
+The faces of a hex mesh (`Mesh.quads`) come as (k, 8): quad8 rows (3 x 3 Gauss) and tri6 rows padded with -1 (their
+6-point rule padded to 9 points of zero weight); its volumes (`Mesh.cells`, hex20 and padded wedge15) take
+`body_force`, `body_force_field` and `cell_volumes`."""
 from __future__ import annotations
 
 import numpy as np
 
-from feab.kernel.elements import TET_DN4, TET_DN64, TET_N4, TET_N64, TET_W4, TET_W64, TRI_DN6, TRI_N6, TRI_W6
+from feab.kernel.elements import (HEX_DN20, HEX_N20, HEX_W27, QUAD_DN8, QUAD_N8, QUAD_W9, TET_DN4, TET_DN64, TET_N4, TET_N64, TET_W4,
+                                  TET_W64, TRI_DN6, TRI_N6, TRI_W6, WEDGE_DN15, WEDGE_N15, WEDGE_W18)
+
+
+def _face_rules(faces: np.ndarray):
+    """[(rows, width, N (q, w), dN (q, 2, w), W (q,))] of the tri6 and quad8 rows of faces (k, 6) or padded (k, 8)."""
+    if faces.shape[1] == 6:
+        return [(slice(None), 6, TRI_N6, TRI_DN6, TRI_W6)]
+    quad = faces[:, 7] >= 0
+    return [(r, w, N, dN, W) for r, w, N, dN, W in ((quad, 8, QUAD_N8, QUAD_DN8, QUAD_W9), (~quad, 6, TRI_N6, TRI_DN6, TRI_W6))
+            if r.any()]
 
 
 def face_geometry(nodes: np.ndarray, tris: np.ndarray):
-    """Points x (k, q, 3), area vectors a = (x_r x x_s) w (k, q, 3) - outward, |a| sums to the area."""
-    X = nodes[tris]                                            # (k, 6, 3)
-    x = np.einsum("qi,kic->kqc", TRI_N6, X)
-    xr = np.einsum("qi,kic->kqc", TRI_DN6[:, 0], X)
-    xs = np.einsum("qi,kic->kqc", TRI_DN6[:, 1], X)
-    a = np.cross(xr, xs) * TRI_W6[None, :, None]
+    """Points x (k, q, 3), area vectors a = (x_r x x_s) w (k, q, 3) - outward, |a| sums to the area. Padded quad8 / tri6
+    faces: q = 9, the tri6 rows with 3 points of zero weight."""
+    q = 6 if tris.shape[1] == 6 else 9
+    x, a = np.zeros((len(tris), q, 3)), np.zeros((len(tris), q, 3))
+    for rows, w, N, dN, W in _face_rules(tris):
+        X = nodes[tris[rows, :w]]                              # (k, w, 3)
+        nq = len(W)
+        x[rows, :nq] = np.einsum("qi,kic->kqc", N, X)
+        x[rows, nq:] = x[rows, :1]
+        a[rows, :nq] = np.cross(np.einsum("qi,kic->kqc", dN[:, 0], X), np.einsum("qi,kic->kqc", dN[:, 1], X)) * W[None, :, None]
     return x, a
+
+
+def _tri6_only(tris: np.ndarray, what: str) -> None:
+    if tris.shape[1] != 6:
+        raise ValueError(f"{what} take tri6 faces of a tet10 mesh, not the faces of a hex20 mesh; mesh with element tet10")
 
 
 def face_area(nodes: np.ndarray, tris: np.ndarray) -> float:
@@ -22,11 +45,14 @@ def face_area(nodes: np.ndarray, tris: np.ndarray) -> float:
 
 
 def scatter_faces(nn: int, tris: np.ndarray, fq: np.ndarray) -> np.ndarray:
-    """fq (k, q, 3) force density times weight at the points -> nodal forces (3n,)."""
-    fe = np.einsum("qi,kqc->kic", TRI_N6, fq)                 # (k, 6, 3)
+    """fq (k, q, 3) force density times weight at the points -> nodal forces (3n,); a node -1 (padding) takes nothing."""
+    fe = np.zeros((*tris.shape, 3))
+    for rows, w, N, _, W in _face_rules(tris):
+        fe[rows, :w] = np.einsum("qi,kqc->kic", N, fq[rows, :len(W)])
+    ok = tris >= 0
     F = np.zeros((nn, 3))
     for c in range(3):
-        F[:, c] = np.bincount(tris.ravel(), fe[:, :, c].ravel(), minlength=nn)
+        F[:, c] = np.bincount(tris[ok], fe[:, :, c][ok], minlength=nn)
     return F.ravel()
 
 
@@ -72,11 +98,12 @@ def node_normals(nodes: np.ndarray, tris: np.ndarray) -> tuple[np.ndarray, np.nd
     around each node (a tri6 corner has no share of a consistent area, so every node of a face takes its whole vector)."""
     _, a = face_geometry(nodes, tris)
     fa = a.sum(axis=1)                                          # (k, 3) area vector of every face
-    idx = np.unique(tris)
+    ok = tris >= 0
+    idx = np.unique(tris[ok])
     pos = np.searchsorted(idx, tris)
     nrm = np.zeros((len(idx), 3))
     for c in range(3):
-        nrm[:, c] = np.bincount(pos.ravel(), np.repeat(fa[:, c], tris.shape[1]), minlength=len(idx))
+        nrm[:, c] = np.bincount(pos[ok], np.repeat(fa[:, c], tris.shape[1]).reshape(tris.shape)[ok], minlength=len(idx))
     n = np.linalg.norm(nrm, axis=1)
     return idx, nrm / np.where(n > 0, n, 1.0)[:, None]
 
@@ -87,8 +114,40 @@ def pressure(nodes: np.ndarray, tris: np.ndarray, p: float) -> np.ndarray:
     return scatter_faces(len(nodes), tris, -p * a)
 
 
+def _cell_points(nodes: np.ndarray, cells: np.ndarray):
+    """[(rows, connectivity (m, w), N (q, w), points x (m, q, 3), weights det J w (m, q))] of the hex20 and wedge15 rows
+    of padded cells (3 x 3 x 3 Gauss; 6-point triangle x 3-point Gauss)."""
+    wedge = cells[:, 15] < 0
+    out = []
+    for rows, w, N, dN, W in ((~wedge, 20, HEX_N20, HEX_DN20, HEX_W27), (wedge, 15, WEDGE_N15, WEDGE_DN15, WEDGE_W18)):
+        if rows.any():
+            c = cells[rows, :w]
+            X = nodes[c]
+            out.append((rows, c, N, np.einsum("qi,mic->mqc", N, X), np.linalg.det(np.einsum("qai,mic->mqac", dN, X)) * W))
+    return out
+
+
+def cell_volumes(nodes: np.ndarray, cells: np.ndarray) -> np.ndarray:
+    """(c,) volumes of the hex20 / wedge15 cells."""
+    v = np.zeros(len(cells))
+    for rows, _, _, _, w in _cell_points(nodes, cells):
+        v[rows] = w.sum(axis=1)
+    return v
+
+
+def _scatter_cells(nn: int, parts) -> np.ndarray:
+    F = np.zeros((nn, 3))
+    for c, fe in parts:                                        # fe (m, w, 3)
+        for k in range(3):
+            F[:, k] += np.bincount(c.ravel(), fe[:, :, k].ravel(), minlength=nn)
+    return F.ravel()
+
+
 def body_force(nodes: np.ndarray, tets: np.ndarray, density: np.ndarray, accel: np.ndarray) -> np.ndarray:
-    """Forces of rho * accel [N] (accel in mm/s^2, density per element) - the 4-point rule of C3D10."""
+    """Forces of rho * accel [N] (accel in mm/s^2, density per element) - the 4-point rule of C3D10 (hex20 / wedge15
+    cells of a hex mesh: `_cell_points`)."""
+    if tets.shape[1] == 20:
+        return body_force_field(nodes, tets, density, lambda x: np.broadcast_to(np.asarray(accel, float), x.shape))
     X = nodes[tets]                                            # (m, 10, 3)
     J = np.einsum("qai,mic->mqac", TET_DN4, X)
     det = np.linalg.det(J)                                     # (m, 4)
@@ -109,6 +168,7 @@ def tet_volumes(nodes: np.ndarray, tets: np.ndarray) -> np.ndarray:
 
 def face_scalar(nodes: np.ndarray, tris: np.ndarray, q) -> np.ndarray:
     """Nodal values of int N_i q dA (q a constant, or one value per face) -> (n,)."""
+    _tri6_only(tris, "films and face fluxes")
     _, a = face_geometry(nodes, tris)
     da = np.linalg.norm(a, axis=2) * np.broadcast_to(np.asarray(q, float), (len(tris),))[:, None]
     fe = np.einsum("qi,kq->ki", TRI_N6, da)
@@ -127,6 +187,7 @@ def volume_scalar(nodes: np.ndarray, tets: np.ndarray, q: np.ndarray) -> np.ndar
 def face_spring(nodes: np.ndarray, tris: np.ndarray, kn: float, kt: float) -> np.ndarray:
     """(k, 18, 18) stiffness of surface springs on tri6 faces: K = int N^T (kn n n^T + kt (I - n n^T)) N dA, kn / kt = the
     normal / tangential stiffness per area [N/mm^3]; DOF 3 i + c of face node i."""
+    _tri6_only(tris, "surface springs")
     _, a = face_geometry(nodes, tris)
     da = np.linalg.norm(a, axis=2)                             # (k, q)
     n = a / da[:, :, None]
@@ -138,6 +199,7 @@ def face_spring(nodes: np.ndarray, tris: np.ndarray, kn: float, kt: float) -> np
 
 def face_mass(nodes: np.ndarray, tris: np.ndarray, mu: float) -> np.ndarray:
     """(k, 18, 18) consistent mass of a mass per area mu [t/mm^2] on tri6 faces: M = mu int N^T N dA (x I3)."""
+    _tri6_only(tris, "surface masses")
     _, a = face_geometry(nodes, tris)
     da = np.linalg.norm(a, axis=2)
     M6 = mu * np.einsum("kq,qi,qj->kij", da, TRI_N6, TRI_N6)  # (k, 6, 6)
@@ -154,8 +216,9 @@ def remote_operator(nodes: np.ndarray, tris: np.ndarray, point) -> tuple[np.ndar
     Ji = np.linalg.inv(J)
     x, a = face_geometry(nodes, tris)
     da = np.linalg.norm(a, axis=2)
-    idx, loc = np.unique(tris, return_inverse=True)
-    loc = loc.reshape(tris.shape)
+    ok = tris >= 0
+    idx = np.unique(tris[ok])
+    loc = np.where(ok, np.searchsorted(idx, tris), -1)
     r = x - c
     D = np.zeros((len(idx), 3, 6))
     for j, e in enumerate(np.eye(6)):                         # unit force x y z, unit moment x y z at the point
@@ -166,7 +229,11 @@ def remote_operator(nodes: np.ndarray, tris: np.ndarray, point) -> tuple[np.ndar
 
 def body_force_field(nodes: np.ndarray, tets: np.ndarray, density: np.ndarray, field) -> np.ndarray:
     """Forces of rho a(x) [N] for an acceleration field `field(x (..., 3)) -> (..., 3)` [mm/s^2] (centrifugal, angular
-    acceleration): the 64-point rule of the consistent mass, exact for a field linear in x."""
+    acceleration): the 64-point rule of the consistent mass, exact for a field linear in x (hex20 / wedge15 cells:
+    `_cell_points`)."""
+    if tets.shape[1] == 20:
+        return _scatter_cells(len(nodes), [(c, np.einsum("qi,mqc->mic", N, field(x) * (w * density[rows, None])[:, :, None]))
+                                           for rows, c, N, x, w in _cell_points(nodes, tets)])
     X = nodes[tets]                                            # (m, 10, 3)
     J = np.einsum("qai,mic->mqac", TET_DN64, X)
     w = np.linalg.det(J) * TET_W64 * density[:, None]          # (m, q)

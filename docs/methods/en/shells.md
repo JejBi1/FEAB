@@ -27,7 +27,11 @@ rotations, the stresses on the top, mid and bottom surfaces and the support reac
   plane of the selection and the rotations about the two axes in that plane, `roller` = the displacement along a
   `direction`. A plane normal or a direction that is not along a global axis is held in local node axes (`*TRANSFORM`)
   [1]. A held rotation about the shell normal (drilling) is left free unless all three rotations of the node are held:
-  CalculiX cannot hold it alone [1].
+  CalculiX cannot hold it alone [1]. Two held rotations whose plane contains the node normal (within 0.1, the normal
+  made exact in that plane) would hold the drilling with them: after all supports the node gets the axes (n x w, n, w),
+  w = the free rotation axis, and holds only the rotation about n x w (a `symmetry` z = const across a roof edge: rx,
+  ry -> the rotation about the tangent of the edge). Holding both made the CalculiX Scordelis-Lo roof 8-11 x too
+  stiff (11.1 mm instead of 91.6 mm); now 91.9 mm, the own solver 91.6 mm in both versions.
 - Prescribed displacements (`shell_displacement`): the given components ux uy uz rx ry rz (global axes) of the nodes of
   a selection; an empty component stays free. They act in every load case.
 - Loads: `shell_force` = a total force spread uniformly over the faces of a selection (by area), or along the element
