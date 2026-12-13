@@ -1047,6 +1047,8 @@ class VtkViewer(QWidget):
     def render(self) -> None:
         if QGuiApplication.platformName() == "offscreen":
             return
+        if not self._initialized and not self.isVisible():     # OpenGL starts (seconds) when the view is first shown:
+            return                                              # the window opens on the start page without it
         self._ensure_init()
         if self._initialized:
             self.iren.GetRenderWindow().Render()

@@ -8,6 +8,8 @@ analysis, click it in the tree (the **Inspector**, **Apply**). The theory of eac
 
 ## The model and the analyses in the schematic
 
+![Model and analysis cards in the schematic](../images/en/window_schematic.png)
+
 In the **Analysis Schematic** phase the card **Model** is on the left: the geometry, the materials and one row per mesh.
 Prepare the model first (a click on **Geometry** imports a STEP file, on **Materials** adds a material, on a mesh opens its
 settings; the same is in the context menu of the card with **Add mesh...** and **Mesh all**). Then attach an analysis to a
@@ -27,6 +29,8 @@ Roles: `base_state` (prestress from `static` for `modal`, `buckling`, the respon
 `temperature_field` (see below). A solve of the target first solves the sources that are not up to date.
 
 ## Thermal stress (heat → statics)
+
+![Thermal to static coupling diagram](../images/en/sketch_thermal_coupling.png)
 
 1. Analysis `heat` (steady) or `transient_heat` (over time; `end_time` and `dt` are required, also `theta`, `frames`,
    `initial_temperature`).
@@ -112,6 +116,8 @@ the contact closes (add a little friction or an `elastic_support`). CalculiX has
 point is solved by `arc_length` (example **Limit point**).
 
 ## Welds and bolts (assessments)
+
+![Preloaded bolt and fillet weld sketch](../images/en/sketch_bolt_weld.png)
 
 **Bolts** (a `static` with a `bolt` connection):
 
@@ -230,3 +236,34 @@ to use a tet10 mesh. The mesh quality check (Jacobian ratio) is for tet10 only.
 
 The result is a proposed material layout, not a finished part. Model the new shape in CAD and check it with statics.
 Typical mistake: a coarse mesh gives a checkerboard; use a finer mesh or a larger `filter_radius`.
+
+## Explicit and nonlinear dynamics (`explicit_dynamics`, `nonlinear_dynamic`)
+
+- **`explicit_dynamics`**: explicit time integration for fast events (impact, drop, short pulse). Needs density `rho`,
+  `end_time` and time step `dt` (or automatic critical step). Loads: `load_history`, `base_acceleration_history` or
+  `initial_velocity`.
+- **`nonlinear_dynamic`**: nonlinear transient analysis in CalculiX (large deformations `nlgeom`, plasticity, contact).
+  Supports `initial_velocity` (`v` on `parts` or `selection`) and time-history loads.
+
+## Other supports, loads and connections
+
+Overview of the remaining boundary conditions in **Supports**, **Loads** and **Connections**:
+
+| Window label | Key | When to use |
+|---|---|---|
+| Prescribed displacement | `displacement` | Imposed displacement `ux`, `uy`, `uz` on a selection (optionally in a local `csys`). |
+| Cylindrical support | `cylindrical_support` | Cylindrical faces: holds `radial`, `tangential` or `axial` direction via `csys`. |
+| Remote support (rigid) | `remote_support` | Rigidly couples a face selection to a remote `point` with held components `ux..rz`. |
+| Shell prescribed displacement | `shell_displacement` | Imposed translations and rotations `ux..rz` on shells. |
+| Hydrostatic pressure | `hydrostatic_pressure` | Fluid pressure increasing with depth (`fluid_density`, `surface_point`, `gravity`). |
+| Bearing load | `bearing_load` | Radial force `F` distributed as a cosine over the loaded half of a cylindrical bore. |
+| Surface (non-structural) mass | `surface_mass` | Added mass on a face (`per_area` or total `mass`) for modal and dynamic analyses. |
+| Point mass | `point_mass` | Concentrated mass `m` and inertia at a point coupled to a face selection. |
+| Base acceleration history | `base_acceleration_history` | Time-history base excitation (`direction`, `table` [s, g]) for dynamics. |
+| Initial velocity | `initial_velocity` | Initial velocity `v` on parts or selection for `nonlinear_dynamic` and `explicit_dynamics`. |
+| Temperature as a function of position | `temperature_expression` | Spatially varying temperature given by a formula `expression` (e.g. `20 + 0.5*z`). |
+| Thermal contact conductance | `contact_conductance` | Heat transfer across a contact pair `slave`–`master` with conductance `h`. |
+| Radiation between faces (cavity) | `cavity_radiation` | View-factor radiation inside a closed or open cavity (`selections`, `emissivity`). |
+| Tied (bonded) contact | `tied` | Bonds two faces with non-conforming meshes (`slave`, `master`, `tolerance`). |
+| Cyclic symmetry | `cyclic_symmetry` | Solves one sector of a rotationally periodic structure (`low`, `high`, `sectors`). |
+| Submodel boundary | `submodel_boundary` | Maps displacements from a global analysis (`source`, `case`) onto cut faces of a submodel. |

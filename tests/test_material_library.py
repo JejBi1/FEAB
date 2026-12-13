@@ -6,7 +6,7 @@ import pytest
 from feab.model import library
 from feab.model.library import library_groups, library_materials, library_to_material
 
-GROUPS = ["Structural steel", "Engineering steel", "Stainless steel", "Cast iron and cast steel", "Aluminium",
+GROUPS = ["Structural steel", "Engineering steel", "Stainless steel", "Tool steel", "Cast iron and cast steel", "Aluminium",
           "Copper alloys", "Titanium, nickel, magnesium", "Plastics", "Other"]
 STANDARD_KEYS = ["EN", "W.Nr.", "ČSN", "DIN (old)", "ASTM / AISI", "UNS", "JIS", "GB"]
 # plausible E [MPa] and rho [t/mm^3] of each group
@@ -14,6 +14,7 @@ RANGES = {
     "Structural steel": ((190000, 215000), (7.0e-9, 8.1e-9)),
     "Engineering steel": ((190000, 215000), (7.0e-9, 8.1e-9)),
     "Stainless steel": ((190000, 220000), (7.0e-9, 8.1e-9)),
+    "Tool steel": ((190000, 225000), (7.0e-9, 8.3e-9)),
     "Cast iron and cast steel": ((80000, 215000), (6.8e-9, 8.0e-9)),
     "Aluminium": ((65000, 75000), (2.5e-9, 2.9e-9)),
     "Copper alloys": ((90000, 135000), (7.4e-9, 9.0e-9)),
@@ -32,7 +33,7 @@ def test_the_file_format():
     assert "MPa" in d["units"] and "approximate" in d["note"]
 
 
-def test_ids_are_unique_and_the_groups_are_the_nine_in_order():
+def test_ids_are_unique_and_the_groups_are_in_order():
     ids = [e["id"] for e in ENTRIES]
     assert len(ids) == len(set(ids)) and len({i.lower() for i in ids}) == len(ids)
     assert library_groups() == GROUPS
@@ -145,3 +146,27 @@ def test_the_temperature_tables_match_the_standards():
     assert at("6061-T6-T", "cp", 300) == pytest.approx(0.41 * 300 + 903) and at("6061-T6-T", "k", 100) == pytest.approx(197)
     assert at("6060-T66-T", "alpha", 300) * 280 == pytest.approx(
         0.1e-7 * (300 ** 2 - 20 ** 2) + 22.5e-6 * (300 - 20), rel=1e-3)
+
+
+CSN = [e for e in ENTRIES if e.get("family") == "ČSN"]
+
+
+def test_the_czech_steels_with_their_states():
+    """ČSN 41 xxxxx grades: one entry per state (supplementary number), found without spaces, with the other states."""
+    from feab.model.library import csn_data, library_material
+    assert len(CSN) >= 150 and len({e["csn"]["grade"] for e in CSN}) >= 100
+    e = library_material("12 050.6")                                   # the number alone, with or without "ČSN"
+    assert e["id"] == "ČSN 12 050.6" and library_material("csn 12050.6")["id"] == e["id"]
+    assert e["standards"]["ČSN"] == "12 050.6" and e["standards"]["EN"].startswith("C45")
+    assert {"ČSN 12 050.1", "ČSN 12 050.6"} <= set(e["csn"]["variants"]) and e["csn"]["related"] == "C45E"
+    assert [m["id"] for m in library_materials("12050", family="ČSN")][:2] == ["ČSN 12 050.1", "ČSN 12 050.6"]
+    assert not library_materials("12050", family="ČSN")[0]["id"].startswith("C45")
+    assert library_materials("11 375", family="EN")[0]["id"] == "S235JR"           # the EN grade by its ČSN number
+    codes = csn_data()["state_codes"]
+    assert set(codes) == {f".{i}" for i in range(10)} and all(v["cs"] and v["en"] for v in codes.values())
+    for m in CSN:
+        st = m["csn"]
+        assert m["id"] == f"ČSN {st['grade']}{st['state']}" and m["id"] in st["variants"]
+        assert st["state_text"]["cs"] and st["state_text"]["en"] and m["source"]
+        assert m["props"]["Rm"] > 0 and 0 <= m["props"]["Re"] <= m["props"]["Rm"] <= 2500, m["id"]
+        assert st["related"] == "" or st["related"] in {x["id"] for x in ENTRIES}

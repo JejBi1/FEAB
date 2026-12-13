@@ -112,7 +112,8 @@ and checks them by its schema (the kind cannot change); `feab_rename(kind, name,
 analysis, mesh, load case, connection or probe and rewrites every reference; `feab_duplicate_analysis(name, new_name)`.
 A selection, material or analysis that is still used is refused with the list of its users; `force=true` removes it together with
 them (a frame section that uses a material is never removed this way). `feab_set_geometry` checks that the STEP file exists.
-Materials: `feab_list_materials(query, group)` lists the built-in library (68 grades: structural, engineering and stainless steel,
+Materials: `feab_list_materials(query, group, family)` lists the built-in library (314 entries; `family="ČSN"` = 234 states of 157 ČSN
+steels, id for example `ČSN 12 050.6`; structural, engineering, stainless and tool steel,
 cast iron and cast steel, aluminium, copper alloys, titanium, nickel, magnesium, plastics, concrete, glass, timber) in the project
 units with the source of the values and the nearest grades by EN, W.Nr., CSN, old DIN, ASTM / AISI, UNS, JIS and GB (the query
 finds any of them), `feab_compare_materials(keys)` puts entries side by side (designations, properties, Re / Rm by the standard
@@ -131,6 +132,28 @@ bend), 'cylinder' (`Ri`, `location` inside / outside, `orientation` axial / circ
 adds M_k to a surface crack. A size outside the validity range of the solution is an error that names the limit; the
 result gives `source` and the growth history. Table of solutions: `docs/methods/en/results.md#crack_assessment`.
 Units: mm, N, t, s, MPa; heat in degC, W, W/m^2, W/(m K), J/(kg K).
+
+### Summary of remaining commands
+
+- **Project, geometry and coordinate systems**: `feab_replace_geometry(kind, path, boxes)`, `feab_geometry_preview`,
+  `feab_pack_project(path)`, `feab_restore_project(data)`, `feab_save_results(path)`, `feab_load_results(path, other_version)`,
+  `feab_cancel`, `feab_set_memory_budget(gb)`, `feab_set_part_state(part, state)`,
+  `feab_add_coordinate_system(name, kind, origin, z, x)`, `feab_remove_coordinate_system(name, force)`.
+- **Shells, combinations and adaptive meshing**: `feab_set_shell_thickness(part, thickness, offset)`,
+  `feab_set_shell_layup(part, plies, reference)`, `feab_set_case_category(analysis, case, category, psi_class, exclusive)`,
+  `feab_add_combination(analysis, name, factors, kind)`, `feab_remove_combination(analysis, name)`,
+  `feab_en1990_combinations(analysis, ...)`, `feab_adapt_mesh(analysis, target, cycles, spheres, factor, cases)`.
+- **Results and exports**: `feab_result_fields(analysis)`, `feab_result_overview(analysis)`,
+  `feab_probe_point(analysis, point, case, field, ...)`, `feab_hotspots(analysis, case, field, n, ...)`,
+  `feab_path_results(analysis, start, end, ...)`, `feab_section_force(analysis, point, normal, ...)`,
+  `feab_error_estimate(analysis, cases, top)`, `feab_envelope(analysis, field, over, kind, ...)`,
+  `feab_export_results(analysis, path, format, case, step)`, `feab_report(analysis, path, lang, ...)`.
+- **Assessments**: `feab_margins(analysis, cases, ...)`, `feab_bolt_margins(analysis, cases, ...)`,
+  `feab_plasticity_assessment(analysis, case, ...)`, `feab_sine_assessment(analysis, probe, case, ...)`,
+  `feab_steel_check(analysis, cases, ...)`.
+- **Verification, studies and external solvers**: `feab_verification(cases, csv_path)`, `feab_reproducibility`,
+  `feab_parametric_study(watch, parameters, mode, points, csv_path)`,
+  `feab_export_abaqus(analysis, path, modes)`, `feab_compare_abaqus(analysis, cpus, keep_files, tol)`.
 
 ## Security
 

@@ -16,6 +16,8 @@ A solve without an error message is not yet a correct result. Go through this li
 
 ## Singularities
 
+![Sharp corner singularity versus a rounded fillet](../images/en/sketch_singularity.png)
+
 The stress at a sharp inner corner, at a fixed edge, under a point force and at the edge of a support grows without limit
 when the mesh is refined. Such a peak is not a real stress.
 

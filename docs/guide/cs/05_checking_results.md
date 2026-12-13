@@ -16,6 +16,8 @@ Výpočet bez chybového hlášení ještě neznamená správný výsledek. Proj
 
 ## Singularity
 
+![Ostrý roh (singularita) oproti zaoblení](../images/cs/sketch_singularity.png)
+
 Napětí u ostrého vnitřního rohu, u vetknuté hrany, pod bodovou silou a na hraně podpory roste se zjemněním sítě bez meze.
 Taková špička není skutečné napětí.
 

@@ -71,6 +71,8 @@ The FEAB package does not contain CalculiX (GPL). On Windows, the installer (`FE
 
 ## First start
 
+![Start page after launch](../images/en/window_start.png)
+
 1. Run `FEAB.bat` or the FEAB shortcut on the desktop or in the Start menu.
 2. The window is in English. Czech: **View > Language > Čeština**. The language applies from the next start.
    For one start: `FEAB.bat --lang cs` or the variable `FEAB_LANG=cs`.

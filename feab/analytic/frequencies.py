@@ -11,14 +11,19 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from scipy.optimize import brentq
-from scipy.special import i0, iv, ivp, j0, jv, jvp
 
 from feab.analytic.checks import NeedsFields, Row, check_item
 from feab.analytic.plates import rigidity
 from feab.analytic.registry import calculator
 from feab.model.schema import SchemaError
 from feab.model.schema import field as sfield
+
+
+def _brentq():
+    """scipy.optimize.brentq, imported on first use: scipy.optimize takes seconds to import and would slow the opening
+    of the calculators (the registry imports every calculator module)."""
+    from scipy.optimize import brentq
+    return brentq
 
 ENDS = ("free", "pinned", "fixed", "guided")
 _TRANSLATION_HELD = {"pinned", "fixed"}
@@ -87,7 +92,7 @@ def _roots(fn, n: int, start: float, step: float, stop: float, vec=None, chunk: 
             if f[i] == 0.0:
                 out.append(float(x[i]))
             else:
-                out.append(brentq(fn, float(x[i]), float(x[i + 1]), xtol=1e-14, rtol=eps, maxiter=200))
+                out.append(_brentq()(fn, float(x[i]), float(x[i + 1]), xtol=1e-14, rtol=eps, maxiter=200))
             if len(out) >= n:
                 return out
         x0, f0 = float(x[-1]), float(f[-1])
@@ -169,6 +174,7 @@ def circular_plate(n_modes: int, edge: str, nu: float, max_n: int = 400) -> list
     Returns [{n nodal diameters, s nodal circles, lam}] sorted, each n >= 1 mode once (a degenerate pair). The families
     n = 0, 1, 2 ... are added until the lowest root of the next family is above the last listed mode (the lowest root
     rises with n), so the listed modes are the lowest ones; max_n limits the families (max_n = 0: axisymmetric only)."""
+    from scipy.special import iv, jv               # scipy imported on use: the calculators open faster
     out = []
     for n in range(max_n + 1):
         if len(out) >= n_modes:
@@ -192,6 +198,7 @@ def circular_plate(n_modes: int, edge: str, nu: float, max_n: int = 400) -> list
 
 def circular_plate_mass(lam: float, nu: float) -> tuple[float, float]:
     """(generalised mass, effective mass) / (rho t pi a^2) of an axisymmetric mode W = J0(lam r) - J0(lam)/I0(lam) I0(lam r)."""
+    from scipy.special import i0, j0
     rho = np.linspace(0.0, 1.0, 20001)
     W = j0(lam * rho) - j0(lam) / i0(lam) * i0(lam * rho)
     W = W / W[np.argmax(np.abs(W))]
@@ -202,6 +209,7 @@ def circular_plate_mass(lam: float, nu: float) -> tuple[float, float]:
 
 def _moment_residual(lam: float, n: int, nu: float) -> float:
     """|M_r(a)| relative to |W''(a)| for W = J_n(lam r) + C I_n(lam r) with W(a) = 0 (direct check of the edge moment)."""
+    from scipy.special import iv, ivp, jv, jvp
     C = -jv(n, lam) / iv(n, lam)
     W1 = lam * (jvp(n, lam, 1) + C * ivp(n, lam, 1))
     W2 = lam * lam * (jvp(n, lam, 2) + C * ivp(n, lam, 2))

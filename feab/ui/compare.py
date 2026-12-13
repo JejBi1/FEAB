@@ -32,7 +32,7 @@ class CompareView(QWidget):
         self.session = session
         self.cmb_analysis, self.cmb_case = QComboBox(), QComboBox()
         self.cmb_analysis.setToolTip(tr("The solved analysis shown beside the main view"))
-        self.viewer = VtkViewer(self)
+        self._viewer: VtkViewer | None = None                   # made when first needed: a VTK view costs seconds to start
         self._view, self._mesh_key, self._observer = None, None, None
         self._src: tuple | None = None                          # (result object, nodes) the view describes
         head = QWidget()
@@ -42,13 +42,28 @@ class CompareView(QWidget):
         h.addWidget(QLabel(tr("Compare with")))
         h.addWidget(self.cmb_analysis, 1)
         h.addWidget(self.cmb_case, 1)
-        lay = QVBoxLayout(self)
+        self._lay = lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         lay.addWidget(head)
-        lay.addWidget(self.viewer, 1)
+        lay.addStretch(1)                                       # the place of the view until it is made
         self.cmb_analysis.currentTextChanged.connect(self._on_analysis)
         self.cmb_case.currentIndexChanged.connect(lambda _i: self.changed.emit())
+
+    @property
+    def viewer(self) -> VtkViewer:
+        """The 3D view, made on the first use (the window starts without it: most sessions never compare)."""
+        if self._viewer is None:
+            self._viewer = VtkViewer(self)
+            stretch = self._lay.takeAt(1)
+            del stretch
+            self._lay.addWidget(self._viewer, 1)
+        return self._viewer
+
+    def close_viewer(self) -> None:
+        """Close the 3D view when it was made (the window closes)."""
+        if self._viewer is not None:
+            self._viewer.close()
 
     def follow_camera(self, camera) -> None:
         """Use the camera of the main view (one camera: both views turn together)."""

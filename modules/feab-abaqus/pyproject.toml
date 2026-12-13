@@ -1,7 +1,7 @@
 [project]
 name = "feab-abaqus"
 version = "0.1.0.dev0"
-description = "Optional FEAB module: Abaqus cross-check (input export, odb reader through abaqus python, comparison)"
+description = "Optional FEAB module: cross-check with a user-licensed Abaqus (input export, odb reader through abaqus python, comparison). Not affiliated with Dassault Systemes."
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"
 dependencies = ["feab"]

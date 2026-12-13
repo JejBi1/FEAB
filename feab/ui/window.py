@@ -1034,6 +1034,38 @@ class MainWindow(QMainWindow):
                 ver_cmds.append(cmd)
         for cmd in ver_cmds:
             ver_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
+        hm = self.menuBar().addMenu("&Help")
+        hm.addAction("&Tools...", lambda: self.open_tool_help())
+        hm.addAction("&User guide", lambda: self.open_user_guide())
+        hm.addAction("&Material library (ČSN, EN ...)", lambda: self.open_user_guide("04_calculators_materials.md"))
+        hm.addAction("&Methods and theory", lambda: self.open_user_guide("", methods=True))
+
+    def open_tool_help(self, cmd: str = "") -> None:
+        """The help window of the tools (menu Help > Tools...)."""
+        from feab.ui.tools_dialog import ToolHelpDialog
+        dlg = ToolHelpDialog(self, cmd)
+        dlg.setWindowFlag(Qt.WindowType.Window, True)
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self._open_windows.append(dlg)
+        dlg.destroyed.connect(lambda _obj=None, w=dlg: self._open_windows.remove(w) if w in self._open_windows else None)
+        dlg.show()
+
+    def open_user_guide(self, chapter: str = "", methods: bool = False) -> bool:
+        """Open the user guide (docs/guide/<language>/, or the methods docs/methods) in the program of the system; the
+        status bar says where it is when the files are not there (an installation without the docs)."""
+        lang = "cs" if i18n.language() == "cs" else "en"
+        root = Path(__file__).resolve().parents[2] / "docs"
+        if methods:
+            path = root / "methods" / "README.md"
+        elif chapter:
+            path = root / "guide" / lang / chapter
+        else:
+            html_bundle = root / "guide" / ("FEAB_prirucka_cs.html" if lang == "cs" else "FEAB_guide_en.html")
+            path = html_bundle if html_bundle.is_file() else root / "guide" / "README.md"
+        if not path.is_file():
+            self.statusBar().showMessage(i18n.tr("The documentation is not installed: {path}", path=str(path)), 8000)
+            return False
+        return QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     def set_language(self, code: str) -> None:
         """Save the language of the window; it applies from the next start (the texts are made when the window is built)."""
@@ -2085,5 +2117,5 @@ class MainWindow(QMainWindow):
         self.anim.stop()
         self.session.stop_worker(timeout=2)
         self.viewer.close()
-        self.compare.viewer.close()
+        self.compare.close_viewer()
         super().closeEvent(event)

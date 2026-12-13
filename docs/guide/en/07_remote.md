@@ -1,6 +1,6 @@
 # 7. Solving on another computer
 
-[Guide contents](../README.md) · Previous: [6. Automation: MCP server and command line](06_automation.md)
+[Guide contents](../README.md) · Previous: [6. Automation: MCP server and command line](06_automation.md) · Next: [8. Tools: help for each window](08_tools.md)
 
 A model that does not fit in the memory of your computer is prepared at home in the window, solved on a stronger
 machine (a school server, a cluster) and its results are opened at home again. The server needs only the
@@ -18,6 +18,8 @@ factorization needs ... GB").
 | MetaCentrum (CESNET) | nodes with hundreds of GB | free for students and staff of Czech universities; jobs through a PBS queue |
 
 ## Steps
+
+![Remote solve client-server diagram](../images/en/sketch_remote.png)
 
 1. **At home: pack.** In the window **File > Pack for Another Computer...**. It writes `project.feabpack.zip`: the
    project and its STEP files (also those of named meshes) with relative paths. The project at home is not changed.

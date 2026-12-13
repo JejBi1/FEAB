@@ -11,7 +11,7 @@ minute); the closed forms of homogeneous fields are exact to rounding.
 The NAFEMS benchmark and classical problem models are functions with the mesh size (and the element or solver) as parameters
 (`le10_model`, `le11_model`, `le1_2d_model`, `t1_model`, `t3_model`, `t4_model`, `fv32_model`, `fv41_model`,
 `fv52_model`, `nl2_elastic_model`, `nl2_model`, `roof_model`, `plate_buckling_model`): the gate runs one mesh each, the
-mesh refinement against the published targets is `tests/test_benchmarks_abaqus.py`, the tables `docs/verification/en.md`.
+mesh refinement against the published targets is `tests/test_benchmarks_nafems.py`, the tables `docs/verification/en.md`.
 """
 from __future__ import annotations
 
@@ -354,7 +354,7 @@ def plate_buckling_model(wd: Path, size: float = 0.05, save=None) -> dict:
     return {"nodes": len(s._mesh_for().nodes), "own": float(s.results("B").load_factors[0])}
 
 
-@case("plate_buckling", "Simply supported square plate under an edge load: critical load (Timoshenko and Gere, k = 4)")
+@case("plate_buckling", "Simply supported square plate under an edge load: critical load (Timoshenko k = 4)")
 def _plate_buckling(wd: Path) -> list[dict]:
     D = 1e8 * 0.01 ** 3 / (12 * (1 - 0.3 ** 2))
     return [_row("critical edge load", 4 * math.pi ** 2 * D / 2.0 ** 2, plate_buckling_model(wd)["own"], 0.02, "-",

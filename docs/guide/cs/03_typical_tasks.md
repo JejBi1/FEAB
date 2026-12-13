@@ -8,6 +8,8 @@ Typ analýzy volíte polem `type` ve formuláři **Analýza**. Nastavení analý
 
 ## Model a analýzy ve schématu
 
+![Karty modelu a analýz ve schématu](../images/cs/window_schematic.png)
+
 Ve fázi **Schéma analýzy** je vlevo karta **Model**: geometrie, materiály a jeden řádek pro každou síť. Připravte nejdřív
 model (klik na **Geometrie** naimportuje STEP, na **Materiály** přidá materiál, na síť otevře její nastavení; totéž je
 v kontextové nabídce karty spolu s **Přidat síť...** a **Síťovat vše**). Analýzu pak připojíte k síti: pravé tlačítko na
@@ -27,6 +29,8 @@ Teplota ze `heat` do `static` se nepropojuje ve schématu: je to zatížení `te
 Řešení cílové analýzy vyřeší nejdřív zdroje, které nejsou aktuální.
 
 ## Teplotní napětí (teplo → statika)
+
+![Propojení tepelné a statické analýzy](../images/cs/sketch_thermal_coupling.png)
 
 1. Analýza `heat` (ustálené) nebo `transient_heat` (v čase; povinné `end_time` a `dt`, dále `theta`, `frames`,
    `initial_temperature`).
@@ -110,6 +114,8 @@ tření nebo pružnou podporu `elastic_support`). Metoda délky oblouku v Calcul
 (ukázka **Mezní bod**).
 
 ## Svary a šrouby (posudky)
+
+![Náčrt šroubového spoje s předpětím a koutového svaru](../images/cs/sketch_bolt_weld.png)
 
 **Šrouby** (statika `static` se spojem `bolt`):
 
@@ -223,3 +229,34 @@ Kontrola kvality sítě (poměr Jacobiánů) je jen pro tet10.
 
 Výsledek je návrh rozložení materiálu, ne hotový díl. Nový tvar namodelujte v CAD a ověřte statikou.
 Typická chyba: hrubá síť dá šachovnici; jemnější síť nebo větší `filter_radius`.
+
+## Přechodová a nelineární dynamika (`explicit_dynamics`, `nonlinear_dynamic`)
+
+- **`explicit_dynamics`**: explicitní časová integrace pro rychlé děje (ráz, pád, krátký impuls). Vyžaduje hustotu `rho`,
+  nastavení `end_time` a časový krok `dt` (nebo automatický kritický krok). Zatížení: `load_history`,
+  `base_acceleration_history` nebo `initial_velocity`.
+- **`nonlinear_dynamic`**: nelineární dynamická analýza v čase v CalculiXu (velké deformace `nlgeom`, plasticita, kontakt).
+  Podporuje počáteční rychlost `initial_velocity` (`v` na `parts` nebo `selection`) a časové průběhy zatížení.
+
+## Další podpory, zatížení a spoje
+
+Přehled pokročilých okrajových podmínek ze skupin **Podpory**, **Zatížení** a **Spoje**:
+
+| Položka v okně | Kód | Kdy použít |
+|---|---|---|
+| Předepsaný posun | `displacement` | Zadaný nenulový nebo směrový posuv `ux`, `uy`, `uz` (volitelně v lokálním `csys`). |
+| Válcová podpora | `cylindrical_support` | Válcové plochy: drží `radial`, `tangential` nebo `axial` směr podle `csys`. |
+| Vzdálená podpora (tuhá) | `remote_support` | Tuhé spojení výběru ploch se vzdáleným bodem `point` a drženými složkami `ux..rz`. |
+| Předepsaný posun skořepiny | `shell_displacement` | Předepsané posuvy a natočení `ux..rz` na skořepinách. |
+| Hydrostatický tlak | `hydrostatic_pressure` | Tlak kapaliny rostoucí s hloubkou (`fluid_density`, `surface_point`, `gravity`). |
+| Zatížení ložiska | `bearing_load` | Radiální síla `F` rozložená kosinově po polovině válcové plochy díry. |
+| Plošná (nekonstrukční) hmota | `surface_mass` | Přídavná hmotnost na ploše (`per_area` nebo `mass`) pro modální a dynamické úlohy. |
+| Bodová hmota | `point_mass` | Soustředěná hmotnost `m` a moment setrvačnosti v bodě spojeném s výběrem ploch. |
+| Časový průběh zrychlení základny | `base_acceleration_history` | Buzení základny v čase (`direction`, `table` [s, g]) pro dynamiku. |
+| Počáteční rychlost | `initial_velocity` | Počáteční rychlost `v` těles nebo výběru pro `nonlinear_dynamic` a `explicit_dynamics`. |
+| Teplota jako funkce polohy | `temperature_expression` | Prostorově proměnná teplota zadaná vzorcem `expression` (např. `20 + 0.5*z`). |
+| Tepelná vodivost kontaktu | `contact_conductance` | Přenos tepla přes styčnou plochu `slave`–`master` se součinitelem `h`. |
+| Sálání mezi plochami (dutina) | `cavity_radiation` | Vzájemné sálání ploch v uzavřené nebo otevřené dutině (`selections`, `emissivity`). |
+| Pevné spojení nenavazujících sítí | `tied` | Pevné svázání ploch dvou dílů s rozdílnou sítí (`slave`, `master`, `tolerance`). |
+| Cyklická symetrie | `cyclic_symmetry` | Výpočet jen jedné výseče rotačně periodického modelu (`low`, `high`, `sectors`). |
+| Okraj submodelu | `submodel_boundary` | Přenos posunů z globální analýzy (`source`, `case`) na řezné plochy detailního submodelu. |
