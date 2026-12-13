@@ -1,7 +1,7 @@
 """Is the 3D view of the window really on the screen? `feab ui --check-view [project]`.
 
-The VTK view is an OpenGL child window inside the Qt window. Qt's own picture of a widget (`QWidget.grab`) does not contain
-it, and an offscreen test cannot tell whether the window system composes it. This check opens the real window on the
+VTK draws the view offscreen and Qt paints each frame (`vtkwidget.OffscreenVTKWidget`); an offscreen test still cannot
+tell whether the OpenGL driver draws at all and whether the window system shows the window. This check opens the real window on the
 desktop, shows the project (meshed, and solved when it has an analysis), and compares two pictures of the view:
 
 - the screen: the pixels of the desktop in the rectangle of the view (`QScreen.grabWindow(0, ...)`), what a person sees;

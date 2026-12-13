@@ -27,8 +27,6 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(sys.argv[1:] if argv is None else list(argv))
 
     from PySide6.QtWidgets import QApplication
-    from feab.app import Session
-    from feab.ui.window import MainWindow
 
     from feab.ui import theme
     if sys.platform == "win32":
@@ -53,11 +51,22 @@ def main(argv: list[str] | None = None) -> int:
         res = check_view(a.project)
         print(json.dumps(res, indent=1))
         return 0 if res["verdict"] == "visible" else 1
+    from feab.ui import warmup
+    splash = warmup.splash()                       # on the screen within a second; the rest takes a few seconds
+    warmup.message(splash, i18n.tr("Loading..."))
+    from feab.app import Session
+    from feab.ui.window import MainWindow
     sess = Session()
+    warmup.message(splash, i18n.tr("Opening the window..."))
     win = MainWindow(sess)
+    warmup.prepare(win, splash)                    # OpenGL, the analysis types, fonts: no click of the window waits for them
     if a.project:
+        warmup.message(splash, i18n.tr("Opening the project..."))
         win.open_project(a.project)
     win.show()
+    if splash is not None:
+        splash.finish(win)
+    warmup.import_in_background()
     try:
         return int(app.exec())
     finally:

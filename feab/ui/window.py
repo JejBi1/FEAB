@@ -48,6 +48,7 @@ from feab.model import DEFAULT_MESH, SchemaError, dump
 from feab.ui.animation import AnimationBar, ResultAnimation
 from feab.ui.checks_dialog import CheckDialog
 from feab.ui.compare import CompareView, common_range
+from feab.ui.dialogs import modal
 from feab.ui.display_panel import ResultDisplay
 from feab.ui.inspector import FEATURE_KINDS, Inspector
 from feab.ui.jobs import Job, JobBar, JobResult
@@ -1170,7 +1171,8 @@ class MainWindow(QMainWindow):
         """False when the solve must not start: an error, or a warning the user does not accept. Notes only go to the status bar."""
         level = worst_level(items)
         if level in ("error", "warning"):
-            return CheckDialog(name, items, solving=True, parent=self).exec() == QDialog.DialogCode.Accepted
+            with modal(CheckDialog(name, items, solving=True, parent=self)) as ok:
+                return ok
         if items:
             self.statusBar().showMessage(i18n.tr("{n} note(s) on the setup of {name!r} (button Check)", n=len(items), name=name), 5000)
         return True
@@ -1180,11 +1182,13 @@ class MainWindow(QMainWindow):
         if not self._project().analyses:
             return self.statusBar().showMessage(i18n.tr("There is no analysis to report"), 4000)
         dlg = ReportDialog(self.session, self, self._current_analysis_name())
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        if not dlg.analyses():
-            return self.statusBar().showMessage(i18n.tr("Tick at least one analysis for the report"), 4000)
-        self.write_report({**dlg.options(), "max_cases": dlg.max_cases()}, open_after=dlg.open_after())
+        with modal(dlg) as ok:
+            if not ok:
+                return
+            if not dlg.analyses():
+                return self.statusBar().showMessage(i18n.tr("Tick at least one analysis for the report"), 4000)
+            options, open_after = {**dlg.options(), "max_cases": dlg.max_cases()}, dlg.open_after()
+        self.write_report(options, open_after=open_after)
 
     def write_report(self, options: dict, open_after: bool = False) -> dict | None:
         """The command `report` with the options, here in the GUI thread (the pictures are rendered with OpenGL)."""
@@ -1216,7 +1220,8 @@ class MainWindow(QMainWindow):
         except (CommandError, SchemaError) as e:
             QMessageBox.warning(self, "FEAB", str(e))
             return
-        CheckDialog(name, items, solving=False, parent=self).exec()
+        with modal(CheckDialog(name, items, solving=False, parent=self)):
+            pass
 
     def _geometry_ready(self) -> bool:
         """The geometry can be meshed (a STEP file exists, or boxes are given)."""
@@ -1417,19 +1422,21 @@ class MainWindow(QMainWindow):
         project from it are returned (the tree shows the last one)."""
         from feab.ui.material_library import MaterialLibrary
         dlg = MaterialLibrary(self.session, self, compare=compare)
-        dlg.exec()
-        if dlg.added:
+        with modal(dlg):
+            added = list(dlg.added)
+        if added:
             self.refresh_all()
-            self.tree.select("material", dlg.added[-1])
-            self.statusBar().showMessage(i18n.tr("Added material {name!r}", name=", ".join(dlg.added)), 5000)
-        return dlg.added
+            self.tree.select("material", added[-1])
+            self.statusBar().showMessage(i18n.tr("Added material {name!r}", name=", ".join(added)), 5000)
+        return added
 
     def add_material_dialog(self) -> bool:
         """The material dialog (properties in groups and the library of materials); adds the material to the project."""
         dlg = MaterialDialog(existing=[m.name for m in self._project().materials], parent=self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return False
-        v = dlg.values()
+        with modal(dlg) as ok:
+            if not ok:
+                return False
+            v = dlg.values()
         name = v.pop("name")
         if not self._run_cmd(lambda: self.session.run("add_material", name=name, **v), i18n.tr("Added material {name!r}", name=name)):
             return False

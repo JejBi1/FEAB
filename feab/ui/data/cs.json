@@ -2196,5 +2196,10 @@
   "Model Setup": "Nastavení modelu",
   "Post-processing": "Zpracování výsledků",
   "Assessments": "Posudky",
-  "Verification & Study": "Ověření a studie"
+  "Verification & Study": "Ověření a studie",
+  "Loading...": "Načítání...",
+  "Opening the window...": "Otevírání okna...",
+  "Starting the 3D view...": "Spouštění 3D zobrazení...",
+  "Loading the analysis types...": "Načítání typů analýz...",
+  "Opening the project...": "Otevírání projektu..."
 }

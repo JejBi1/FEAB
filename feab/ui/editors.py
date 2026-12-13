@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 from feab.app.session import CommandError, Session
 from feab.model import SchemaError, dump
 from feab.ui import i18n
+from feab.ui.dialogs import modal
 
 
 def _cell(text: str) -> QTableWidgetItem:
@@ -387,12 +388,13 @@ class FrameEditorDialog(QDialog):
         if len(nodes) < 2:
             QMessageBox.information(self, "FEAB", i18n.tr("Add the two end nodes of the arc first"))
             return False
-        dlg = dialog or ArcDialog(nodes, self)
-        if dialog is None and dlg.exec() != QDialog.DialogCode.Accepted:
-            return False
+        if dialog is None:
+            dlg = ArcDialog(nodes, self)
+            with modal(dlg) as ok:
+                return ok and self.add_arc(dlg)
         sec = self.tbl_sec.item(0, 0).text().strip() if self.tbl_sec.rowCount() and self.tbl_sec.item(0, 0) else ""
-        self._add_mem(f"M{self.tbl_mem.rowCount() + 1}", dlg.cmb_start.currentText(), dlg.cmb_end.currentText(), sec, "beam",
-                      dlg.through())
+        self._add_mem(f"M{self.tbl_mem.rowCount() + 1}", dialog.cmb_start.currentText(), dialog.cmb_end.currentText(), sec,
+                      "beam", dialog.through())
         return True
 
     def choose_section(self, row: int | None = None) -> bool:
@@ -409,9 +411,10 @@ class FrameEditorDialog(QDialog):
         except json.JSONDecodeError:
             dims = {}
         dlg = SectionDialog({"profile": txt[0], "shape": txt[1], "dims": dims}, self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return False
-        v = dlg.value()
+        with modal(dlg) as ok:
+            if not ok:
+                return False
+            v = dlg.value()
         for c, t in zip((2, 3, 4), (v.get("profile", ""), v.get("shape", ""), json.dumps(v["dims"]) if "dims" in v else "{}")):
             self.tbl_sec.setItem(r, c, _cell(t))
         return True
