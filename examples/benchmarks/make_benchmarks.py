@@ -1,4 +1,4 @@
-"""Write the benchmark projects of docs/verification (NAFEMS and Abaqus benchmarks) into this folder: one
+"""Write the benchmark projects of docs/verification (NAFEMS benchmarks and classical problems) into this folder: one
 `<name>.feab.json` per model at the mesh of the verification gate, its STEP file next to it (a relative path).
 
     .venv\\Scripts\\python examples\\benchmarks\\make_benchmarks.py

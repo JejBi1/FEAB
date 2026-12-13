@@ -1,6 +1,6 @@
 # 7. Výpočet na jiném počítači
 
-[Obsah průvodce](../README.md) · Předchozí: [6. Automatizace: server MCP a příkazová řádka](06_automation.md)
+[Obsah průvodce](../README.md) · Předchozí: [6. Automatizace: server MCP a příkazová řádka](06_automation.md) · Další: [8. Nástroje: nápověda ke každému oknu](08_tools.md)
 
 Model, který se nevejde do paměti vašeho počítače, připravíte doma v okně, spočítáte na silnějším stroji (školní server,
 cluster) a výsledky otevřete zase doma. Na serveru stačí příkazová řádka, okno tam není potřeba.
@@ -16,6 +16,8 @@ Kolik paměti výpočet potřebuje, ukáže plán paměti ve výpisu řešení (
 | MetaCentrum (CESNET) | uzly se stovkami GB | zdarma pro studenty a zaměstnance českých vysokých škol; úlohy přes frontu PBS |
 
 ## Postup
+
+![Schéma vzdáleného výpočtu na serveru](../images/cs/sketch_remote.png)
 
 1. **Doma: zabalit.** V okně **Soubor > Zabalit pro jiný počítač...**. Vznikne `projekt.feabpack.zip`: projekt a jeho
    soubory STEP (i STEP pojmenovaných sítí) se relativními cestami. Projekt doma se nemění. Bez okna:

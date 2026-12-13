@@ -165,6 +165,22 @@ CS = {
     "Refine Hot Spots": "Zjemnit horká místa",
     "Parametric Study": "Parametrická studie",
     "No parameters required — click Run.": "Bez parametrů — klikněte na Spustit.",
+    "All standards": "Všechny normy", "EN and others": "EN a ostatní", "ČSN (Czech steels with states)": "ČSN (oceli se stavy)",
+    "ČSN: each steel with its states of heat treatment (.1 normalized, .3 soft annealed, .6 quenched and tempered ...)":
+        "ČSN: každá ocel se svými stavy tepelného zpracování (.1 normalizačně žíháno, .3 žíháno naměkko, .6 zušlechtěno ...)",
+    "Use": "Použití", "Weldability": "Svařitelnost", "States of the steel (supplementary number of ČSN)":
+        "Stavy oceli (doplňkové číslo ČSN)", "Nearest EN grade in the library": "Nejbližší jakost EN v knihovně",
+    "Tool steel": "Nástrojové oceli",
+    "Help": "Nápověda", "Overview": "Přehled", "Close": "Zavřít", "Rank": "Pořadí", "Node": "Uzel",
+    "x, y, z [mm]": "x, y, z [mm]", "Share of the extreme": "Podíl z extrému", "Governing case": "Rozhodující stav",
+    "Passed": "Vyhověl", "Point": "Bod", "Help: tools": "Nápověda: nástroje",
+    "Show or hide the help of this tool: what it does, the fields, how to read the result":
+        "Ukázat nebo skrýt nápovědu k nástroji: co dělá, význam polí, jak číst výsledek",
+    "The project has no analysis yet. Add and solve an analysis first.":
+        "Projekt zatím nemá žádnou analýzu. Nejdřív analýzu přidejte a vyřešte.",
+    "&Help": "&Nápověda", "&Tools...": "&Nástroje...", "&User guide": "&Uživatelská příručka",
+    "&Material library (ČSN, EN ...)": "&Knihovna materiálů (ČSN, EN ...)", "&Methods and theory": "&Metody a teorie",
+    "The documentation is not installed: {path}": "Dokumentace není nainstalovaná: {path}",
     "Run": "Spustit",
     "Table": "Tabulka",
     "Shells": "Skořepiny",
@@ -503,9 +519,11 @@ def install(app, lang: str) -> None:
     from PySide6.QtCore import QEvent, QObject
     from PySide6.QtWidgets import QWidget
 
+    show = QEvent.Type.Show                                   # looked up once: the filter sees every event of the window
+
     class _Filter(QObject):
         def eventFilter(self, obj, ev):                       # noqa: N802 (Qt name)
-            if ev.type() == QEvent.Type.Show and isinstance(obj, QWidget):
+            if ev.type() is show and isinstance(obj, QWidget):
                 translate(obj)
             return False
     app._feab_i18n = _Filter(app)                             # keep a reference

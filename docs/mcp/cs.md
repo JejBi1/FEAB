@@ -112,7 +112,8 @@ a zkontroluje je podle jejího schématu (druh se měnit nesmí); `feab_rename(k
 analýzu, síť, zatěžovací stav, spoj nebo sondu a přepíše všechny odkazy; `feab_duplicate_analysis(name, new_name)`.
 Výběr, materiál nebo analýzu, které se ještě používají, příkaz odmítne se seznamem uživatelů; `force=true` je odstraní spolu s nimi
 (průřez prutové konstrukce, který materiál používá, se takto neodstraní nikdy). `feab_set_geometry` kontroluje, že soubor STEP existuje.
-Materiály: `feab_list_materials(query, group)` vypíše vestavěnou knihovnu (68 jakostí: konstrukční, strojní a nerezové oceli,
+Materiály: `feab_list_materials(query, group, family)` vypíše vestavěnou knihovnu (314 položek; `family="ČSN"` = 234 stavů 157 ocelí ČSN,
+id např. `ČSN 12 050.6`; konstrukční, strojní, nerezové a nástrojové oceli,
 litiny a lité oceli, hliník, slitiny mědi, titan, nikl, hořčík, plasty, beton, sklo, dřevo) v jednotkách projektu se zdrojem hodnot
 a nejbližšími jakostmi podle EN, W.Nr., ČSN, starých DIN, ASTM / AISI, UNS, JIS a GB (hledání najde kterékoli z nich),
 `feab_compare_materials(keys)` je postaví vedle sebe (označení, vlastnosti, Re / Rm podle normy každé ekvivalentní jakosti),
@@ -131,6 +132,28 @@ v ohybu), 'cylinder' (`Ri`, `location` inside / outside, `orientation` axial / c
 s `weld_L` přidá povrchové trhlině M_k. Rozměr mimo oblast platnosti řešení je chyba, která mez pojmenuje; výsledek
 uvádí `source` a historii růstu. Tabulka řešení: `docs/methods/cs/results.md#crack_assessment`.
 Jednotky: mm, N, t, s, MPa; teplo ve °C, W, W/m^2, W/(m K), J/(kg K).
+
+### Přehled dalších příkazů
+
+- **Projekt, geometrie a souřadné systémy**: `feab_replace_geometry(kind, path, boxes)`, `feab_geometry_preview`,
+  `feab_pack_project(path)`, `feab_restore_project(data)`, `feab_save_results(path)`, `feab_load_results(path, other_version)`,
+  `feab_cancel`, `feab_set_memory_budget(gb)`, `feab_set_part_state(part, state)`,
+  `feab_add_coordinate_system(name, kind, origin, z, x)`, `feab_remove_coordinate_system(name, force)`.
+- **Skořepiny, kombinace a adaptivní síť**: `feab_set_shell_thickness(part, thickness, offset)`,
+  `feab_set_shell_layup(part, plies, reference)`, `feab_set_case_category(analysis, case, category, psi_class, exclusive)`,
+  `feab_add_combination(analysis, name, factors, kind)`, `feab_remove_combination(analysis, name)`,
+  `feab_en1990_combinations(analysis, ...)`, `feab_adapt_mesh(analysis, target, cycles, spheres, factor, cases)`.
+- **Výsledky a exporty**: `feab_result_fields(analysis)`, `feab_result_overview(analysis)`,
+  `feab_probe_point(analysis, point, case, field, ...)`, `feab_hotspots(analysis, case, field, n, ...)`,
+  `feab_path_results(analysis, start, end, ...)`, `feab_section_force(analysis, point, normal, ...)`,
+  `feab_error_estimate(analysis, cases, top)`, `feab_envelope(analysis, field, over, kind, ...)`,
+  `feab_export_results(analysis, path, format, case, step)`, `feab_report(analysis, path, lang, ...)`.
+- **Posudky**: `feab_margins(analysis, cases, ...)`, `feab_bolt_margins(analysis, cases, ...)`,
+  `feab_plasticity_assessment(analysis, case, ...)`, `feab_sine_assessment(analysis, probe, case, ...)`,
+  `feab_steel_check(analysis, cases, ...)`.
+- **Ověření, studie a externí řešiče**: `feab_verification(cases, csv_path)`, `feab_reproducibility`,
+  `feab_parametric_study(watch, parameters, mode, points, csv_path)`,
+  `feab_export_abaqus(analysis, path, modes)`, `feab_compare_abaqus(analysis, cpus, keep_files, tol)`.
 
 ## Bezpečnost
 

@@ -71,6 +71,8 @@ Balík FEAB CalculiX neobsahuje (licence GPL). Na Windows ho instalátor (`FEAB-
 
 ## První spuštění
 
+![Úvodní stránka po spuštění](../images/cs/window_start.png)
+
 1. Spusťte `FEAB.bat` nebo zástupce FEAB na ploše či v nabídce Start.
 2. Okno je anglicky. Čeština: **View > Language > Čeština** (v češtině **Zobrazení > Jazyk**). Jazyk platí od
    příštího spuštění. Jednorázově: `FEAB.bat --lang cs` nebo proměnná `FEAB_LANG=cs`.

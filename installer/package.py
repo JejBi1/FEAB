@@ -23,7 +23,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXCLUDE = ("*.pdf", ".venv/*", ".scratch/*", ".git/*", "tools/*", "dist/*", "build/*", "*/__pycache__/*", "*.pyc",
+EXCLUDE = ("*.pdf", "*.docx", ".venv/*", ".scratch/*", ".git/*", "tools/*", "dist/*", "build/*", "*/__pycache__/*", "*.pyc",
            "*.egg-info/*", ".pytest_cache/*", ".claude/settings.local.json", ".codex/*",
            "tests/*", "modules/*/tests/*",
            "FEAB.bat", "FEAB MCP.bat", "FEAB shell.bat")

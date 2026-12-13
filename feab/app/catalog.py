@@ -54,13 +54,17 @@ def feature_kinds(self: Session, domain: str = "") -> dict:
 
 
 @command(readonly=True)
-def list_materials(self: Session, query: str = "", group: str = "") -> dict:
-    """The built-in material library (steels, stainless steel, cast iron, aluminium, copper alloys, titanium, nickel,
-    magnesium, plastics, concrete, glass, timber) in the project units (MPa, t/mm^3, W/(m K), J/(kg K)): per entry id, name,
-    group, designation, the source of the values, the properties, the designations by other standards and Re / Rm by them. `query` = a part of the id, name or group, `group` = a group name. Add an entry to the project with
+def list_materials(self: Session, query: str = "", group: str = "", family: str = "") -> dict:
+    """The built-in material library (steels, stainless steel, tool steels, cast iron, aluminium, copper alloys, titanium,
+    nickel, magnesium, plastics, concrete, glass, timber) in the project units (MPa, t/mm^3, W/(m K), J/(kg K)): per entry
+    id, name, group, designation, the source of the values, the properties, the designations by other standards and
+    Re / Rm by them. The Czech steels (family 'ČSN') are one entry per grade and state of heat treatment, id 'ČSN 12 050.6'
+    (.1 normalized, .3 soft annealed, .6 quenched and tempered ...; `csn` gives the state, the use and the other states).
+    `query` = a part of the id, name, group or of a designation by any standard (spaces and diacritics ignored: '12050'),
+    `group` = a group name, `family` = 'ČSN' or 'EN' (empty = all). Add an entry to the project with
     add_library_material (or add_material with its properties)."""
     from feab.model.library import library_groups, library_materials, library_note
-    return {"note": library_note(), "groups": library_groups(), "materials": library_materials(query, group)}
+    return {"note": library_note(), "groups": library_groups(), "materials": library_materials(query, group, family)}
 
 
 @command(readonly=True)

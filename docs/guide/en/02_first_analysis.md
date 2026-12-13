@@ -54,6 +54,10 @@ Keep the STEP file with the project: a relative STEP path is read from the folde
 
 ## Step 5: Analysis, support, load
 
+![Cantilever boundary conditions sketch](../images/en/sketch_cantilever_bc.png)
+
+![Setup phase with support and load symbols](../images/en/window_setup.png)
+
 1. Go to the **Setup** phase.
 2. Click **Analysis** in the ribbon. In the form: **Name**, `type` = `static`, `mesh` = `default`. **Apply**.
 3. **Support**: in the kind list choose `fixed - Fixed support`, in the field `selection` the selection `Fixed`. **Apply**.
@@ -103,6 +107,8 @@ After a change of the model the old result stays on screen with an **OUT OF DATE
 you solve the analysis again.
 
 ## Step 9: Results
+
+![Von Mises stress results view](../images/en/window_results.png)
 
 **Results** phase. The panel **Result display**:
 

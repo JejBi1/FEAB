@@ -18,7 +18,6 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.optimize import brentq
 
 from feab.analytic.checks import Row, check_item
 from feab.analytic.registry import calculator
@@ -185,6 +184,7 @@ class FatigueLifeCalc:
         hi = 1.0
         while g(hi) < 0 and hi < 1e6:
             hi *= 2
+        from scipy.optimize import brentq          # imported here: slow to import, needed by few inputs
         j = 0.0 if target <= 0 else brentq(g, 0.0, hi, xtol=1e-14, rtol=1e-12) if g(hi) >= 0 else math.inf
         sm_max = self.Re if self.mean_stress == "soderberg" else self.Rm
         xm = np.linspace(-sm_max, sm_max, 81)

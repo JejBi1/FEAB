@@ -12,7 +12,6 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.linalg import eigh, solve
 
 from feab.analytic.checks import NeedsFields, Row, check_item
 from feab.analytic.registry import calculator
@@ -67,6 +66,7 @@ def beam_model(L: float, EI: float, mu: float, support: str, span: float, k_b: f
 def lowest(M, K, n=1):
     """The n lowest omega of K - omega^2 M (M may be singular: eigenvalues 1 / omega^2 of M v = lambda K v)."""
     k = M.shape[0]
+    from scipy.linalg import eigh                  # imported on use: the calculators open faster
     lam = eigh(M, K, eigvals_only=True, subset_by_index=[max(k - n, 0), k - 1])[::-1]
     return [1 / math.sqrt(v) if v > 0 else math.inf for v in lam]
 
@@ -154,6 +154,7 @@ class CriticalSpeedCalc(NeedsFields):
         res["f_cr_beam_model"], res["n_cr_beam_model"] = speeds(w_fe[0])
         if mu or len(self.discs) > 1:                                # a massless shaft with one disc has one mode
             res["f_cr2"], res["n_cr2"] = speeds(w_fe[1])
+        from scipy.linalg import solve
         y = solve(K, f, assume_a="pos")
         w_r = math.sqrt(y @ f / (y @ (Ms + Md) @ y))
         res["f_cr_rayleigh"], res["n_cr_rayleigh"] = speeds(w_r)

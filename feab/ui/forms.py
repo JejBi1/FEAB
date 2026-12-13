@@ -168,7 +168,8 @@ class EnumEditor(Editor):
         self.combo = QComboBox(self)
         if spec.get("nullable"):
             self.combo.addItem("", None)
-        labels = _ENUM_LABELS.get(tuple(spec["enum"]), {})
+        labels = {**_ENUM_LABELS.get(tuple(spec["enum"]), {}),
+                  **{k: i18n.tr(v) for k, v in (spec.get("x-labels") or {}).items()}}   # labels of the schema (tools)
         for c in spec["enum"]:
             self.combo.addItem(labels.get(c, i18n.enum_title(c)), c)
         lay = QHBoxLayout(self)

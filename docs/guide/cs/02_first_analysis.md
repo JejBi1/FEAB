@@ -53,6 +53,10 @@ Soubor STEP nechte u projektu: relativní cesta ke STEP se čte ze složky proje
 
 ## Krok 5: Analýza, podpora, zatížení
 
+![Schéma okrajových podmínek konzoly](../images/cs/sketch_cantilever_bc.png)
+
+![Fáze Nastavení se symboly podpor a zatížení](../images/cs/window_setup.png)
+
 1. Přepněte do fáze **Nastavení**.
 2. V pásu klikněte na **Analýza**. Ve formuláři: **Název**, `type` = `static`, `mesh` = `default`. **Použít**.
 3. **Podpora**: v rozbalovacím seznamu druhu zvolte `fixed - Vetknutí`, v poli `selection` výběr `Vetknuti`. **Použít**.
@@ -100,6 +104,8 @@ Po změně modelu zůstane starý výsledek na obrazovce se štítkem **NEAKTUÁ
 dokud analýzu znovu nevyřešíte.
 
 ## Krok 9: Výsledky
+
+![Zobrazení výsledků napětí von Mises](../images/cs/window_results.png)
 
 Fáze **Výsledky**. Panel **Zobrazení výsledku**:
 

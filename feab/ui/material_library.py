@@ -12,7 +12,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogBut
                                QLineEdit, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout,
                                QWidget)
 
-from feab.ui.i18n import tr
+from feab.model.library import search_key, search_text
+from feab.ui.i18n import language, tr
 from feab.ui.richtext import RichDelegate, symbol_html
 
 # property -> (label, factor from the units of Material to the shown unit, shown unit)
@@ -51,11 +52,17 @@ class MaterialLibrary(QDialog):
         self.edit.setClearButtonEnabled(True)
         self.cmb_group = QComboBox(self)
         self.cmb_group.addItem(tr("All groups"), "")
-        for g in data["groups"]:
-            self.cmb_group.addItem(tr(g), g)
+        for grp in data["groups"]:
+            self.cmb_group.addItem(tr(grp), grp)
+        self.cmb_family = QComboBox(self)
+        for text, code in (("All standards", ""), ("EN and others", "EN"), ("ČSN (Czech steels with states)", "ČSN")):
+            self.cmb_family.addItem(tr(text), code)
+        self.cmb_family.setToolTip(tr("ČSN: each steel with its states of heat treatment (.1 normalized, .3 soft annealed, "
+                                      ".6 quenched and tempered ...)"))
         top = QHBoxLayout()
         top.addWidget(self.edit, 1)
         top.addWidget(self.cmb_group)
+        top.addWidget(self.cmb_family)
 
         self.table = QTableWidget(len(self.entries), len(COLUMNS), self)
         self.table.setHorizontalHeaderLabels([head(c) if c in SHOWN else tr(c.capitalize()) if c != "W.Nr." else c
@@ -117,6 +124,9 @@ class MaterialLibrary(QDialog):
 
         self.edit.textChanged.connect(lambda _t: self.apply_filter())
         self.cmb_group.currentIndexChanged.connect(lambda _i: self.apply_filter())
+        self.cmb_family.currentIndexChanged.connect(lambda _i: self.apply_filter())
+        self.details.anchorClicked.connect(lambda url: self.show_entry(url.toString().removeprefix("entry:")))
+        self.details.setOpenLinks(False)
         self.table.itemSelectionChanged.connect(self._update)
         self.tabs.currentChanged.connect(lambda _i: self._update())
         self.tabs.setCurrentIndex(1 if compare else 0)
@@ -127,16 +137,30 @@ class MaterialLibrary(QDialog):
     # ---------------------------------------------------------------------------------------------------- table
     def apply_filter(self) -> int:
         """Show the rows of the search text and the group; returns how many are shown."""
-        q, g = self.edit.text().strip().lower(), self.cmb_group.currentData() or ""
+        q, grp = search_key(self.edit.text()), self.cmb_group.currentData() or ""
+        fam = self.cmb_family.currentData() or ""
         n = 0
         for r in range(self.table.rowCount()):
             m = self.entries[self.table.item(r, 0).data(Qt.ItemDataRole.UserRole)]
-            text = " ".join((m["id"], m["name"], m["designation"], m["group"], tr(m["group"]),
-                             *m.get("standards", {}).values())).lower()
-            hide = (bool(g) and m["group"] != g) or (bool(q) and q not in text)
+            text = search_text(m) + search_key(tr(m["group"]))
+            hide = (bool(grp) and m["group"] != grp) or (bool(q) and q not in text) or \
+                (bool(fam) and m.get("family", "EN") != fam)
             self.table.setRowHidden(r, hide)
             n += not hide
         return n
+
+    def show_entry(self, key: str) -> None:
+        """Select one entry (a link of the details: another state of a ČSN steel); the filters are reset when it is hidden."""
+        rows = [r for r in range(self.table.rowCount()) if self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) == key]
+        if not rows:
+            return
+        if self.table.isRowHidden(rows[0]):
+            self.edit.clear()
+            self.cmb_group.setCurrentIndex(0)
+            self.cmb_family.setCurrentIndex(0)
+        self.table.clearSelection()
+        self.table.selectRow(rows[0])
+        self.table.scrollToItem(self.table.item(rows[0], 0))
 
     def selected(self) -> list[str]:
         """The ids of the chosen rows in the order of the table."""
@@ -170,8 +194,35 @@ class MaterialLibrary(QDialog):
         std = "".join(f"<tr><td>{e(k)}</td><td><b>{e(v)}</b></td></tr>" for k, v in m.get("standards", {}).items())
         vals = "".join(f"<tr><td>{e(v['standard'])}</td><td align='right'>{v['Re']:g}</td><td align='right'>{v['Rm']:g}</td>"
                        f"<td>{e(tr(v.get('note', '')))}</td></tr>" for v in m.get("standard_values", []))
-        out = [f"<h3>{e(m['name'])}</h3><p>{e(tr(m['group']))} · {e(m['designation'])}</p>",
-               f"<h4>{e(tr('Properties'))}</h4><table cellspacing='0' cellpadding='3'>{rows}</table>"]
+        out = [f"<h3>{e(m['name'])}</h3><p>{e(tr(m['group']))} · {e(m['designation'])}</p>"]
+        csn = m.get("csn")
+        if csn:
+            lang = language()
+            pick = lambda d: (d or {}).get(lang) or (d or {}).get("en", "")          # noqa: E731
+            out.append(f"<p><b>{e(tr('State'))} {e(csn['state'])}</b>: {e(pick(csn['state_text']))}</p>")
+            for label, text in ((tr("Use"), pick(csn.get("use"))), (tr("Weldability"), pick(csn.get("weldability")))):
+                if text:
+                    out.append(f"<p><b>{e(label)}</b>: {e(text)}</p>")
+            if csn.get("HB_max"):
+                out.append(f"<p>HB max: <b>{csn['HB_max']:g}</b></p>")
+            states = []
+            for v in csn["variants"]:
+                o = self.entries.get(v)
+                if o is None:
+                    continue
+                cur = v == key
+                link = f"<b>{e(o['csn']['state'])}</b>" if cur else f"<a href='entry:{e(v)}'>{e(o['csn']['state'])}</a>"
+                states.append(f"<tr><td>{link}</td><td>{e(pick(o['csn']['state_text']))}</td>"
+                              f"<td align='right'>{shown('Re', o['props']['Re'])}</td>"
+                              f"<td align='right'>{shown('Rm', o['props']['Rm'])}</td>"
+                              f"<td>{e(o['standard_values'][0]['note'])}</td></tr>")
+            out.append(f"<h4>{e(tr('States of the steel (supplementary number of ČSN)'))}</h4>"
+                       f"<table cellspacing='0' cellpadding='3'><tr><th></th><th align='left'>{e(tr('State'))}</th>"
+                       f"<th>R<sub>e</sub> [MPa]</th><th>R<sub>m</sub> [MPa]</th><th></th></tr>{''.join(states)}</table>")
+            rel = csn.get("related")
+            if rel and rel in self.entries:
+                out.append(f"<p>{e(tr('Nearest EN grade in the library'))}: <a href='entry:{e(rel)}'>{e(rel)}</a></p>")
+        out.append(f"<h4>{e(tr('Properties'))}</h4><table cellspacing='0' cellpadding='3'>{rows}</table>")
         if std:
             out.append(f"<h4>{e(tr('Designation by standard'))}</h4><table cellspacing='0' cellpadding='3'>{std}</table>")
         if vals:

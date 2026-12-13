@@ -40,6 +40,10 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication.instance() or QApplication(["feab"])
     app.setApplicationName("FEAB")
     app.setWindowIcon(theme.app_icon())
+    from feab.ui import winshell
+    icon_file = next((p for p in theme.APP_ICON_FILES if p.suffix == ".ico" and p.is_file()), None)
+    if icon_file is not None:              # the Python of the Microsoft Store ignores the process ID: the window has its own
+        winshell.follow_windows(app, theme.APP_ID, icon_file)
     from feab.ui import i18n
     from feab.ui.projectfile import LANGUAGE_KEY, default_settings
     i18n.install(app, a.lang or i18n.choose(default_settings().value(LANGUAGE_KEY, "cs")))

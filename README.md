@@ -161,6 +161,9 @@ Run the built-in benchmark verification suite (closed-form solutions and NAFEMS 
 python -c "from feab.app import Session; print(Session(in_process=True).run('verification'))"
 ```
 
+The mesh studies and the comparison with public verification manuals of commercial solvers are in
+[`docs/verification/en.md`](docs/verification/en.md) (Czech: [`docs/verification/cs.md`](docs/verification/cs.md)).
+
 ## Architecture Rules
 
 Automated tests (`tests/test_layers.py`, `tests/test_architecture.py`) enforce these rules:
@@ -191,3 +194,14 @@ Use `@feature(..., physics="thermal")` for heat features. Override `sources()` w
 ## License
 
 GPL-3.0-or-later.
+
+## Trademarks
+
+Abaqus and SIMULIA are trademarks of Dassault Systemes or its subsidiaries. NASTRAN is a registered trademark of NASA.
+MSC Nastran is a trademark of Hexagon AB. Altair and OptiStruct are trademarks of Altair Engineering, Inc. Autodesk and
+Inventor are trademarks of Autodesk, Inc. ANSYS is a trademark of ANSYS, Inc. Other names are trademarks of their
+owners. FEAB is an independent project. It is not affiliated with, endorsed by, or sponsored by any of these companies.
+These names are used only to identify file formats, interoperability, and published reference values.
+
+The optional modules `feab-abaqus` and `feab-nastran` only write and read files in these formats. They do not contain
+any part of these programs. To run a commercial solver, you need your own valid license for it.
