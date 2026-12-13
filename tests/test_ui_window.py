@@ -637,7 +637,7 @@ def test_phases_schematic_theme_and_floating_docks(qapp, tmp_path, messages):
     assert list(w._phase_btns) == ["schematic", "model", "assembly", "setup", "results"]
     w.set_phase("schematic")
     assert w.central_stack.currentWidget() is w.schematic
-    w.schematic.repaint()
+    w.schematic.grab()                      # paints now: repaint() paints nothing when the offscreen screen hides the window
     w.set_phase("model")
     assert w.central_stack.currentIndex() == 1
     w.set_theme("dark")
@@ -648,13 +648,13 @@ def test_phases_schematic_theme_and_floating_docks(qapp, tmp_path, messages):
     sess.run("add_analysis", name="M", type="modal")
     sess.run("add_analysis", name="H", type="harmonic")
     w.set_phase("schematic")
-    w.schematic.repaint()
+    w.schematic.grab()
     w.schematic.linkRequested.emit("M", "H", "basis")
     assert sess.project_data().analysis("H").links == {"basis": "M"}
     # the model card: the meshes are rows of it, an analysis gets another mesh by a drag (signal), a new one on a mesh
     sess.run("add_mesh", name="fine", size=2.0)
     w.refresh_all()
-    w.schematic.repaint()
+    w.schematic.grab()
     assert set(w.schematic._mesh_rows) == {"default", "fine"} and w.schematic._model_rect.width() > 0
     w.schematic.meshAssignRequested.emit("M", "fine")
     assert sess.project_data().analysis("M").mesh == "fine"

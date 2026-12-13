@@ -20,7 +20,7 @@ def usable_cpus() -> int:
         return os.cpu_count() or 1
 
 
-def _cache_root() -> Path:
+def cache_root() -> Path:
     """LOCALAPPDATA on Windows, else XDG_CACHE_HOME or ~/.cache (kept between the jobs of a cluster user), else the
     temporary folder."""
     if os.environ.get("LOCALAPPDATA"):
@@ -39,7 +39,7 @@ def _cache_root() -> Path:
 
 
 if "NUMBA_CACHE_DIR" not in os.environ:
-    _cache_dir = _cache_root() / "FEAB" / "numba_cache"
+    _cache_dir = cache_root() / "FEAB" / "numba_cache"
     try:
         _cache_dir.mkdir(parents=True, exist_ok=True)
     except OSError:                                       # a read-only home: the temporary folder

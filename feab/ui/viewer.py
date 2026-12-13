@@ -15,7 +15,6 @@ import vtkmodules.vtkRenderingOpenGL2  # noqa: F401, E402
 from PySide6.QtCore import QEvent, QPoint, Qt, Signal  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtWidgets import QVBoxLayout, QWidget  # noqa: E402
-from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor  # noqa: E402
 from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray, vtk_to_numpy  # noqa: E402
 from vtkmodules.vtkCommonCore import vtkDoubleArray, vtkPoints  # noqa: E402
 
@@ -990,7 +989,7 @@ def _empty_surface() -> dict:
 
 
 class VtkViewer(QWidget):
-    """Qt widget wrapping QVTKRenderWindowInteractor, orientation axes, face picking and the result overlays.
+    """Qt widget wrapping the VTK widget (`vtkwidget.OffscreenVTKWidget`), orientation axes, face picking and the result overlays.
 
     Signals: `facePicked(face_id, part, shift)`, `edgePicked(curve, shift)`, `vertexPicked(point, shift)` (probe mode off,
     by the pick mode `set_pick_mode`: face | edge | point), `pointProbed(xyz)` (probe mode on: a list [x, y, z] of
@@ -1008,7 +1007,8 @@ class VtkViewer(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.scene = VtkScene()
-        self.iren = QVTKRenderWindowInteractor(self)
+        from feab.ui.vtkwidget import OffscreenVTKWidget
+        self.iren = OffscreenVTKWidget(self)
         rw = self.iren.GetRenderWindow()
         rw.AddRenderer(self.scene.renderer)
         self.iren.SetInteractorStyle(vtkInteractorStyleTrackballCamera())
@@ -1038,6 +1038,18 @@ class VtkViewer(QWidget):
         self.iren.Initialize()
         self._marker.SetEnabled(1)
         self._marker.InteractiveOff()
+
+    def prestart(self) -> None:
+        """Start OpenGL now, while the view is still hidden (the start splash of the window): creating the context and the
+        first frame take seconds with some drivers, and the first switch to a 3D phase would freeze the window that long."""
+        if self._initialized or QGuiApplication.platformName() == "offscreen":
+            return
+        self._ensure_init()
+        rw = self.iren.GetRenderWindow()
+        w, h = rw.GetSize()
+        if w < 2 or h < 2:                                      # never shown: size 0, and VTK would draw nothing
+            rw.SetSize(max(self.width(), 640), max(self.height(), 480))
+        rw.Render()                                             # compiles the shaders of the first frame
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

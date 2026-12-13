@@ -497,21 +497,22 @@ class Session:
         state, every setting with its value and source entered / default / missing, result checks and warnings) and the
         links between the cards (link roles and features that read another analysis). Nothing is drawn that is not in
         the model, so a link cannot disappear silently."""
-        from feab.analyses import TYPES, group_of
+        from feab.app.catalog import cached_analysis_types      # not feab.analyses: its import (SciPy, Numba) takes seconds
+        types = cached_analysis_types()["types"]
         p = self.project
         meshes = {k: v["state"] for k, v in self.run("list_meshes").items()}
         mesh_state = meshes[DEFAULT_MESH]
         cards, edges = [], []
         memo: dict = {}
         for a in p.analyses:
-            mod = TYPES.get(a.type)
-            defaults = dict(getattr(mod, "SETTINGS", {}))
+            meta = types.get(a.type, {})
+            defaults = dict(meta.get("settings", {}))
             settings = {k: {"value": a.settings.get(k, v),
                             "source": "entered" if k in a.settings else ("missing" if v is None else "default")}
                         for k, v in defaults.items()}
             state = self._state(a.name, memo)
-            card = {"name": a.name, "type": a.type, "group": group_of(a.type), "mesh": a.mesh,
-                    "needs_mesh": not getattr(mod, "SOLVES_PROJECT", False), "state": state, "settings": settings,
+            card = {"name": a.name, "type": a.type, "group": meta.get("group", "other"), "mesh": a.mesh,
+                    "needs_mesh": meta.get("needs_mesh", True), "state": state, "settings": settings,
                     "supports": len(a.supports),
                     "connections": [{"kind": f.KIND, "name": getattr(f, "name", "") or f"{f.KIND} {i + 1}"}
                                     for i, f in enumerate(a.connections)],
@@ -753,6 +754,11 @@ class Session:
     @staticmethod
     def solves_project(a: Analysis) -> bool:
         """True for an analysis type that solves the project itself (frames, ...) instead of a mesh: it needs no mesh."""
+        if "feab.analyses" not in sys.modules:                # opening a project: the catalog, not the import (seconds)
+            from feab.app.catalog import cached_analysis_types
+            meta = cached_analysis_types()["types"].get(a.type)
+            if meta is not None:
+                return not meta.get("needs_mesh", True)
         from feab.analyses import TYPES
         return bool(getattr(TYPES.get(a.type), "SOLVES_PROJECT", False))
 

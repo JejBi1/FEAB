@@ -3,7 +3,12 @@ nothing (`readonly`). Registered from this module (`@command` free functions: th
 method)."""
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import re
+import sys
+from pathlib import Path
 
 from feab.analytic import registry
 from feab.app.session import CommandError, Session, command
@@ -15,6 +20,61 @@ from feab.model.schema import describe, features
 def analysis_types(self: Session) -> dict:
     """Analysis types with their group, physics, settings (default; null = required), choices, the text settings, link inputs, the base
     excitation features they use and whether they need a mesh - everything the "add analysis" picker of a window or an MCP client needs."""
+    return cached_analysis_types()
+
+
+_TYPES_MEMO: dict = {}
+
+
+def _types_cache_file() -> Path | None:
+    """The cache file of `analysis_types` for these sources: the key hashes the path, size and time of every module of the feab
+    package (about 50 ms), so any change of the code makes a new file. None when no cache folder can be made."""
+    import feab
+    from feab.kernel import cache_root
+    pkg = Path(feab.__file__).resolve().parent
+    h = hashlib.sha256(f"{sys.version_info[:2]}|{pkg}".encode())
+    for p in sorted(pkg.rglob("*.py")):
+        try:
+            st = p.stat()
+        except OSError:
+            continue
+        h.update(f"{p.relative_to(pkg).as_posix()}|{st.st_size}|{st.st_mtime_ns};".encode())
+    folder = cache_root() / "FEAB" / "catalog"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    return folder / f"analysis_types-{h.hexdigest()[:20]}.json"
+
+
+def cached_analysis_types() -> dict:
+    """`analysis_types` without importing the analysis modules when the result is in the cache: importing them loads SciPy and
+    Numba (about 2 s), which froze the window the first time its analysis schematic opened. The result is the same either way
+    (it goes through JSON in both cases)."""
+    if _TYPES_MEMO:
+        return json.loads(json.dumps(_TYPES_MEMO["value"]))
+    path = _types_cache_file()
+    value = None
+    if path is not None and path.is_file():
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            value = None
+    if not isinstance(value, dict) or "types" not in value:
+        value = json.loads(json.dumps(_analysis_types_now()))
+        if path is not None:
+            tmp = path.with_suffix(f".{os.getpid()}.tmp")
+            try:
+                tmp.write_text(json.dumps(value), encoding="utf-8")
+                os.replace(tmp, path)
+            except OSError:
+                tmp.unlink(missing_ok=True)
+    _TYPES_MEMO["value"] = value
+    return json.loads(json.dumps(value))
+
+
+def _analysis_types_now() -> dict:
+    """`analysis_types` from the analysis modules (imports them)."""
     from feab.analyses import GROUPS, TYPES, group_of
     types = {k: {"group": group_of(k), "physics": m.PHYSICS, "settings": dict(m.SETTINGS),
                  "choices": {a: list(b) for a, b in getattr(m, "CHOICES", {}).items()}, "text": list(getattr(m, "TEXT_SETTINGS", ())),
