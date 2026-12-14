@@ -1491,6 +1491,14 @@ Hyperelastic materials (rubber, elastomers) and Norton creep under a held load a
   load case once, factor 1). A step applies factor x (the loads of the case, the prescribed displacements, the temperature
   change of the case). The loads of a step replace the loads of the step before and grow linearly with the step time
   (load control). The state (stress, plastic strain) carries over to the next step. All steps are in ONE CalculiX job.
+- Prescribed values per step: the supports hold the same DOFs in every step, the value may change per load case. The
+  load `remote_displacement` (selection and point of a `remote_support`) sets the value of held components of its
+  reference point, `case_displacement` the value of held components of a `displacement` support, in the steps of their
+  case; a step goes linearly from the value at the end of the step before. Example (a lift with a spring moment): the
+  remote_support of the head holds uz only; case Hold = remote_displacement uz 0 + remote_force M0, case Lift =
+  remote_displacement uz 5.5 + remote_force M1, `sequence` "Hold*1, Lift*1". A remote_force on the same selection and
+  point acts on the same reference node (the free rotations take the moment). Only nonlinear_static takes these loads;
+  the other types refuse them (one value of a held DOF for all cases).
 - Contact (connection `contact`: `slave`, `master` face selections, `mu`, `stiffness`): surface-to-surface penalty
   contact of CalculiX [1, 5]. Normal: linear pressure-overclosure p = K g, K = `stiffness` or 10 x the smallest E of the
   model per mm. Tangential: Coulomb friction |tau| <= mu p with the stick slope lambda = K / 100 (`*FRICTION`); mu = 0 =

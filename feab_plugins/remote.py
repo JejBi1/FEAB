@@ -94,6 +94,40 @@ class RemoteSupport(Feature):
         ctx.add_reaction_dofs(self.selection, [d for d in dofs if b.is_dependent(d)])
 
 
+@feature("remote_displacement", "load", "Remote displacement in a load case (nonlinear_static)")
+class RemoteDisplacement(Feature):
+    """The value of the reference point of a `remote_support` (the same selection and point) in this load case: the support
+    decides which components are held, this load sets their value in the steps of this case (a remote displacement that
+    changes from step to step: a lift 0 -> 5.5 mm after a step at 0). An empty component keeps the value of the support.
+    Only nonlinear_static takes it (one *BOUNDARY per step); a step ramps the value from the end of the previous step."""
+
+    selection: str = field(help="Selection of faces of a remote_support")
+    point: Vec3 | None = field(None, unit="mm", help="Reference point of that remote_support (none = the area centroid)")
+    ux: float | None = field(None, unit="mm")
+    uy: float | None = field(None, unit="mm")
+    uz: float | None = field(None, unit="mm")
+    rx: float | None = field(None, unit="rad")
+    ry: float | None = field(None, unit="rad")
+    rz: float | None = field(None, unit="rad")
+
+    def validate(self) -> None:
+        if all(v is None for v in (self.ux, self.uy, self.uz, self.rx, self.ry, self.rz)):
+            raise SchemaError(f"remote_displacement on {self.selection!r}: give at least one component")
+
+    def discretize(self, ctx: Context) -> None:
+        label = f"remote_displacement on {self.selection!r}"
+        _, p = _reference(ctx, self.selection, self.point)
+        key = (self.selection, tuple(np.round(np.asarray(p, float), 9)))
+        pair = ctx.rigid_faces.get(key)
+        if pair is None:
+            raise DiscretizationError(f"{label}: no remote_support on {self.selection!r} at the point "
+                                      f"({', '.join(f'{c:g}' for c in p)}); the support holds the components, this load sets "
+                                      "their value in a load case")
+        dofs = ctx.constraint_builder().pair_dofs(pair)
+        comps = [(d, v) for d, v in zip(dofs, (self.ux, self.uy, self.uz, self.rx, self.ry, self.rz)) if v is not None]
+        ctx.set_case_values(label, [d for d, _ in comps], [v for _, v in comps])
+
+
 @feature("cylindrical_support", "support", "Cylindrical support")
 class CylindricalSupport(Feature):
     """Holds cylindrical faces (a pin, a hole, a bearing seat) in the radial, tangential and / or axial direction. The axis

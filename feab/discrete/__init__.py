@@ -206,6 +206,7 @@ class Context:
         self.labels: list[str] = []
         self._clashes: dict[tuple[int, int], dict] = {}   # (first owner, later support) -> nodes and example values of a value clash
         self.case = -1                       # -1 while the supports are discretized
+        self.case_values: dict[int, dict[int, float]] = {}   # case -> {DOF (extended numbering): value}: `set_case_values`
         self.inputs = inputs or {}
         self.totals: dict[int, dict[str, float]] = {}
         self.films: list[tuple[str, np.ndarray, float, float, dict | None]] = []        # (label, tris, h, ambient, curve)
@@ -472,6 +473,23 @@ class Context:
     def note(self, text: str) -> None:
         """A warning of a feature for the results (once per text)."""
         self.notes.setdefault(f"note:{text}", set())
+
+    def set_case_values(self, label: str, dofs, values) -> None:
+        """The value of DOFs that a support holds, in the current load case only (a remote displacement in one step of a
+        nonlinear analysis): the support decides which DOFs are held, a load case may change the value. `dofs` in the
+        extended numbering (mesh DOFs, then the extra nodes of `constraint_builder`). Only the analysis types with the
+        capability "case_values" take them (`build`)."""
+        if self.case < 0:
+            raise DiscretizationError(f"{label}: a value of a load case belongs to a load case, not to the supports")
+        nm = len(self.fixed)
+        held_extra = self.constraints.held if self.constraints is not None else {}
+        vals = self.case_values.setdefault(self.case, {})
+        for d, v in zip(np.asarray(dofs, np.int64).ravel().tolist(), np.broadcast_to(np.asarray(values, float), np.shape(dofs)).ravel()):
+            held = bool(self.fixed[d]) if d < nm else d in held_extra
+            if not held:
+                raise DiscretizationError(f"{label}: the DOF is not held by a support; a load case can only change the value "
+                                          "of a held DOF (add the support - displacement, remote_support - that holds it)")
+            vals[int(d)] = float(v)
 
     def add_load(self, f: np.ndarray, label: str = "", curve: dict | None = None) -> None:
         """A nodal load of the current case. `curve` (JSON of a load-time curve) = the time integrations multiply this load
@@ -758,6 +776,8 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
             Ctab = _temperature_tables(ctx if ctx.dT is not None else None, mats, arrays, info, Ctab, analysis, caps)
         if ctx.constraints is not None:
             _add_constraints(ctx, analysis, caps, names, arrays, info)
+        if ctx.case_values:
+            _add_case_values(ctx, analysis, caps, len(names), arrays, info)
         if ctx.blocks is not None:
             _add_blocks(ctx, analysis, caps, arrays, info)
         if ctx.probes:
@@ -1103,6 +1123,30 @@ def _add_constraints(ctx: Context, analysis: Analysis, caps: frozenset[str], nam
             arrays["con_accel_curve"] = np.stack([c[1] for c in ctx.accel_curved], axis=1)
             arrays["con_accel_curve_case"] = np.array([c[0] for c in ctx.accel_curved], np.int32)
             info["constraints"]["accel_curves"] = [c[2] for c in ctx.accel_curved]
+
+
+def _add_case_values(ctx: Context, analysis: Analysis, caps: frozenset[str], nc: int, arrays: dict, info: dict) -> None:
+    """The values of held DOFs per load case (`Context.set_case_values`) -> `case_g` (ndof, nc): the prescribed mesh values
+    of every case, and `case_extra_g` (3 nx, nc): those of the extra nodes (reference points); a DOF a case does not name
+    keeps the value of its support."""
+    if "case_values" not in caps:
+        users = ", ".join(k for k, c in CAPABILITIES.items() if "case_values" in c) or "nonlinear_static"
+        raise DiscretizationError(f"analysis {analysis.name!r} ({analysis.type}): a prescribed value in a load case "
+                                  f"(remote_displacement, case_displacement) needs a step-wise analysis ({users})")
+    nm = len(ctx.g)
+    G = np.repeat(ctx.g[:, None], nc, axis=1)
+    xg = np.asarray(arrays.get("con_extra_g", np.zeros(0)), float)
+    XG = np.repeat(xg[:, None], nc, axis=1)
+    for k, vals in ctx.case_values.items():
+        for d, v in vals.items():
+            if d < nm:
+                G[d, k] = v
+            else:
+                XG[d - nm, k] = v
+    arrays["case_g"] = G
+    if len(XG):
+        arrays["case_extra_g"] = XG
+    info["case_values"] = {analysis.cases[k].name: len(v) for k, v in ctx.case_values.items()}
 
 
 def _add_blocks(ctx: Context, analysis: Analysis, caps: frozenset[str], arrays: dict, info: dict) -> None:

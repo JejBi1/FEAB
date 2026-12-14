@@ -9,7 +9,12 @@ Materials: a material with `plastic_curve` (stress, plastic strain) or with Re >
 `plastic_Et`, 0 = perfectly plastic) is elastic-plastic when the setting `plasticity` is 1; the other materials stay
 elastic. Steps (setting `sequence`): 'Case*factor, Case*factor, ...' (empty = every load case once, factor 1). A step
 applies factor x (the loads of the case, the prescribed displacements, the temperature change of the case); the state
-(plastic strain, stress) carries over, the loads of a step replace the loads of the step before.
+(plastic strain, stress) carries over, the loads of a step replace the loads of the step before: within a step every
+load and prescribed value goes linearly from its value at the end of the step before to its new value. The supports hold
+the same DOFs in every step; their values may change per load case: the loads `remote_displacement` (the reference point
+of a remote_support) and `case_displacement` (the nodes of a displacement support) set the value in the steps of their
+case (step 1 'Hold' at uz = 0 with a moment, step 2 'Lift' at uz = 5.5 mm with a larger moment: the lift and the moment
+grow together).
 
 Hyperelastic materials (material field `hyperelastic`: neo_hooke, mooney_rivlin, yeoh, ogden N=1, constants hyper_*):
 CalculiX *HYPERELASTIC in place of *ELASTIC, always with NLGEOM; E and nu stay the constants of the linear analyses (a
@@ -71,9 +76,21 @@ SETTINGS: dict[str, float | str | None] = {"sequence": "", "plasticity": 1.0, "n
 INPUTS = {"imperfection": "buckling | modal"}       # the shape of the geometric imperfection
 OPTIONAL_INPUTS = ("imperfection",)
 TEXT_SETTINGS = ("sequence",)
+SETTINGS_HELP = {
+    "sequence": "the steps: 'Case*factor, Case*factor, ...' (exact load case names, factor default 1; empty = every case "
+                "once at factor 1). A step applies factor x the loads, the prescribed values (remote_displacement, "
+                "case_displacement of the case, else the support values) and the temperature change of its case, going "
+                "linearly from the end of the step before; e.g. 'Hold*1, Lift*1, Lift*0' = hold, lift, unload",
+    "limit_load": "1 = output after every increment and the last converged state when ccx stops converging (the limit "
+                  "point: info limit_load_factor, load_path), not an error",
+    "initial_increment": "the first increment as a fraction of a step (step time 1)",
+    "equilibrium_tol": "the largest relative residual RF - F of the free DOFs of a step result",
+    "residual_tol": "the residual criterion R_n of the ccx Newton iteration (*CONTROLS, PARAMETERS=FIELD)",
+}
 MATERIAL_DATA = True                        # the hardening data of the materials (dm.info["material_data"])
 CONSTRAINTS = True                          # bolts and constraint equations: *EQUATION + mode springs in the deck
 CONTACTS = True                             # contact pairs and compression-only supports (`nonlinear.model_part`)
+CASE_VALUES = True                          # held DOFs with a value per load case (remote_displacement): *BOUNDARY per step
 HEX20 = True                                # the deck writes C3D20R / C3D20 / C3D15 of a hex20 mesh
 TEMPERATURE_FIELD = True                    # temperature-dependent materials: *ELASTIC / *EXPANSION / *PLASTIC per temperature
 NLGEOM_FORCED = ("NLGEOM is on: kinematic and combined hardening run with NLGEOM in CalculiX 2.23 (without it the "

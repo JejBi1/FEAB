@@ -254,6 +254,8 @@ Overview of the remaining boundary conditions in **Supports**, **Loads** and **C
 | Prescribed displacement | `displacement` | Imposed displacement `ux`, `uy`, `uz` on a selection (optionally in a local `csys`). |
 | Cylindrical support | `cylindrical_support` | Cylindrical faces: holds `radial`, `tangential` or `axial` direction via `csys`. |
 | Remote support (rigid) | `remote_support` | Rigidly couples a face selection to a remote `point` with held components `ux..rz`. |
+| Remote displacement in a load case | `remote_displacement` | The value of held components of a `remote_support` (same selection and point) in the steps of one `nonlinear_static` case: a lift 0 → 5.5 mm. |
+| Prescribed displacement in a load case | `case_displacement` | The value of components held by a `displacement` support in the steps of one `nonlinear_static` case. |
 | Shell prescribed displacement | `shell_displacement` | Imposed translations and rotations `ux..rz` on shells. |
 | Hydrostatic pressure | `hydrostatic_pressure` | Fluid pressure increasing with depth (`fluid_density`, `surface_point`, `gravity`). |
 | Bearing load | `bearing_load` | Radial force `F` distributed as a cosine over the loaded half of a cylindrical bore. |

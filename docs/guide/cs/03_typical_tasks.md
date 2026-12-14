@@ -247,6 +247,8 @@ Přehled pokročilých okrajových podmínek ze skupin **Podpory**, **Zatížen�
 | Předepsaný posun | `displacement` | Zadaný nenulový nebo směrový posuv `ux`, `uy`, `uz` (volitelně v lokálním `csys`). |
 | Válcová podpora | `cylindrical_support` | Válcové plochy: drží `radial`, `tangential` nebo `axial` směr podle `csys`. |
 | Vzdálená podpora (tuhá) | `remote_support` | Tuhé spojení výběru ploch se vzdáleným bodem `point` a drženými složkami `ux..rz`. |
+| Vzdálený posuv ve stavu | `remote_displacement` | Hodnota držených složek `remote_support` (stejný výběr a bod) v krocích jednoho stavu `nonlinear_static`: zdvih 0 → 5,5 mm. |
+| Předepsaný posun ve stavu | `case_displacement` | Hodnota složek držených podporou `displacement` v krocích jednoho stavu `nonlinear_static`. |
 | Předepsaný posun skořepiny | `shell_displacement` | Předepsané posuvy a natočení `ux..rz` na skořepinách. |
 | Hydrostatický tlak | `hydrostatic_pressure` | Tlak kapaliny rostoucí s hloubkou (`fluid_density`, `surface_point`, `gravity`). |
 | Zatížení ložiska | `bearing_load` | Radiální síla `F` rozložená kosinově po polovině válcové plochy díry. |

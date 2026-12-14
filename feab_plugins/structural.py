@@ -42,6 +42,28 @@ class Displacement(Feature):
         ctx.fix(self.selection, ctx.nodes_of(self.selection), [c for c, _ in comps], [v for _, v in comps])
 
 
+@feature("case_displacement", "load", "Prescribed displacement in a load case (nonlinear_static)")
+class CaseDisplacement(Feature):
+    """The value of displacement components that a `displacement` support holds on the same nodes, in this load case (the
+    steps of a nonlinear_static analysis: a displacement that changes from step to step). An empty component keeps the
+    value of the support; every named component must be held by a support (global axes)."""
+
+    selection: str = field(help="Selection of faces, curves or points")
+    ux: float | None = field(None, unit="mm")
+    uy: float | None = field(None, unit="mm")
+    uz: float | None = field(None, unit="mm")
+
+    def validate(self) -> None:
+        if self.ux is None and self.uy is None and self.uz is None:
+            raise SchemaError(f"case_displacement on {self.selection!r}: give at least one component")
+
+    def discretize(self, ctx: Context) -> None:
+        nodes = ctx.nodes_of(self.selection)
+        for c, v in enumerate((self.ux, self.uy, self.uz)):
+            if v is not None:
+                ctx.set_case_values(f"case_displacement on {self.selection!r}", 3 * nodes + c, v)
+
+
 @feature("force", "load", "Force")
 class Force(Feature):
     """Total force spread over the selected faces in proportion to their area; on a selection of curves in proportion to

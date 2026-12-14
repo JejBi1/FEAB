@@ -156,6 +156,23 @@ def _mesh_quality(out: "_Items", mesh, name: str) -> None:
                                               "Mesh quality)")
 
 
+def _shared_reference(load, support, selection: str) -> list[str] | None:
+    """A remote_force and a remote_support on the same selection and point act on one reference node (`Context.rigid_face`
+    reuses the pair): the components of the load that go into a held component of the support (F into held
+    displacements, M into held rotations, global axes). None = not this case (the general face check applies)."""
+    if load.KIND != "remote_force" or support.KIND != "remote_support" or selection not in selection_names(support):
+        return None
+    if getattr(load, "csys", ""):
+        return None
+    pl, ps = load.point, support.point
+    if (pl is None) != (ps is None) or pl is not None and any(abs(a - b) > 1e-9 for a, b in zip(pl, ps)):
+        return None
+    held = (support.ux, support.uy, support.uz, support.rx, support.ry, support.rz)
+    out = [f"{n}{ax}" for n, vec, off in (("F", load.F, 0), ("M", load.M, 3)) for i, (ax, v) in enumerate(zip("xyz", vec))
+           if v and held[off + i] is not None]
+    return out
+
+
 class _Items:
     def __init__(self) -> None:
         self.rows: list[dict] = []
@@ -366,6 +383,14 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
                 fs = faces.faces(sel_by_name[s]) if s in sel_by_name else None
                 for sf, sa in held:
                     if fs and sa & fs:
+                        shared = _shared_reference(f, sf, s)
+                        if shared is not None:          # one reference point: only the held components take the load
+                            if shared:
+                                out.warn("load_on_support", _label(role, f, case),
+                                         f"the {f.KIND} on {s!r} and the {sf.KIND} share one reference point; "
+                                         f"{', '.join(shared)} of the load act(s) on held components and go(es) straight "
+                                         "into the support (the free components carry the rest)")
+                            continue
                         out.warn("load_on_support", _label(role, f, case),
                                  f"the {f.KIND} on {s!r} acts on faces that are held by {sf.KIND} "
                                  f"({', '.join(map(str, sorted(sa & fs)))}): the load goes straight into the support")
