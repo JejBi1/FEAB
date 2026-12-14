@@ -106,3 +106,46 @@ def test_case_displacement_of_a_plain_support():
     r = nls.solve(build(p, mesh, a, "structural", None, {**nls.SETTINGS, **a.settings}))
     top = np.isclose(mesh.nodes[:, 2], 20.0)
     assert np.abs(r.U[top, 2, 0]).max() < 1e-12 and r.U[top, 2, 1] == pytest.approx(LIFT)
+
+
+@pytest.mark.slow
+@needs_ccx
+def test_output_times_and_the_reference_history():
+    """Extra frames inside the steps (*TIME POINTS): the lift ramps from the end of the step before, so at t = 1.5 the
+    head is at LIFT / 2; the reference point is printed after every increment."""
+    p, a, mesh = model("nonlinear_static", SUP, CASES, sequence="Hold*1, Lift*1", nlgeom=1.0, output_times="0.5, 1.5",
+                       initial_increment=0.25, max_increment=0.25)
+    dm = build(p, mesh, a, "structural", None, {**nls.SETTINGS, **a.settings})
+    r = nls.solve(dm)
+    assert r.case_names == ["Step 1: Hold x1 @ t = 0.5", "Step 1: Hold x1", "Step 2: Lift x1 @ t = 1.5", "Step 2: Lift x1"]
+    top = np.isclose(mesh.nodes[:, 2], 20.0)
+    assert r.U[top, 2, 2].mean() == pytest.approx(LIFT / 2, rel=1e-6) and r.U[top, 2, 3].mean() == pytest.approx(LIFT, rel=1e-6)
+    assert r.info["frame_times"] == [0.5, 1.0, 1.5, 2.0] and max(r.equilibrium.values()) < 1e-4
+    hist = next(iter(r.info["reference_history"].values()))
+    t = [h["time"] for h in hist]
+    assert t == sorted(t) and len(t) >= 8 and {0.5, 1.0, 1.5, 2.0} <= set(t)
+    assert hist[-1]["U"][2] == pytest.approx(LIFT) and len(hist[-1]["UR"]) == 3 and "RF" in hist[-1]
+    assert r.info["rigid_bodies"] == 1                                 # NLGEOM: the head is a *RIGID BODY
+
+
+@pytest.mark.slow
+@needs_ccx
+@pytest.mark.parametrize("rigid", ["rigid_body", "equations"])
+def test_rigid_body_follows_a_large_rotation_exactly(rigid):
+    """The top face turned by 0.2 rad about z through its centre: *RIGID BODY moves every face node on the exact circle
+    (R - I) r; the linear equations give theta x r (off by r (1 - cos theta) = 2 % of r)."""
+    th = 0.2
+    sup = [{"kind": "fixed", "selection": "F5"},
+           {"kind": "remote_support", "selection": "F6", "rx": 0.0, "ry": 0.0, "rz": th}]
+    p, a, mesh = model("nonlinear_static", sup, {"Turn": [{"kind": "force", "selection": "F6", "F": [0, 0, 1e-3]}]},
+                       nlgeom=1.0, rigid_faces=rigid, initial_increment=0.1, max_increment=0.1)
+    r = nls.solve(build(p, mesh, a, "structural", None, {**nls.SETTINGS, **a.settings}))
+    top = np.isclose(mesh.nodes[:, 2], 20.0)
+    x = mesh.nodes[top, :2] - [5.0, 5.0]
+    c, s = np.cos(th), np.sin(th)
+    exact = np.column_stack([c * x[:, 0] - s * x[:, 1], s * x[:, 0] + c * x[:, 1]]) - x
+    err = np.abs(r.U[top, :2, 0] - exact).max()
+    if rigid == "rigid_body":
+        assert err < 1e-6 * np.abs(exact).max()
+    else:
+        assert err > 1e-2 * np.abs(exact).max()

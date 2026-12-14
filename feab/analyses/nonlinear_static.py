@@ -68,24 +68,31 @@ from feab.kernel.solver import add_warnings
 from feab.post import EquilibriumError, StaticResults, reactions_and_balance
 
 PHYSICS = "structural"
-SETTINGS: dict[str, float | str | None] = {"sequence": "", "plasticity": 1.0, "nlgeom": 0.0, "initial_increment": 0.1,
-                                           "min_increment": 1e-5, "max_increment": 1.0, "max_increments": 100.0,
+SETTINGS: dict[str, float | str | None] = {"sequence": "", "output_times": "", "rigid_faces": "auto", "plasticity": 1.0, "nlgeom": 0.0,
+                                           "initial_increment": 0.1, "min_increment": 1e-5, "max_increment": 1.0, "max_increments": 100.0,
                                            "residual_tol": 1e-5, "equilibrium_tol": 1e-4, "threads": 0.0,
                                            "limit_load": 0.0, "imperfection_mode": 1.0, "imperfection_amplitude": 0.0,
                                            "creep_time": 0.0, "creep_tol": 1e-5, "creep_max_increment": 0.01}
 INPUTS = {"imperfection": "buckling | modal"}       # the shape of the geometric imperfection
 OPTIONAL_INPUTS = ("imperfection",)
-TEXT_SETTINGS = ("sequence",)
+TEXT_SETTINGS = ("sequence", "output_times", "rigid_faces")
+CHOICES = {"rigid_faces": ("auto", "equations", "rigid_body")}
 SETTINGS_HELP = {
     "sequence": "the steps: 'Case*factor, Case*factor, ...' (exact load case names, factor default 1; empty = every case "
                 "once at factor 1). A step applies factor x the loads, the prescribed values (remote_displacement, "
                 "case_displacement of the case, else the support values) and the temperature change of its case, going "
                 "linearly from the end of the step before; e.g. 'Hold*1, Lift*1, Lift*0' = hold, lift, unload",
+    "output_times": "total times of extra result frames, e.g. '0.25, 0.5, 1.5' (step j runs over (j - 1, j]; within a step "
+                    "the loads and prescribed values go linearly, so a time is a fraction of the lift of that step); the "
+                    "step ends are always written. Empty = the step ends only",
     "limit_load": "1 = output after every increment and the last converged state when ccx stops converging (the limit "
                   "point: info limit_load_factor, load_path), not an error",
     "initial_increment": "the first increment as a fraction of a step (step time 1)",
     "equilibrium_tol": "the largest relative residual RF - F of the free DOFs of a step result",
     "residual_tol": "the residual criterion R_n of the ccx Newton iteration (*CONTROLS, PARAMETERS=FIELD)",
+    "rigid_faces": "how the rigid faces of remote loads, supports and point masses are written: rigid_body = *RIGID BODY "
+                   "(exact under large rotations), equations = linear *EQUATION (small rotations), auto = rigid_body "
+                   "with NLGEOM, else equations",
 }
 MATERIAL_DATA = True                        # the hardening data of the materials (dm.info["material_data"])
 CONSTRAINTS = True                          # bolts and constraint equations: *EQUATION + mode springs in the deck
@@ -260,6 +267,15 @@ def deck_plan(dm: DiscreteModel) -> dict:
             "residual_tol": float(st["residual_tol"]), "rules": rules, "every_increment": bool(float(st["limit_load"])),
             "extras": extras, "creep_time": creep_time if creeping else 0.0, "creep_tol": float(st["creep_tol"]),
             "creep_dt_max": float(st["creep_max_increment"])}
+    ot = str(st.get("output_times") or "").replace(";", ",")
+    try:
+        opts["output_times"] = [float(x) for x in ot.split(",") if x.strip()] or None
+    except ValueError:
+        raise DeckError(f"output_times {ot!r}: numbers separated by commas (total times)") from None
+    rf = str(st.get("rigid_faces") or "auto")
+    if rf not in CHOICES["rigid_faces"]:
+        raise DeckError(f"rigid_faces {rf!r}: one of {', '.join(CHOICES['rigid_faces'])}")
+    opts["rigid_bodies"] = rf == "rigid_body" or rf == "auto" and opts["nlgeom"]
     if not dm.supported and not any(c.get("ground") for c in dm.info.get("contacts") or []):
         raise DeckError("nonlinear_static needs a support")
     imp = dm.arrays.get("imperfection")
@@ -283,18 +299,26 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     wd = Path(tempfile.mkdtemp(prefix="feab_ccx_nl_", dir=base))
     nthreads = int(threads or st["threads"] or 0)
     r = ccxnl.solve_nonlinear(deck_dm, wd, seq, tables, keep_files=keep_files, deck_options=opts, threads=nthreads)
-    n, ns = len(dm.nodes), r["steps_done"]
-    seq, snames = seq[:ns], snames[:ns]
-    F = np.stack([fac * dm.F[:, max(k, 0)] for k, fac in seq], axis=1)         # the preload step (k = -1): fac 0
+    n, ns = len(dm.nodes), r["frames_done"]
+    steps_seq, steps_names = seq[:r["steps_done"]], snames[:r["steps_done"]]
+    # the result frames: the step ends, or the output times; the loads of a frame ramp from the end of the step before
+    times = np.asarray(r["frame_times"], float)
+    ends = np.asarray(r["deck"]["step_end_times"], float)
+    step_of = np.clip(np.searchsorted(ends + 1e-9 * np.maximum(1.0, np.abs(ends)), times), 0, len(seq) - 1)
+    starts = np.r_[0.0, ends[:-1]]
+    frac = np.clip(times - starts[step_of], 0.0, 1.0)        # the load part of a step is its first unit of time
+    by_step = r["deck"].get("frame_times") is None
+
+    def at_frames(per_step):
+        prev = np.concatenate([np.zeros((per_step.shape[0], 1)), per_step[:, :-1]], axis=1)
+        return prev[:, step_of] + frac * (per_step[:, step_of] - prev[:, step_of])
+    F = at_frames(np.stack([fac * dm.F[:, max(k, 0)] for k, fac in seq], axis=1))      # the preload step (k = -1): fac 0
     dT = dm.arrays.get("dT")
-    dTs = None if dT is None else np.stack([fac * dT[:, max(k, 0)] for k, fac in seq], axis=1)
+    dTs = None if dT is None else at_frames(np.stack([fac * dT[:, max(k, 0)] for k, fac in seq], axis=1))
     stop = r.get("stopped_at_time")
-    frac = None if stop is None else float(stop - (ns - 1))  # a step that stopped: the loads ramp from the step before
-    if frac is not None:
-        for arr in (F, dTs):
-            if arr is not None:
-                prev = arr[:, -2] if ns > 1 else 0.0
-                arr[:, -1] = prev + frac * (arr[:, -1] - prev)
+    seq = [seq[j] for j in step_of]                          # per frame: the load case of its step
+    snames = [snames[j] if by_step or abs(t - ends[j]) <= 1e-9 * max(1.0, ends[j]) else f"{snames[j]} @ t = {t:g}"
+              for j, t in zip(step_of.tolist(), times.tolist())]
     free = np.where(dm.fixed, -1, 0)
     RF = r["RF"].reshape(3 * n, ns)
     dms = dc.replace(dm, F=F, case_names=snames)
@@ -312,8 +336,10 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     if worst > tol:
         raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {tol:.0e}); tighten residual_tol "
                                "or the increments")
-    info = {"backend": "calculix", "dof": int(dm.ndof), "steps": [{"name": nm, "case": dm.case_names[k], "factor": f, "time_s": t}
-                                                                  for nm, (k, f), t in zip(snames, seq, r["deck"]["step_end_times"])],
+    info = {"backend": "calculix", "dof": int(dm.ndof), "steps": [{"name": nm, "case": dm.case_names[k] if k >= 0 else None,
+                                                                   "factor": f, "time_s": t}
+                                                                  for nm, (k, f), t in zip(steps_names, steps_seq,
+                                                                                           r["deck"]["step_end_times"])],
             "nlgeom": opts["nlgeom"], "plastic_materials": {nm: tables[i] for i, nm in enumerate(names) if tables[i]},
             "hardening": {nm: rules[i] for i, nm in enumerate(names) if rules[i]},
             "hyperelastic": {nm: mdata[nm]["hyperelastic"] for nm, x in zip(names, extras) if x[0]},
@@ -326,20 +352,30 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
             **{k: v for k, v in dm.info.items() if k not in ("settings", "material_data")}}
     if keep_files:
         info["workdir"] = str(wd)
+    if not by_step:
+        info["frame_times"] = times.tolist()
+    if r.get("reference_blocks"):
+        info["reference_history"] = ccxnl.reference_history(r["reference_blocks"], dm.info.get("reference_points", []), n)
     if "load_path" in r:
         info["load_path"] = r["load_path"]
-        if frac is not None:
-            prev = seq[-2][1] if ns > 1 and seq[-2][0] == seq[-1][0] else 0.0
-            info["limit_load_factor"] = float(prev + frac * (seq[-1][1] - prev))
-            info["limit_step"] = snames[-1]
+        if stop is not None:
+            j = int(step_of[-1])
+            full = [s for s in steps_seq]
+            prev = full[j - 1][1] if j > 0 and full[j - 1][0] == full[j][0] else 0.0
+            info["limit_load_factor"] = float(prev + float(frac[-1]) * (full[j][1] - prev))
+            info["limit_step"] = steps_names[j]
             add_warnings(info, "FEAB", [f"CalculiX stopped ({r['run']['incomplete']}): the limit load factor "
                                         f"{info['limit_load_factor']:.6g} of step {snames[-1]!r} (the last converged increment)"])
     if cp is not None:
         if cp.axial:
             info["bolts"] = _bolts(cp, r["U_all"], dm, snames, seq, r["anchors"])
-        if opts["nlgeom"]:
-            add_warnings(info, "FEAB", ["NLGEOM with constraint equations: the rigid faces and the bolts stay linear "
-                                        "(small rotations)"])
+        if opts["nlgeom"] and (cp.axial or len(cp.rigid) < len(dm.info.get("reference_points", [])) or not cp.rigid):
+            add_warnings(info, "FEAB", ["NLGEOM with constraint equations: " + (
+                f"{len(cp.rigid)} rigid face(s) as *RIGID BODY (large rotations), the other equations and the bolts stay "
+                "linear (small rotations)" if cp.rigid else "the rigid faces and the bolts stay linear (small rotations); "
+                "setting rigid_faces = rigid_body writes the rigid faces as *RIGID BODY")])
+        if cp.rigid:
+            info["rigid_bodies"] = len(cp.rigid)
     if imp is not None:
         info["imperfection"] = {"amplitude_mm": float(np.linalg.norm(imp, axis=1).max()),
                                 "mode": int(float(st["imperfection_mode"]))}

@@ -1587,6 +1587,17 @@ Hyperelastic materials (rubber, elastomers) and Norton creep under a held load a
   `initial_increment` 0.1, `min_increment` 1e-5, `max_increment` 1 (fractions of the step time 1),
   `max_increments` 100 per step, `residual_tol` 1e-5 (the CalculiX residual criterion R_n; the correction criterion is
   C_n = 100 R_n; the CalculiX default R_n is 0.005), `equilibrium_tol` 1e-4, `threads` 0 (= half of the CPU cores).
+- `output_times` "" (total times of extra result frames, e.g. "0.25, 0.5, 1.5"; step j runs over (j - 1, j]): written as
+  `*TIME POINTS, NAME=TOUT, TIME=TOTAL TIME` with the step ends added, `*NODE PRINT` and `*EL FILE` at these points. Every
+  frame is a result "case" ('Step j: Case xf @ t = 1.5'; the step ends keep the step name); its loads for the equilibrium
+  check go linearly from the end of the step before (as ccx ramps them, measured also across load cases).
+- History of the reference points: the REF / ROT nodes of every rigid face (remote supports and loads, point masses) are
+  printed after every increment (`*NODE PRINT, NSET=NREF, FREQUENCY=1`); `info["reference_history"]` = per reference
+  point [{time, U, UR (rotations), RF, RM}].
+- `rigid_faces` "auto" | "rigid_body" | "equations": a rigid face as `*RIGID BODY, NSET, REF NODE, ROT NODE` (exact under
+  large rotations; every face node depends on its pair in all three components, no bolt end) or as the linear
+  `*EQUATION` u = u_ref + theta x r (small rotations: off by r (1 - cos theta)); auto = rigid_body with NLGEOM. The
+  equilibrium check skips the DOFs of a *RIGID BODY and of its reference nodes.
 - A material is elastic-plastic when `plasticity` is 1 and it has `plastic_curve` or Re > 0. The other materials stay elastic.
 - Material fields of the hardening rule: `plastic_hardening` "isotropic" | "kinematic" | "combined" (default
   "isotropic"), `plastic_kinematic_share` 0.5 (0 to 1, only for "combined").
