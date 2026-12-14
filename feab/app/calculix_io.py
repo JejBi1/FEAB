@@ -138,23 +138,6 @@ def _frames(frd_path: Path, dat_path: Path | None, n: int):
     return times, U, S, PE, RF if have_rf else None, dat
 
 
-def _history(dat: dict, refs: list[dict]) -> dict:
-    """Per reference point the .dat values of its REF / ROT nodes at every printed time: U, UR (the ROT node), RF, RM."""
-    out = {}
-    for rp in refs:
-        rows = {}
-        for kind, (a, b) in (("displacements", ("U", "UR")), ("forces", ("RF", "RM"))):
-            for t, ids, vals in dat.get(kind, []):
-                for key, node in ((a, rp["ref_node"]), (b, rp["rot_node"])):
-                    hit = np.flatnonzero(ids == node)
-                    if len(hit):
-                        rows.setdefault(round(float(t), 12), {})[key] = [float(x) for x in vals[hit[0]]]
-        if rows:
-            out[f"{rp['selection']} @ ({', '.join(f'{c:g}' for c in rp['point'])})"] = [
-                {"time": t, **v} for t, v in sorted(rows.items())]
-    return out
-
-
 @command(tet10=True)
 @on_snapshot
 def import_calculix(self: Session, analysis: str, path: str, check_nodes: bool = True) -> dict:
@@ -212,7 +195,8 @@ def import_calculix(self: Session, analysis: str, path: str, check_nodes: bool =
             **{k: v for k, v in dm.info.items() if k not in ("settings", "material_data")}}
     refs = mp.get("reference_points") or []
     if refs:
-        info["reference_history"] = _history(dat_blocks, refs)
+        from feab.backends.calculix.nonlinear import reference_history
+        info["reference_history"] = reference_history(dat_blocks, refs, n)
     res = NonlinearResults(names, U, S, von_mises(S), reactions, {nm: 0.0 for nm in names}, info, None, PE)
     self._results[a.name] = (self._result_key(a), res)
     self._failed.pop(a.name, None)

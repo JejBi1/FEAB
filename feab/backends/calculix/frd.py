@@ -480,8 +480,10 @@ def _dat_fixed(seg: str) -> tuple[np.ndarray, np.ndarray] | None:
     return _integers(c), vals
 
 
-def parse_dat_nodes(txt: str, kinds=("displacements", "forces")) -> dict[str, list[tuple[float, np.ndarray, np.ndarray]]]:
-    """The *NODE PRINT blocks of the text of a .dat, by kind, each in file order: [(time, node ids, (k, 3) values)]."""
+def parse_dat_nodes(txt: str, kinds=("displacements", "forces"),
+                    nset: str | None = None) -> dict[str, list[tuple[float, np.ndarray, np.ndarray]]]:
+    """The *NODE PRINT blocks of the text of a .dat, by kind, each in file order: [(time, node ids, (k, 3) values)];
+    `nset` = only the blocks of this node set (ccx prints the set name upper case), None = every set."""
     out: dict[str, list] = {k: [] for k in kinds}
     n, pos = len(txt), 0
     while True:
@@ -490,7 +492,7 @@ def parse_dat_nodes(txt: str, kinds=("displacements", "forces")) -> dict[str, li
             return out
         pos = m.end()
         kind = m.group(1).lower()
-        if kind not in out:
+        if kind not in out or nset is not None and m.group(2).upper() != nset.upper():
             continue
         eol = txt.find("\n", pos)
         q = _WHITE.match(txt, n if eol < 0 else eol + 1).end()
@@ -543,10 +545,10 @@ def read_dat_element_stresses(path: str | Path) -> list[dict[int, np.ndarray]]:
 
 
 def read_dat_blocks(path: str | Path, kinds=("displacements", "forces"),
-                    text: str | None = None) -> dict[str, list[tuple[float, np.ndarray, np.ndarray]]]:
+                    text: str | None = None, nset: str | None = None) -> dict[str, list[tuple[float, np.ndarray, np.ndarray]]]:
     """*NODE PRINT blocks of the kinds ('displacements', 'forces') of a .dat, read once: {kind: [(time, node ids, (k, 3) values)]}
-    (`text` = the text of the .dat when it is already read, `read_dat_text`)."""
-    return parse_dat_nodes(read_dat_text(path) if text is None else text, tuple(kinds))
+    (`text` = the text of the .dat when it is already read, `read_dat_text`; `nset` = only the blocks of this node set)."""
+    return parse_dat_nodes(read_dat_text(path) if text is None else text, tuple(kinds), nset)
 
 
 def read_dat_nodes(path: str | Path, what: str) -> list[tuple[float, np.ndarray, np.ndarray]]:

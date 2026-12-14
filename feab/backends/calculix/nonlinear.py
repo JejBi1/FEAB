@@ -189,7 +189,8 @@ def check_options(nlgeom: bool, rules, extras) -> None:
 
 
 def model_part(dm: DiscreteModel, tables: list, *, title: str = "", rules: list | None = None, extras: list | None = None,
-               default_title: str = "FEAB nonlinear model", damping: tuple[float, float] | None = None) -> dict:
+               default_title: str = "FEAB nonlinear model", damping: tuple[float, float] | None = None,
+               rigid_bodies: bool = False) -> dict:
     """The model definition shared by the nonlinear procedures (`write_nonlinear_deck`, `dynamic.write_dynamic_deck`):
     heading, nodes, elements, the materials with their inelastic cards (*PLASTIC per rule and temperature, *CYCLIC
     HARDENING, *HYPERELASTIC, *CREEP; `damping` = (alpha, beta) adds *DAMPING, ALPHA, BETA = Rayleigh damping of the
@@ -222,7 +223,7 @@ def model_part(dm: DiscreteModel, tables: list, *, title: str = "", rules: list 
                                               **({"creep": creep.split("\n")[1]} if creep else {})}
 
     out, mats, _ = deck.model_cards(dm, title, default_title, dT, plastic)
-    cp = ccxcon.plan(dm, deck.n_elements(dm) + 1)
+    cp = ccxcon.plan(dm, deck.n_elements(dm) + 1, rigid_bodies)
     nn, ne = len(dm.nodes), deck.n_elements(dm)                # the ground: node and element numbers after the model
     if cp is not None:
         out.append(ccxcon.model_cards(cp))
@@ -258,14 +259,19 @@ def write_nonlinear_deck(dm: DiscreteModel, path: str | Path, seq: list[tuple[in
                          nlgeom: bool = False, dt0: float = 0.1, dt_min: float = 1e-5, dt_max: float = 1.0,
                          max_inc: int = 100, residual_tol: float = 1e-5, title: str = "", rules: list | None = None,
                          every_increment: bool = False, anchors: np.ndarray | None = None, extras: list | None = None,
-                         creep_time: float = 0.0, creep_tol: float = 1e-5, creep_dt_max: float = 0.01) -> dict:
+                         creep_time: float = 0.0, creep_tol: float = 1e-5, creep_dt_max: float = 0.01,
+                         rigid_bodies: bool = False, output_times=None) -> dict:
     """Write the deck; `tables[m]` = hardening table of material m (None = elastic), `rules[m]` = `hardening_cards` of
     material m (None or missing = isotropic with `tables[m]`); `every_increment` = output after every increment (the load
     path of a limit load analysis), else at the end of a step. A step (-1, 0) of `seq` = the bolt preload step (no load
     of a case; `feab.backends.calculix.constraints`), `anchors` = the bolt anchors held at these displacements (a linear
     job, from its preload job). `extras[m]` = `material_cards` of material m; `creep_time` > 0: every step is followed by a
     hold step `*VISCO, CETOL=creep_tol` of creep_time s with the same loads (`creep_dt_max` = its largest increment as a
-    fraction of creep_time). Returns what was written."""
+    fraction of creep_time). `output_times` (total times; step j runs over (j - 1, j]): the fields are written at these
+    times and at the end of every step (*TIME POINTS, TIME=TOTAL TIME), not only at the step ends; info["frame_times"]
+    = all of them. `rigid_bodies`: rigid faces as *RIGID BODY (`constraints.plan`). The reference nodes (the extra nodes
+    of the rigid faces) are printed after every increment (*NODE PRINT, NSET=NREF: their history). Returns what was
+    written."""
     deck.check_model(dm, constraints=True)
     rules, extras = list(rules or []), list(extras or [])
     check_options(nlgeom, rules, extras)
@@ -278,7 +284,7 @@ def write_nonlinear_deck(dm: DiscreteModel, path: str | Path, seq: list[tuple[in
     if not 0 < residual_tol < 0.1:
         raise DeckError("residual_tol must be between 0 and 0.1")
     dT = dm.arrays.get("dT")
-    mp = model_part(dm, tables, title=title, rules=rules, extras=extras)
+    mp = model_part(dm, tables, title=title, rules=rules, extras=extras, rigid_bodies=rigid_bodies)
     out, mats, cp, pairs, grounds = mp["cards"], mp["materials"], mp["plan"], mp["pairs"], mp["grounds"]
     if any(k < 0 for k, _ in seq) and not (cp and cp.preloaded):
         raise DeckError("a preload step without a preloaded bolt")
@@ -287,12 +293,28 @@ def write_nonlinear_deck(dm: DiscreteModel, path: str | Path, seq: list[tuple[in
     creeps = creep_time > 0 and any(c for _, c in extras)
     el_vars = "S, PEEQ" if any(tables) or creeps else "S"     # PEEQ without an inelastic material is a ccx warning
     fq = 1 if every_increment else 99999
-    outputs = f"*NODE PRINT, NSET=NALL, FREQUENCY={fq}\nU, RF\n*EL FILE, FREQUENCY={fq}\n{el_vars}\n"
-    if pairs:
-        outputs += "*CONTACT FILE, FREQUENCY=99999\nCDIS, CSTR\n" + "".join(
-            f"*CONTACT PRINT, SLAVE=CS{i}, MASTER=CM{i}, FREQUENCY=99999\nCF\n" for i in range(1, len(pairs) + 1))
-    controls = controls_card(residual_tol)
     T = creep_time if creeps else 0.0
+    ends = np.cumsum([1.0 + (T if k >= 0 else 0.0) for k, _ in seq])
+    frames = None
+    if output_times is not None and len(output_times):
+        if T:
+            raise DeckError("output_times with creep hold steps: not written yet")
+        ts = sorted({round(float(t), 12) for t in output_times if 0.0 < float(t) <= ends[-1] + 1e-12} | set(ends.round(12).tolist()))
+        frames = ts
+        out.append("*TIME POINTS, NAME=TOUT, TIME=TOTAL TIME\n" + "".join(
+            ", ".join(_f(t) for t in ts[i:i + 6]) + "\n" for i in range(0, len(ts), 6)))
+    at = "TIME POINTS=TOUT" if frames else f"FREQUENCY={fq}"
+    outputs = (f"*NODE PRINT, NSET=NALL, {'FREQUENCY=1' if every_increment else at}\nU, RF\n"
+               f"*EL FILE, {at}\n{el_vars}\n")
+    if cp is not None and cp.con.n_extra:                # the reference nodes after every increment: their history
+        ref = [len(dm.nodes) + i + 1 for i in range(cp.con.n_extra)]
+        out.append("*NSET, NSET=NREF\n" + "".join(", ".join(map(str, ref[i:i + 16])) + "\n" for i in range(0, len(ref), 16)))
+        outputs += "*NODE PRINT, NSET=NREF, FREQUENCY=1\nU, RF\n"
+    if pairs:
+        cat = at if frames else "FREQUENCY=99999"
+        outputs += f"*CONTACT FILE, {cat}\nCDIS, CSTR\n" + "".join(
+            f"*CONTACT PRINT, SLAVE=CS{i}, MASTER=CM{i}, {cat}\nCF\n" for i in range(1, len(pairs) + 1))
+    controls = controls_card(residual_tol)
     for j, (k, fac) in enumerate(seq):
         op = "" if j == 0 else ", OP=NEW"
         what = "the bolt preload" if k < 0 else f"load case {deck.text(dm.case_names[k])} x {fac:g}"
@@ -309,13 +331,13 @@ def write_nonlinear_deck(dm: DiscreteModel, path: str | Path, seq: list[tuple[in
             out.append(f"** step {j + 1}: creep for {T:g} s\n*STEP, INC={max(int(max_inc), int(np.ceil(2 / creep_dt_max)))}{nl}\n"
                        f"*VISCO, CETOL={_f(creep_tol)}\n{_f(dtc * T)}, {_f(T)}, {_f(min(dt_min, dtc) * T)}, {_f(creep_dt_max * T)}\n"
                        + controls + outputs + "*END STEP\n")
-    ends = np.cumsum([1.0 + (T if k >= 0 else 0.0) for k, _ in seq])
     Path(path).write_text("".join(out), encoding="ascii", newline="\n")
     return {"procedure": "nonlinear_static", "nodes": len(dm.nodes), "elements": deck.n_elements(dm), "materials": mats,
             "boundary_dofs": int(len(fixed)), "steps": len(seq), "nlgeom": bool(nlgeom), "thermal": dT is not None,
-            "contacts": pairs, "creep_time_s": T, "step_end_times": ends.tolist(), "constraints": None if cp is None else
+            "contacts": pairs, "creep_time_s": T, "step_end_times": ends.tolist(), "frame_times": frames,
+            "constraints": None if cp is None else
             {"extra_nodes": int(cp.con.n_extra), "equations": int(len(cp.con.dep)), "bolts": len(cp.axial),
-             "added_nodes": int(cp.n_nodes)}, "_plan": cp}
+             "added_nodes": int(cp.n_nodes), "rigid_bodies": len(cp.rigid)}, "_plan": cp}
 
 
 def controls_card(residual_tol: float) -> str:
@@ -490,6 +512,28 @@ def last_blocks(path: Path, names, nsteps: int, ends=None) -> dict[str, list]:
                      for r in _by_step([r for r in fr.refs if r.name == nm], nsteps, lambda r: r.time, ends)] for nm in names}
 
 
+def reference_history(dat: dict, refs: list[dict], n: int) -> dict:
+    """The history of the reference points from the *NODE PRINT blocks of their nodes ({kind: [(time, ids, values)]}):
+    {'<selection> @ (x, y, z)': [{time, U, UR (the rotations: the displacements of the ROT node), RF, RM}]} for the
+    reference points `refs` ({selection, point, pair}: `DiscreteModel.info['reference_points']`, or with ref_node /
+    rot_node as in the map of the deck export); n = the mesh nodes (REF = n + 2 pair + 1, ROT = n + 2 pair + 2)."""
+    out = {}
+    for rp in refs:
+        ref = int(rp.get("ref_node") or n + 2 * int(rp["pair"]) + 1)
+        rot = int(rp.get("rot_node") or ref + 1)
+        rows: dict[float, dict] = {}
+        for kind, (a, b) in (("displacements", ("U", "UR")), ("forces", ("RF", "RM"))):
+            for t, ids, vals in dat.get(kind, []):
+                for key, node in ((a, ref), (b, rot)):
+                    hit = np.flatnonzero(ids == node)
+                    if len(hit):
+                        rows.setdefault(round(float(t), 12), {})[key] = [float(x) for x in vals[hit[0]]]
+        if rows:
+            out[f"{rp['selection']} @ ({', '.join(f'{c:g}' for c in rp['point'])})"] = [
+                {"time": t, **v} for t, v in sorted(rows.items())]
+    return out
+
+
 def load_path(disp: list, seq) -> dict:
     """The load path of the increments: total time, load factor (within step j the loads ramp from the step before: the
     factor of the step before when it has the same load case, else 0, to the factor of step j) and the largest nodal |u|
@@ -523,7 +567,7 @@ def _preload_anchors(dm, wd: Path, tables, cp, title, opts, run) -> np.ndarray:
     write_nonlinear_deck(dm, wd / "feab_pre.inp", [(-1, 0.0)], tables, title=title,
                          **{k: v for k, v in opts.items() if k != "every_increment"})
     run_ccx(wd, "feab_pre", **run)
-    blk = frd.read_dat_nodes(wd / "feab_pre.dat", "displacements")
+    blk = frd.read_dat_blocks(wd / "feab_pre.dat", ("displacements",), nset="NALL")["displacements"]
     if not blk:
         raise DeckError(f"CalculiX output in {wd}: no displacements of the preload job")
     return ccxcon.anchor_displacements(cp, frd.nodal(blk[-1], len(dm.nodes) + cp.n_nodes).ravel())
@@ -544,22 +588,24 @@ def solve_nonlinear(dm: DiscreteModel, workdir: str | Path, seq, tables, *, titl
         sta = wd / f"{JOB}.sta"
         log = log_stats(Path(rinfo["log"]).read_text(encoding="latin-1", errors="replace"),
                         sta.read_text(encoding="latin-1", errors="replace") if sta.is_file() else "")
-        n, ns = len(dm.nodes), len(seq)
+        n = len(dm.nodes)
         dat_text = frd.read_dat_text(wd / f"{JOB}.dat")                # the .dat read once
-        dat = frd.read_dat_blocks(wd / f"{JOB}.dat", text=dat_text)
+        dat = frd.read_dat_blocks(wd / f"{JOB}.dat", text=dat_text, nset="NALL")
         all_disp = dat["displacements"]
         ends = winfo["step_end_times"]
-        disp = _by_step(all_disp, ns, lambda b: b[0], ends)
-        forc = _by_step(dat["forces"], ns, lambda b: b[0], ends)
+        frames = winfo.get("frame_times") or ends                # the result frames: the step ends, or the output times
+        ns = len(frames)
+        disp = _by_step(all_disp, ns, lambda b: b[0], frames)
+        forc = _by_step(dat["forces"], ns, lambda b: b[0], frames)
         last = last_blocks(wd / f"{JOB}.frd", ("STRESS", "PE", "CONTACT") if winfo["contacts"] else ("STRESS", "PE"),
-                           ns, ends)
+                           ns, frames)
         stress, pe = last["STRESS"], last["PE"]
         missing = [j + 1 for j in range(ns) if disp[j] is None or forc[j] is None or stress[j] is None]
         if missing and rinfo["incomplete"] and missing == list(range(missing[0], ns + 1)) and missing[0] > 1:
-            ns = missing[0] - 1                               # the steps after the stop: none
+            ns = missing[0] - 1                               # the frames after the stop: none
             disp, forc, stress, pe = disp[:ns], forc[:ns], stress[:ns], pe[:ns]
         elif missing:
-            raise DeckError(f"CalculiX output in {wd}: no results at the end of step(s) {missing}")
+            raise DeckError(f"CalculiX output in {wd}: no results at the end of step(s) / output time(s) {missing}")
         U, RF, S, PE = np.zeros((n, 3, ns)), np.zeros((n, 3, ns)), np.zeros((n, 6, ns)), np.zeros((n, ns))
         cp = winfo.pop("_plan")
         N = n if cp is None else n + cp.n_nodes                       # with constraints: also the extra and aux nodes
@@ -570,8 +616,14 @@ def solve_nonlinear(dm: DiscreteModel, workdir: str | Path, seq, tables, *, titl
             S[:, :, j] = frd.nodal(stress[j], n, 6)[:, CCX_TO_FEAB_S]
             if pe[j] is not None:
                 PE[:, j] = frd.nodal(pe[j], n, 1)[:, 0]
+        times = [float(d[0]) for d in disp]
         out = {"U": U, "RF": RF, "S": S, "PEEQ": PE, "deck": winfo, "run": rinfo, "log": log,
-               "peeq_read": all(p is not None for p in pe), "steps_done": ns}
+               "peeq_read": all(p is not None for p in pe), "frames_done": ns, "frame_times": times,
+               "steps_done": int(np.searchsorted(np.asarray(ends) + 1e-9 * np.maximum(1.0, np.abs(ends)), times[-1]) + 1)
+               if times else 0}
+        if cp is not None and cp.con.n_extra:                 # the history of the reference nodes (every increment)
+            href = frd.read_dat_blocks(wd / f"{JOB}.dat", text=dat_text, nset="NREF")
+            out["reference_blocks"] = href
         if cp is not None:
             out.update(plan=cp, U_all=U_all, RF_all=RF_all, anchors=anchors)
         if opts.get("every_increment"):
@@ -579,7 +631,7 @@ def solve_nonlinear(dm: DiscreteModel, workdir: str | Path, seq, tables, *, titl
             out["stopped_at_time"] = float(disp[-1][0]) if rinfo["incomplete"] else None
         if winfo["contacts"]:
             out.update(contact_results(wd, [b for b in last["CONTACT"] if b is not None], winfo["contacts"], n, ns,
-                                       slave_nodes=_slave_nodes(dm), ends=ends, dat_text=dat_text))
+                                       slave_nodes=_slave_nodes(dm), ends=frames, dat_text=dat_text))
         return out
     finally:
         if not keep_files:

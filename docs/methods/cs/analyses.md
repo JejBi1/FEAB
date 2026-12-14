@@ -1579,6 +1579,17 @@ Patří sem i hyperelastické materiály (pryž, elastomery) a Nortonovo tečen�
   `initial_increment` 0.1, `min_increment` 1e-5, `max_increment` 1 (podíly času kroku 1),
   `max_increments` 100 na krok, `residual_tol` 1e-5 (kritérium reziduí R_n programu CalculiX; kritérium oprav je
   C_n = 100 R_n; výchozí R_n programu CalculiX je 0.005), `equilibrium_tol` 1e-4, `threads` 0 (= polovina jader CPU).
+- `output_times` "" (celkové časy dalších snímků výsledků, např. "0.25, 0.5, 1.5"; krok j běží přes (j - 1, j]): zapíše se
+  `*TIME POINTS, NAME=TOUT, TIME=TOTAL TIME` doplněné o konce kroků, `*NODE PRINT` a `*EL FILE` v těchto bodech. Každý snímek
+  je „stav“ výsledku ('Step j: Case xf @ t = 1.5'; konce kroků mají jméno kroku); jeho zatížení pro kontrolu rovnováhy jde
+  lineárně od konce předchozího kroku (tak je CalculiX rampuje, změřeno i při změně zatěžovacího stavu).
+- Historie referenčních bodů: uzly REF / ROT každé tuhé plochy (vzdálené podpory a zatížení, bodové hmoty) se tisknou po
+  každém přírůstku (`*NODE PRINT, NSET=NREF, FREQUENCY=1`); `info["reference_history"]` = pro každý referenční bod
+  [{time, U, UR (natočení), RF, RM}].
+- `rigid_faces` "auto" | "rigid_body" | "equations": tuhá plocha jako `*RIGID BODY, NSET, REF NODE, ROT NODE` (přesná při
+  velkých natočeních; každý uzel plochy závisí na své dvojici ve všech třech složkách, žádný konec šroubu) nebo jako lineární
+  `*EQUATION` u = u_ref + theta x r (malá natočení: chyba r (1 - cos theta)); auto = rigid_body s NLGEOM. Kontrola
+  rovnováhy vynechá stupně volnosti *RIGID BODY a jejích referenčních uzlů.
 - Materiál je pružně-plastický, když je `plasticity` 1 a má `plastic_curve` nebo Re > 0. Ostatní materiály zůstanou pružné.
 - Pole materiálu pro pravidlo zpevnění: `plastic_hardening` "isotropic" | "kinematic" | "combined" (výchozí
   "isotropic"), `plastic_kinematic_share` 0.5 (0 až 1, jen pro "combined").

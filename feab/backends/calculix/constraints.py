@@ -21,7 +21,11 @@ local axes) in the CalculiX deck of nonlinear_static.
   (1/2 k (q - g)^2 = 1/2 k q^2 - k g q + const; `anchors`);
 - held extra DOFs (remote supports): `*BOUNDARY` at factor x the value per step.
 
-The equations are linear: with NLGEOM the rigid faces and the bolt stay small-rotation (a warning).
+The equations are linear: with NLGEOM the rigid faces and the bolt stay small-rotation (a warning), unless the rigid
+faces are written as `*RIGID BODY, NSET, REF NODE, ROT NODE` (`plan(rigid_bodies=True)`: every pair whose face nodes
+depend on it in all three components and on nothing else, not a bolt end): ccx then keeps the face rigid under large
+rotations (its nonlinear rigid body MPC). The equilibrium check skips the DOFs of these bodies and their reference
+nodes (the linear condensation of `condense` does not hold for them).
 """
 from __future__ import annotations
 
@@ -49,6 +53,8 @@ class Plan:
     z_node: int                             # node of the offsets (0 = none)
     n_nodes: int                            # nodes added after the mesh (extra + auxiliary)
     first_element: int                      # first element id of the springs
+    rigid: list = dc.field(default_factory=list)    # [(pair, ccx node ids (k,))] written as *RIGID BODY
+    rigid_rows: np.ndarray | None = None    # (m,) bool: the equations replaced by them
 
     @property
     def preloaded(self) -> bool:
@@ -58,8 +64,43 @@ class Plan:
         return np.array([a[1] for a in self.axial], np.int64)
 
 
-def plan(dm: DiscreteModel, first_element: int) -> Plan | None:
-    """The constraint equations of the model laid out for the deck (None without), or DeckError for what is not written."""
+def rigid_pairs(con: Constraints, n: int) -> tuple[list, np.ndarray]:
+    """The pairs that can be written as *RIGID BODY: [(pair, ccx node ids)] and the mask of their equations. A pair
+    qualifies when every equation that names it has only its 6 DOFs as masters and no offset, each of its face nodes
+    depends on it in all three components, none of these nodes is a master of another equation, and no beam (bolt) ends
+    on it."""
+    m = len(con.dep)
+    mask = np.zeros(m, bool)
+    if not m:
+        return [], mask
+    nm3 = 3 * n
+    row = np.repeat(np.arange(m), np.diff(con.ptr[:m + 1]))
+    pr = np.where(con.col >= nm3, (con.col - nm3) // 6, -1)
+    lo, hi = np.full(m, np.iinfo(np.int64).max), np.full(m, -2)
+    np.minimum.at(lo, row, pr)
+    np.maximum.at(hi, row, pr)
+    ok = (lo == hi) & (lo >= 0) & (con.c[:m] == 0.0)
+    beams = set(((np.asarray(con.beam_dofs).reshape(-1, 12)[:, [0, 6]] - nm3) // 6).ravel().tolist()) if len(con.beam_dofs) else set()
+    masters = set(con.col[con.col < nm3].tolist())
+    out = []
+    for p in np.unique(lo[ok]).tolist():
+        if p in beams:
+            continue
+        rows = ok & (lo == p)
+        if (~ok & np.isin(lo, [p])).any() or (~ok & np.isin(hi, [p])).any():
+            continue                                         # another equation also uses this pair
+        dofs = con.dep[rows]
+        nodes, cnt = np.unique(dofs // 3, return_counts=True)
+        if not (cnt == 3).all() or masters.intersection(dofs.tolist()):
+            continue
+        out.append((int(p), (nodes + 1).astype(np.int64)))
+        mask |= rows
+    return out, mask
+
+
+def plan(dm: DiscreteModel, first_element: int, rigid_bodies: bool = False) -> Plan | None:
+    """The constraint equations of the model laid out for the deck (None without), or DeckError for what is not written.
+    `rigid_bodies`: the rigid faces that qualify (`rigid_pairs`) are written as *RIGID BODY (large rotations)."""
     n = len(dm.nodes)
     con = Constraints.from_arrays(dm.arrays, n)
     if con is None:
@@ -86,7 +127,8 @@ def plan(dm: DiscreteModel, first_element: int) -> Plan | None:
     z = 0
     if np.any(con.c != 0.0):
         z, nid = nid, nid + 1
-    return Plan(con, n, modes, axial, z, nid - n - 1, first_element)
+    rigid, rmask = rigid_pairs(con, n) if rigid_bodies else ([], None)
+    return Plan(con, n, modes, axial, z, nid - n - 1, first_element, rigid, rmask if rigid else None)
 
 
 def _equation(terms) -> str:
@@ -139,13 +181,19 @@ def model_cards(p: Plan) -> str:
         el += 1
     m = len(con.dep)                        # u_d - sum a_k u_k - c_d u_Z = 0 of every dependent DOF (zero a_k left out)
     row = np.repeat(np.arange(m), np.diff(con.ptr[:m + 1]))
-    nz = con.val != 0.0
-    hz = np.nonzero(con.c != 0.0)[0]
-    eqi = np.concatenate([np.arange(m), row[nz], hz])
+    keep = np.ones(m, bool) if p.rigid_rows is None else ~p.rigid_rows
+    nz = (con.val != 0.0) & keep[row]
+    hz = np.nonzero((con.c != 0.0) & keep)[0]
+    mine = np.nonzero(keep)[0]
+    eqi = np.concatenate([mine, row[nz], hz])
     order = np.argsort(eqi, kind="stable")              # per equation: the dependent DOF, its masters, Z
-    dof = np.concatenate([con.dep, con.col[nz], np.full(len(hz), 3 * (p.z_node - 1))]).astype(np.int64)
-    coef = np.concatenate([np.ones(m), -con.val[nz], -con.c[hz]]).astype(np.float64)
+    dof = np.concatenate([con.dep[mine], con.col[nz], np.full(len(hz), 3 * (p.z_node - 1))]).astype(np.int64)
+    coef = np.concatenate([np.ones(len(mine)), -con.val[nz], -con.c[hz]]).astype(np.float64)
     eq = [_equations(eqi[order], dof[order], coef[order])]
+    for k, (pair, ids) in enumerate(p.rigid, 1):         # rigid faces under large rotations: ccx's rigid body MPC
+        out.append(f"*NSET, NSET=RB{k}\n" + "".join(", ".join(map(str, ids[i:i + 16].tolist())) + "\n"
+                                                    for i in range(0, len(ids), 16))
+                   + f"*RIGID BODY, NSET=RB{k}, REF NODE={n + 2 * pair + 1}, ROT NODE={n + 2 * pair + 2}\n")
     for b, (rows, ax) in enumerate(zip(p.modes, p.axial)):
         for q, _, dofs, ph in rows:
             eq.append(_equation([(q, 1, 1.0)] + [(*_node_of(d), -a) for d, a in zip(dofs, ph)]))
@@ -234,6 +282,9 @@ def held_dofs(p: Plan, preload_step: bool) -> np.ndarray:
     """(3 N,) bool: the DOFs held in the deck besides the mesh supports (auxiliary components, anchors, held extra DOFs, Z;
     not the anchors of the preloaded bolts in the preload step)."""
     h = np.zeros(3 * (p.n + p.n_nodes), bool)               # DOF 3 (node id - 1) + component
+    for pair, ids in p.rigid:                                # *RIGID BODY: not checked (a nonlinear MPC)
+        h[(3 * (ids[:, None] - 1) + np.arange(3)).ravel()] = True
+        h[3 * p.n + 6 * pair + np.arange(6)] = True
     for rows, (q, a, _, pre) in zip(p.modes, p.axial):
         for r in rows:
             h[3 * (r[0] - 1) + 1: 3 * (r[0] - 1) + 3] = True
