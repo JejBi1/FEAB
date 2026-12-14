@@ -154,6 +154,12 @@ Jednotky: mm, N, t, s, MPa; teplo ve °C, W, W/m^2, W/(m K), J/(kg K).
 - **Ověření, studie a externí řešiče**: `feab_verification(cases, csv_path)`, `feab_reproducibility`,
   `feab_parametric_study(watch, parameters, mode, points, csv_path)`,
   `feab_export_abaqus(analysis, path, modes)`, `feab_compare_abaqus(analysis, cpus, keep_files, tol)`.
+- **Decky CalculiX a externí běhy**: `feab_export_calculix(analysis, path)` zapíše deck analýzy nonlinear_static (nebo
+  static) tak, jak ho FEAB spouští (tuhé plochy jako *EQUATION k uzlům REF / ROT, kroky podle `sequence`), a mapu
+  `<deck>.feabmap.json` (číslování uzlů FEAB + 1, časy konců kroků, uzly REF / ROT každého referenčního bodu);
+  `feab_import_calculix(analysis, path, check_nodes)` načte .frd / .dat běhu ccx s tímto deckem (ručně upraveným,
+  spuštěným mimo FEAB) jako výsledek analýzy: jeden stav na každý snímek napětí, historie referenčních bodů
+  v info['reference_history'].
 
 ## Bezpečnost
 

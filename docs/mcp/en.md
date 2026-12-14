@@ -154,6 +154,12 @@ Units: mm, N, t, s, MPa; heat in degC, W, W/m^2, W/(m K), J/(kg K).
 - **Verification, studies and external solvers**: `feab_verification(cases, csv_path)`, `feab_reproducibility`,
   `feab_parametric_study(watch, parameters, mode, points, csv_path)`,
   `feab_export_abaqus(analysis, path, modes)`, `feab_compare_abaqus(analysis, cpus, keep_files, tol)`.
+- **CalculiX decks and external runs**: `feab_export_calculix(analysis, path)` writes the deck of a nonlinear_static
+  (or static) analysis as FEAB runs it (rigid faces as *EQUATION to REF / ROT nodes, the steps of `sequence`) and the map
+  `<deck>.feabmap.json` (node numbering FEAB + 1, step end times, the REF / ROT node of every reference point);
+  `feab_import_calculix(analysis, path, check_nodes)` reads the .frd / .dat of a ccx run of that deck (changed by hand,
+  run outside FEAB) as the result of the analysis: one case per stress frame, the reference point history in
+  info['reference_history'].
 
 ## Security
 
