@@ -17,6 +17,7 @@ from __future__ import annotations
 import functools
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -80,6 +81,29 @@ def _tail(path: Path, n: int = 12) -> str:
     return "\n".join(lines[-n:])
 
 
+PROGRESS_EVERY = 2.0                       # s between the progress lines of a running ccx job
+
+
+def sta_progress(path: Path) -> str:
+    """The last converged increment of a running ccx job from its .sta (rows STEP INC ATT ITRS TOT.TIME STEP.TIME INC.TIME):
+    'step 2 increment 14, total time 1.37' ("" when there is none yet)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            f.seek(max(f.tell() - 2000, 0))
+            rows = f.read().decode("latin-1", errors="replace").splitlines()
+    except OSError:
+        return ""
+    for ln in reversed(rows):
+        p = ln.split()
+        if len(p) >= 5 and all(x.isdigit() for x in p[:4]):
+            try:
+                return f"step {p[0]} increment {p[1]}, total time {float(p[4]):.6g}"
+            except ValueError:
+                return f"step {p[0]} increment {p[1]}"
+    return ""
+
+
 def run_ccx(workdir: str | Path, job: str, *, exe: str | Path | None = None, threads: int = 0, timeout: float | None = None,
             cancel=None, accept_incomplete: bool = False) -> dict:
     """Run `ccx -i job` in `workdir` (no window on Windows); the output goes to `job.log`.
@@ -100,7 +124,15 @@ def run_ccx(workdir: str | Path, job: str, *, exe: str | Path | None = None, thr
     with open(log, "w", encoding="latin-1", errors="replace") as lf:
         proc = subprocess.Popen([vi["exe"], "-i", job], cwd=wd, stdout=lf, stderr=subprocess.STDOUT, env=env,
                                 creationflags=NO_WINDOW)
+        shown, next_line = "", t0 + PROGRESS_EVERY
         while proc.poll() is None:
+            now = time.perf_counter()
+            if now >= next_line:                 # a "stage:" line for the progress of the window and of feab_status
+                next_line = now + PROGRESS_EVERY
+                pr = sta_progress(wd / f"{job}.sta")
+                if pr and pr != shown:
+                    shown = pr
+                    print(f"stage: CalculiX {pr} ({now - t0:.0f} s)", file=sys.stderr, flush=True)
             if cancel is not None and (cancel.is_set() if hasattr(cancel, "is_set") else cancel()):
                 stopped = "cancelled"
             elif timeout is not None and time.perf_counter() - t0 > timeout:

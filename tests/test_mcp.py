@@ -425,3 +425,82 @@ def test_read_only_calls_are_refused_while_convergence_changes_the_project(tmp_p
         fake.release[cmd].set()
         t.join(20)
         assert json.loads(host.call(specs["status"], {})) == {"command": "status"}
+
+
+class _SlowSolve:
+    """A session whose solve waits for an event (or fails), to run it as a background job of the host."""
+
+    def __init__(self, fail: str = ""):
+        import threading
+        self.go = threading.Event()
+        self.fail = fail
+        self.job_info = None
+        self.cleared: list[str] = []
+        self.path = None
+
+    def run(self, name, /, **kw):
+        if name == "solve":
+            assert self.go.wait(20)
+            if self.fail:
+                raise RuntimeError(self.fail)
+            return {"cases": {"A": {"max_displacement_mm": 1.0}}}
+        if name == "status":
+            return {"job": self.job_info() if self.job_info else None}
+        return {"command": name}
+
+    def progress(self) -> str:
+        return "CalculiX step 1 increment 3, total time 0.3 (5 s)"
+
+    def solve_order(self, name):
+        return [name]
+
+    def clear_failure(self, name):
+        self.cleared.append(name)
+
+
+def test_solve_runs_as_a_background_job(monkeypatch):
+    """A solve longer than SOLVE_WAIT returns the job at once; status shows its progress and then its outcome; other
+    changing commands are busy meanwhile; a cancelled job is no failure of the analysis."""
+    import time
+    pytest.importorskip("mcp")
+    from mcp.server.mcpserver.exceptions import ToolError
+    from feab.mcp import server
+    monkeypatch.setattr(server, "SOLVE_WAIT", 0.05)
+    specs = {s.command: s for s in tools.tool_specs()}
+    fake = _SlowSolve()
+    host = server.Host(session=fake)
+    fake.job_info = host.job_status
+    out = json.loads(host.call(specs["solve"], {"analysis": "A"}))
+    assert out["status"] == "running" and out["job"] == "solve-1" and "increment 3" in out["progress"]
+    job = json.loads(host.call(specs["status"], {}))["job"]
+    assert job["state"] == "running" and job["args"] == {"analysis": "A"} and "total time" in job["progress"]
+    with pytest.raises(ToolError, match=r"busy: feab_solve is running \(job solve-1"):
+        host.call(specs["add_analysis"], {"name": "B"})
+    fake.go.set()
+    for _ in range(200):
+        if host.job["state"] != "running":
+            break
+        time.sleep(0.02)
+    job = json.loads(host.call(specs["status"], {}))["job"]
+    assert job["state"] == "done" and "progress" not in job
+    assert json.loads(host.call(specs["set_memory_budget"], {"gb": 1.0})) == {"command": "set_memory_budget"}
+    # a short solve returns its result directly
+    monkeypatch.setattr(server, "SOLVE_WAIT", 20.0)
+    assert json.loads(host.call(specs["solve"], {"analysis": "A"}))["cases"]["A"]["max_displacement_mm"] == 1.0
+    # failed and cancelled jobs
+    monkeypatch.setattr(server, "SOLVE_WAIT", 0.05)
+    for fail, cancel, state in (("singular matrix", False, "failed"), ("compute worker ended", True, "cancelled")):
+        fake = _SlowSolve(fail)
+        host = server.Host(session=fake)
+        fake.job_info = host.job_status
+        assert json.loads(host.call(specs["solve"], {"analysis": "A"}))["status"] == "running"
+        if cancel:
+            host.call(specs["cancel"], {})
+        fake.go.set()
+        for _ in range(200):
+            if host.job["state"] != "running":
+                break
+            time.sleep(0.02)
+        job = json.loads(host.call(specs["status"], {}))["job"]
+        assert job["state"] == state and fail in job["error"]
+        assert fake.cleared == (["A"] if cancel else [])

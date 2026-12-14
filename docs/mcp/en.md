@@ -40,6 +40,15 @@ Run time:
 - One `Session` lives in the server process. The server makes it at the first tool call.
 - Each tool runs in a worker thread. A long `feab_solve` or `feab_mesh` does not stop the server: it still answers pings.
 - One changing command runs at a time. A changing call during a running command gets the error `busy: <tool> is running`.
+- `feab_solve` runs as a background job. The call waits up to 20 s (environment `FEAB_MCP_SOLVE_WAIT`) and returns the
+  summary when the solve ends in time; otherwise it returns `{"status": "running", "job": "solve-1", "progress": ...}` at
+  once, so a solve of tens of minutes never runs into the time limit of the client. `feab_status` then shows `job`: its
+  state (running, done, failed, cancelled), the seconds, the progress while it runs (the stage of the compute worker; in
+  CalculiX the step, the increment and the total time from the .sta every 2 s) and the error of a failed job.
+  `feab_summary(analysis)` gives the result when it is done; `feab_cancel` stops it (the analysis shows `needs_update`,
+  not `failed`). A job longer than 60 s whose project has a file saves the up-to-date results to `<project>.feabres`
+  (`feab_load_results` after a restart of the server). Ending the server ends the compute worker with its child
+  processes (a running ccx too).
 - Read-only commands are answered also while a long command runs: `status`, `state`, `project_graph`, `summary`,
   `analysis_types`, `feature_kinds`, `calculator_kinds`, `calculate`, `list_materials` (and `feab_schema`). The registry marks them
   (`@command(readonly=True)`), and their tools have the MCP hint `readOnlyHint`. A new read-only command needs only the mark.
