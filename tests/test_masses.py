@@ -188,3 +188,20 @@ def test_springs_and_a_support_on_one_selection_add_their_reactions():
            {"kind": "elastic_support", "selection": "F5", "k_normal": 0.0, "k_tangential": 30.0}]
     r = static.solve(discrete(project(sup, {"T": [{"kind": "force", "selection": "F6", "F": [40.0, 0, -100.0]}]}), m))
     assert np.allclose(r.reactions["T"]["F5"], [-40.0, 0.0, 100.0], rtol=1e-9, atol=1e-9)
+
+
+def test_rigid_point_mass_joins_the_rigid_body_of_a_remote_support_at_another_point():
+    """A head held by a remote support at Q (rz only) carries a point mass with its centre of gravity at P: the mass joins
+    that rigid body at its own point (offset P - Q), so the frequencies equal those of the support placed at P (a held
+    rotation of a rigid body does not depend on its reference point). Before, the two points were two rigid bodies."""
+    mesh = box_mesh((10.0, 10.0, 40.0), (2, 2, 6))
+    P, Q = [5.0, 5.0, 60.0], [5.0, 5.0, 40.0]                          # the CG 20 mm above the face, the support on it
+    mass = {"kind": "point_mass", "selection": "F6", "mass": 5e-4, "point": P, "inertia": [2e-3, 2e-3, 1e-3, 0, 0, 0]}
+    f = {}
+    for name, at in (("off", Q), ("same", P)):
+        sup = [{"kind": "fixed", "selection": "F5"}, {"kind": "remote_support", "selection": "F6", "point": at,
+                                                       "ux": None, "uy": None, "uz": None, "rz": 0.0}]
+        p = with_connections(project(sup, {}), [mass], kind="modal")
+        f[name] = frequencies(p, mesh, 4)
+    assert f["off"] == pytest.approx(f["same"], rel=1e-9)
+    assert f["off"][0] < 0.5 * frequencies(with_connections(project(sup, {}), [], kind="modal"), mesh, 1)[0]

@@ -54,7 +54,9 @@ def _inertia(J) -> np.ndarray:
 class PointMass(Feature):
     """A mass at a point (a unit, a battery, a wheel, a camera) carried by the selected faces (its mounting faces): rigid =
     the faces move rigidly with the point (RBE2); deformable = the distributing coupling (RBE3, the faces keep their
-    stiffness). The inertia tensor is about the centre of gravity = the point, in global axes (0 = a point mass)."""
+    stiffness). The inertia tensor is about the centre of gravity = the point, in global axes (0 = a point mass). A rigid
+    point mass on faces that a remote support or a rigid remote load already makes rigid joins that rigid body: its mass
+    and inertia act at its own point, off the reference point (a heavy needle under a rigid head)."""
 
     selection: str = field(help="Selection of the mounting faces")
     mass: float = field(unit="t", help="Mass (1 kg = 0.001 t)")
@@ -78,8 +80,10 @@ class PointMass(Feature):
         M6 = rigid_mass(self.mass, np.zeros(3), _inertia(self.inertia))
         ctx.add_point_mass(PointMassRecord(label, tris, p, float(self.mass), _inertia(self.inertia)))
         if self.behavior == "rigid":
-            pair = ctx.rigid_face(self.selection, p, label)
-            ctx.add_block(label, ctx.constraint_builder().pair_dofs(pair), M=M6)
+            pair = ctx.rigid_face(self.selection, p, label, share=True)
+            r = p - ctx.rigid_point(pair)                  # the centre of gravity off the reference point of the body
+            ctx.add_block(label, ctx.constraint_builder().pair_dofs(pair),
+                          M=rigid_mass(self.mass, r, _inertia(self.inertia)) if np.any(r) else M6)
             return
         try:
             idx, D = integrate.remote_operator(ctx.mesh.nodes, tris, p)

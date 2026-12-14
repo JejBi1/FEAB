@@ -643,13 +643,29 @@ def part_of_nodes(mesh) -> np.ndarray:
     return part
 
 
+def nodes_of_parts(mesh, parts: list[int]) -> np.ndarray:
+    """Mask of the nodes of the elements of these parts, a node shared with another part included."""
+    keep = np.zeros(mesh.n_nodes, bool)
+    if getattr(mesh, "is_hex", False):
+        e = mesh.cells[np.isin(mesh.cell_part, parts)]
+        keep[e[e >= 0]] = True
+    elif len(mesh.tets):
+        keep[mesh.tets[np.isin(mesh.tet_part, parts)].ravel()] = True
+    elif len(mesh.tris):
+        keep[mesh.tris[np.isin(mesh.tri_parts[:, 0], parts)].ravel()] = True
+    return keep
+
+
 @command(readonly=True, results=NODAL_RESULTS)
 def hotspots(self, analysis: str, case: str = "", field: str = "", n: int = 5, radius: float = 0.0, largest: bool = True,
-             step: int = -1) -> dict:
+             step: int = -1, parts: str = "", exclude: str = "", exclude_distance: float = 0.0) -> dict:
     """The n largest (largest=False: smallest) local extrema of a nodal field: nodes at least `radius` mm apart (0 = 5 % of
     the model diagonal), best first, with position, value, share of the extreme and part. case empty = the case that holds
     the global extreme, field empty = the default field, step = output time of a time result (-1 = last). Stress maxima at
-    supports, sharp corners and point loads are singularities: they grow with the mesh refinement."""
+    supports, sharp corners and point loads are singularities: they grow with the mesh refinement. Filters: `parts` =
+    only the nodes of these parts (names separated by commas); `exclude` = selections (separated by commas) whose faces
+    and the band of `exclude_distance` mm around them (0 = radius) are left out: the interface with a rigid part or a
+    support, where the peaks are singular. A node shared by two parts belongs to both."""
     view, mesh, _ = view_and_mesh(self, analysis)
     if not view.cases:
         raise CommandError(f"analysis {analysis!r} has no nodal fields")
@@ -659,19 +675,42 @@ def hotspots(self, analysis: str, case: str = "", field: str = "", n: int = 5, r
     if k is None:
         ext = [extrema(view.field(name, c, j)) for c in range(len(view.cases))]
         k = int(np.nanargmax([e[2] for e in ext]) if largest else np.nanargmin([e[0] for e in ext]))
-    vals = view.field(name, k, j)
+    vals = np.array(view.field(name, k, j), float)
     xyz = mesh.nodes[:len(vals)]
     diag = float(np.linalg.norm(xyz.max(axis=0) - xyz.min(axis=0))) or 1.0
     r = float(radius) if radius > 0 else 0.05 * diag
     from feab.post.convergence import pick_peaks           # not at the top: the MCP start imports no solver
-    ids = pick_peaks(vals, xyz, max(int(n), 1), r, largest)
     part = part_of_nodes(mesh)
+    filters = {}
+    names = [x.strip() for x in parts.split(",") if x.strip()]
+    if names:
+        unknown = [x for x in names if x not in mesh.part_names]
+        if unknown:
+            raise CommandError(f"hotspots: no part {', '.join(map(repr, unknown))} (parts: {', '.join(mesh.part_names)})")
+        keep = nodes_of_parts(mesh, [mesh.part_names.index(x) for x in names])[:len(vals)]
+        vals[~keep] = np.nan
+        filters["parts"] = names
+    sels = [x.strip() for x in exclude.split(",") if x.strip()]
+    if sels:
+        from scipy.spatial import cKDTree
+        from feab.discrete import resolve_selection
+        band = float(exclude_distance) if exclude_distance > 0 else r
+        try:
+            nodes = np.unique(np.concatenate([mesh.tris[resolve_selection(self.project.selection(s), mesh)].ravel()
+                                              for s in sels]))
+        except Exception as e:
+            raise CommandError(f"hotspots: exclude: {e}") from None
+        near = cKDTree(mesh.nodes[nodes]).query(xyz, distance_upper_bound=band)[0] <= band
+        vals[near] = np.nan
+        filters.update(exclude=sels, exclude_distance_mm=band, excluded_nodes=int(near.sum()))
+    ids = pick_peaks(vals, xyz, max(int(n), 1), r, largest)
     ref = vals[ids[0]] if ids else 0.0
     spots = [{"rank": i + 1, "node": nd, "xyz": [float(x) for x in xyz[nd]], "value": float(vals[nd]),
               "share_of_extreme": float(vals[nd] / ref) if ref else None,
               "part": mesh.part_names[part[nd]] if 0 <= part[nd] < len(mesh.part_names) else ""} for i, nd in enumerate(ids)]
     return {"analysis": analysis, "case": view.cases[k], "field": name, "unit": unit_of(name), "step": j,
-            "time_s": None if view.times is None else float(view.times[j]), "radius_mm": r, "spots": spots}
+            "time_s": None if view.times is None else float(view.times[j]), "radius_mm": r, "spots": spots,
+            **({"filters": filters} if filters else {})}
 
 
 # ------------------------------------------------------------------------------------------------ export

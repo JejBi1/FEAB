@@ -145,14 +145,17 @@ A solved analysis that is up to date, with nodal results.
 2. **Number of spots** = how many extremes. **Smallest distance** prevents that all spots are in one notch
    (0 = 5 % of the model size).
 3. **Largest values** off = minima (for example the most negative principal stress).
-4. **Run**.
+4. Optionally **Only parts** (names separated by commas) and **Leave out near** (selections, for example the interface
+   with a rigid part or a support) with a **Band width**: no spots on these faces and in the band around them.
+5. **Run**.
 
 #### Result
 Table: rank, coordinates x, y, z [mm], value, share of the extreme and part.
 
 #### Caution
 Stress maxima at supports, sharp corners and point loads are **singularities**: they increase with each mesh refinement.
-Check them with **Mesh Convergence**, or exclude them from the assessment.
+Check them with **Mesh Convergence** (a point at the extreme), or leave them out with **Leave out near**. The
+membrane and bending stress through the thickness come from **Path & Stress Linearization**.
 
 #### Fields of the form
 
@@ -163,6 +166,9 @@ Check them with **Mesh Convergence**, or exclude them from the assessment.
 | Number of spots (`n`) | How many local extremes are listed. | 5 |
 | Smallest distance (`radius`) | Two spots are at least this far apart. 0 = 5 % of the model size. | 0.0 mm |
 | Largest values (`largest`) | On: the largest values (maxima). Off: the smallest values (minima). | True |
+| Only parts (`parts`) | Names of parts separated by commas: only their nodes are searched (empty = all parts). |  |
+| Leave out near (`exclude`) | Selections separated by commas: their faces and the band around them are left out (an interface or a support with singular peaks). |  |
+| Band width (`exclude_distance`) | Width of the band left out around the selections. 0 = the smallest distance. | 0.0 mm |
 
 ### Path & Stress Linearization
 
