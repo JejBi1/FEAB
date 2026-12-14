@@ -287,10 +287,14 @@ def build(out: Path, stage: Path, iscc: str | None, compile_pyc: bool, keep: boo
     log(f"staged {len(files)} files, {raw / 2**20:.0f} MB; running Inno Setup")
     out.mkdir(parents=True, exist_ok=True)
     base = f"FEAB-Setup-{ver}-{commit}"
+    built = stage / "setup"                                # not straight into out: a synced folder (Synology Drive, OneDrive)
+    built.mkdir(parents=True, exist_ok=True)               # locks the new file while ISCC still writes it ("in use", error 32)
     run([str(iscc_exe), "/Q", f"/DAppVersion={ver}", f"/DAppNumVersion={numeric_version(ver)}",
-         f"/DAppCommit={commit}", f"/DSourceDir={app}", f"/DRootDir={ROOT}", f"/DOutputDir={out}",
+         f"/DAppCommit={commit}", f"/DSourceDir={app}", f"/DRootDir={ROOT}", f"/DOutputDir={built}",
          f"/DOutputBase={base}", str(ISS)])
     exe = out / f"{base}.exe"
+    exe.unlink(missing_ok=True)
+    shutil.move(str(built / f"{base}.exe"), str(exe))
     result = {"exe": str(exe), "exe_mb": round(exe.stat().st_size / 2**20, 1), "staged_files": len(files),
               "staged_mb": round(raw / 2**20, 1), "python": info["python"], "code_digest": info["code_digest"],
               "minutes": round((time.time() - t0) / 60, 1)}
