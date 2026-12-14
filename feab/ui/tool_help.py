@@ -39,14 +39,17 @@ Vyřešenou aktuální analýzu s uzlovými výsledky.
 2. **Počet míst** = kolik extrémů chcete. **Nejmenší vzdálenost** brání tomu, aby všechna místa ležela v jednom vrubu
    (0 = 5 % velikosti modelu).
 3. **Největší hodnoty** vypnuté = hledají se minima (např. nejzápornější hlavní napětí).
-4. **Spustit**.
+4. Volitelně **Jen díly** (názvy oddělené čárkou) a **Vynechat u** (výběry, např. rozhraní s tuhým dílem nebo podporu)
+   s **Šířkou pásu**: místa na těchto plochách a v pásu kolem nich se nehledají.
+5. **Spustit**.
 
 ### Výsledek
 Tabulka: pořadí, souřadnice x, y, z [mm], hodnota, podíl z extrému a díl.
 
 ### Pozor
 Maxima napětí u podpor, ostrých rohů a bodových sil jsou **singularity**: se zjemněním sítě rostou nade všechny meze.
-Ověřte je nástrojem **Konvergence sítě**, nebo je z posudku vyřaďte."""),
+Ověřte je nástrojem **Konvergence sítě** (bod v místě extrému), nebo je vynechte polem **Vynechat u**. Membránové
+a ohybové napětí přes tloušťku dá **Dráha a linearizace napětí**."""),
         "en": ("Finds the places with the largest (or smallest) values of a result: local extremes, not only the global one.",
                """### Purpose
 A quick view of where the model has the highest load. It lists local extremes of a field (von Mises, displacement ...)
@@ -60,14 +63,17 @@ A solved analysis that is up to date, with nodal results.
 2. **Number of spots** = how many extremes. **Smallest distance** prevents that all spots are in one notch
    (0 = 5 % of the model size).
 3. **Largest values** off = minima (for example the most negative principal stress).
-4. **Run**.
+4. Optionally **Only parts** (names separated by commas) and **Leave out near** (selections, for example the interface
+   with a rigid part or a support) with a **Band width**: no spots on these faces and in the band around them.
+5. **Run**.
 
 ### Result
 Table: rank, coordinates x, y, z [mm], value, share of the extreme and part.
 
 ### Caution
 Stress maxima at supports, sharp corners and point loads are **singularities**: they increase with each mesh refinement.
-Check them with **Mesh Convergence**, or exclude them from the assessment."""),
+Check them with **Mesh Convergence** (a point at the extreme), or leave them out with **Leave out near**. The
+membrane and bending stress through the thickness come from **Path & Stress Linearization**."""),
     },
     "path_results": {
         "cs": ("Výsledky podél přímé dráhy mezi dvěma body a linearizace napětí (membránové, ohybové a špičkové napětí podle ASME VIII-2).",

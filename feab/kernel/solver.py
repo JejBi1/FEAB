@@ -51,6 +51,14 @@ def rs(fn, *args, **kw):
     return _RS.submit(fn, *args, **kw).result()
 
 
+MEMORY_ADVICE = ("; raise the budget (set_memory_budget, at most what the computer has free: a solve that pages is never "
+                 "started), or make the problem smaller: a coarser mesh (a larger element size, refinement only where the "
+                 "result is read), symmetry, or the parts that do not matter as rigid or removed. FEAB has no out-of-core "
+                 "solver: the factor must fit in memory")
+FLOAT32_NOTE = (" (float32 rounds the pivots of a matrix that is positive definite in float64 to zero or below: thin or "
+                "flat elements, a much stiffer part next to a soft one; this is not a mechanism)")
+
+
 class MemoryPlanError(SolverError):
     pass
 
@@ -194,9 +202,11 @@ class Factorization:
             elif plan["float32"] <= budget_gb:
                 precision = "float32"
             else:
-                raise MemoryPlanError(f"the factorization needs {plan['float32']:.2f} GB even in float32, the budget is {budget_gb:.2f} GB")
+                raise MemoryPlanError(f"the factorization needs {plan['float32']:.2f} GB even in float32, the budget is {budget_gb:.2f} GB"
+                                      + MEMORY_ADVICE)
         elif budget_gb is not None and plan[precision] > budget_gb:
-            raise MemoryPlanError(f"the factorization needs {plan[precision]:.2f} GB in {precision}, the budget is {budget_gb:.2f} GB")
+            raise MemoryPlanError(f"the factorization needs {plan[precision]:.2f} GB in {precision}, the budget is {budget_gb:.2f} GB"
+                                  + MEMORY_ADVICE)
         self.plan = Plan("rslab", precision, n, len(data), int(sym.factor_nnz), {k: round(v, 3) for k, v in plan.items()}, budget_gb)
         self._plan_gb = plan
         self._sym = sym
@@ -222,8 +232,9 @@ class Factorization:
         self.times["factor"] = self.times.get("factor", 0.0) + time.perf_counter() - t0
         self.factorizations += 1
         if failure and dtype == np.float32:
+            note = "" if singular else FLOAT32_NOTE
             del f
-            self._to_float64(f"the float32 factor was refused ({failure})", data)
+            self._to_float64(f"the float32 factor was refused ({failure}){note}", data)
             return
         if failure:
             if singular:
@@ -338,7 +349,8 @@ class Factorization:
         """Repeat the factor in float64 (the plan becomes float64) when it fits the budget, else SolverError."""
         need, budget = self._plan_gb["float64"], self.plan.budget_gb
         if budget is not None and need > budget:
-            raise SolverError(f"{reason} and the float64 factor does not fit the budget ({need:.2f} GB > {budget:.2f} GB)")
+            raise MemoryPlanError(f"{reason} and the float64 factor does not fit the budget ({need:.2f} GB > {budget:.2f} GB)"
+                                  + MEMORY_ADVICE)
         self._f = None
         self.plan.precision, self.plan.retried_float64 = "float64", True
         self._add_warning(f"{reason}; it was repeated in float64")
@@ -423,7 +435,8 @@ class SymmetricSweep:
             need = self._sym.memory_plan(self.dtype.name, nrhs=max(nrhs, 1))["peak_bytes"] / GB
             budget_gb = _budget_after_release(budget_gb, own_budget, need)
             if budget_gb is not None and need > budget_gb:
-                raise MemoryPlanError(f"each factorization of the sweep needs {need:.2f} GB, the budget is {budget_gb:.2f} GB")
+                raise MemoryPlanError(f"each factorization of the sweep needs {need:.2f} GB, the budget is {budget_gb:.2f} GB"
+                                      + MEMORY_ADVICE)
             self.plan = Plan("rslab", self.dtype.name, n, len(indices), int(self._sym.factor_nnz), {self.dtype.name: round(need, 3)},
                              budget_gb)
 

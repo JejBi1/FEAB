@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from feab.app import CommandError, Session
+from feab.discrete import resolve_selection
 from feab.app.results_api import (ResultView, describe, locate_point, modal_rows, safety_rows, unit_of,
                                   write_vtu)
 from feab.post import BucklingResults, ThermalResults
@@ -170,6 +171,16 @@ def test_hotspots(sess):
     assert low["spots"][0]["value"] == pytest.approx(np.linalg.norm(res.U[:, :, 1], axis=1).min())
     tr = sess.run("hotspots", analysis="Trans", field="|U| [mm]", n=1, step=0)
     assert tr["time_s"] == 0.0
+    near = sess.run("hotspots", analysis="Static", n=3, exclude="F5", exclude_distance=2.0)
+    f5 = np.unique(sess._mesh.tris[resolve_selection(sess.project.selection("F5"), sess._mesh)])
+    xyz5 = sess._mesh.nodes[f5]
+    for sp in near["spots"]:                                                            # no spot within 2 mm of the support face
+        assert np.linalg.norm(xyz5 - np.array(sp["xyz"]), axis=1).min() > 2.0
+    assert near["filters"]["exclude"] == ["F5"] and near["filters"]["excluded_nodes"] > 0
+    part = sess._mesh.part_names[0]
+    assert sess.run("hotspots", analysis="Static", n=4, parts=part)["spots"] == out["spots"]
+    with pytest.raises(CommandError):
+        sess.run("hotspots", analysis="Static", parts="nope")
     ids = pick_peaks(np.array([1.0, 5.0, 4.9, 0.0]), np.array([[0, 0, 0], [10, 0, 0], [10.5, 0, 0], [20, 0, 0]], float), 3, 2.0)
     assert ids == [1, 0, 3]                                                             # node 2 is within 2 mm of node 1
 

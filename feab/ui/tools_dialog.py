@@ -119,7 +119,15 @@ def _analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str
                                     "radius": _p("number", 0.0, "Smallest distance", "Two spots are at least this far "
                                                  "apart. 0 = 5 % of the model size.", minimum=0.0, unit="mm"),
                                     "largest": _p("boolean", True, "Largest values",
-                                                  "On: the largest values (maxima). Off: the smallest values (minima).")},
+                                                  "On: the largest values (maxima). Off: the smallest values (minima)."),
+                                    "parts": _p("string", "", "Only parts", "Names of parts separated by commas: only "
+                                                "their nodes are searched (empty = all parts)."),
+                                    "exclude": _p("string", "", "Leave out near", "Selections separated by commas: their "
+                                                  "faces and the band around them are left out (an interface or a support "
+                                                  "with singular peaks)."),
+                                    "exclude_distance": _p("number", 0.0, "Band width", "Width of the band left out around "
+                                                           "the selections. 0 = the smallest distance.", minimum=0.0,
+                                                           unit="mm")},
                      "required": ["analysis"]},
         "assess_bolts": {"properties": {"analysis": an_prop, "cases": cases_prop}, "required": ["analysis"]},
         "bolt_margins": {"properties": {"analysis": an_prop, "cases": cases_prop,

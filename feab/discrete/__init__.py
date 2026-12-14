@@ -437,11 +437,17 @@ class Context:
         if skipped:
             self.notes.setdefault(f"skipped:{label}", set()).add(skipped)
 
-    def rigid_face(self, selection: str, point, label: str) -> int:
+    def rigid_face(self, selection: str, point, label: str, share: bool = False) -> int:
         """The faces of a selection made rigid about a reference point (a pair of extra nodes, `Builder.rigid_body`); the same
         selection and point give the same pair (a rigid remote load in several load cases). Components that a support
-        holds already stay held. -> the pair."""
+        holds already stay held. `share`: the selection made rigid already at another point is the same rigid body: its
+        pair (a point mass with its centre of gravity off the reference point of a remote support; `rigid_point` gives
+        the point of the pair). -> the pair."""
         key = (selection, tuple(np.round(np.asarray(point, float), 9)))
+        if share and key not in self.rigid_faces:
+            for (sel, _), pr in self.rigid_faces.items():
+                if sel == selection:
+                    return pr
         if key not in self.rigid_faces:
             nodes = self.nodes_of(selection)
             from feab.kernel.constraints import ConstraintError
@@ -450,6 +456,10 @@ class Context:
             except ConstraintError as e:
                 raise DiscretizationError(f"{label}: {e}") from None
         return self.rigid_faces[key]
+
+    def rigid_point(self, pair: int) -> np.ndarray:
+        """The reference point of a pair of `rigid_face`."""
+        return np.asarray(self.constraint_builder().extra[2 * pair], float)
 
     @property
     def warnings(self) -> list[str]:

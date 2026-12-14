@@ -60,8 +60,8 @@ class RemoteForce(Feature):
             f = integrate.remote_load(ctx.mesh.nodes, tris, R.T @ np.asarray(self.F, float), R.T @ np.asarray(self.M, float), p)
         except ValueError as e:
             raise DiscretizationError(f"remote_force on {self.selection!r}: {e}") from None
-        if self.behavior == "rigid":
-            ctx.rigid_face(self.selection, p, f"remote_force on {self.selection!r}")
+        if self.behavior == "rigid":                       # the faces of a rigid body already: that body
+            ctx.rigid_face(self.selection, p, f"remote_force on {self.selection!r}", share=True)
         ctx.add_load(f, curve=curve_json(self.curve))
 
 
