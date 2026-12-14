@@ -34,6 +34,7 @@ User text (case and material names) only in comment lines through `deck.text`.
 """
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from pathlib import Path
@@ -44,7 +45,7 @@ from feab.backends.calculix import constraints as ccxcon
 from feab.backends.calculix import deck, frd
 from feab.backends.calculix.check import CCX_TO_FEAB_S, prepare
 from feab.backends.calculix.deck import REAL, DeckError, _f, _lines
-from feab.backends.calculix.run import run_ccx
+from feab.backends.calculix.run import CcxError, run_ccx
 from feab.discrete import DiscreteModel
 
 JOB = "feab_nl"
@@ -534,6 +535,53 @@ def reference_history(dat: dict, refs: list[dict], n: int) -> dict:
     return out
 
 
+def reference_stiffness(history: dict, last: int = 3) -> dict:
+    """The tangent stiffness of every held component of the reference points in the last increments of their history:
+    {point: {component: [dRF/du of the last `last` increments]}} (N/mm; a component whose displacement changes). A drop
+    to zero or below on a displacement-controlled path = a limit point (snap-through) of the structure."""
+    out = {}
+    for name, rows in history.items():
+        u = np.array([r.get("U", [np.nan] * 3) for r in rows], float)
+        f = np.array([r.get("RF", [np.nan] * 3) for r in rows], float)
+        if len(u) < 2:
+            continue
+        du, df = np.diff(u, axis=0), np.diff(f, axis=0)
+        comps = {}
+        for c, ax in enumerate("xyz"):
+            ok = np.abs(du[:, c]) > 1e-12
+            if ok.sum() >= 1 and np.abs(f[:, c]).max() > 0:
+                k = (df[ok, c] / du[ok, c])[-last:]
+                comps[f"u{ax}"] = [float(x) for x in k]
+        if comps:
+            out[name] = comps
+    return out
+
+
+def stop_diagnosis(why: str, sta_text: str, history: dict) -> dict:
+    """What is known when ccx stopped converging: the error line, the last converged increment (step, increment, total
+    time), the cutbacks of the steps, the last state of every reference point and its tangent stiffness
+    (`reference_stiffness`), and the reading: a limit point or a bifurcation when the stiffness falls."""
+    rows = [ln.split() for ln in sta_text.splitlines()]
+    rows = [p for p in rows if len(p) >= 5 and all(x.isdigit() for x in p[:4])]
+    out: dict = {"error": why}
+    if rows:
+        p = rows[-1]
+        out["last_converged"] = {"step": int(p[0]), "increment": int(p[1]), "total_time": float(p[4])}
+    if history:
+        out["reference_points"] = {nm: rows_[-1] for nm, rows_ in history.items() if rows_}
+        k = reference_stiffness(history)
+        if k:
+            out["reference_stiffness_N_per_mm"] = k
+            falling = [f"{nm} {c}" for nm, cs in k.items() for c, ks in cs.items()
+                       if len(ks) >= 2 and (ks[-1] <= 0 or abs(ks[-1]) < 0.2 * max(abs(x) for x in ks))]
+            if falling:
+                out["reading"] = ("the tangent stiffness of " + ", ".join(falling) + " falls to zero or below: a limit point "
+                                  "(snap-through) or a bifurcation of the structure at the last converged state")
+    out.setdefault("reading", "no convergence after the last converged increment: a limit point, a bifurcation, a contact "
+                              "that does not settle or too large increments (min_increment, residual_tol)")
+    return out
+
+
 def load_path(disp: list, seq) -> dict:
     """The load path of the increments: total time, load factor (within step j the loads ramp from the step before: the
     factor of the step before when it has the same load case, else 0, to the factor of step j) and the largest nodal |u|
@@ -584,12 +632,15 @@ def solve_nonlinear(dm: DiscreteModel, workdir: str | Path, seq, tables, *, titl
         if cp is not None and cp.preloaded and seq[0][0] < 0 and not (any(tables) or opts.get("nlgeom") or contact_pairs(dm)):
             anchors = _preload_anchors(dm, wd, tables, cp, title, opts, run)      # a linear job: hold the anchors at g
         winfo = write_nonlinear_deck(dm, wd / f"{JOB}.inp", seq, tables, title=title, anchors=anchors, **opts)
-        rinfo = run_ccx(wd, JOB, accept_incomplete=bool(opts.get("every_increment")), **run)
+        rinfo = run_ccx(wd, JOB, accept_incomplete=True, **run)       # a stop: the frames done and a diagnosis
         sta = wd / f"{JOB}.sta"
-        log = log_stats(Path(rinfo["log"]).read_text(encoding="latin-1", errors="replace"),
-                        sta.read_text(encoding="latin-1", errors="replace") if sta.is_file() else "")
+        sta_text = sta.read_text(encoding="latin-1", errors="replace") if sta.is_file() else ""
+        log = log_stats(Path(rinfo["log"]).read_text(encoding="latin-1", errors="replace"), sta_text)
         n = len(dm.nodes)
         dat_text = frd.read_dat_text(wd / f"{JOB}.dat")                # the .dat read once
+        href = frd.read_dat_blocks(wd / f"{JOB}.dat", text=dat_text, nset="NREF") if cp is not None and cp.con.n_extra else None
+        history = reference_history(href, dm.info.get("reference_points", []), n) if href else {}
+        stop = stop_diagnosis(rinfo["incomplete"], sta_text, history) if rinfo["incomplete"] else None
         dat = frd.read_dat_blocks(wd / f"{JOB}.dat", text=dat_text, nset="NALL")
         all_disp = dat["displacements"]
         ends = winfo["step_end_times"]
@@ -604,6 +655,12 @@ def solve_nonlinear(dm: DiscreteModel, workdir: str | Path, seq, tables, *, titl
         if missing and rinfo["incomplete"] and missing == list(range(missing[0], ns + 1)) and missing[0] > 1:
             ns = missing[0] - 1                               # the frames after the stop: none
             disp, forc, stress, pe = disp[:ns], forc[:ns], stress[:ns], pe[:ns]
+        elif missing and stop is not None:
+            lc = stop.get("last_converged", {})
+            raise CcxError(f"CalculiX stopped converging ({stop['error']}) at total time {lc.get('total_time', 0):g} (step "
+                            f"{lc.get('step', '?')}, increment {lc.get('increment', '?')}) before the first result frame: "
+                            f"{stop['reading']}. Set limit_load = 1 (the state and the load path up to the stop) or "
+                            f"output_times before that time. Diagnosis: {json.dumps(stop, default=float)[:1500]}")
         elif missing:
             raise DeckError(f"CalculiX output in {wd}: no results at the end of step(s) / output time(s) {missing}")
         U, RF, S, PE = np.zeros((n, 3, ns)), np.zeros((n, 3, ns)), np.zeros((n, 6, ns)), np.zeros((n, ns))
@@ -621,9 +678,10 @@ def solve_nonlinear(dm: DiscreteModel, workdir: str | Path, seq, tables, *, titl
                "peeq_read": all(p is not None for p in pe), "frames_done": ns, "frame_times": times,
                "steps_done": int(np.searchsorted(np.asarray(ends) + 1e-9 * np.maximum(1.0, np.abs(ends)), times[-1]) + 1)
                if times else 0}
-        if cp is not None and cp.con.n_extra:                 # the history of the reference nodes (every increment)
-            href = frd.read_dat_blocks(wd / f"{JOB}.dat", text=dat_text, nset="NREF")
+        if href:                                              # the history of the reference nodes (every increment)
             out["reference_blocks"] = href
+        if stop is not None:
+            out["stop"] = stop
         if cp is not None:
             out.update(plan=cp, U_all=U_all, RF_all=RF_all, anchors=anchors)
         if opts.get("every_increment"):

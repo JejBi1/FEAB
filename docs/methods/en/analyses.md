@@ -1541,6 +1541,13 @@ Hyperelastic materials (rubber, elastomers) and Norton creep under a held load a
   `buckling` or `modal` analysis on the same mesh): the nodes of the deck are moved by `imperfection_amplitude` x mode
   `imperfection_mode` scaled to the largest |phi| = 1; with NLGEOM this is a nonlinear buckling analysis (GMNIA style).
   CalculiX 2.23 has no arc-length (Riks) control (the keyword is not in its sources): the path ends at the limit point.
+- A stop without `limit_load`: when ccx stops converging after at least one converged increment, the result holds the
+  frames written before the stop (the steps done, or the output times), with a warning and info["stopped"]: the ccx
+  error, the last converged increment (step, increment, total time from the .sta), the last state of every reference
+  point and its tangent stiffness dRF/du of the last increments (from the history of the reference nodes) and a reading:
+  a stiffness that falls to zero or below on a displacement-controlled path is a limit point (snap-through) or a
+  bifurcation. A stop before the first frame is a CcxError with the same diagnosis. The own `arc_length` analysis
+  follows a path past a limit point (supports and nodal loads only, no rigid faces).
 - Hyperelastic material (material field `hyperelastic`) [1, 6]: CalculiX `*HYPERELASTIC` in place of `*ELASTIC`,
   strain energy with the deviatoric invariants and a volumetric term (J - 1)^2 / D1:
   `neo_hooke` W = C10 (I1 - 3); `mooney_rivlin` W = C10 (I1 - 3) + C01 (I2 - 3); `yeoh` W = C10 (I1 - 3) + C20 (I1 - 3)^2
@@ -1644,8 +1651,8 @@ Hyperelastic materials (rubber, elastomers) and Norton creep under a held load a
   face B-C) gets the copies. `info["open_root"]["pairs"][i]["copy_shared_with"]` names the parts that use the copies of B.
 - Not yet: the thermal expansion and the inertia of bolts and rigid faces (refused), surface springs and point masses (refused), kinematic or combined hardening with a multi-point curve (refused), kinematic or combined hardening
   without NLGEOM (NLGEOM is switched on), nonlinear (Armstrong-Frederick) kinematic hardening, follower loads,
-  arc-length control (CalculiX 2.23 has no Riks method). A load above the limit load ends with the CalculiX error
-  "increment size smaller than minimum".
+  arc-length control (CalculiX 2.23 has no Riks method). A load above the limit load stops with the CalculiX error
+  "increment size smaller than minimum": the frames before it and the diagnosis info["stopped"].
 - Settings of creep: `creep_time` 0 (s; 0 = no hold steps), `creep_tol` 1e-5 (CETOL of `*VISCO`: the allowed creep strain
   error of an increment), `creep_max_increment` 0.01 (largest increment as a fraction of creep_time; the initial increment
   is min(initial_increment, creep_max_increment) x creep_time, INC = max(max_increments, 2 / creep_max_increment)).

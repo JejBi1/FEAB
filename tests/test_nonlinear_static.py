@@ -189,12 +189,15 @@ def test_three_point_bending_collapses_at_the_plastic_moment(tmp_path):
            {"kind": "displacement", "selection": "F6", "ux": 0.0, "uy": 0.0}]  # support at the end
     p, dm = model({"Re": RE}, sup, {"Q": [{"kind": "force", "selection": "F5", "F": [0, -Qe, 0]}]},
                   box_mesh((B, H, L), (1, 4, 20)), sequence="Q*1.45, Q*2", min_increment=1e-4, max_increment=0.2)
-    with pytest.raises(calculix.CcxError, match="increment size smaller than minimum"):
-        nls.solve(dm, workdir=tmp_path, keep_files=True)
+    r = nls.solve(dm, workdir=tmp_path, keep_files=True)               # the stop: step 1 and the diagnosis, no error
+    assert r.case_names == ["Step 1: Q x1.45"] and "increment size smaller than minimum" in r.info["stopped"]["error"]
+    assert any("stopped converging" in w for w in r.info["warnings"])
     sta = glob.glob(str(tmp_path / "*" / "feab_nl.sta"))[0]
     rows = [ln.split() for ln in open(sta, encoding="latin-1") if len(ln.split()) >= 7 and ln.split()[0] == "2"
             and ln.split()[2].isdigit()]
     lam = 1.45 + (2.0 - 1.45) * float(rows[-1][5])                       # step 2 ramps the factor from 1.45 to 2
+    last = r.info["stopped"]["last_converged"]
+    assert last["step"] == 2 and 1.45 + 0.55 * (last["total_time"] - 1.0) == pytest.approx(lam, rel=1e-5)
     assert 1.50 <= lam <= 1.62, lam                                     # measured 1.59 (1.56 with a mesh 2 x 8 x 40)
 
 

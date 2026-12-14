@@ -50,6 +50,9 @@ its load factor, not an error. With a link `imperfection` to a `buckling` (or `m
 nodes are moved by `imperfection_amplitude` [mm] x its mode `imperfection_mode` scaled to the largest |phi| = 1 (the
 geometric imperfection of a nonlinear buckling analysis, EN 1993-1-6 / -1-5 style); NLGEOM is needed for buckling.
 CalculiX has no arc-length (Riks) control: the path ends at the limit point, the post-buckling branch is not followed.
+Without `limit_load` a stop after a converged increment gives the frames written before it, a warning and
+info["stopped"] (the last converged increment, the reference points with their tangent stiffness dRF/du and a reading:
+a falling stiffness = a limit point or a bifurcation); a stop before the first frame is a CcxError with that diagnosis.
 """
 from __future__ import annotations
 
@@ -356,6 +359,13 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         info["frame_times"] = times.tolist()
     if r.get("reference_blocks"):
         info["reference_history"] = ccxnl.reference_history(r["reference_blocks"], dm.info.get("reference_points", []), n)
+    if r.get("stop"):                                    # ccx stopped converging: the frames done, and why
+        info["stopped"] = r["stop"]
+        if "load_path" not in r:
+            lc = r["stop"].get("last_converged", {})
+            add_warnings(info, "FEAB", [f"CalculiX stopped converging at total time {lc.get('total_time', 0):g} (step "
+                                        f"{lc.get('step', '?')}): {r['stop']['reading']}; the result has the frames before "
+                                        "the stop (limit_load = 1 gives the last converged state)"])
     if "load_path" in r:
         info["load_path"] = r["load_path"]
         if stop is not None:
