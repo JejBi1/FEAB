@@ -1533,6 +1533,13 @@ Patří sem i hyperelastické materiály (pryž, elastomery) a Nortonovo tečen�
   analýzu `buckling` nebo `modal` na stejné síti): uzly decku se posunou o `imperfection_amplitude` x tvar
   `imperfection_mode` normovaný na největší |phi| = 1; s NLGEOM je to nelineární vzpěr (typu GMNIA). CalculiX 2.23 nemá
   řízení délkou oblouku (Riks; klíčové slovo ve zdrojích není): dráha končí v limitním bodě.
+- Zastavení bez `limit_load`: když ccx přestane konvergovat po aspoň jednom zkonvergovaném přírůstku, výsledek obsahuje
+  snímky zapsané před zastavením (hotové kroky nebo časy výstupu), varování a info["stopped"]: chybu ccx, poslední
+  zkonvergovaný přírůstek (krok, přírůstek, celkový čas ze souboru .sta), poslední stav každého referenčního bodu a jeho
+  tečnou tuhost dRF/du v posledních přírůstcích (z historie referenčních uzlů) a výklad: tuhost, která klesne k nule nebo
+  pod ni na dráze řízené posuvem, znamená limitní bod (proskok) nebo bifurkaci. Zastavení před prvním snímkem je chyba
+  CcxError se stejnou diagnózou. Vlastní analýza `arc_length` sleduje dráhu přes limitní bod (jen podpory a uzlová
+  zatížení, bez tuhých ploch).
 - Hyperelastický materiál (pole materiálu `hyperelastic`) [1, 6]: CalculiX `*HYPERELASTIC` místo `*ELASTIC`,
   hustota energie deformace z deviatorických invariantů a objemový člen (J - 1)^2 / D1:
   `neo_hooke` W = C10 (I1 - 3); `mooney_rivlin` W = C10 (I1 - 3) + C01 (I2 - 3); `yeoh` W = C10 (I1 - 3) + C20 (I1 - 3)^2
@@ -1636,8 +1643,8 @@ Patří sem i hyperelastické materiály (pryž, elastomery) a Nortonovo tečen�
 - Zatím ne: teplotní roztažnost a setrvačnost šroubů a tuhých ploch (odmítnuto), plošné pružiny a bodové hmoty (odmítnuto),
   kinematické nebo kombinované zpevnění s vícebodovou křivkou (odmítnuto), kinematické nebo kombinované zpevnění bez
   NLGEOM (NLGEOM se zapne), nelineární kinematické zpevnění (Armstrong-Frederick), sledující zatížení,
-  řízení délkou oblouku (CalculiX 2.23 nemá metodu Riks). Zatížení nad mezním zatížením skončí chybou programu CalculiX
-  "increment size smaller than minimum".
+  řízení délkou oblouku (CalculiX 2.23 nemá metodu Riks). Zatížení nad mezním zatížením se zastaví chybou programu
+  CalculiX "increment size smaller than minimum": výsledkem jsou snímky před ní a diagnóza info["stopped"].
 - Nastavení tečení: `creep_time` 0 (s; 0 = bez kroků držení), `creep_tol` 1e-5 (CETOL karty `*VISCO`: dovolená chyba
   přetvoření tečením v přírůstku), `creep_max_increment` 0.01 (největší přírůstek jako podíl creep_time; počáteční přírůstek
   je min(initial_increment, creep_max_increment) x creep_time, INC = max(max_increments, 2 / creep_max_increment)).
