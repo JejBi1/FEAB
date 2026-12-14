@@ -84,6 +84,12 @@ def test_bar_in_compression_passes_its_limit_point(tmp_path):
     assert [x["limit"] for x in rows if x["limit"]] == ["maximum"] and rows[-1]["negative_pivots"] > 0
     from feab.app.results_api import describe
     assert describe(r).animation == "sequence"
+    # the saved results load back without pickle (the path was an object array: np.load refused it)
+    from feab.analyses.arc_length import ArcLengthResults
+    r.save(tmp_path / "r.npz")
+    back = ArcLengthResults.load(tmp_path / "r.npz")
+    assert set(back.path) == set(p) and all(np.array_equal(back.path[k], p[k]) for k in p)
+    assert back.case_names == r.case_names and np.array_equal(back.U, r.U)
 
 
 def test_refusals(tmp_path):

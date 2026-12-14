@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from feab.discrete import DiscreteModel
-from feab.post import EQUILIBRIUM_TOL, EquilibriumError, ModalResults, StaticResults
+from feab.post import EquilibriumError, equilibrium_tol, ModalResults, StaticResults
 
 
 def is_hex(dm: DiscreteModel) -> bool:
@@ -44,8 +44,8 @@ def solve_static(dm: DiscreteModel, threads: int = 0) -> StaticResults:
     finally:
         shutil.rmtree(wd, ignore_errors=True)
     worst = max(res.equilibrium.values()) if res.equilibrium else 0.0
-    if worst > EQUILIBRIUM_TOL:
-        raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {EQUILIBRIUM_TOL:.0e})")
+    if worst > equilibrium_tol(dm):
+        raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {equilibrium_tol(dm):.0e})")
     run = res.info["run"]
     res.info = {"dof": int(dm.ndof), "backend": "calculix", "element": dm.info.get("element"), "thermal_strain": res.dT is not None,
                 "ccx": {k: run[k] for k in ("exe", "version", "seconds", "threads")}, "note": res.info["note"], **dm.info}

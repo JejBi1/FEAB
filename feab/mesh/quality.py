@@ -42,6 +42,11 @@ RADIUS_RATIO_POOR = 0.1
 # for the dihedral angles; Shewchuk 2002 for why both ends matter).
 DIHEDRAL_MIN_POOR = 5.0
 DIHEDRAL_MAX_POOR = 170.0
+# Degenerate: radius ratio below 1e-6 or a dihedral angle above 179 deg = a flat tet (all four corners nearly in one plane,
+# typically where an edge of one body lies in a face of another). Its stiffness is numerically singular in one direction:
+# the solve becomes inaccurate (equilibrium check fails, negative pivots in float32), not just the local stress.
+RADIUS_RATIO_DEGENERATE = 1e-6
+DIHEDRAL_MAX_DEGENERATE = 179.0
 # Share of shape-poor elements above which the setup check warns (below it: a note; a few slivers in a large Gmsh mesh are
 # normal and harmless away from the stress peaks).
 POOR_SHARE_WARN = 0.01
@@ -82,6 +87,11 @@ class Quality:
         """Valid elements with a poor corner tetrahedron (radius ratio or a dihedral angle beyond its threshold)."""
         return ~self.invalid & ((self.radius_ratio < RADIUS_RATIO_POOR) | (self.min_dihedral < DIHEDRAL_MIN_POOR)
                                 | (self.max_dihedral > DIHEDRAL_MAX_POOR))
+
+    @property
+    def degenerate(self) -> np.ndarray:
+        """Valid but flat elements (radius ratio < RADIUS_RATIO_DEGENERATE or a dihedral > DIHEDRAL_MAX_DEGENERATE)."""
+        return ~self.invalid & ((self.radius_ratio < RADIUS_RATIO_DEGENERATE) | (self.max_dihedral > DIHEDRAL_MAX_DEGENERATE))
 
     @property
     def poor(self) -> np.ndarray:
@@ -164,7 +174,7 @@ def _flags(q: Quality) -> dict[str, np.ndarray]:
     dmin = ok & (q.min_dihedral < DIHEDRAL_MIN_POOR)
     dmax = ok & (q.max_dihedral > DIHEDRAL_MAX_POOR)
     return {"invalid": inv, "jacobian_poor": jp, "radius_ratio_poor": rp, "min_dihedral_poor": dmin,
-            "max_dihedral_poor": dmax, "poor": jp | rp | dmin | dmax}
+            "max_dihedral_poor": dmax, "degenerate": q.degenerate, "poor": jp | rp | dmin | dmax}
 
 
 def _counts(q: Quality, flags: dict[str, np.ndarray]) -> dict:
@@ -203,7 +213,8 @@ def _stats(v: np.ndarray) -> dict:
 
 def thresholds() -> dict:
     return {"jacobian_invalid": JACOBIAN_INVALID, "jacobian_poor": JACOBIAN_POOR, "radius_ratio_poor": RADIUS_RATIO_POOR,
-            "min_dihedral_poor_deg": DIHEDRAL_MIN_POOR, "max_dihedral_poor_deg": DIHEDRAL_MAX_POOR}
+            "min_dihedral_poor_deg": DIHEDRAL_MIN_POOR, "max_dihedral_poor_deg": DIHEDRAL_MAX_POOR,
+            "radius_ratio_degenerate": RADIUS_RATIO_DEGENERATE, "max_dihedral_degenerate_deg": DIHEDRAL_MAX_DEGENERATE}
 
 
 def summary(q: Quality, part: np.ndarray, part_names: list[str], worst: int = 5) -> dict:

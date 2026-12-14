@@ -131,7 +131,7 @@ def _kept(dm):
 
 def solve_static(dm, budget_gb=None):
     from feab.kernel.solver import Factorization, SolverError
-    from feab.post import EQUILIBRIUM_TOL, EquilibriumError, StaticResults, support_reactions
+    from feab.post import EquilibriumError, equilibrium_tol, StaticResults, support_reactions
     t0 = time.perf_counter()
     dT = dm.arrays["twod_dT"]
     if not len(dm.case_names) or not (np.abs(dm.F).any() or np.abs(dT).any()):
@@ -173,8 +173,8 @@ def solve_static(dm, budget_gb=None):
         balance[name] = float(max(resid, bal / scale))
         glob[name] = ({"axial_force_residual_N": float(fsum[1])} if axi else
                       {"force_residual_N": [float(c) for c in fsum], "moment_residual_Nmm": msum})
-    if max(balance.values()) > EQUILIBRIUM_TOL:
-        raise EquilibriumError(f"equilibrium check failed: imbalance {max(balance.values()):.2e} (limit {EQUILIBRIUM_TOL:.0e})")
+    if max(balance.values()) > equilibrium_tol(dm):
+        raise EquilibriumError(f"equilibrium check failed: imbalance {max(balance.values()):.2e} (limit {equilibrium_tol(dm):.0e})")
     U = u.reshape(n, 3, nc)
     S = _stresses(dm, s, u, dT[:nc])
     info = {"backend": "feab", "solver": "own 2D solver (feab.analyses._twod_own)", "balance": glob, **dm.info, "solve": sinfo,

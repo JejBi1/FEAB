@@ -88,3 +88,24 @@ def test_free_body_is_refused():
     p = project([{"kind": "displacement", "selection": "F5", "uz": 0}], {"x": [{"kind": "force", "selection": "F6", "F": [0, 0, 1]}]})
     with pytest.raises(Exception, match="positive definite|rigid|singular|accurate"):
         run(p, m)
+
+
+def test_equilibrium_limit_is_a_setting_and_the_error_says_where():
+    """`equilibrium_tol` of the analysis replaces the fixed 1e-6; a failed check names the nodes with the largest residual."""
+    from types import SimpleNamespace
+
+    from feab.post import EQUILIBRIUM_TOL, EquilibriumError, equilibrium_tol, imbalance_where
+    m = box_mesh((10.0, 20.0, 50.0), (1, 1, 2))
+    p = project(SYM, {"T": [{"kind": "pressure", "selection": "F6", "value": -100.0}]})
+    dm = build(p, m, p.analyses[0])
+    assert equilibrium_tol(dm) == EQUILIBRIUM_TOL
+    dm.info["settings"]["equilibrium_tol"] = 1e-300                 # nothing passes this
+    with pytest.raises(EquilibriumError, match=r"limit 1e-300, setting equilibrium_tol\).*largest residuals: node \d+"):
+        static.solve(dm)
+    assert "equilibrium_tol" in static.SETTINGS
+    # the residual of one node dominates: it is named first, with its share
+    fake = SimpleNamespace(nodes=np.array([[0.0, 0, 0], [1, 2, 3], [4, 5, 6]]), info={}, arrays={}, tets=None)
+    R = np.array([0, 0, 1e-9, 3.0, 4.0, 0, 0, 0, 0])
+    text = imbalance_where(fake, R, np.array([0, 1, 2, 3, 4, 5, 6, 7, 8]))
+    assert text.startswith("; largest residuals: node 2 at (1, 2, 3) 5 N")
+    assert imbalance_where(fake, R, -np.ones(9, int)) == ""            # fixed DOFs: reactions, not residuals

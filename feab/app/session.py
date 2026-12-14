@@ -768,9 +768,17 @@ class Session:
         """Mesh the geometry with a named mesh (kept until the geometry, its settings or the selections of its face
         refinements change)."""
         try:
-            return self._mesh_for(name).summary()
+            m = self._mesh_for(name)
         except SchemaError as e:
             raise CommandError(f"mesh: {e}") from None
+        out = m.summary()
+        if len(getattr(m, "tets", ())):
+            from feab.mesh.quality import mesh_quality_of
+            flat = int(mesh_quality_of(m).degenerate.sum())
+            if flat:                                       # flat tets break the solve: say so at once, not only in check_setup
+                out["errors"] = [f"{flat} flat (degenerate) elements: the solve will be inaccurate or fail; check_setup "
+                                 "(mesh_degenerate) shows where, mesh_quality lists them"]
+        return out
 
     @command(readonly=True)
     def state(self, analysis: str) -> str:

@@ -1049,7 +1049,9 @@ Thresholds (constants of `feab/mesh/quality.py`):
   cross products written out). A mesh without tets (hex20, surface parts) gives an empty result.
 - `mesh_quality_of(mesh)` keeps the result on the mesh object: one computation per generated mesh (the session keeps one mesh
   object per mesh key), however often the setup check runs.
-- `check_setup`: an inverted element = error `mesh_inverted`; a Jacobian ratio below 0.1 = warning `mesh_distorted`; poor
+- `check_setup`: an inverted element = error `mesh_inverted`; a flat element (radius ratio below 1e-6 or a dihedral angle above
+  179 deg, typically an edge of one body lying in a face of a touching body) = error `mesh_degenerate` with the parts, the worst
+  element and the box of all of them (the command `mesh` reports them too); a Jacobian ratio below 0.1 = warning `mesh_distorted`; poor
   shapes in 1 % of the elements or more = warning `mesh_poor_shape`, fewer = a note. Each message gives the count, the worst
   element with its place and the fixes: a finer mesh or a local refinement, `curvature_elements`, `high_order_optimize` or
   `second_order_linear`, removing small features from the geometry.

@@ -48,10 +48,10 @@ from feab.kernel.assembly import thermal_forces
 from feab.kernel.constraints import preload_gaps
 from feab.kernel.recovery import recover, recover_sides, von_mises
 from feab.kernel.solver import MIXED_GB, Factorization, add_warnings
-from feab.post import EQUILIBRIUM_TOL, EquilibriumError, StaticResults, reactions_and_balance
+from feab.post import EquilibriumError, StaticResults, equilibrium_tol, imbalance_where, reactions_and_balance
 
 PHYSICS = "structural"
-SETTINGS: dict[str, float | None] = {}      # setting -> default (None = required)
+SETTINGS: dict[str, float | None] = {"equilibrium_tol": 1e-6}      # setting -> default (None = required)
 CONSTRAINTS = True                          # eliminates constraint equations between nodes (bolts: `_space.Space`)
 HEX20 = True                                # a hex20 / wedge15 mesh is solved in CalculiX (`_hex`)
 TEMPERATURE_FIELD = True                    # temperature-dependent materials on the temperature field of the cases (`_by_temperature`)
@@ -146,8 +146,15 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         for k, name in enumerate(names):
             reactions[name][lab] = [float(x) for x in np.asarray(reactions[name].get(lab, np.zeros(3))) + r[:, k]]
     worst = max(balance.values()) if balance else 0.0
-    if worst > EQUILIBRIUM_TOL:
-        raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {EQUILIBRIUM_TOL:.0e})")
+    tol = equilibrium_tol(dm)
+    if worst > tol:
+        where = ""
+        if residual is None:
+            k = max(range(len(names)), key=lambda j: balance.get(names[j], 0.0))
+            Fk = F[:, k] if F.ndim == 2 and k < F.shape[1] else np.zeros(len(Fint))
+            where = imbalance_where(dm, Fint[:, k] - Fk, space.free[:n3])
+        raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {tol:.0e}, setting equilibrium_tol)"
+                               f"{where}")
     info = {"dof": int(dm.ndof), "free_dof": int(space.n), "nnz_upper": plan["nnz"], "plan": plan, "solve": sinfo,
             "times_s": {k: round(v, 3) for k, v in t.items()}, "thermal_strain": dT is not None, **dm.info}
     if space.constrained:

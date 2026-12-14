@@ -31,7 +31,7 @@ from feab.kernel.recovery import von_mises
 from feab.post import StaticResults
 
 PHYSICS = "shell"
-SETTINGS: dict[str, float | str | None] = {"threads": 0.0, "keep_files": 0.0, "failure_criterion": "tsai_wu", "beams": 0.0,
+SETTINGS: dict[str, float | str | None] = {"equilibrium_tol": 1e-6, "threads": 0.0, "keep_files": 0.0, "failure_criterion": "tsai_wu", "beams": 0.0,
                                            "solver": "feab", "joint": "hinge", "material_temperature": ""}
 TEXT_SETTINGS = ("failure_criterion", "solver", "joint", "material_temperature")
 CHOICES = {"failure_criterion": ("tsai_wu", "tsai_hill", "max_stress"),       # `feab.kernel.laminate.CRITERIA`

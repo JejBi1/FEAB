@@ -17,7 +17,7 @@ from feab.analyses import _twod
 from feab.post import StaticResults
 
 PHYSICS = "twod"
-SETTINGS: dict[str, float | str | None] = {"kind": None, "thickness": 1.0, "threads": 0.0, "keep_files": 0.0,
+SETTINGS: dict[str, float | str | None] = {"equilibrium_tol": 1e-6, "kind": None, "thickness": 1.0, "threads": 0.0, "keep_files": 0.0,
                                            "solver": "feab", "T_ref": 20.0}
 TEXT_SETTINGS = ("solver",)
 CHOICES = {"kind": _twod.KINDS, "solver": ("feab", "calculix")}
