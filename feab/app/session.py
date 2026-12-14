@@ -160,6 +160,7 @@ class Session:
         self._results: dict[str, tuple[str, Any]] = {}      # analysis -> (key, results)
         self._failed: dict[str, tuple[str, str]] = {}       # analysis -> (key, message)
         self._dm_cache: tuple[tuple, Any] | None = None     # (key of its inputs, the last discrete model built): `_built`
+        self.job_info = None            # a callable -> the background job of a host (`feab.mcp.server.Host`), shown by status
 
     def stop_worker(self, timeout: float = 5.0) -> None:
         """End the compute worker (it ends when its input closes; killed after `timeout` s). The next solve starts a new one."""
@@ -169,7 +170,8 @@ class Session:
                 w.stdin.close()
                 w.wait(timeout=timeout)
             except (OSError, subprocess.TimeoutExpired):
-                w.kill()
+                from feab.app.runctl import kill_tree
+                kill_tree(w)                               # with its children: a running ccx must not outlive it
                 w.wait()
             w.stdout.close()
 
@@ -1115,7 +1117,22 @@ class Session:
                 "meshes": p.mesh_names(),
                 "analyses": {a.name: {"type": a.type, "state": self._state(a.name, memo), "inputs": self.sources(a),
                                       **({} if a.mesh == DEFAULT_MESH else {"mesh": a.mesh})}
-                             for a in p.analyses}}
+                             for a in p.analyses},
+                **({"job": job} if self.job_info is not None and (job := self.job_info()) else {})}
+
+    def progress(self) -> str:
+        """The last progress line of a running solve: the last "stage: ..." line of the compute worker log (the model, the
+        solve, the CalculiX increments), "" when there is none."""
+        log = Path(self.workdir) / "worker.log"
+        try:
+            with open(log, "rb") as f:
+                f.seek(0, 2)
+                f.seek(max(f.tell() - 4000, 0))
+                text = f.read().decode("utf-8", errors="replace")
+        except OSError:
+            return ""
+        stages = [ln[len("stage:"):].strip() for ln in text.splitlines() if ln.startswith("stage:")]
+        return stages[-1] if stages else ""
 
     @command
     def set_memory_budget(self, gb: float | None = None) -> dict:

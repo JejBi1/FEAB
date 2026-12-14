@@ -40,6 +40,14 @@ Běh:
 - V procesu serveru žije jedno sezení `Session`. Server ho vytvoří při prvním volání nástroje.
 - Každý nástroj běží v pracovním vlákně. Dlouhý `feab_solve` nebo `feab_mesh` server nezastaví: dál odpovídá na ping.
 - Najednou běží jeden měnící příkaz. Měnící volání během běžícího příkazu dostane chybu `busy: <nástroj> is running`.
+- `feab_solve` běží jako úloha na pozadí. Volání čeká nejvýše 20 s (proměnná prostředí `FEAB_MCP_SOLVE_WAIT`) a vrátí
+  shrnutí, když výpočet do té doby skončí; jinak hned vrátí `{"status": "running", "job": "solve-1", "progress": ...}`,
+  takže výpočet trvající desítky minut nikdy nenarazí na časový limit klienta. `feab_status` pak ukazuje `job`: stav
+  (running, done, failed, cancelled), sekundy, během běhu průběh (fáze výpočetního procesu; v CalculiX krok, přírůstek
+  a celkový čas ze souboru .sta každé 2 s) a chybu neúspěšné úlohy. `feab_summary(analysis)` dá výsledek po doběhnutí;
+  `feab_cancel` úlohu zastaví (analýza ukazuje `needs_update`, ne `failed`). Úloha delší než 60 s, jejíž projekt má soubor,
+  uloží aktuální výsledky do `<projekt>.feabres` (`feab_load_results` po restartu serveru). Ukončení serveru ukončí
+  výpočetní proces i s podřízenými procesy (i běžící ccx).
 - Příkazy jen pro čtení dostanou odpověď i během dlouhého příkazu: `status`, `state`, `project_graph`, `summary`,
   `analysis_types`, `feature_kinds`, `calculator_kinds`, `calculate`, `list_materials` (a `feab_schema`). Registr je označuje
   (`@command(readonly=True)`) a jejich nástroje mají nápovědu MCP `readOnlyHint`. Nový příkaz jen pro čtení potřebuje jen označení.
