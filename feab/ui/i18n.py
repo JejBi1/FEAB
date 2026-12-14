@@ -341,7 +341,7 @@ CS = {
     # the ribbon (labels, group captions, why a tool is greyed)
     "Tools": "Nástroje", "Hot spots": "Horká místa", "Path": "Dráha", "Section force": "Řezová síla", "Refine": "Zjemnit",
     "Error": "Chyba", "Convergence": "Konvergence", "Assess": "Posudky", "Margins": "Rezervy", "Plasticity": "Plasticita",
-    "EN 1990": "EN 1990", "Bolts": "Šrouby", "Welds": "Svary", "Steel": "Ocel", "Members": "Pruty", "Bolt margins": "Rezervy šroubů", "Cross-section": "Průřez", "Sine": "Sinus", "Output": "Výstup",
+    "EN 1990": "EN 1990", "Bolts": "Šrouby", "Welds": "Svary", "Steel": "Ocel", "Bolt margins": "Rezervy šroubů", "Cross-section": "Průřez", "Sine": "Sinus", "Output": "Výstup",
     "Animation": "Animace", "CSV": "CSV", "VTU": "VTU", "PNG": "PNG",
     "Needs a {kinds} result (this one: {kind})": "Potřebuje výsledek {kinds} (tento: {kind})",
     "Wait for the running job": "Počkejte na dokončení běžící úlohy",
@@ -375,7 +375,7 @@ CS = {
     # the start page
     "Finite elements: one model, linked analyses": "Metoda konečných prvků: jeden model, propojené analýzy", "Open project...": "Otevřít projekt...", "Import STEP...": "Importovat STEP...", "Recent": "Naposledy otevřené", "Examples: open one, it is solved at once": "Ukázky: otevřete jednu, hned se vyřeší", "Start page": "Úvodní stránka",
     # section picker (feab/ui/section_picker.py) and the column titles of the small tables of the forms
-    "name": "název", "part": "díl", "I section": "Profil I", "U channel": "Profil U", "L angle": "Úhelník L",
+    "name": "název", "I section": "Profil I", "U channel": "Profil U", "L angle": "Úhelník L",
     "T section": "Profil T", "Rectangle": "Obdélník", "Circle": "Kruh", "Tube": "Trubka",
     "Hollow rectangle (SHS, RHS)": "Uzavřený profil (SHS, RHS)", "Bent C (sheet)": "Ohýbaný C (plech)",
     "Own dimensions": "Vlastní rozměry", "Size": "Velikost", "Choose the type of the section": "Zvolte druh průřezu",

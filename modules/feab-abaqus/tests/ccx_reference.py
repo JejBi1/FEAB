@@ -1,5 +1,5 @@
-"""CalculiX in place of Abaqus for the comparison of this folder (`run_comparison.py --solver calculix`), when no Abaqus
-licence is at hand: the same mesh solved by CalculiX 2.23.
+"""CalculiX in place of Abaqus for the comparison models of the module (and its tests), when no Abaqus licence is at
+hand: the same mesh solved by CalculiX 2.23.
 
 - statics and modes: the CalculiX cross-check of FEAB (`feab.backends.calculix.check`, the deck of `deck.write_deck`);
 - heat: the Abaqus input of `feab_abaqus.inp.write_heat` (its keywords are also CalculiX keywords) with *HEAT TRANSFER,

@@ -65,7 +65,8 @@ def test_refusals_and_core_only(tmp_path):
     assert inst.plan(tmp_path, [], [], False)["commands"][2][-1] == str(ROOT)
 
 
-def test_dry_run_changes_nothing(tmp_path, capsys):
+def test_dry_run_changes_nothing(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("DISPLAY", ":0")                   # a desktop: the window is a default extra on Linux too
     target = tmp_path / "x"
     assert inst.main(["--target", str(target), "--dry-run", "--modules", "nastran"]) == 0
     plan = json.loads(capsys.readouterr().out)
@@ -229,6 +230,12 @@ def test_setup_exe_trim_launchers_and_versions(tmp_path):
     assert "unchecked" not in task                            # the desktop shortcut is made unless the user unticks it
     ccx_task = next(ln for ln in iss.splitlines() if ln.startswith('Name: "calculix"'))
     assert "unchecked" in ccx_task and "--calculix-only" in iss
+    # the shortcuts that start the window carry the AppUserModelID of the window (feab.ui.theme.APP_ID): the taskbar shows
+    # the FEAB icon of the shortcut, not the generic icon of pythonw.exe
+    import re
+    app_id = re.search(r'^APP_ID = "([^"]+)"', (ROOT / "feab" / "ui" / "theme.py").read_text(encoding="utf-8"), re.M).group(1)
+    starts = [ln for ln in iss.splitlines() if ln.startswith("Name:") and "-m feab.ui" in ln]
+    assert len(starts) == 2 and all(f'AppUserModelID: "{app_id}"' in ln for ln in starts)
 
 
 def test_optional_calculix_download_and_sha256(tmp_path):

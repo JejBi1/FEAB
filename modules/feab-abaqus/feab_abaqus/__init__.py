@@ -7,5 +7,5 @@ point group `feab.modules`).
 
 Abaqus and SIMULIA are trademarks of Dassault Systemes or its subsidiaries. This module is not affiliated with or
 endorsed by Dassault Systemes and contains no part of Abaqus; it writes the input file format and starts a copy of
-Abaqus that the user has installed and licensed. Results of such runs stay with the user (examples/abaqus/results is
-ignored by git)."""
+Abaqus that the user has installed and licensed. Results of such runs stay with the user and are not part of the
+FEAB repository."""

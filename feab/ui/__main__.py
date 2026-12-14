@@ -59,6 +59,8 @@ def main(argv: list[str] | None = None) -> int:
     sess = Session()
     warmup.message(splash, i18n.tr("Opening the window..."))
     win = MainWindow(sess)
+    if icon_file is not None:              # before it shows: the splash may keep the focus, so `follow_windows` comes late
+        winshell.set_window_identity(int(win.winId()), theme.APP_ID, icon_file)
     warmup.prepare(win, splash)                    # OpenGL, the analysis types, fonts: no click of the window waits for them
     if a.project:
         warmup.message(splash, i18n.tr("Opening the project..."))

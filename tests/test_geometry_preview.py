@@ -151,7 +151,9 @@ def test_errors_and_cancel(session, bracket, tmp_path):
     session.run("set_geometry", kind="step", path=str(bad))
     with pytest.raises(CommandError, match="preview failed"):
         session.run("geometry_preview")
-    pv_mod._MEMORY.clear()
     session.run("set_geometry", kind="step", path=str(bracket))
+    fresh = tmp_path / "fresh.step"                       # its own key: no preview of it is in any cache (set_geometry above
+    fresh.write_bytes(bracket.read_bytes() + b"/* not previewed */\n")    # may have previewed the bracket itself)
+    pv_mod._MEMORY.clear()
     with pytest.raises(MeshError, match="cancelled"):
-        pv_mod.make_preview({"kind": "step", "path": str(bracket), "boxes": []}, tmp_path, tmp_path / "w2", cancel=lambda: True)
+        pv_mod.make_preview({"kind": "step", "path": str(fresh), "boxes": []}, tmp_path, tmp_path / "w2", cancel=lambda: True)

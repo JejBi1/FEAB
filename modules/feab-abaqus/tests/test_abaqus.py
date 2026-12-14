@@ -7,10 +7,9 @@ import re
 import numpy as np
 import pytest
 
-from feab.analyses import heat, modal, static, transient_heat
+from feab.analyses import heat, modal, transient_heat
 from feab.app import CommandError
-from feab.backends.calculix import frd
-from feab.backends.calculix.run import find_ccx, run_ccx
+from feab.backends.calculix.run import find_ccx
 from feab.discrete import build
 from feab.model import Analysis, LoadCase, Project, Selection, load_feature
 from feab_abaqus import comparison, inp
@@ -91,7 +90,7 @@ def test_heat_input_writes_films_on_the_element_faces_and_the_rest_as_cflux(tmp_
 def _ccx_heat(wd, dm, transient=None):
     import sys
     from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "examples" / "abaqus"))
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     import ccx_reference
     return ccx_reference.solve_heat(dm, wd, transient=transient)
 

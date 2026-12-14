@@ -1,10 +1,11 @@
 """Every click of the window answers fast: the phase tabs, every ribbon button of every phase, every menu item and the
 buttons of the start page, with an empty window and with a project open.
 
-The window runs offscreen (no OpenGL: the cost of the 3D view itself is measured by `tools/ui_responsiveness.py` on a real
-screen). Dialogs are answered at once: modal dialogs are rejected, file dialogs cancelled, questions answered No, links not
-opened, and new top-level windows (calculators, the material library, tool help) closed again. A click must return within
-its budget; the budgets are generous for a slow test machine, the measured times are a few to a few tens of milliseconds.
+The window runs on the offscreen Qt platform, where the 3D view does not start OpenGL: the cost of OpenGL itself (context,
+resize) is not measured here. Dialogs are answered at once: modal dialogs are rejected, file dialogs cancelled, questions
+answered No, links not opened, and new top-level windows (calculators, the material library, tool help) closed again. A
+click must return within its budget; the measured times are a few to a few tens of milliseconds, and FEAB_UI_TIME_SCALE
+widens the budgets on a slow machine (CI).
 The freezes this guards against took 1.7 to 3.7 s: the first opening of the analysis schematic imported SciPy and Numba
 (`analysis_types`, `project_graph`), and the 3D view started OpenGL on its first show.
 
@@ -39,8 +40,9 @@ from feab.ui import warmup  # noqa: E402
 from feab.ui.window import MainWindow  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-PHASE_BUDGET = 0.3          # s, a click on a phase tab
-ACTION_BUDGET = 0.75        # s, a ribbon button or a menu item (opens a dialog or a window)
+SLOWER = float(os.environ.get("FEAB_UI_TIME_SCALE", "1"))  # a shared CI machine without a GPU: the budgets times this
+PHASE_BUDGET = 0.3 * SLOWER          # s, a click on a phase tab
+ACTION_BUDGET = 0.75 * SLOWER        # s, a ribbon button or a menu item (opens a dialog or a window)
 JOB_KEYS = {"mesh", "mesh_all", "check", "solve"}           # start background jobs: not a click to time here
 SKIP_MENU = {"E&xit", "&Language"}                         # closes the window / switches the language of the process
 
