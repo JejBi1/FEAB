@@ -244,6 +244,8 @@ def cancel_meshing(under: str | Path | None = None) -> int:
 def run_child(module: str, job: Path, workdir: Path, log: Path, cancel=None, cancelled: str = "meshing cancelled") -> int:
     """Run `python -m module job` with its output in `log` and return the exit code. A `cancel` callable that returns True,
     or `cancel_meshing` from another thread, ends it with MeshError(`cancelled`)."""
+    if cancel is not None and cancel():                     # cancelled before the start: a fast child would finish before
+        raise MeshError(cancelled)                          # the first check of the loop (0.2 s)
     root = str(Path(__file__).resolve().parents[2])
     env = dict(os.environ, PYTHONPATH=root + os.pathsep + os.environ.get("PYTHONPATH", ""))
     flags = 0x08000000 if os.name == "nt" else 0            # CREATE_NO_WINDOW

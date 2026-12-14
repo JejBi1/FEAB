@@ -1,0 +1,114 @@
+# Tests of FEAB on every push and pull request.
+#
+# - tests: the fast suite (pytest default, without the `slow` tests) and ruff, on Linux and Windows.
+# - ui:    the window tests (every click within its time budget, the 3D view, the schematic), on Linux and Windows.
+# The runners have no GPU. VTK needs OpenGL 3.2, so it gets software OpenGL from Mesa (llvmpipe): on Linux the Mesa of the
+# system under a virtual X display, on Windows the Mesa build of mesa-dist-win put beside python.exe (Windows looks for
+# opengl32.dll in the folder of the program first).
+# CalculiX is not installed: the tests that compare with it are skipped.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  MESA_WIN: "26.3.1"                 # https://github.com/pal1000/mesa-dist-win/releases
+  QT_QPA_PLATFORM: offscreen
+  PYTHONUTF8: "1"
+
+jobs:
+  tests:
+    name: tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: System libraries (Gmsh, Qt, VTK)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgl1-mesa-dri libglu1-mesa libgl1 libegl1 libxrender1 \
+            libxcursor1 libxft2 libxinerama1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: Software OpenGL (Mesa llvmpipe)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/pal1000/mesa-dist-win/releases/download/$env:MESA_WIN/mesa3d-$env:MESA_WIN-release-msvc.7z"
+          Invoke-WebRequest $url -OutFile mesa.7z
+          7z x mesa.7z -omesa | Out-Null
+          foreach ($f in "opengl32.dll", "libgallium_wgl.dll", "libglapi.dll") {
+            if (Test-Path "mesa\x64\$f") { Copy-Item "mesa\x64\$f" $env:pythonLocation }
+          }
+          "GALLIUM_DRIVER=llvmpipe" >> $env:GITHUB_ENV
+      - name: Install FEAB
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -c .github/constraints.txt -e ".[ui,mcp,direct,dev]" ruff
+      - name: Ruff
+        run: python -m ruff check feab feab_plugins tests
+      - name: Fast tests
+        run: python -m pytest -q -p no:cacheprovider --durations=15
+
+  ui:
+    name: window tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      FEAB_UI_TIME_SCALE: "4"        # a shared machine with software OpenGL: four times the budgets of a desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: System libraries (Gmsh, Qt, VTK, virtual display)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libglu1-mesa libgl1 libegl1 libxrender1 \
+            libxcursor1 libxft2 libxinerama1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libdbus-1-3 fonts-dejavu-core
+      - name: Software OpenGL (Mesa llvmpipe)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/pal1000/mesa-dist-win/releases/download/$env:MESA_WIN/mesa3d-$env:MESA_WIN-release-msvc.7z"
+          Invoke-WebRequest $url -OutFile mesa.7z
+          7z x mesa.7z -omesa | Out-Null
+          foreach ($f in "opengl32.dll", "libgallium_wgl.dll", "libglapi.dll") {
+            if (Test-Path "mesa\x64\$f") { Copy-Item "mesa\x64\$f" $env:pythonLocation }
+          }
+          "GALLIUM_DRIVER=llvmpipe" >> $env:GITHUB_ENV
+      - name: Install FEAB
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -c .github/constraints.txt -e ".[ui,mcp,direct,dev]"
+      - name: Window tests (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" python -m pytest -q -p no:cacheprovider -m "" tests/test_ui_*.py --durations=15
+      - name: Window tests (Windows)
+        if: runner.os == 'Windows'
+        shell: bash                     # PowerShell does not expand tests/test_ui_*.py
+        run: python -m pytest -q -p no:cacheprovider -m "" tests/test_ui_*.py --durations=15

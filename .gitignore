@@ -21,9 +21,6 @@ dist/
 .codex/
 .claude/
 
-# Results of runs of a user-licensed commercial solver: keep them local
-examples/abaqus/results/*.json
-
 # Local launchers created by installer/install.py
 /FEAB.bat
 /FEAB MCP.bat

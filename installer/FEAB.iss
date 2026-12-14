@@ -71,10 +71,10 @@ Type: filesandordirs; Name: "{app}\modules"
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#AppName}\{#AppName}"; Filename: "{app}\python\pythonw.exe"; Parameters: "-E -m feab.ui"; WorkingDir: "{app}"; IconFilename: "{app}\feab\ui\data\app.ico"
+Name: "{autoprograms}\{#AppName}\{#AppName}"; Filename: "{app}\python\pythonw.exe"; Parameters: "-E -m feab.ui"; WorkingDir: "{app}"; IconFilename: "{app}\feab\ui\data\app.ico"; AppUserModelID: "FEAB.FEAB"
 Name: "{autoprograms}\{#AppName}\{cm:Shell}"; Filename: "{app}\FEAB shell.bat"; WorkingDir: "{userdocs}"; IconFilename: "{app}\feab\ui\data\app.ico"
 Name: "{autoprograms}\{#AppName}\{cm:Docs}"; Filename: "{app}\docs\guide\README.md"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\python\pythonw.exe"; Parameters: "-E -m feab.ui"; WorkingDir: "{app}"; IconFilename: "{app}\feab\ui\data\app.ico"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\python\pythonw.exe"; Parameters: "-E -m feab.ui"; WorkingDir: "{app}"; IconFilename: "{app}\feab\ui\data\app.ico"; AppUserModelID: "FEAB.FEAB"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\python\python.exe"; Parameters: "-E ""{app}\installer\install.py"" --calculix-only --target ""{app}"""; WorkingDir: "{app}"; StatusMsg: "{cm:DownloadingCalculix}"; Tasks: calculix; Flags: waituntilterminated

@@ -1,5 +1,7 @@
 # FEAB
 
+[![tests](https://github.com/JejBi1/FEAB/actions/workflows/tests.yml/badge.svg)](https://github.com/JejBi1/FEAB/actions/workflows/tests.yml)
+
 FEAB is a finite element analysis program in Python. One project model connects geometry, meshes, materials, linked analyses, and engineering checks. You can run FEAB from the desktop window, the command line, or the Model Context Protocol (MCP) server.
 
 - Step-by-step user guide (English and Czech): [docs/guide/README.md](docs/guide/README.md)

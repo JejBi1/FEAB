@@ -1,6 +1,7 @@
 """Verify that the user guide and MCP documentation cover every analysis type, feature, calculator and command."""
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -64,5 +65,7 @@ def test_exported_html_and_pdf_exist() -> None:
     guide = ROOT / "docs" / "guide"
     for name in ("FEAB_prirucka_cs.html", "FEAB_prirucka_cs.pdf", "FEAB_guide_en.html", "FEAB_guide_en.pdf"):
         p = guide / name
+        if name.endswith(".pdf") and not p.is_file() and os.environ.get("CI"):
+            continue                                      # git ignores *.pdf: a fresh checkout (CI) has only the HTML
         assert p.is_file(), f"Missing exported guide {p}"
         assert p.stat().st_size > 10_000, f"Exported guide {p} looks empty"
