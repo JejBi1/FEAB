@@ -79,6 +79,7 @@ def _analysis_types_now() -> dict:
     types = {k: {"group": group_of(k), "physics": m.PHYSICS, "settings": dict(m.SETTINGS),
                  "choices": {a: list(b) for a, b in getattr(m, "CHOICES", {}).items()}, "text": list(getattr(m, "TEXT_SETTINGS", ())),
                  "inputs": dict(getattr(m, "INPUTS", {})),
+                 **({"settings_help": dict(m.SETTINGS_HELP)} if getattr(m, "SETTINGS_HELP", None) else {}),
                  "needs_mesh": not getattr(m, "SOLVES_PROJECT", False), "excitations": sorted(getattr(m, "EXCITATIONS", ())),
                  "help": _first_sentence(m.__doc__)}
              for k, m in TYPES.items()}

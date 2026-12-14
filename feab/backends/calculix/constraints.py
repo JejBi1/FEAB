@@ -158,10 +158,12 @@ def model_cards(p: Plan) -> str:
     return "".join(out)
 
 
-def step_cards(p: Plan, fac: float, preload_step: bool, first: bool, anchors: np.ndarray | None = None) -> str:
+def step_cards(p: Plan, fac: float, preload_step: bool, first: bool, anchors: np.ndarray | None = None,
+               extra_g: np.ndarray | None = None) -> str:
     """The boundary conditions and loads of the constraints in a step (after the *BOUNDARY / *CLOAD of the step, whose
     OP=NEW drops the earlier ones): the unused components of the auxiliary nodes, the anchors, the held extra DOFs, Z.
-    `anchors` (b,) = the anchor displacements g of a preload job: the anchors at 0 and the load k g on the axial node."""
+    `anchors` (b,) = the anchor displacements g of a preload job: the anchors at 0 and the load k g on the axial node.
+    `extra_g` (3 nx,) = the values of the held extra DOFs in this step's load case (default: those of the supports)."""
     con, n = p.con, p.n
     aux = [r[0] for rows in p.modes for r in rows] + [i for a in p.axial for i in a[:2]] + ([p.z_node] if p.z_node else [])
     bc = [f"{i}, 2, 3\n" for i in aux]
@@ -179,7 +181,8 @@ def step_cards(p: Plan, fac: float, preload_step: bool, first: bool, anchors: np
         else:                               # a preloaded bolt but no preload step: not reached (the preload step is first)
             fixed_anchor.append(f"{a}, 1, 1\n")
     held = np.nonzero(con.extra_fixed)[0]
-    bc += fixed_anchor + [f"{n + d // 3 + 1}, {d % 3 + 1}, {d % 3 + 1}, {_f(fac * con.extra_g[d])}\n" for d in held]
+    xg = con.extra_g if extra_g is None else extra_g
+    bc += fixed_anchor + [f"{n + d // 3 + 1}, {d % 3 + 1}, {d % 3 + 1}, {_f(fac * xg[d])}\n" for d in held]
     if p.z_node:
         bc.append(f"{p.z_node}, 1, 1, {_f(fac)}\n")
     out = "*BOUNDARY\n" + "".join(bc)

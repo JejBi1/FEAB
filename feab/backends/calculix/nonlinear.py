@@ -300,7 +300,9 @@ def write_nonlinear_deck(dm: DiscreteModel, path: str | Path, seq: list[tuple[in
                    f"*STEP, INC={int(max_inc)}{nl}\n*STATIC\n{_f(dt0)}, {_f(1.0)}, {_f(dt_min)}, {_f(dt_max)}\n"
                    + controls + deck.load_cards(dm, max(k, 0), op, dT, fac if k >= 0 else 0.0)
                    + ("*BOUNDARY\n" + "".join(grounds) if grounds else "")
-                   + (ccxcon.step_cards(cp, fac if k >= 0 else 0.0, k < 0, j == 0, anchors) if cp is not None else "")
+                   + (ccxcon.step_cards(cp, fac if k >= 0 else 0.0, k < 0, j == 0, anchors,
+                                        dm.arrays["case_extra_g"][:, k] if k >= 0 and "case_extra_g" in dm.arrays else None)
+                      if cp is not None else "")
                    + outputs + "*END STEP\n")
         if T and k >= 0:                                  # creep under the loads of the step (they stay, no OP=NEW)
             dtc = min(dt0, creep_dt_max)

@@ -1484,6 +1484,14 @@ Patří sem i hyperelastické materiály (pryž, elastomery) a Nortonovo tečen�
   zatěžovací stav jednou, součinitel 1). Krok použije součinitel x (zatížení stavu, předepsané posuvy, změnu teploty stavu).
   Zatížení kroku nahradí zatížení předchozího kroku a roste lineárně s časem kroku (řízení zatížením).
   Stav (napětí, plastické přetvoření) přechází do dalšího kroku. Všechny kroky jsou v JEDNÉ úloze CalculiX.
+- Předepsané hodnoty po krocích: podpory drží ve všech krocích tytéž stupně volnosti, hodnota se může měnit podle
+  zatěžovacího stavu. Zatížení `remote_displacement` (výběr a bod podpory `remote_support`) nastaví hodnotu držených složek
+  jejího referenčního bodu, `case_displacement` hodnotu držených složek podpory `displacement`, a to v krocích svého stavu;
+  krok jde lineárně od hodnoty na konci předchozího kroku. Příklad (zdvih s momentem pružiny): remote_support hlavy drží jen
+  uz; stav Hold = remote_displacement uz 0 + remote_force M0, stav Lift = remote_displacement uz 5,5 + remote_force M1,
+  `sequence` "Hold*1, Lift*1". remote_force na stejném výběru a bodě působí na tentýž referenční uzel (moment nesou volná
+  natočení). Tato zatížení bere jen nonlinear_static; ostatní typy je odmítnou (jedna hodnota drženého stupně volnosti pro
+  všechny stavy).
 - Kontakt (spojení `contact`: výběry ploch `slave`, `master`, `mu`, `stiffness`): penaltový kontakt plocha-plocha
   programu CalculiX [1, 5]. Normálový směr: lineární závislost tlak-přesah p = K g, K = `stiffness` nebo 10 x nejmenší E
   modelu na mm. Tečný směr: Coulombovo tření |tau| <= mu p se strmostí ulpění lambda = K / 100 (`*FRICTION`); mu = 0 =

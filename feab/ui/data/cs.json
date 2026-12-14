@@ -2201,5 +2201,11 @@
   "Opening the window...": "Otevírání okna...",
   "Starting the 3D view...": "Spouštění 3D zobrazení...",
   "Loading the analysis types...": "Načítání typů analýz...",
-  "Opening the project...": "Otevírání projektu..."
+  "Opening the project...": "Otevírání projektu...",
+  "The value of displacement components that a `displacement` support holds on the same nodes, in this load case (the steps of a nonlinear_static analysis: a displacement that changes from step to step). An empty component keeps the value of the support; every named component must be held by a support (global axes).": "Hodnota složek posuvu, které na týchž uzlech drží podpora `displacement`, v tomto zatěžovacím stavu (kroky analýzy nonlinear_static: posuv, který se mění krok od kroku). Prázdná složka si ponechá hodnotu podpory; každou zadanou složku musí držet podpora (globální osy).",
+  "Prescribed displacement in a load case (nonlinear_static)": "Předepsaný posun ve stavu (nonlinear_static)",
+  "The value of the reference point of a `remote_support` (the same selection and point) in this load case: the support decides which components are held, this load sets their value in the steps of this case (a remote displacement that changes from step to step: a lift 0 -> 5.5 mm after a step at 0). An empty component keeps the value of the support. Only nonlinear_static takes it (one *BOUNDARY per step); a step ramps the value from the end of the previous step.": "Hodnota referenčního bodu podpory `remote_support` (stejný výběr a bod) v tomto zatěžovacím stavu: podpora určuje, které složky jsou drženy, toto zatížení nastaví jejich hodnotu v krocích tohoto stavu (vzdálený posuv, který se mění krok od kroku: zdvih 0 -> 5,5 mm po kroku v 0). Prázdná složka si ponechá hodnotu podpory. Bere ho jen nonlinear_static (jeden *BOUNDARY v každém kroku); krok mění hodnotu lineárně od konce předchozího kroku.",
+  "Remote displacement in a load case (nonlinear_static)": "Vzdálený posuv ve stavu (nonlinear_static)",
+  "Selection of faces of a remote_support": "Výběr ploch podpory remote_support",
+  "Reference point of that remote_support (none = the area centroid)": "Referenční bod té podpory remote_support (žádný = těžiště ploch)"
 }

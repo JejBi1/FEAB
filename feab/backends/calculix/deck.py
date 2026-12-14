@@ -206,7 +206,8 @@ def load_cards(dm: DiscreteModel, k: int, op: str, dT, fac: float = 1.0) -> str:
     """*BOUNDARY, *CLOAD and *TEMPERATURE of a step: fac x the prescribed values, forces and dT of load case k (the
     temperature T_ref + fac dT with temperature-dependent materials, `reference_temperature`)."""
     fixed = np.nonzero(dm.fixed)[0]
-    out = boundary_card(fixed, fac * dm.g[fixed], op) + cload_card(fac * dm.F[:, k], op)
+    g = dm.arrays["case_g"][:, k] if "case_g" in dm.arrays else dm.g        # values per load case (`discrete._add_case_values`)
+    out = boundary_card(fixed, fac * g[fixed], op) + cload_card(fac * dm.F[:, k], op)
     if dT is not None:
         out += temperature_card(dm, fac * dT[:, k])
     return out

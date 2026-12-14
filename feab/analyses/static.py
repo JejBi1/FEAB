@@ -52,6 +52,8 @@ from feab.post import EquilibriumError, StaticResults, equilibrium_tol, imbalanc
 
 PHYSICS = "structural"
 SETTINGS: dict[str, float | None] = {"equilibrium_tol": 1e-6}      # setting -> default (None = required)
+SETTINGS_HELP = {"equilibrium_tol": "the largest relative imbalance |K u - F| / (sum |F| + sum |reactions|) of the free DOFs; "
+                                    "a failure names the nodes with the largest residual (flat elements: check_setup)"}
 CONSTRAINTS = True                          # eliminates constraint equations between nodes (bolts: `_space.Space`)
 HEX20 = True                                # a hex20 / wedge15 mesh is solved in CalculiX (`_hex`)
 TEMPERATURE_FIELD = True                    # temperature-dependent materials on the temperature field of the cases (`_by_temperature`)
