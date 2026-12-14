@@ -27,10 +27,13 @@ CalculiX rozkládá v každém kroku znovu; FEAB ne.
 2. Teplotní síly stavů se změnou teploty ([jádro: thermal_strain](kernel.md#thermal_strain)).
 3. Jeden rozklad rslab s plánem paměti; jedno řešení všech sloupců se zpřesněním.
 4. Dopočet napětí a vnitřních sil; reakce; kontrola rovnováhy.
-Nastavení: žádná. Předpoklady: lineárně pružný izotropní materiál, malé posuvy.
+Nastavení: `equilibrium_tol` 1e-6 (také u shell_static a twod_static). Předpoklady: lineárně pružný izotropní materiál, malé
+posuvy.
 
 ### Kontroly
-- Nerovnováha nad 1e-6: `EquilibriumError`, bez výsledku.
+- Nerovnováha nad `equilibrium_tol` (výchozí 1e-6): `EquilibriumError`, bez výsledku; zpráva uvádí 3 uzly s největším
+  reziduem (souřadnice, díl, podíl na celku). Když většinu nese pár uzlů, jde o místní vadu, obvykle ploché prvky
+  (`mesh_degenerate` v kontrole nastavení), ne o příliš přísnou mez.
 - Matice není pozitivně definitní (volné těleso, mechanismus): `SolverError`.
 - Strukturální analýza bez podpory se odmítne před sestavením.
 

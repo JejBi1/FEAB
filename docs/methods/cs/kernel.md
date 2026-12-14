@@ -1042,7 +1042,9 @@ Meze (konstanty `feab/mesh/quality.py`):
   vektorové součiny rozepsané). Síť bez čtyřstěnů (hex20, plošné díly) dá prázdný výsledek.
 - `mesh_quality_of(mesh)` drží výsledek na objektu sítě: jeden výpočet na vygenerovanou síť (sezení drží jeden objekt sítě na
   klíč sítě), jakkoli často kontrola nastavení běží.
-- `check_setup`: převrácený prvek = chyba `mesh_inverted`; poměr Jacobiánů pod 0,1 = varování `mesh_distorted`; špatný tvar
+- `check_setup`: převrácený prvek = chyba `mesh_inverted`; plochý prvek (poměr poloměrů pod 1e-6 nebo úhel mezi stěnami nad
+  179°, typicky hrana jednoho tělesa ležící ve stěně dotýkajícího se tělesa) = chyba `mesh_degenerate` s díly, nejhorším prvkem
+  a kvádrem, ve kterém všechny leží (hlásí je i příkaz `mesh`); poměr Jacobiánů pod 0,1 = varování `mesh_distorted`; špatný tvar
   v 1 % prvků nebo více = varování `mesh_poor_shape`, méně = poznámka. Každá zpráva uvádí počet, nejhorší prvek s polohou
   a nápravu: jemnější síť nebo místní zjemnění, `curvature_elements`, `high_order_optimize` nebo `second_order_linear`,
   odstranění drobných prvků geometrie.

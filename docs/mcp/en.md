@@ -100,7 +100,7 @@ Named meshes: `feab_add_mesh(name, copy_from, settings)`, `feab_set_mesh(mesh, s
 static, modal and nonlinear_static (in CalculiX); the other analyses and the tet10 post-processing refuse it. Element quality of a generated
 mesh: `feab_mesh_quality(mesh, per_element, worst)` (read-only; Jacobian ratio, radius ratio, dihedral angles: the counts below the
 thresholds per part and the worst elements with their place; the arrays of all elements only with `per_element=true`).
-`feab_check_setup` reports inverted elements as an error and distorted or many badly shaped ones as a warning. A temperature_field or a
+`feab_check_setup` reports inverted and flat (degenerate) elements as an error and distorted or many badly shaped ones as a warning. A temperature_field or a
 base_state of modal / buckling on another mesh is interpolated (tet10 shape functions); the other links need one mesh.
 Refinement at the stress peaks of a static result: `feab_refine_hot_spots`; a mesh convergence series with Richardson
 extrapolation and the GCI: `feab_convergence`.

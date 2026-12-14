@@ -100,7 +100,7 @@ a `face_sizes`), `feab_set_analysis_mesh(analysis, mesh)`, `feab_list_meshes`, `
 static, modal a nonlinear_static (v CalculiXu); ostatní analýzy a vyhodnocení pro tet10 ji odmítnou. Kvalita prvků
 vygenerované sítě: `feab_mesh_quality(mesh, per_element, worst)` (jen čte; poměr Jacobiánů, poměr poloměrů, úhly mezi stěnami:
 počty pod mezemi po dílech a nejhorší prvky s polohou; pole všech prvků jen s `per_element=true`). `feab_check_setup` hlásí
-převrácené prvky jako chybu a zdeformované nebo mnoho špatně tvarovaných jako varování. Vazba temperature_field
+převrácené a ploché (degenerované) prvky jako chybu a zdeformované nebo mnoho špatně tvarovaných jako varování. Vazba temperature_field
 nebo base_state analýzy modal / buckling na jinou síť se interpoluje (tvarové funkce tet10); ostatní vazby potřebují jednu síť.
 Zjemnění v místech špiček napětí statického výsledku: `feab_refine_hot_spots`; řada sítí pro konvergenci s Richardsonovou
 extrapolací a GCI: `feab_convergence`.

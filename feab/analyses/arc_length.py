@@ -51,6 +51,7 @@ class ArcLengthError(ValueError):
 @dc.dataclass
 class ArcLengthResults(StaticResults):
     path: dict | None = None             # load_factor (k,), monitor_mm (k, 3), negative_pivots (k,), max_u_mm (k,)
+    DICTS = {"path": "path_"}            # saved as the arrays 'path_<key>' (a dict would be an object array: no pickle)
 
     def summary(self) -> dict:
         out = super().summary()

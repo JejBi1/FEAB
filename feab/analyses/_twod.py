@@ -23,7 +23,7 @@ from feab.backends.calculix.deck import elastic_constants
 from feab.discrete import DiscreteModel, DiscretizationError, part_materials
 from feab.kernel.elements import iso_C
 from feab.kernel.recovery import von_mises
-from feab.post import EQUILIBRIUM_TOL, EquilibriumError, StaticResults, support_reactions
+from feab.post import EquilibriumError, equilibrium_tol, StaticResults, support_reactions
 
 PHYSICS = "twod"
 KINDS = ("axisymmetric", "plane_stress", "plane_strain")
@@ -299,8 +299,8 @@ def solve_static(dm, threads: int = 0) -> StaticResults:
         glob[name] = ({"axial_force_residual_N": float(fsum[1])} if axi else
                       {"force_residual_N": [float(c) for c in fsum], "moment_residual_Nmm": msum})
     worst = max(balance.values())
-    if worst > EQUILIBRIUM_TOL:
-        raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {EQUILIBRIUM_TOL:.0e})")
+    if worst > equilibrium_tol(dm):
+        raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {equilibrium_tol(dm):.0e})")
     info = {**_shell.ccx_info(winfo, rinfo, t0), "balance": glob, **dm.info,
             "note": "U and RF from the .dat (7 significant digits), stresses from the .frd (6 digits). Reactions are totals "
                     "over the whole circumference or the whole thickness; axisymmetric: "

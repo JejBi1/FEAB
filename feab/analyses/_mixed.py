@@ -397,7 +397,7 @@ def _common_pattern(n: int, mats) -> tuple[np.ndarray, np.ndarray, list[np.ndarr
 def solve_static(dm, budget_gb=None):
     from feab.analyses.shell_static import ShellStaticResults
     from feab.kernel.solver import Factorization, SolverError
-    from feab.post import EQUILIBRIUM_TOL, EquilibriumError
+    from feab.post import EquilibriumError, equilibrium_tol
     t0 = time.perf_counter()
     if not len(dm.case_names) or not (np.abs(dm.F).any() or np.abs(dm.g).any()):
         raise DiscretizationError("shell_static needs a load case with a load or a prescribed displacement")
@@ -452,8 +452,8 @@ def solve_static(dm, budget_gb=None):
         moments[name] = {"force_residual_N": [float(c) for c in fsum], "moment_residual_Nmm": [float(c) for c in msum],
                          "moment_imbalance": float(np.linalg.norm(msum) / (scale * size))}
     worst = max(balance.values())
-    if worst > max(EQUILIBRIUM_TOL, RES_TOL):
-        raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {EQUILIBRIUM_TOL:.0e}); the model may "
+    if worst > max(equilibrium_tol(dm), RES_TOL):
+        raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {equilibrium_tol(dm):.0e}); the model may "
                                "be a mechanism under this load (a shell joined to a solid along a line is a hinge with the "
                                "joint 'hinge')")
     St, Sm, Sb, nrm = _shell_stresses(dm, s, ug)

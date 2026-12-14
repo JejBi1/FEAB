@@ -35,7 +35,7 @@ from feab.kernel import integrate
 from feab.kernel.elements import iso_C
 from feab.kernel.recovery import von_mises
 from feab.model import SchemaError
-from feab.post import EQUILIBRIUM_TOL, EquilibriumError
+from feab.post import EquilibriumError, equilibrium_tol
 
 PHYSICS = "shell"
 RIGID_REL = 1e-6           # free body: |lambda| below RIGID_REL * the largest |lambda| of the run is a rigid-body mode
@@ -565,7 +565,7 @@ def solve_static(dm, threads: int = 0):
         if not dm.info.get("settings", {}).get("keep_files"):
             shutil.rmtree(wd, ignore_errors=True)
     worst = max(balance.values())
-    if worst > EQUILIBRIUM_TOL:
+    if worst > equilibrium_tol(dm):
         hint = ("; a shell joined to a solid along a line is a hinge about that line (the solid nodes have no rotation): "
                 "the model may be a mechanism under this load - hold the shell otherwise or join it over an area"
                 if len(dm.tets) else "")
@@ -573,7 +573,7 @@ def solve_static(dm, threads: int = 0):
             hint += ("; a beam joined to a shell at one node turns freely about the shell normal (the expanded shell gives "
                      "the joint no stiffness about the normal): join it along a line of the shell (a stiffener), or to "
                      "two or more shell nodes")
-        raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {EQUILIBRIUM_TOL:.0e}){hint}")
+        raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {equilibrium_tol(dm):.0e}){hint}")
     worst_m = max((m["moment_imbalance"] for m in moments.values() if m["moment_imbalance"] is not None), default=0.0)
     if worst_m > MOMENT_TOL:
         raise EquilibriumError(f"moment balance check failed: imbalance {worst_m:.2e} (limit {MOMENT_TOL:.0e})")

@@ -171,6 +171,21 @@ def test_check_setup_warns_on_many_slivers(tmp_path):
     assert r["mesh_poor_shape"][0]["level"] == "warning" and "6 of 6" in r["mesh_poor_shape"][0]["message"]
 
 
+def test_check_setup_errors_on_flat_elements(tmp_path):
+    """A flat tet (radius ratio ~1e-12, a dihedral of 180 deg: an edge of one body in a face of another) is an error, not
+    a harmless note: it makes the stiffness near-singular and the equilibrium check fail."""
+    s = meshed(tmp_path)
+    m = s.cached_mesh()
+    q = mq.mesh_quality_of(m)
+    q.radius_ratio[[3, 7]] = 4e-12
+    q.max_dihedral[[3, 7]] = 180.0
+    r = rows(s)
+    row = r["mesh_degenerate"][0]
+    assert row["level"] == "error" and "2 of" in row["message"] and "'Box' (2)" in row["message"]
+    assert "worst element 3" in row["message"] or "worst element 7" in row["message"]
+    assert "mesh_poor_shape" not in r                                   # counted once, as the error
+
+
 def test_quality_is_computed_once_per_mesh(tmp_path, monkeypatch):
     calls = []
     real = mq.tet10_quality

@@ -27,10 +27,13 @@ CalculiX factors again in every step; FEAB does not.
 2. Thermal forces of the cases with a temperature change ([kernel: thermal_strain](kernel.md#thermal_strain)).
 3. One rslab factorization with the memory plan; one solve for all columns with refinement.
 4. Recovery of the stresses and the internal forces; reactions; equilibrium check.
-Settings: none. Assumptions: linear elastic isotropic material, small displacements.
+Settings: `equilibrium_tol` 1e-6 (also of shell_static and twod_static). Assumptions: linear elastic isotropic material, small
+displacements.
 
 ### Checks
-- Equilibrium imbalance above 1e-6: `EquilibriumError`, no result.
+- Equilibrium imbalance above `equilibrium_tol` (default 1e-6): `EquilibriumError`, no result; the message names the 3 nodes
+  with the largest residual (coordinates, part, share of the total). A few nodes holding most of it = a local defect, usually
+  flat elements (`mesh_degenerate` of the setup check), not a too strict limit.
 - Not positive definite (a free body, a mechanism): `SolverError`.
 - A structural analysis without a support is refused before the assembly.
 

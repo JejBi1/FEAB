@@ -124,6 +124,27 @@ def _mesh_quality(out: "_Items", mesh, name: str) -> None:
     if jac:
         out.warn("mesh_distorted", item, f"{jac} of {q.n} elements have a Jacobian ratio below {mq.JACOBIAN_POOR} ({where(q.jacobian_poor)}): "
                                          f"curved or shifted mid-side nodes, wrong stresses there. Fix: {_FIX}")
+    flat = q.degenerate
+    n_flat = int(flat.sum())
+    if n_flat:
+        idx = np.flatnonzero(flat)
+        parts = getattr(mesh, "tet_part", None)
+        names = list(getattr(mesh, "part_names", []) or [])
+        in_parts = ""
+        if parts is not None and names:
+            ids, cnt = np.unique(np.asarray(parts)[idx], return_counts=True)
+            in_parts = " in " + ", ".join(f"'{names[i] if 0 <= i < len(names) else i}' ({c})" for i, c in zip(ids, cnt))
+        e = int(idx[np.argmin(q.radius_ratio[idx])])
+        box = q.centroid[idx]
+        out.error("mesh_degenerate", item,
+                  f"{n_flat} of {q.n} elements are flat (radius ratio < {mq.RADIUS_RATIO_DEGENERATE:g} or a dihedral angle > "
+                  f"{mq.DIHEDRAL_MAX_DEGENERATE:g} deg){in_parts}; worst element {e} at ({', '.join(f'{c:.4g}' for c in q.centroid[e])}), "
+                  f"radius ratio {q.radius_ratio[e]:.2g}; all within x {box[:, 0].min():.4g}..{box[:, 0].max():.4g}, "
+                  f"y {box[:, 1].min():.4g}..{box[:, 1].max():.4g}, z {box[:, 2].min():.4g}..{box[:, 2].max():.4g}. The stiffness "
+                  "is near-singular there: the equilibrium check fails or the results are wrong. Usual cause: an edge or a face of "
+                  "one body lies exactly in a face or an edge of a touching body (coincident edges after the conformal join); "
+                  "shift or resize one of the bodies slightly, or split the face. Command mesh_quality lists them")
+        shape -= int((flat & q.shape_poor).sum())
     if shape:
         share = shape / q.n
         text = (f"{shape} of {q.n} elements ({100 * share:.2g} %) have a poor shape (radius ratio < {mq.RADIUS_RATIO_POOR} or a dihedral "

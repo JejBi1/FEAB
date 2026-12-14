@@ -151,6 +151,44 @@ def reactions_and_balance(dm, Fint: np.ndarray, free: np.ndarray, extra_scale=No
     return reactions, balance
 
 
+def equilibrium_tol(dm) -> float:
+    """The limit of the relative imbalance of a linear solve: the analysis setting `equilibrium_tol` (when it has one and it is
+    set), else EQUILIBRIUM_TOL."""
+    v = ((getattr(dm, "info", None) or {}).get("settings") or {}).get("equilibrium_tol")
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return EQUILIBRIUM_TOL
+    return v if v > 0 else EQUILIBRIUM_TOL
+
+
+def imbalance_where(dm, R: np.ndarray, free: np.ndarray, top: int = 3) -> str:
+    """Where the out-of-balance forces of a failed equilibrium check sit: the `top` nodes with the largest residual |R| on
+    their free DOFs (R (3n,) = internal - external force of one case), with their coordinates and part, as a sentence."""
+    free = np.asarray(free)[: len(R)] >= 0
+    r = np.where(free, np.abs(R), 0.0).reshape(-1, 3)
+    mag = np.linalg.norm(r, axis=1)
+    if not len(mag) or not mag.max() > 0:
+        return ""
+    idx = np.argsort(-mag)[:top]
+    ep = (getattr(dm, "arrays", None) or {}).get("elem_part")
+    names = list(((getattr(dm, "info", None) or {}).get("mesh") or {}).get("parts") or [])
+    tets = getattr(dm, "tets", None)
+    rows = []
+    for i in idx:
+        if not mag[i] > 0:
+            break
+        p = ""
+        if ep is not None and tets is not None and len(tets) == len(ep):
+            hit = np.flatnonzero((tets == i).any(axis=1))
+            if len(hit) and 0 <= int(ep[hit[0]]) < len(names):
+                p = f" '{names[int(ep[hit[0]])]}'"
+        rows.append(f"node {int(i) + 1}{p} at ({', '.join(f'{c:.4g}' for c in dm.nodes[i])}) {mag[i]:.3g} N")
+    share = float(mag[idx].sum() / mag.sum())
+    return (f"; largest residuals: {'; '.join(rows)} ({100 * share:.0f} % of the total; a few nodes = a local defect such as "
+            "flat elements, check_setup mesh_degenerate)")
+
+
 def support_reactions(dm, R: np.ndarray) -> dict:
     """{support: [Fx, Fy, Fz]} = the sum of the DOF forces R (3n,) over the DOFs of every support."""
     out = {}
