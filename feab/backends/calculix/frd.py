@@ -372,6 +372,31 @@ class FrdFile:
         return Block(ref.name, comps, ref.numstp, ref.time, ids, vals)
 
 
+def read_nodes(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
+    """The node block ('2C') of an ASCII .frd: (node ids (k,), coordinates (k, 3)). The block is read line by line from the
+    start of the file (it comes before the results), the coordinates are the last 3 fixed columns of 12 characters."""
+    ids, xyz = [], []
+    inside = False
+    with open(path, "rb") as fh:
+        for raw in fh:
+            ln = raw.rstrip(b"\r\n")
+            if not inside:
+                if ln.lstrip().startswith(b"2C"):
+                    inside = True
+                elif ln.lstrip().startswith(b"100C"):
+                    break
+                continue
+            if ln.startswith(b" -3"):
+                break
+            if ln.startswith(b" -1"):
+                body = ln[3:]
+                ids.append(int(body[:-3 * W]))
+                xyz.append([float(body[-3 * W + i * W:len(body) - 3 * W + (i + 1) * W] or 0) for i in range(3)])
+    if not inside:
+        raise DeckError(f"{path}: no node block (2C) in the .frd")
+    return np.asarray(ids, np.int64), np.asarray(xyz, float).reshape(-1, 3)
+
+
 def read_frd(path: str | Path, names=None) -> list[Block]:
     """All nodal result blocks of an ASCII .frd in file order (only those named in `names` when it is given)."""
     with FrdFile(path) as f:

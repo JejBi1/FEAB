@@ -230,12 +230,15 @@ def material_models(dm: DiscreteModel, plasticity: bool) -> tuple[list, dict, li
     return names, mdata, tables, rules, extras, notes
 
 
-def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0,
-          workdir: str | Path | None = None, keep_files: bool = False) -> NonlinearResults:
+def deck_plan(dm: DiscreteModel) -> dict:
+    """What the CalculiX deck of a nonlinear static model is made of (shared by `solve` and the deck export
+    `feab.app.calculix_io.export_calculix`): the settings `st`, the material models (names, mdata, tables, rules, extras,
+    notes, creeping), the steps `seq` and their names `snames` (the bolt preload step first), the deck options `opts`,
+    the NLGEOM forced by a material (`forced`, `nlgeom_forced`) and the model of the deck `deck_dm` (the nodes moved by
+    the imperfection)."""
     from feab.backends.calculix import nonlinear as ccxnl
     from feab.backends.calculix.deck import DeckError
     st = {**SETTINGS, **dm.info.get("settings", {})}
-    t0 = time.perf_counter()
     names, mdata, tables, rules, extras, notes = material_models(dm, bool(float(st["plasticity"])))
     creep_time = float(st["creep_time"])
     creeping = [nm for nm, x in zip(names, extras) if x[1]]
@@ -259,12 +262,26 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
             "creep_dt_max": float(st["creep_max_increment"])}
     if not dm.supported and not any(c.get("ground") for c in dm.info.get("contacts") or []):
         raise DeckError("nonlinear_static needs a support")
+    imp = dm.arrays.get("imperfection")
+    deck_dm = dm if imp is None else dc.replace(dm, nodes=dm.nodes + np.asarray(imp, float))   # the imperfect geometry
+    return {"st": st, "names": names, "mdata": mdata, "tables": tables, "rules": rules, "extras": extras, "notes": notes,
+            "creeping": creeping, "seq": seq, "snames": snames, "opts": opts, "forced": forced, "nlgeom_forced": nlgeom_forced,
+            "deck_dm": deck_dm, "imperfection": imp}
+
+
+def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0,
+          workdir: str | Path | None = None, keep_files: bool = False) -> NonlinearResults:
+    from feab.backends.calculix import nonlinear as ccxnl
+    t0 = time.perf_counter()
+    pl = deck_plan(dm)
+    st, names, mdata, tables, rules, extras, notes = (pl[k] for k in ("st", "names", "mdata", "tables", "rules", "extras", "notes"))
+    creeping, seq, snames, opts, forced, nlgeom_forced = (pl[k] for k in ("creeping", "seq", "snames", "opts", "forced",
+                                                                           "nlgeom_forced"))
+    imp, deck_dm = pl["imperfection"], pl["deck_dm"]
     base = Path(workdir) if workdir else Path(os.environ.get("FEAB_CCX_WORKDIR") or tempfile.gettempdir())
     base.mkdir(parents=True, exist_ok=True)
     wd = Path(tempfile.mkdtemp(prefix="feab_ccx_nl_", dir=base))
     nthreads = int(threads or st["threads"] or 0)
-    imp = dm.arrays.get("imperfection")
-    deck_dm = dm if imp is None else dc.replace(dm, nodes=dm.nodes + np.asarray(imp, float))   # the imperfect geometry
     r = ccxnl.solve_nonlinear(deck_dm, wd, seq, tables, keep_files=keep_files, deck_options=opts, threads=nthreads)
     n, ns = len(dm.nodes), r["steps_done"]
     seq, snames = seq[:ns], snames[:ns]

@@ -776,6 +776,9 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
             Ctab = _temperature_tables(ctx if ctx.dT is not None else None, mats, arrays, info, Ctab, analysis, caps)
         if ctx.constraints is not None:
             _add_constraints(ctx, analysis, caps, names, arrays, info)
+            if ctx.rigid_faces:                            # the reference points (deck export, reference histories)
+                info["reference_points"] = [{"selection": s, "point": [float(c) for c in p], "pair": int(pr)}
+                                            for (s, p), pr in ctx.rigid_faces.items()]
         if ctx.case_values:
             _add_case_values(ctx, analysis, caps, len(names), arrays, info)
         if ctx.blocks is not None:
