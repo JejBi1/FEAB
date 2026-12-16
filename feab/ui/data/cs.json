@@ -2106,6 +2106,7 @@
   "Local (spheres, face sizes)": "Lokální (koule, velikosti ploch)",
   "Mode": "Tvar",
   "Quantity frequency: the number of the elastic mode.": "Veličina frekvence: číslo pružného vlastního tvaru.",
+  "Quantity von Mises: the load case whose largest stress is tracked (an analysis with more than one case needs it).": "Veličina von Mises: zatěžovací stav, jehož největší napětí se sleduje (analýza s více stavy ho potřebuje).",
   "Number of spheres": "Počet koulí",
   "How many stress peaks get a refinement sphere.": "Kolik špiček napětí dostane kouli zjemnění.",
   "Sphere radius": "Poloměr koule",

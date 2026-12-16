@@ -698,7 +698,8 @@ Příkaz: `convergence`
 Průkaz, že výsledek nezávisí na síti (požadavek většiny norem a zákazníků na zprávu).
 
 #### Postup
-1. **Veličina**: největší von Mises, nebo frekvence tvaru (**Tvar**).
+1. **Veličina**: největší von Mises v **Zatěžovacím stavu** (analýza s více stavy ho potřebuje), nebo frekvence
+   tvaru (**Tvar**).
 2. **Počet sítí**: 3 a více dá GCI. **Poměr zjemnění** 1,3 až 2.
 3. **Zjemnění**: globální (celá síť), nebo lokální (jen koule zjemnění a velikosti ploch – rychlejší).
 4. **Spustit**. Projekt a výsledky se potom vrátí do původního stavu.
@@ -719,6 +720,7 @@ Běh trvá několik řešení.
 | Počet sítí (`levels`) | Kolik sítí se vyřeší (první je současná síť). 3 a více dá GCI. | 3 |
 | Poměr zjemnění (`ratio`) | Každá síť je tolikrát jemnější než předchozí (1,3 až 2). | 1.5 |
 | Zjemnění (`refine`) | global = všechny velikosti prvků sítě; local = jen koule zjemnění a velikosti na plochách. (`global` = Globální (celá síť), `local` = Lokální (koule, velikosti ploch)) | `global` |
+| Zatěžovací stav (`case`) | Veličina von Mises: zatěžovací stav, jehož největší napětí se sleduje (analýza s více stavy ho potřebuje). |  |
 | Tvar (`mode`) | Veličina frekvence: číslo pružného vlastního tvaru. | 1 |
 
 ### Zjemnit horká místa

@@ -110,6 +110,10 @@ def _analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str
                                                     enum=["global", "local"],
                                                     **{"x-labels": {"global": "Global (whole mesh)",
                                                                     "local": "Local (spheres, face sizes)"}}),
+                                       "case": _p("string", cases[0] if cases else "", "Load case",
+                                                  "Quantity von Mises: the load case whose largest stress is tracked "
+                                                  "(an analysis with more than one case needs it).",
+                                                  **({"enum": cases} if cases else {})),
                                        "mode": _p("integer", 1, "Mode", "Quantity frequency: the number of the elastic mode.",
                                                   minimum=1)},
                         "required": ["analysis"]},
@@ -574,8 +578,10 @@ class CommandRunnerDialog(QDialog):
                 kw = json.loads(kw.get("frame_json", "{}"))
             elif self.cmd == "set_memory_budget" and kw.get("gb") == 0:
                 kw = {"gb": None}
-            elif self.cmd == "convergence" and kw.get("quantity") != "frequency":
-                kw.pop("mode", None)
+            elif self.cmd == "convergence":
+                kw.pop("mode" if kw.get("quantity") != "frequency" else "case", None)
+                if not kw.get("case"):
+                    kw.pop("case", None)
             out = self.session.run(self.cmd, **kw)
         except (CommandError, SchemaError, ValueError, KeyError, json.JSONDecodeError) as e:
             self.txt.setPlainText(str(e))
