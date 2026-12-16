@@ -637,7 +637,8 @@ of the project and the mesh settings."""),
 Průkaz, že výsledek nezávisí na síti (požadavek většiny norem a zákazníků na zprávu).
 
 ### Postup
-1. **Veličina**: největší von Mises, nebo frekvence tvaru (**Tvar**).
+1. **Veličina**: největší von Mises v **Zatěžovacím stavu** (analýza s více stavy ho potřebuje), nebo frekvence
+   tvaru (**Tvar**).
 2. **Počet sítí**: 3 a více dá GCI. **Poměr zjemnění** 1,3 až 2.
 3. **Zjemnění**: globální (celá síť), nebo lokální (jen koule zjemnění a velikosti ploch – rychlejší).
 4. **Spustit**. Projekt a výsledky se potom vrátí do původního stavu.
@@ -653,7 +654,8 @@ Běh trvá několik řešení."""),
 Evidence that the result does not depend on the mesh (most standards and customers ask for it in the report).
 
 ### Steps
-1. **Quantity**: largest von Mises, or frequency of a mode (**Mode**).
+1. **Quantity**: largest von Mises in the **Load case** (an analysis with more than one case needs it), or frequency
+   of a mode (**Mode**).
 2. **Number of meshes**: 3 or more gives the GCI. **Refinement ratio** 1.3 to 2.
 3. **Refinement**: global (whole mesh) or local (only refinement spheres and face sizes: faster).
 4. **Run**. The project and its results are restored afterwards.

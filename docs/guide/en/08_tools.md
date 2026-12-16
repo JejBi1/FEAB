@@ -707,7 +707,8 @@ Command: `convergence`
 Evidence that the result does not depend on the mesh (most standards and customers ask for it in the report).
 
 #### Steps
-1. **Quantity**: largest von Mises, or frequency of a mode (**Mode**).
+1. **Quantity**: largest von Mises in the **Load case** (an analysis with more than one case needs it), or frequency
+   of a mode (**Mode**).
 2. **Number of meshes**: 3 or more gives the GCI. **Refinement ratio** 1.3 to 2.
 3. **Refinement**: global (whole mesh) or local (only refinement spheres and face sizes: faster).
 4. **Run**. The project and its results are restored afterwards.
@@ -728,6 +729,7 @@ assess the stress there. The run takes some solves.
 | Number of meshes (`levels`) | How many meshes are solved (the first is the current mesh). 3 or more gives the GCI. | 3 |
 | Refinement ratio (`ratio`) | Each mesh is this many times finer than the one before (1.3 to 2). | 1.5 |
 | Refinement (`refine`) | global = every element size of the mesh; local = only the refinement spheres and face sizes. (`global` = Global (whole mesh), `local` = Local (spheres, face sizes)) | `global` |
+| Load case (`case`) | Quantity von Mises: the load case whose largest stress is tracked (an analysis with more than one case needs it). |  |
 | Mode (`mode`) | Quantity frequency: the number of the elastic mode. | 1 |
 
 ### Refine Hot Spots

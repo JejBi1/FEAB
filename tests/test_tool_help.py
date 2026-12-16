@@ -85,3 +85,36 @@ def test_czech_dialog_with_help_and_correct_defaults(tmp_path):
 def test_rows_of_a_result():
     assert _extract_rows({"spots": [{"rank": 1}], "case": "A"}) == [{"rank": 1}]
     assert _extract_rows({"memory_budget_gb": 4.0}) == [{"item": "memory_budget_gb", "value": 4.0}]
+
+
+def test_convergence_dialog_chooses_the_case_of_an_analysis_with_two_cases(tmp_path):
+    """The cantilever has two load cases: the form offers them (the first is preset), so the run does not stop at
+    'choose one with case'."""
+    import json
+    import shutil
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "examples" / "cantilever.feab.json"
+    dst = tmp_path / "cantilever.feab.json"
+    shutil.copy(src, dst)
+    d = json.loads(dst.read_text(encoding="utf-8"))
+    d["mesh"] = {"size": 10.0}
+    dst.write_text(json.dumps(d), encoding="utf-8")
+    s = Session(workdir=tmp_path / "work", in_process=True)
+    try:
+        s.run("open", path=str(dst))
+        name = s.project_data().analyses[0].name
+        cases = [c.name for c in s.project_data().analysis(name).cases]
+        assert len(cases) == 2
+        s.run("solve", analysis=name)
+        dlg = CommandRunnerDialog(s, "convergence", name)
+        sc = dlg.form.values()
+        assert sc["case"] == cases[0]
+        dlg.form.set_values({"levels": 2, "case": cases[1]})
+        out = dlg.run_command()
+        assert out is not None, dlg.txt.toPlainText()
+        assert len(out["levels"]) == 2
+        assert out["extrapolated"] < 1.0           # the peak of the second case (gravity, ~0.46 MPa), not the tip force (~15)
+        dlg.close()
+    finally:
+        s.close()
