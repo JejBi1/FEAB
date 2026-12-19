@@ -288,6 +288,20 @@ class RefineFaces:
 
 
 @dc.dataclass
+class Crack:
+    """A crack in the mesh: the plane strip behind a straight front becomes a seam (its nodes are doubled, the front stays
+    closed), and the mid-side nodes next to the front move to `midside` (0.25 = quarter points, the elastic singularity
+    1 / sqrt(r)). The geometry must have faces on the strip: split the body along the crack."""
+
+    start: Vec3 = field(unit="mm", help="One end of the crack front")
+    end: Vec3 = field(unit="mm", help="The other end of the crack front")
+    direction: Vec3 = field(help="Direction of crack growth (a vector)")
+    length: float = field(unit="mm", min=1e-6, help="Length of the seam from the front back to the free surface")
+    midside: float = field(0.25, min=0.25, max=0.5, help="Position of the mid-side nodes next to the front (0.25 = quarter "
+                                                        "points, 0.5 = in the middle)")
+
+
+@dc.dataclass
 class Imprint:
     """A curve imprinted on a geometry face (the mesh follows it; the face keeps its number): a circle (center, radius) or
     a rectangle (opposite corners lo, hi on a face normal to a global axis). The patch inside is then selected by a
@@ -323,6 +337,7 @@ class MeshSettings:
     face_sizes: list[RefineFaces] = field(default_factory=list, help="Element size on selections {selection, size, transition}")
     parts: list[str] = field(default_factory=list, help="Mesh only these parts (empty = all; a submodel of one part)")
     imprints: list[Imprint] = field(default_factory=list, help="Curves imprinted on faces {face, shape, center, radius | lo, hi}")
+    cracks: list[Crack] = field(default_factory=list, help="Cracks: seam and quarter-point front {start, end, direction, length, midside}")
     geometry: Geometry | None = field(None, help="Own geometry of this mesh (a submodel of a detail; none = the project geometry)")
     element: str = field("tet10", choices=("tet10", "hex20"), help="Element type: tet10 (any solid), hex20 (structured "
                          "hexahedra and wedges of blocks with 5 or 6 faces; only analyses that run in CalculiX)")
@@ -331,7 +346,7 @@ class MeshSettings:
 
 # keys written only when they are used (a project without them is saved as before)
 OPTIONAL_MESH_KEYS = ("algorithm_2d", "threads", "curvature_elements", "high_order_optimize", "second_order_linear",
-                      "spheres", "face_sizes", "parts", "imprints", "geometry", "hex_full_integration")
+                      "spheres", "face_sizes", "parts", "imprints", "cracks", "geometry", "hex_full_integration")
 
 
 @dc.dataclass

@@ -305,5 +305,8 @@ def generate(geometry: dict, settings: dict, base: Path, workdir: Path, cancel=N
     if rc != 0 or not out.is_file():
         raise child_failed(log, rc, "meshing")
     m = Mesh.load(out)
+    if settings.get("cracks"):
+        from feab.mesh.crack import open_cracks
+        m = open_cracks(m, settings["cracks"])
     m.key = mesh_key(geometry, settings, base)
     return m

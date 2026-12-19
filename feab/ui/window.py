@@ -1024,12 +1024,14 @@ class MainWindow(QMainWindow):
         for cmd in ("path_results", "section_force", "hotspots", "error_estimate", "plasticity_assessment", "en1990_combinations", "envelope"):
             post_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
         ass_m = t.addMenu("&Assessments")
-        for cmd in ("margins", "assess_bolts", "bolt_margins", "assess_welds", "steel_check", "crack_assessment", "sine_assessment"):
+        avail = self.session.commands()                 # the optional modules bring commands of their own
+        fracture = ("stress_intensity",) if "stress_intensity" in avail else ()
+        for cmd in ("margins", "assess_bolts", "bolt_margins", "assess_welds", "steel_check", "crack_assessment", *fracture,
+                    "sine_assessment"):
             ass_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
         ver_m = t.addMenu("&Verification && Study")
         ver_cmds = ["cross_check", "verification", "reproducibility", "convergence", "refine_hot_spots", "adapt_mesh",
                     "parametric_study"]
-        avail = self.session.commands()
         for cmd in ("export_bdf", "compare_op2"):
             if cmd in avail:
                 ver_cmds.append(cmd)

@@ -104,7 +104,7 @@ with `feab_add_connection(kind='contact', slave, master, mu)`. `feab_summary` gi
 `max_contact_pressure_MPa` per step; the forces of the contact pairs are in `info.contacts`.
 
 Links: `feab_link_analysis(analysis, role, source)`, for example role `basis` to a modal analysis. The session solves the source first.
-Named meshes: `feab_add_mesh(name, copy_from, settings)`, `feab_set_mesh(mesh, settings)` (also the local refinement `spheres` and
+Named meshes: `feab_add_mesh(name, copy_from, settings)`, `feab_set_mesh(mesh, settings)` (also `cracks` = seam + quarter points, the local refinement `spheres` and
 `face_sizes`), `feab_set_analysis_mesh(analysis, mesh)`, `feab_list_meshes`, `feab_remove_mesh`. The setting `element` = "hex20" gives a structured hex20 / wedge15 mesh (every volume a block of 6 or 5 faces) used only by
 static, modal and nonlinear_static (in CalculiX); the other analyses and the tet10 post-processing refuse it. Element quality of a generated
 mesh: `feab_mesh_quality(mesh, per_element, worst)` (read-only; Jacobian ratio, radius ratio, dihedral angles: the counts below the
@@ -140,6 +140,8 @@ bend), 'cylinder' (`Ri`, `location` inside / outside, `orientation` axial / circ
 (`D`; 'surface', 'circumferential'), 'hole' (`hole_radius`, `cracks` 1 / 2, `width`; 'through'); `weld_toe` with `weld_L`
 adds M_k to a surface crack. A size outside the validity range of the solution is an error that names the limit; the
 result gives `source` and the growth history. Table of solutions: `docs/methods/en/results.md#crack_assessment`.
+A crack that is part of the mesh (optional module `feab-fracture`): `feab_stress_intensity(analysis, start, end, direction,
+case, points, radius, contours)` gives J and K_I, K_II, K_III along a straight crack front: `modules/feab-fracture/docs/en.md`.
 Units: mm, N, t, s, MPa; heat in degC, W, W/m^2, W/(m K), J/(kg K).
 
 ### Summary of remaining commands

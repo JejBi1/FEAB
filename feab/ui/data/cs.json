@@ -2214,5 +2214,11 @@
   "Leave out near": "Vynechat u",
   "Selections separated by commas: their faces and the band around them are left out (an interface or a support with singular peaks).": "Výběry oddělené čárkou: jejich plochy a pás kolem nich se vynechají (rozhraní nebo podpora se singulárními špičkami).",
   "Band width": "Šířka pásu",
-  "Width of the band left out around the selections. 0 = the smallest distance.": "Šířka pásu vynechaného kolem výběrů. 0 = nejmenší vzdálenost."
+  "Width of the band left out around the selections. 0 = the smallest distance.": "Šířka pásu vynechaného kolem výběrů. 0 = nejmenší vzdálenost.",
+  "Cracks: seam and quarter-point front {start, end, direction, length, midside}": "Trhliny: šev a čtvrtinové uzly u čela {start, end, direction, length, midside}",
+  "One end of the crack front": "Jeden konec čela trhliny",
+  "The other end of the crack front": "Druhý konec čela trhliny",
+  "Direction of crack growth (a vector)": "Směr růstu trhliny (vektor)",
+  "Length of the seam from the front back to the free surface": "Délka švu od čela zpět k volnému povrchu",
+  "Position of the mid-side nodes next to the front (0.25 = quarter points, 0.5 = in the middle)": "Poloha uzlů uprostřed hran u čela (0,25 = čtvrtinové uzly, 0,5 = uprostřed)"
 }

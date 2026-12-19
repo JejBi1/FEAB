@@ -361,6 +361,12 @@ Settings:
   the mesh follows them and the face keeps its number; a selection with a `sphere` or `box` rule then takes the patch
   (load or support patch without editing the CAD). The rules plane / box / sphere are evaluated in one place,
   `feab/mesh/rules.py`, for the mesher and for `feab.discrete.point_rules`.
+- Cracks (`MeshSettings.cracks`: {start, end, direction, length, midside}, `feab/mesh/crack.py`): the plane strip of `length`
+  behind the straight front `start` - `end` becomes a seam. The geometry must have faces there (split the body along the crack
+  plane). The nodes on the strip are doubled except on the front, the interface turns into two outer faces with one face
+  number. The mid-side nodes of the element edges that start at the front move to `midside` of the edge: 0.25 = quarter points,
+  strains like 1 / sqrt(r) [4, 5]; 0.5 = no shift. Tetrahedra touch the front with their own edge or corner, so there are no
+  collapsed faces with nodes to tie. det J = 0 at the front corners is accepted by the mesh quality check for these meshes only.
 - Geometry replacement (`replace_geometry`): the face tables of the old and the new preview are matched
   (`match_faces`: the nearest centroid within 5 % of the model size, normal within about 25 deg, area within a factor
   2, a face claimed twice goes to the nearer); the face numbers of the selections and imprints are mapped, the
@@ -377,12 +383,16 @@ The fast tests use `tests/helpers.box_mesh` (a structured tet10 mesh without Gms
 
 - `tests/test_imprint.py`: a circle r = 5 on a cube face: mesh nodes on the circle, the patch area pi r^2 to 1e-3 (without
   the imprint > 5 % off), the face number unchanged; a rectangle patch area exact to 1e-9.
+- `tests/test_crack_mesh.py`: the seam doubles the nodes of the strip and keeps the front, both faces point outward, the mid-side
+  nodes sit at 1/4, the refusals. Accuracy of K: `modules/feab-fracture`.
 - `tests/test_replace_geometry.py`: a selection and an imprint follow the top face of a box that is renumbered and
   made taller; a face that is gone empties its selection; `match_faces` refuses a flipped normal and a 5 x area.
 ### Sources
 1. C. Geuzaine, J.-F. Remacle: Gmsh: A 3-D finite element mesh generator with built-in pre- and post-processing facilities. International Journal for Numerical Methods in Engineering 79 (11), 1309-1331, 2009.
 2. C. Marot, J. Pellerin, J.-F. Remacle: One machine, one minute, three billion tetrahedra. International Journal for Numerical Methods in Engineering, 2019, doi:10.1002/nme.5987. (volume and pages not verified)
 3. Gmsh reference manual. https://gmsh.info/doc/texinfo/gmsh.html
+4. R. D. Henshell, K. G. Shaw: Crack tip finite elements are unnecessary. International Journal for Numerical Methods in Engineering 9, 495-507, 1975.
+5. R. S. Barsoum: On the use of isoparametric finite elements in linear fracture mechanics. International Journal for Numerical Methods in Engineering 10, 25-37, 1976.
 
 ## local_refinement
 

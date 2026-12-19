@@ -77,13 +77,14 @@ bash installer/install_linux.sh
 
 The installer creates `.venv`, installs launchers (`feab-cli`, `feab-ui`, `feab-mcp`), and checks system libraries for Gmsh and CalculiX.
 
-### Optional Cross-Check Modules
+### Optional Modules
 
-Install optional solver cross-check plugins into the environment when needed:
+Install the optional modules (solver cross-checks, fracture mechanics) into the environment when needed:
 
 ```bash
 pip install -e modules/feab-nastran
 pip install -e modules/feab-abaqus
+pip install -e modules/feab-fracture   # J and K_I, K_II, K_III of a meshed crack
 ```
 
 ## Usage

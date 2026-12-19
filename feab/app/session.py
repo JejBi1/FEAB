@@ -626,6 +626,8 @@ class Session:
         ms.pop("hex_full_integration", None)                  # the deck's element formulation, not the mesh
         if ms.get("element") == "tet10":                      # the key of a tet10 mesh stays as before
             ms.pop("element")
+        if not ms.get("cracks"):                               # the key of a mesh without cracks stays as before
+            ms.pop("cracks", None)
         if self.project.ignored_parts:                         # the parts left out of every mesh (set_part_state)
             ms["ignore_parts"] = list(self.project.ignored_parts)
         if ms.get("face_sizes"):

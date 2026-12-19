@@ -196,6 +196,7 @@ CS = {
     "Solver Memory Budget...": "Paměťový limit řešiče...",
     "Export Nastran BDF...": "Exportovat Nastran BDF...",
     "Compare Nastran OP2...": "Porovnat Nastran OP2...",
+    "Stress Intensity (J, K) of a Meshed Crack": "Součinitel intenzity napětí (J, K) trhliny v síti",
     "&Edit": "&Úpravy",
     "&Undo": "&Zpět",
     "&Redo": "&Znovu",
