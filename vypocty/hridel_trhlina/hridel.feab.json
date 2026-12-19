@@ -1,0 +1,222 @@
+{
+ "version": 2,
+ "geometry": {
+  "kind": "step",
+  "path": "hridel.step",
+  "feature_angle": 40.0,
+  "boxes": []
+ },
+ "mesh": {
+  "size": 5.0,
+  "min_size": 0.0,
+  "part_sizes": {},
+  "algorithm": 10,
+  "algorithm_2d": 6,
+  "threads": 1,
+  "face_sizes": [
+   {
+    "selection": "zaobleni",
+    "size": 0.7,
+    "transition": 0.0
+   }
+  ]
+ },
+ "materials": [
+  {
+   "name": "C45E",
+   "E": 210000.0,
+   "nu": 0.3,
+   "rho": 7.85e-09,
+   "alpha": 1.15e-05,
+   "k": 46.0,
+   "cp": 460.0,
+   "Re": 305.0,
+   "Rm": 580.0,
+   "plastic_Et": 0.0,
+   "plastic_curve": [],
+   "plastic_hardening": "isotropic",
+   "plastic_kinematic_share": 0.5,
+   "fatigue_SD": 0.0,
+   "fatigue_ND": 1000000.0,
+   "fatigue_k": 0.0,
+   "fatigue_k2": 0.0,
+   "en_sigma_f": 0.0,
+   "en_b": 0.0,
+   "en_eps_f": 0.0,
+   "en_c": 0.0,
+   "en_K": 0.0,
+   "en_n": 0.0,
+   "en_tau_f": 0.0,
+   "en_b0": 0.0,
+   "en_gamma_f": 0.0,
+   "en_c0": 0.0,
+   "en_k_fs": 0.0,
+   "en_sigma_y": 0.0,
+   "en_bm_s": 0.5,
+   "ply_Xt": 0.0,
+   "ply_Xc": 0.0,
+   "ply_Yt": 0.0,
+   "ply_Yc": 0.0,
+   "ply_S": 0.0
+  }
+ ],
+ "assignment": {},
+ "default_material": "C45E",
+ "selections": [
+  {
+   "name": "lozisko_A",
+   "faces": [
+    2
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "lozisko_B",
+   "faces": [
+    12
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "zatizeni_stred",
+   "faces": [
+    7
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "zaobleni",
+   "faces": [
+    4,
+    10
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  }
+ ],
+ "analyses": [
+  {
+   "name": "hridel_statika",
+   "type": "static",
+   "supports": [
+    {
+     "kind": "remote_support",
+     "selection": "lozisko_A",
+     "point": [
+      10.0,
+      0.0,
+      0.0
+     ],
+     "ux": 0.0,
+     "uy": 0.0,
+     "uz": 0.0,
+     "rx": 0.0,
+     "ry": null,
+     "rz": null
+    },
+    {
+     "kind": "remote_support",
+     "selection": "lozisko_B",
+     "point": [
+      290.0,
+      0.0,
+      0.0
+     ],
+     "ux": null,
+     "uy": 0.0,
+     "uz": 0.0,
+     "rx": null,
+     "ry": null,
+     "rz": null
+    }
+   ],
+   "connections": [],
+   "probes": [],
+   "cases": [
+    {
+     "name": "ohyb_10kN",
+     "loads": [
+      {
+       "kind": "remote_force",
+       "selection": "zatizeni_stred",
+       "F": [
+        0.0,
+        0.0,
+        -10000.0
+       ],
+       "M": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "point": [
+        150.0,
+        0.0,
+        0.0
+       ],
+       "behavior": "deformable",
+       "csys": "",
+       "curve": null
+      }
+     ],
+     "category": "",
+     "psi_class": "A",
+     "exclusive": ""
+    },
+    {
+     "name": "krut_300Nm",
+     "loads": [
+      {
+       "kind": "remote_force",
+       "selection": "zatizeni_stred",
+       "F": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "M": [
+        300000.0,
+        0.0,
+        0.0
+       ],
+       "point": [
+        150.0,
+        0.0,
+        0.0
+       ],
+       "behavior": "deformable",
+       "csys": "",
+       "curve": null
+      }
+     ],
+     "category": "",
+     "psi_class": "A",
+     "exclusive": ""
+    }
+   ],
+   "combinations": [],
+   "links": {},
+   "settings": {}
+  }
+ ],
+ "frame": null
+}

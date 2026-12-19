@@ -1,0 +1,219 @@
+{
+ "version": 2,
+ "geometry": {
+  "kind": "step",
+  "path": "ct_vzorek.step",
+  "feature_angle": 40.0,
+  "boxes": []
+ },
+ "mesh": {
+  "size": 1.5,
+  "min_size": 0.0,
+  "part_sizes": {
+   "K5_Q4": 0.2,
+   "K5_Q1": 0.2,
+   "K4_Q4": 0.2,
+   "K4_Q1": 0.2,
+   "K5_Q2": 0.2,
+   "K5_Q3": 0.2,
+   "K3_Q4": 0.2,
+   "K3_Q1": 0.2,
+   "K4_Q2": 0.2,
+   "K4_Q3": 0.2,
+   "K2_Q4": 0.2,
+   "K2_Q1": 0.2,
+   "K3_Q2": 0.2,
+   "K3_Q3": 0.2,
+   "K1_Q4": 0.2,
+   "K1_Q1": 0.2,
+   "K2_Q2": 0.2,
+   "K2_Q3": 0.2,
+   "K1_Q3": 0.2,
+   "K1_Q2": 0.2
+  },
+  "algorithm": 10,
+  "algorithm_2d": 6,
+  "threads": 1,
+  "face_sizes": [
+   {
+    "selection": "otvor_dolni",
+    "size": 0.8,
+    "transition": 0.0
+   },
+   {
+    "selection": "otvor_horni",
+    "size": 0.8,
+    "transition": 0.0
+   }
+  ],
+  "cracks": [
+   {
+    "start": [
+     -4.92947,
+     9.85322,
+     0.0
+    ],
+    "end": [
+     -4.92947,
+     9.85322,
+     10.0
+    ],
+    "direction": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "length": 13.0,
+    "midside": 0.25
+   }
+  ]
+ },
+ "materials": [
+  {
+   "name": "MATERIAL-1",
+   "E": 210000.0,
+   "nu": 0.3,
+   "rho": 7.85e-09,
+   "alpha": 0.0,
+   "k": 0.0,
+   "cp": 0.0,
+   "Re": 0.0,
+   "Rm": 0.0,
+   "plastic_Et": 0.0,
+   "plastic_curve": [],
+   "plastic_hardening": "isotropic",
+   "plastic_kinematic_share": 0.5,
+   "fatigue_SD": 0.0,
+   "fatigue_ND": 1000000.0,
+   "fatigue_k": 0.0,
+   "fatigue_k2": 0.0,
+   "en_sigma_f": 0.0,
+   "en_b": 0.0,
+   "en_eps_f": 0.0,
+   "en_c": 0.0,
+   "en_K": 0.0,
+   "en_n": 0.0,
+   "en_tau_f": 0.0,
+   "en_b0": 0.0,
+   "en_gamma_f": 0.0,
+   "en_c0": 0.0,
+   "en_k_fs": 0.0,
+   "en_sigma_y": 0.0,
+   "en_bm_s": 0.5,
+   "ply_Xt": 0.0,
+   "ply_Xc": 0.0,
+   "ply_Yt": 0.0,
+   "ply_Yc": 0.0,
+   "ply_S": 0.0
+  }
+ ],
+ "assignment": {},
+ "default_material": "MATERIAL-1",
+ "selections": [
+  {
+   "name": "otvor_dolni",
+   "faces": [
+    11
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "otvor_horni",
+   "faces": [
+    22
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  },
+  {
+   "name": "lice_trhliny",
+   "faces": [
+    5,
+    44,
+    60,
+    76,
+    90,
+    96
+   ],
+   "edges": [],
+   "points": [],
+   "parts": [],
+   "plane": null,
+   "box": null,
+   "sphere": null
+  }
+ ],
+ "analyses": [
+  {
+   "name": "CT_vzorek",
+   "type": "static",
+   "supports": [
+    {
+     "kind": "remote_support",
+     "selection": "otvor_dolni",
+     "point": [
+      -19.92947,
+      -4.87793,
+      5.0
+     ],
+     "ux": 0.0,
+     "uy": 0.0,
+     "uz": 0.0,
+     "rx": 0.0,
+     "ry": 0.0,
+     "rz": null
+    },
+    {
+     "kind": "remote_support",
+     "selection": "otvor_horni",
+     "point": [
+      -19.92947,
+      25.12207,
+      5.0
+     ],
+     "ux": 0.0,
+     "uy": null,
+     "uz": null,
+     "rx": null,
+     "ry": null,
+     "rz": null
+    }
+   ],
+   "connections": [],
+   "probes": [],
+   "cases": [
+    {
+     "name": "tah_1000N",
+     "loads": [
+      {
+       "kind": "force",
+       "selection": "otvor_horni",
+       "F": [
+        0.0,
+        1000.0,
+        0.0
+       ],
+       "curve": null
+      }
+     ],
+     "category": "",
+     "psi_class": "A",
+     "exclusive": ""
+    }
+   ],
+   "combinations": [],
+   "links": {},
+   "settings": {}
+  }
+ ],
+ "frame": null
+}
