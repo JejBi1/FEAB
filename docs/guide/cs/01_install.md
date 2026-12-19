@@ -21,7 +21,8 @@
 3. Odinstalace: **Nastavení > Aplikace > FEAB**. Vaše projekty mimo složku instalace zůstanou.
 
 Instalátor sestaví `python installer\build_exe.py` (potřebuje Inno Setup 6) do `dist\FEAB-Setup-<verze>-<commit>.exe`.
-Knihovny mají stejné verze jako vývojové `.venv`. Volitelné moduly (`modules/`) instalátor neobsahuje.
+Knihovny mají stejné verze jako vývojové `.venv`. Z volitelných modulů (`modules/`) instalátor nainstaluje
+`feab-fracture` (J a K trhliny v síti); moduly pro křížovou kontrolu s Nastranem a Abaqusem ne.
 
 ## Instalace ze ZIPu
 
@@ -40,7 +41,18 @@ Knihovny mají stejné verze jako vývojové `.venv`. Volitelné moduly (`module
 Plán instalace bez změn vypíše `python installer\install.py --dry-run`.
 Odinstalace: `Uninstall FEAB.bat` odstraní `.venv`, spouštěče a zástupce. Soubory FEAB a vaše projekty zůstanou.
 
-## Instalace na Linuxu
+## Instalace na Linuxu z jednoho souboru (bez internetu)
+
+1. Spusťte `sh FEAB-Setup-<verze>-<commit>-linux-x86_64.run`. Soubor obsahuje vlastní Python 3.11, všechny knihovny a modul
+   `feab-fracture`; Python, internet ani práva správce nepotřebuje. FEAB se uloží do `~/.local/share/FEAB`, jinou složku
+   určí `--target SLOZKA`. Nové vydání nainstalujte stejně přes staré.
+2. FEAB spustíte z nabídky aplikací nebo `~/.local/share/FEAB/feab-ui`; příkazová řádka je `feab-cli`, server MCP `feab-mcp`.
+3. Když systému chybí knihovny pro okno nebo Gmsh, instalátor je vypíše i s příkazem `apt` (návratový kód 2).
+4. Odinstalace: stejný soubor s `--uninstall`. Vaše soubory ve složce zůstanou.
+
+Instalátor sestaví `python installer/build_linux.py` (na Windows přes WSL) do `dist/`.
+
+## Instalace na Linuxu ze ZIPu
 
 1. Rozbalte balíček ZIP (`unzip FEAB-<verze>.zip`), například v domovské složce.
 2. Spusťte `bash FEAB/installer/install_linux.sh`. Skript:

@@ -21,7 +21,8 @@
 3. Uninstall: **Settings > Apps > FEAB**. Your projects outside the install folder stay.
 
 `python installer\build_exe.py` (needs Inno Setup 6) builds the setup into `dist\FEAB-Setup-<version>-<commit>.exe`.
-The libraries have the versions of the development `.venv`. The optional modules (`modules/`) are not in the setup.
+The libraries have the versions of the development `.venv`. Of the optional modules (`modules/`) the setup
+installs `feab-fracture` (J and K of a meshed crack), not the Nastran and Abaqus cross-checks.
 
 ## Install from the ZIP
 
@@ -40,7 +41,19 @@ The libraries have the versions of the development `.venv`. The optional modules
 `python installer\install.py --dry-run` prints the plan and changes nothing.
 Uninstall: `Uninstall FEAB.bat` removes `.venv`, the launchers and the shortcuts. The FEAB files and your projects stay.
 
-## Install on Linux
+## Installation on Linux from one file (no internet)
+
+1. Run `sh FEAB-Setup-<version>-<commit>-linux-x86_64.run`. The file holds its own Python 3.11, all libraries and the module
+   `feab-fracture`; it needs no Python, internet or admin rights. FEAB goes to `~/.local/share/FEAB`; `--target FOLDER` picks
+   another folder. Install a new release over the old one the same way.
+2. Start FEAB from the applications menu or with `~/.local/share/FEAB/feab-ui`; `feab-cli` is the command line, `feab-mcp` the
+   MCP server.
+3. When the system lacks libraries for the window or Gmsh, the setup lists them with the `apt` command (exit code 2).
+4. Removal: the same file with `--uninstall`. Your own files in the folder stay.
+
+`python installer/build_linux.py` (on Windows through WSL) builds the file into `dist/`.
+
+## Installation on Linux from the ZIP
 
 1. Unpack the package ZIP (`unzip FEAB-<version>.zip`), for example in your home folder.
 2. Run `bash FEAB/installer/install_linux.sh`. The script:
