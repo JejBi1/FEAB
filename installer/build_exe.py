@@ -8,7 +8,8 @@ The setup holds everything, so it installs without internet and without admin ri
 - the libraries of FEAB with the extras ui, mcp and direct (the window, the MCP server, the direct solver rslab), pinned
   to the versions of the local `.venv` (`pip freeze` as constraints) so the setup carries the tested set,
 - the FEAB files of the package (`installer/package.py`: what git tracks, without tests, tools/ and the PDFs).
-The optional modules of `modules/` are not installed (as `Install FEAB.bat` without `--modules`).
+- the optional module of MODULES (feab-fracture: needs no other program). The cross-check modules, which need Nastran or
+  Abaqus, are not installed (as `Install FEAB.bat` without `--modules`).
 
 FEAB runs from its folder, not as an installed wheel (the code finds `examples/`, `tools/` and its code digest by
 `parents[2]`), so `python/Lib/site-packages/feab.pth` puts the install folder on `sys.path` by a relative line and the
@@ -82,6 +83,8 @@ TRIM = (
 )
 # Scripts/ of the NuGet Python holds pip's .exe wrappers with an absolute path of the build machine: dropped
 TRIM_DIRS = ("Scripts",)
+
+MODULES = ("feab-fracture",)      # optional modules installed in the setup (folders of modules/)
 
 LAUNCHERS = {   # in the install folder, for the MCP configuration of a client and for a console; the window has shortcuts
     "FEAB.bat": 'start "" "%~dp0python\\pythonw.exe" -E -m feab.ui %*',
@@ -166,9 +169,9 @@ def constraints(path: Path) -> Path | None:
     return path
 
 
-def trim(pydir: Path) -> tuple[int, int]:
+def trim(pydir: Path, patterns: tuple = TRIM, dirs: tuple = TRIM_DIRS) -> tuple[int, int]:
     n = size = 0
-    for d in TRIM_DIRS:
+    for d in dirs:
         p = pydir / d
         if p.is_dir():
             for f in p.rglob("*"):
@@ -178,7 +181,7 @@ def trim(pydir: Path) -> tuple[int, int]:
             shutil.rmtree(p)
     for f in sorted(pydir.rglob("*"), reverse=True):
         rel = f.relative_to(pydir).as_posix()
-        if f.is_file() and any(fnmatch.fnmatch(rel, p) for p in TRIM):
+        if f.is_file() and any(fnmatch.fnmatch(rel, p) for p in patterns):
             n += 1
             size += f.stat().st_size
             f.unlink()
@@ -204,6 +207,7 @@ def smoke_test(py: Path, app: Path) -> dict:
             "from vtkmodules.vtkCommonCore import vtkVersion;"
             "from feab.app.results_file import code_digest;"
             "gmsh.initialize(); gmsh.finalize();"
+            "from feab.app import Session; assert 'stress_intensity' in Session.commands(), 'feab-fracture is not active';"
             "import json; print(json.dumps({'python': sys.version.split()[0], 'prefix': sys.prefix, 'feab': feab.__file__,"
             " 'version': feab.__version__, 'code_digest': code_digest(), 'numpy': numpy.__version__,"
             " 'vtk': vtkVersion.GetVTKVersion(), 'gmsh': gmsh.__version__}))")
@@ -266,6 +270,11 @@ def build(out: Path, stage: Path, iscc: str | None, compile_pyc: bool, keep: boo
     if cons:
         cmd += ["-c", str(cons)]
     run(cmd, env=env)
+    for m in MODULES:                                        # a real installation: FEAB finds a module by its entry point
+        src = app / "modules" / m
+        run([str(py), "-E", "-m", "pip", "install", "--no-deps", "--no-warn-script-location", str(src)], env=env)
+        for d in (src / "build", *src.glob("*.egg-info")):
+            shutil.rmtree(d, ignore_errors=True)
     freeze = subprocess.run([str(py), "-E", "-m", "pip", "freeze"], capture_output=True, text=True, env=env,
                             check=True).stdout
 

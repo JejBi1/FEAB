@@ -149,7 +149,7 @@ For HTTP transport, run `python -m feab.mcp --transport streamable-http --port 8
 | `feab/ui/` | PySide6 + VTK desktop window, ribbon, schematic, dialogs, calculator window, themes, and Czech localization. |
 | `feab/report/` | HTML, PDF, and DOCX calculation report generators. |
 | `feab_plugins/` | Built-in load, support, mass, contact, bolt, weld, probe, and submodel feature plugins. |
-| `modules/` | Optional plugin packages (`feab-nastran`, `feab-abaqus`). |
+| `modules/` | Optional plugin packages (`feab-nastran`, `feab-abaqus`, `feab-fracture`). |
 
 ## Tests and Verification
 
