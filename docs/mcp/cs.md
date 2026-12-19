@@ -103,7 +103,7 @@ Nelineární statika (typ `nonlinear_static`, řeší CalculiX): zpevnění mate
 a `max_contact_pressure_MPa`; síly kontaktních dvojic jsou v `info.contacts`.
 
 Vazby: `feab_link_analysis(analysis, role, source)`, například role `basis` na modální analýzu. Sezení vyřeší zdroj jako první.
-Pojmenované sítě: `feab_add_mesh(name, copy_from, settings)`, `feab_set_mesh(mesh, settings)` (také místní zjemnění `spheres`
+Pojmenované sítě: `feab_add_mesh(name, copy_from, settings)`, `feab_set_mesh(mesh, settings)` (také `cracks` = šev a čtvrtinové uzly, místní zjemnění `spheres`
 a `face_sizes`), `feab_set_analysis_mesh(analysis, mesh)`, `feab_list_meshes`, `feab_remove_mesh`. Nastavení `element` = "hex20" dá strukturovanou síť hex20 / wedge15 (každý objem blok se 6 nebo 5 stěnami), kterou berou jen
 static, modal a nonlinear_static (v CalculiXu); ostatní analýzy a vyhodnocení pro tet10 ji odmítnou. Kvalita prvků
 vygenerované sítě: `feab_mesh_quality(mesh, per_element, worst)` (jen čte; poměr Jacobiánů, poměr poloměrů, úhly mezi stěnami:
@@ -139,6 +139,8 @@ v ohybu), 'cylinder' (`Ri`, `location` inside / outside, `orientation` axial / c
 'bar' (`D`; 'surface', 'circumferential'), 'hole' (`hole_radius`, `cracks` 1 / 2, `width`; 'through'); `weld_toe`
 s `weld_L` přidá povrchové trhlině M_k. Rozměr mimo oblast platnosti řešení je chyba, která mez pojmenuje; výsledek
 uvádí `source` a historii růstu. Tabulka řešení: `docs/methods/cs/results.md#crack_assessment`.
+Trhlina, která je v síti (volitelný modul `feab-fracture`): `feab_stress_intensity(analysis, start, end, direction, case, points,
+radius, contours)` dá J a K_I, K_II, K_III podél rovného čela trhliny. Popis: `modules/feab-fracture/docs/cs.md`.
 Jednotky: mm, N, t, s, MPa; teplo ve °C, W, W/m^2, W/(m K), J/(kg K).
 
 ### Přehled dalších příkazů

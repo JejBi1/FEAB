@@ -183,9 +183,10 @@ READONLY = {"cancel", "check_setup", "status", "state", "project_graph", "summar
 
 
 def test_read_only_commands_are_marked_in_the_registry():
-    marked = {n for n in session_mod._COMMANDS if session_mod.is_readonly(n)}
+    own = {n for n, f in session_mod._COMMANDS.items() if f.__module__.startswith("feab.")}    # without the optional modules
+    marked = {n for n in own if session_mod.is_readonly(n)}
     assert marked == READONLY
-    assert all(s.readonly == (s.command in READONLY) for s in tools.tool_specs())
+    assert all(s.readonly == (s.command in READONLY) for s in tools.tool_specs() if s.command in own)
 
 
 def test_read_only_commands_answer_while_a_long_command_runs(tmp_path):
