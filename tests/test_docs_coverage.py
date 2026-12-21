@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from feab.app import Session
+from feab.app.session import command_functions
 
 ROOT = Path(__file__).resolve().parent.parent
 GUIDE_CS = ROOT / "docs" / "guide" / "cs"
@@ -41,9 +42,10 @@ def test_guide_covers_all_analyses_features_and_calculators() -> None:
         assert not missing_calcs, f"Missing calculators in {lang} guide: {missing_calcs}"
 
 
-def test_mcp_docs_cover_all_commands() -> None:
-    session = Session(in_process=True)
-    cmds = sorted(session.commands().keys())
+def test_mcp_docs_cover_command_functions() -> None:
+    published = {"feab", "feab_plugins"} | {p.parent.name for p in ROOT.glob("modules/*/feab_*/__init__.py")
+                                            if (p.parents[1] / "README.md").is_file()}    # not local modules
+    cmds = sorted(k for k, f in command_functions().items() if f.__module__.split(".")[0] in published)
     for lang, path in (("cs", MCP_CS), ("en", MCP_EN)):
         text = path.read_text(encoding="utf-8")
         missing = [c for c in cmds if c not in text]

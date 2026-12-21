@@ -25,3 +25,6 @@ dist/
 /FEAB.bat
 /FEAB MCP.bat
 /FEAB shell.bat
+
+# Local module, not published
+modules/feab-abaqus/
