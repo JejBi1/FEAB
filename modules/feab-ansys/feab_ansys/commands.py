@@ -17,12 +17,7 @@ def _model(self: Session, analysis: str, cmd: str, solve: bool):
         raise CommandError(f"{cmd}: no Ansys input for {a.type!r} yet ({', '.join(KINDS)})")
     if a.links:
         raise CommandError(f"{cmd}: an analysis with linked inputs (prestress) is not written yet")
-    if solve:
-        self.solve(analysis)
-    else:
-        for name in self.solve_order(analysis)[:-1]:
-            self._solve_one(name)
-    return a, self._discrete(a), (self.results(analysis) if solve else None)
+    return a, *self.discrete_model(analysis, solve)
 
 
 def _path(self: Session, path: str) -> Path:

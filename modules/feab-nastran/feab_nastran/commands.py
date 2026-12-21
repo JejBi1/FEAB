@@ -23,12 +23,7 @@ def _model(self: Session, analysis: str, cmd: str, solve: bool):
         raise CommandError(f"{cmd}: no Nastran export / comparison for {a.type!r} yet ({', '.join(SOL)})")
     if a.links and SOL[a.type] not in ("frequency", "random"):
         raise CommandError(f"{cmd}: an analysis with linked inputs (prestress) is not exported yet")
-    if solve:
-        self.solve(analysis)
-    else:
-        for name in self.solve_order(analysis)[:-1]:            # the sources (a heat analysis of a temperature field)
-            self._solve_one(name)
-    return a, self._discrete(a), (self.results(analysis) if solve else None)
+    return a, *self.discrete_model(analysis, solve)
 
 
 @command
