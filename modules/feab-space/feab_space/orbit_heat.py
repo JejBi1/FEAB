@@ -1,7 +1,7 @@
 """Heat on the faces of a body near a planet: sunlight reflected by the planet (albedo) and its own infrared radiation.
 
 The planet is a sphere with a diffuse surface. A face sees it as a cap of the sky of the half angle asin(R / d); the cap is
-divided into rays, each one a parallel beam (`feab.kernel.solar.Beams`, so the shadows of the model hold). The rays are
+divided into rays, each one a parallel beam (`feab.kernel.solar.Beams` of FEAB, so the shadows of the model hold). The rays are
 Gauss points in sin^2 of the angle from the centre line and equal steps around it: a flat face that sees the whole cap gets
 the exact view factor (R / d)^2 cos(lambda) with any number of rays.
 

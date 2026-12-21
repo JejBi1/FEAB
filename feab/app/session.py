@@ -1076,8 +1076,9 @@ class Session:
                 self._solve_one(name)
         return self._discrete(self.project.analysis(analysis)), (self.results(analysis) if solve else None)
 
-    def _static_assessment(self, analysis: str, cmd: str, cases):
-        """(analysis, mesh, discrete model, case names) of a solved static analysis for the bolt / weld assessments."""
+    def static_assessment(self, analysis: str, cmd: str, cases):
+        """(analysis, mesh, discrete model, case names) of a solved static analysis for the bolt / weld assessments and the
+        command modules of optional packages; `cmd` names the command in the error of an analysis that is not static."""
         a = self.project.analysis(analysis)
         if a.type != "static":
             raise CommandError(f"{cmd}: {analysis!r} is a {a.type} analysis (static is required)")
@@ -1123,63 +1124,13 @@ class Session:
         ranges F_SA(a) - F_SA(b). Returns per bolt and case the rows, utilization, warnings, the FE values and their
         origin, Phi_FE against the VDI Phi, and a table bolt x case."""
         from feab.post.bolt_assessment import BoltAssessmentError, assess
-        a, mesh, dm, names = self._static_assessment(analysis, "assess_bolts", cases)
+        a, mesh, dm, names = self.static_assessment(analysis, "assess_bolts", cases)
         try:
             from feab.mesh.split import model_mesh     # the copied nodes of open weld roots, as in the results
             return assess(self.project, model_mesh(mesh, dm), a, dm, self._results[analysis][1], names, overrides, per_bolt,
                           preload_meaning, pairs)
         except BoltAssessmentError as e:
             raise CommandError(f"assess_bolts: {e}") from None
-
-    @command(results=STATIC_RESULTS, tet10=True)
-    @_on_snapshot
-    def bolt_margins(self, analysis: str, cases: str = "", scatter: float = 0.25, F_Z: float | None = None,
-                     dF_th: float = 0.0, FOSY: float = 1.1, FOSU: float = 1.25, FOS_sep: float = 1.2, FOS_slip: float = 1.1,
-                     KM: float = 1.0, KP: float = 1.0, KQ: float = 1.0, mu: float = 0.0, q_F: float = 1.0,
-                     preload_meaning: str = "after_settlement") -> dict:
-        """Margins of safety of every FE bolt of a static analysis in the form of ECSS-E-HB-32-23 (feab/post/bolt_ecss.py):
-        separation (gapping), bolt yield and ultimate, slip (with `mu` > 0), per case from the FE force split of
-        assess_bolts (F_SA, F_PA, F_Q through the joint plane, bending M_b). Without `mu`, or when the joint slips, the bolt
-        carries F_Q in shear (yield and ultimate of tension with bending and shear). The FE preload is the nominal one: F_V,min = (1 - scatter)
-        F_V - F_Z - dF_th, F_V,max = (1 + scatter) F_V (F_Z: the VDI 2230 embedding loss unless given). Returns per bolt
-        and case the margins and the governing one, the smallest margin of every bolt and pass / fail."""
-        from feab.analytic import fasteners as fs
-        from feab.post.bolt_assessment import BoltAssessmentError, assess
-        from feab.post.bolt_ecss import BoltFactors, BoltMarginError, case_margins
-        a, mesh, dm, names = self._static_assessment(analysis, "bolt_margins", cases)
-        f = BoltFactors(scatter, FOSY, FOSU, FOS_sep, FOS_slip, KM, KP, KQ)
-        try:
-            from feab.mesh.split import model_mesh
-            ar = assess(self.project, model_mesh(mesh, dm), a, dm, self._results[analysis][1], names, {}, None, preload_meaning)
-        except BoltAssessmentError as e:
-            raise CommandError(f"bolt_margins: {e}") from None
-        meta = {(m.get("name") or f"Bolt {i + 1}"): m for i, m in enumerate(dm.info.get("constraints", {}).get("beams", []))}
-        out, worst = {}, None
-        try:
-            for name, b in ar["bolts"].items():
-                m = meta[name]
-                mat = fs.strength_class(m["bolt_class"], m["d"])
-                F_V = float(m.get("preload_N") or 0.0)
-                if not F_V > 0:
-                    raise BoltMarginError(f"bolt {name!r} has no preload")
-                rows = {}
-                for cn, c in b["cases"].items():
-                    fe = c.get("fe") or {}
-                    fz = float(F_Z) if F_Z is not None else float(c.get("result", {}).get("results", {}).get("F_Z", 0.0) or 0.0)
-                    rows[cn] = case_margins(F_V, float(fe.get("F_SA", 0.0) or 0.0), float(fe.get("F_PA", 0.0) or 0.0),
-                                            float(fe.get("F_Q", 0.0) or 0.0), float(m["A_s_mm2"]), mat.Rp02, mat.Rm, f, fz,
-                                            dF_th, mu, q_F, float(fe.get("M_b", 0.0) or 0.0))
-                gc = min(rows, key=lambda k: rows[k]["MoS_min"])
-                out[name] = {"F_V_N": F_V, "class": m["bolt_class"], "d_mm": m["d"], "A_s_mm2": m["A_s_mm2"], "cases": rows,
-                             "governing_case": gc, "MoS_min": rows[gc]["MoS_min"], "governing": rows[gc]["governing"]}
-                if worst is None or rows[gc]["MoS_min"] < worst[1]:
-                    worst = (name, rows[gc]["MoS_min"])
-        except BoltMarginError as e:
-            raise CommandError(f"bolt_margins: {e}") from None
-        import dataclasses
-        return {"analysis": analysis, "factors": dataclasses.asdict(f), "design_load_factor": f.load, "bolts": out,
-                "minimum": {"bolt": worst[0], "MoS_min": worst[1]} if worst else None,
-                "pass": worst is None or worst[1] >= 0.0}
 
     @command(results=STATIC_RESULTS, tet10=True)
     @_on_snapshot
@@ -1191,7 +1142,7 @@ class Session:
         zero) replaces `fatigue.pairs` of the welds: Miner sum of the stress differences of the cases. Open root
         (default): the contact is bonded only in the weld strips; see `limitation` and `open_root` in the result."""
         from feab.post.weld_assessment import WeldError, assess
-        a, mesh, dm, names = self._static_assessment(analysis, "assess_welds", cases)
+        a, mesh, dm, names = self.static_assessment(analysis, "assess_welds", cases)
         try:
             return assess(self.project, mesh, a, dm, self._results[analysis][1], names, pairs)
         except WeldError as e:

@@ -1,4 +1,4 @@
-"""Margins of safety in the form of ECSS-E-ST-32-10 (feab/post/margins.py, session command `margins`).
+"""Margins of safety in the form of ECSS-E-ST-32-10 (feab_space/margins.py, session command `margins`).
 
 Reference: a bar 10 x 10 x 60 mm on rollers pulled along z carries the uniform stress sigma = F / A (uniaxial, exact for
 tet10), so every margin has the closed form Re / (FOSY KM KP KQ sigma) - 1."""
@@ -6,8 +6,9 @@ import numpy as np
 import pytest
 
 from feab.app.session import CommandError
-from feab.post.margins import Factors, MarginError, governing, part_margins, qsl_vectors
+from feab_space.margins import Factors, MarginError, governing, part_margins, qsl_vectors
 from tests.test_section import bar_session
+from tests.test_temperature_coverage import held_bar_session
 
 F, A = 20000.0, 100.0                       # sigma = 200 MPa
 Re, Rm = 300.0, 450.0
@@ -114,3 +115,23 @@ def test_the_default_directions_of_the_lateral_load_miss_less_than_half_a_percen
     t = np.linspace(0, 2 * np.pi, 721)
     worst = (d @ np.array([np.cos(t), np.sin(t)])).max(axis=0).min()
     assert worst > 1 - 0.0045
+
+
+def test_margins_with_Re_of_T(tmp_path):
+    """A held bar heated by 100 K: Re(T), Rm(T) of the material table at the node temperature (from
+    tests/test_temperature_coverage.py)."""
+    s = held_bar_session(tmp_path, [{"T": 20, "Re": 300.0, "Rm": 500.0, "E": 210000.0}, {"T": 420, "Re": 100.0, "Rm": 200.0,
+                                                                                         "E": 170000.0}])
+    out = s.run("margins", analysis="A", FOSY=1.0, FOSU=1.0)
+    row = out["cases"]["Hot"][0]
+    vm = 200000 * 1.2e-5 * 100                                          # E(120) alpha dT
+    assert row["Re"] == pytest.approx(250.0) and row["T_degC"] == pytest.approx(120.0)
+    assert row["MoS_yield"] == pytest.approx(250.0 / vm - 1, rel=1e-6)
+    assert row["MoS_ultimate"] == pytest.approx(425.0 / vm - 1, rel=1e-6)
+    s.close()
+
+
+def test_the_commands_of_the_module_are_registered_read_only_where_they_only_read():
+    from feab.app import session as session_mod
+    assert session_mod.is_readonly("margins") and session_mod.is_readonly("gmat_orbit")
+    assert not session_mod.is_readonly("bolt_margins") and not session_mod.is_readonly("import_gmat")

@@ -203,7 +203,8 @@ def load_feature(data: Any, path: str = "", domain: str | None = None) -> Featur
     if cls is None or (domain is not None and cls.DOMAIN != domain):
         known = features(domain)
         where = f" in {domain}" if domain else ""
-        raise SchemaError(f"{path}: unknown feature kind {data['kind']!r}{where} (known: {', '.join(sorted(known))})")
+        hint = plugins.missing_module_hint(data["kind"]) if cls is None else ""
+        raise SchemaError(f"{path}: unknown feature kind {data['kind']!r}{where}{hint} (known: {', '.join(sorted(known))})")
     return load(cls, data, path)
 
 

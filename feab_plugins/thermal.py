@@ -33,7 +33,7 @@ STRUCT_CURVE_HELP = ("Temperature-time curve of transient / explicit_dynamics: t
                      "change from t = 0); the other analyses use factor 1")
 
 
-def _check_sides(kind: str, sides: list[str], selections: list[str]) -> None:
+def check_sides(kind: str, sides: list[str], selections: list[str]) -> None:
     if len(sides) not in (0, 1, len(selections)):
         raise SchemaError(f"{kind}: give no side, one side or one per selection")
     if bad := [s for s in sides if s not in SHELL_SIDES]:
@@ -146,7 +146,7 @@ class CavityRadiation(Feature):
     sides: list[str] = field(default_factory=list, help=SIDES_HELP)
 
     def validate(self) -> None:
-        _check_sides("cavity_radiation", self.sides, self.selections)
+        check_sides("cavity_radiation", self.sides, self.selections)
         if not self.selections:
             raise SchemaError("cavity_radiation: no selection")
         if len(self.emissivity) not in (1, len(self.selections)):
@@ -234,7 +234,7 @@ class SolarLoad(Feature):
     curve: Curve | None = field(None, help=HEAT_CURVE_HELP)
 
     def validate(self) -> None:
-        _check_sides("solar_load", self.sides, self.selections)
+        check_sides("solar_load", self.sides, self.selections)
         if not self.selections:
             raise SchemaError("solar_load: no selection")
         if len(set(self.selections)) != len(self.selections):

@@ -51,8 +51,8 @@ Rovnoměrný ohřev bez tepelné analýzy: zatížení `uniform_temperature` (`T
 
 **Družice na oběžné dráze**: zatížení `orbit_load` dá slunce se zatměním, albedo a infračervené záření planety na vnější plochy
 (`selections`, `absorptivity`, `emissivity`, tabulka `points` v osách modelu, `period`). `transient_heat` dráhu sleduje, `heat`
-bere průměr za oběh. Přidejte podporu `radiation` s okolím -270 °C. Tabulku z reportu GMATu vytvoří volitelný modul
-`feab-gmat` (nabídka Tools > Model Setup > Importovat dráhu z GMATu).
+bere průměr za oběh. Přidejte podporu `radiation` s okolím -270 °C. Zatížení i import tabulky z reportu GMATu
+(nabídka Tools > Model Setup > Importovat dráhu z GMATu) přináší volitelný modul `feab-space`.
 
 **Teplotně závislý materiál**: v dialogu materiálu skupina **Teplotní závislost** > **Teplotní tabulka**: řádky T a libovolné
 z E, nu, alpha, k, cp, Re, Rm. Mezi řádky lineárně, za koncem konstantně. Tam, kde typ analýzy tabulku nevyhodnocuje,
@@ -131,7 +131,8 @@ tření nebo pružnou podporu `elastic_support`). Metoda délky oblouku v Calcul
 
 1. Fáze **Sestava** > **Spoj** > `bolt` (viz výše), řešte `static`.
 2. Fáze **Výsledky** > **Šrouby** = posouzení podle VDI 2230 (závit, třída, předpětí z modelu, síly ze sítě).
-3. Rezervy podle ECSS-E-HB-32-23: **Nástroje > Posudky > Rezervy šroubů (ECSS)** (rozevření, kluz, mez kluzu, pevnost).
+3. Rezervy podle ECSS-E-HB-32-23 (modul `feab-space`): **Nástroje > Posudky > Rezervy šroubů (ECSS)** (rozevření, kluz, mez
+   kluzu, pevnost).
 
 **Svary** (statika se spojem `weld`):
 

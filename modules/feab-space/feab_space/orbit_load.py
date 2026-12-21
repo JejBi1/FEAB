@@ -1,6 +1,7 @@
 """Heat from the surroundings of a spacecraft on an orbit: sunlight with the eclipse, albedo and infrared radiation of the
-planet. The orbit is a table in the axes of the model; where it comes from (GMAT: the optional module `feab-gmat`, another
-program, a hand calculation) is not a matter of this feature, so a project opens without that module."""
+planet (the feature `orbit_load`; FEAB registers it through the entry point group `feab.features` when the package
+feab-space is installed). The orbit is a table in the axes of the model; where it comes from (`import_gmat`, another
+program, a hand calculation) is not a matter of this feature. A project with an orbit load needs this module."""
 from __future__ import annotations
 
 import dataclasses as dc
@@ -10,7 +11,7 @@ import numpy as np
 from feab.discrete import W, W_M2, Context
 from feab.model.schema import Feature, SchemaError, Vec3, feature, field
 from feab_plugins.common import Curve, curve_json
-from feab_plugins.thermal import SIDES_HELP, _check_sides, absorbing_faces
+from feab_plugins.thermal import SIDES_HELP, absorbing_faces, check_sides
 
 
 @dc.dataclass
@@ -48,7 +49,7 @@ class OrbitLoad(Feature):
     rings: int = field(3, min=1, max=16, help="Rays over the disc of the planet: rings, each of 12 rays")
 
     def validate(self) -> None:
-        _check_sides("orbit_load", self.sides, self.selections)
+        check_sides("orbit_load", self.sides, self.selections)
         if not self.selections or len(set(self.selections)) != len(self.selections):
             raise SchemaError("orbit_load: give at least one selection, each one once")
         for name in ("absorptivity", "emissivity"):
@@ -73,7 +74,8 @@ class OrbitLoad(Feature):
                 raise SchemaError(f"orbit_load: the distance at t = {p.time:g} s is inside the planet (it is from the centre, in km)")
 
     def discretize(self, ctx: Context) -> None:
-        from feab.kernel import orbit, solar
+        from feab.kernel import solar
+        from feab_space import orbit_heat as orbit
         nodes, mesh = ctx.mesh.nodes, ctx.mesh
         tris, _, alpha, eps = absorbing_faces(ctx, "orbit_load", self.selections, self.sides, self.absorptivity, self.emissivity)
         beams = solar.Beams(nodes, tris, mesh.tris[mesh.tri_parts[:, 1] < 0] if self.shadows else None, self.divisions)

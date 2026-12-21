@@ -377,7 +377,7 @@ The extreme, its node and governing case, the governing cases with the number of
 
 ### ECSS Margins of Safety
 
-Command: `margins`
+Command: `margins` (only with the optional module `feab-space`)
 
 *Margins of safety by ECSS-E-ST-32-10 (space): MoS on yield and ultimate for each part.*
 
@@ -446,7 +446,7 @@ of MCP / the command line.
 
 ### Bolt Margins (ECSS)
 
-Command: `bolt_margins`
+Command: `bolt_margins` (only with the optional module `feab-space`)
 
 *Bolt margins by ECSS-E-HB-32-23: joint separation, bolt yield and ultimate, slip.*
 

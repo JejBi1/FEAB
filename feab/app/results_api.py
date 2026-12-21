@@ -297,7 +297,7 @@ def view_and_mesh(session, analysis: str, nodal: bool = True):
     return describe(res, mesh.n_nodes), mesh, res
 
 
-def _case_index(view: ResultView, case) -> int | None:
+def case_index(view: ResultView, case) -> int | None:
     """Index of a case given by name, by its text number or as int; '' / None = None (all cases)."""
     if case in ("", None):
         return None
@@ -612,7 +612,7 @@ def probe_point(self, analysis: str, point: list[float], case: str = "", field: 
     if pv is not None:
         meta["stresses"] = "averaged over the elements of this part"
     view = pv if pv is not None else describe(res, mesh.n_nodes, nodes)     # the fields at the element's nodes only
-    ks = [_case_index(view, case)]
+    ks = [case_index(view, case)]
     ks = list(range(len(view.cases))) if ks == [None] else ks
     names = [_field_name(view, field)] if field else list(view.fields)
     j = view.step_index(step)
@@ -670,7 +670,7 @@ def hotspots(self, analysis: str, case: str = "", field: str = "", n: int = 5, r
     if not view.cases:
         raise CommandError(f"analysis {analysis!r} has no nodal fields")
     name = _field_name(view, field)
-    k = _case_index(view, case)
+    k = case_index(view, case)
     j = view.step_index(step)
     if k is None:
         ext = [extrema(view.field(name, c, j)) for c in range(len(view.cases))]
@@ -753,7 +753,7 @@ def _xml(s: str) -> str:
 
 def export_columns(view: ResultView, case, step: int) -> tuple[list[str], list[np.ndarray]]:
     """Names and (n,) columns of every field of the selected case(s): 'field' for one case, 'field | case' for several."""
-    k = _case_index(view, case)
+    k = case_index(view, case)
     ks = list(range(len(view.cases))) if k is None else [k]
     names, cols = [], []
     for c in ks:
@@ -778,7 +778,7 @@ def export_results(self, analysis: str, path: str, format: str = "", case: str =
     names, cols = export_columns(view, case, step)
     n = len(cols[0])
     xyz = mesh.nodes[:n]
-    k = _case_index(view, case)
+    k = case_index(view, case)
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     if fmt == "csv":

@@ -7,8 +7,8 @@ import pytest
 from scipy.integrate import trapezoid
 from scipy.spatial.transform import Rotation
 
-from feab_gmat import orbit as O
-from feab_gmat.reader import GmatError, read_report
+from feab_space import gmat_orbit as O
+from feab_space.gmat_reader import GmatError, read_report
 
 RE, MU = 6378.137, 398600.4418
 EPOCH = datetime(2026, 3, 20, 14, 46)                                      # the March equinox: the Sun on the +x axis of date
@@ -146,7 +146,7 @@ def test_session_commands(tmp_path):
     from feab.app import CommandError, Session
     s = Session(workdir=tmp_path, in_process=True)
     if "import_gmat" not in s.commands():
-        pytest.skip("feab-gmat is not installed in this environment")
+        pytest.skip("feab-space is not installed in this environment")
     f = str(report(tmp_path / "r.txt"))
     info = s.run("gmat_orbit", path=f)
     assert info["attitude"] and info["period_s"] == pytest.approx(PERIOD, rel=1e-6) and info["sun"] == "formula"

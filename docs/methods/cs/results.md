@@ -446,55 +446,6 @@ dokonale plastické prodlevě s = napětí prodlevy a přetvoření z pravidla.
    (1981) 93-100. (neověřeno)
 
 
-## margins
-
-### Účel
-Tabulka rezerv bezpečnosti (MoS) konstrukce kosmického prostředku ve tvaru ECSS-E-ST-32-10: pro každý díl a mezní
-zatěžovací stav rezerva vůči mezi kluzu a mezi pevnosti se součiniteli bezpečnosti, modelovým, projektovým
-a kvalifikačním součinitelem, rozhodující stav každého dílu a nejmenší rezerva; kvazistatická zatížení při startu
-(osové a příčné g současně) ze tří jednotkových stavů.
-
-### Metoda
-- Návrhové napětí sigma_d = KM KP KQ sigma_vM(mezní zatížení); MoS_yield = Re / (FOSY sigma_d) - 1,
-  MoS_ultimate = Rm / (FOSU sigma_d) - 1 v místě největšího napětí von Mises každého dílu (Re, Rm materiálu dílu).
-  Rezerva >= 0 vyhovuje.
-- Kvazistatická zatížení: statické stavy 1 g ve směrech +x, +y, +z (`unit_cases`); zrychlení (gx, gy, gz) [g] má tenzor
-  napětí gx S_x + gy S_y + gz S_z (superpozice) a z něj napětí von Mises. Generované vektory (`qsl_vectors`): osové +-a
-  s příčným l v `directions` směrech příčné roviny (výchozí 36: nejhorší směr mezi dvěma z nich přidá nejvýše 0,4 %;
-  8 směrů 7,6 %), samotné osové +-a a samotné příčné l.
-
-### Proč tato volba
-- Součinitele projektu závisí na způsobu ověření (kvalifikační nebo protoletový model, zkouška nebo jen výpočet) podle
-  ECSS-E-ST-32-10; jsou to vstupy. Výchozí FOSY 1,1 a FOSU 1,25 jsou obvyklé hodnoty kovových konstrukcí ověřených
-  kvalifikační zkouškou.
-- Von Mises je podmínka plasticity tvárných kovů; rezerva k mezi pevnosti se stejným napětím je obvyklý tvar pružného
-  výpočtu. Kompozity, vložky, šrouby a vzpěr potřebují vlastní kritéria (zde nejsou).
-- Tři jednotkové stavy a superpozice dají každý směr příčného zatížení bez statického stavu pro každou kombinaci.
-
-### Vnitřní postup
-- `feab/post/margins.py` (numerika), příkaz relace `margins` v `feab/app/evaluate.py` (jen čtení).
-- `exclude` = výběry, jejichž uzly a uzly do vzdálenosti `exclude_radius` mm se nepočítají (singularity napětí
-  u podpor a bodových zatížení); `parts` omezí tabulku.
-- Díl, jehož materiál nemá Re nebo Rm, nedostane rezervu, jen poznámku.
-- Uzel na rozhraní dvou dílů se posuzuje jednou pro každý díl, pokaždé s napětím a pevností tohoto dílu.
-
-### Kontroly
-- Součinitel menší než 1: `CommandError`. `unit_cases` bez x, y a z nebo bez axial_g / lateral_g: `CommandError`.
-- Výsledek, který není statický s napětím: `CommandError`.
-
-### Ověření
-- `tests/test_margins.py`: tyč na posuvných podporách v rovnoměrném tahu (sigma = F / A přesně): obě rezervy na 1e-9
-  s FOSY 1,25, FOSU 1,4, KM 1,1; totéž s KQ 1,25 nevyhoví; QSL 7,5 g osově s 3 g příčně z jednotkových stavů:
-  rozhodující napětí 7,5 sigma_1 a jeho rezerva na 1e-9, 26 vektorů zatížení; vyloučení zatížené plochy; vektory QSL
-  a rozhodující řádek; ohřátý hliník na oceli: největší napětí a rezerva každého dílu z jeho vlastních prvků, v obou
-  pořadích dílů.
-
-### Zdroje
-1. ECSS-E-ST-32-10C Rev.2: Space engineering - Structural factors of safety for spaceflight hardware. ESA-ESTEC, 2019.
-   (neověřeno)
-2. ECSS-E-HB-32-26A: Spacecraft mechanical loads analysis handbook. ESA-ESTEC, 2013. (neověřeno)
-
-
 ## sine_assessment
 
 ### Účel

@@ -15,7 +15,7 @@ import numpy as np
 from scipy.interpolate import CubicSpline
 from scipy.spatial.transform import Rotation, Slerp
 
-from feab_gmat.reader import DEFAULT_FRAME, GmatError, Report
+from feab_space.gmat_reader import DEFAULT_FRAME, GmatError, Report
 
 AU = 149597870.7                              # km
 SUN_RADIUS = 695700.0                         # km

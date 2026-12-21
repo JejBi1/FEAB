@@ -371,7 +371,7 @@ Extrém, jeho uzel a rozhodující stav, seznam rozhodujících stavů s počtem
 
 ### Rezervy bezpečnosti ECSS
 
-Příkaz: `margins`
+Příkaz: `margins` (jen s volitelným modulem `feab-space`)
 
 *Rezervy bezpečnosti podle ECSS-E-ST-32-10 (kosmický průmysl): MoS vůči mezi kluzu a pevnosti pro každý díl.*
 
@@ -439,7 +439,7 @@ v MCP / příkazové řádce.
 
 ### Rezervy šroubů (ECSS)
 
-Příkaz: `bolt_margins`
+Příkaz: `bolt_margins` (jen s volitelným modulem `feab-space`)
 
 *Rezervy šroubů podle ECSS-E-HB-32-23: rozevření spoje, mez kluzu a pevnost šroubu, prokluz.*
 

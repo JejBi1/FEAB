@@ -418,49 +418,6 @@ ukazatel rozevření spojeného styku.
 2. FEA Studio (místní referenční implementace): `fea_core/joints/evaluate.py` (`step_forces`: síla rovinou spoje, buňka šroubu podle nejbližší osy); není to publikace.
 3. NASA-STD-5020B (2021) Requirements for Threaded Fastening Systems in Spaceflight Hardware: oddělení (rozevření) předepjatých spojů při mezních zatíženích jako návrhová kontrola. (neověřeno)
 
-## bolt_ecss
-
-### Účel
-Rezervy bezpečnosti šroubových spojů kosmického prostředku ve tvaru ECSS-E-HB-32-23: rozevření sevřených dílů,
-mez kluzu a pevnosti šroubu a prokluz, pro každý FE šroub a zatěžovací stav (příkaz relace `bolt_margins`).
-
-### Metoda
-- Síly v každém stavu z rozdělení MKP podle [bolt_assessment](#bolt_assessment): F_SA (přírůstek síly ve šroubu),
-  F_PA = F_A - F_SA (odlehčení sevřených dílů), F_Q (příčná síla přes rovinu spoje), M_b (ohyb šroubu).
-- Předpětí: předpětí MKP F_V je jmenovité; F_V,max = (1 + Gamma) F_V, F_V,min = (1 - Gamma) F_V - F_Z - dF_th (Gamma
-  rozptyl metody utahování, F_Z ztráta sednutím podle VDI 2230, pokud není zadaná, dF_th teplotní ztráta).
-- Kd = KM KP KQ. MoS_sep = F_V,min / (FOS_sep Kd F_PA) - 1 (F_PA > 0); MoS_y = 1 / sqrt((sigma / Rp0,2)^2 + 3 (tau / Rp0,2)^2) - 1,
-  sigma = (F_V,max + FOSY Kd F_SA+) / A_s + FOSY Kd |M_b| / W_s, tau = FOSY Kd F_Q / A_s; MoS_u stejně s Rm a FOSU;
-  W_s = pi d_s^3 / 32, d_s = sqrt(4 A_s / pi); MoS_slip = mu q_F (F_V,min - Kd F_PA+) / (FOS_slip Kd F_Q) - 1 (mu > 0).
-  Předpětí se součiniteli nenásobí (není to vnější zatížení).
-- tau = 0 jen tehdy, když F_Q přenese tření (zadané mu a MoS_slip >= 0). Bez součinitele tření, nebo když spoj proklouzne,
-  nese celou F_Q šroub (`F_Q_carried_by`), závit ve střižné rovině.
-
-### Proč tato volba
-- Lineární MKP dá rozdělení sil ve spoji (součinitel zatížení Phi z tuhosti skutečných dílů); rezervy příručky pak
-  potřebují jen rozsah předpětí a součinitele, což jsou data projektu (vstupy).
-- Samotné rozevření (nelineární otevření) modeluje `nonlinear_static` s kontaktem a předepnutými šrouby
-  ([analýzy: nonlinear_static](analyses.md#nonlinear_static)); tato rezerva je návrhová kontrola lineárního výpočtu.
-
-### Vnitřní postup
-- `feab/post/bolt_ecss.py` (numerika), příkaz relace `bolt_margins` spustí `bolt_assessment.assess` pro síly a vezme d,
-  třídu a A_s každého šroubu z jeho nosníku (`info["constraints"]["beams"]`), Rp0,2 a Rm podle ISO 898-1 / 3506-1.
-- Síly pod 1e-6 F_V se počítají jako nula (zaokrouhlení stavu předpětí).
-- Výchozí hodnoty (nahradit hodnotami projektu): rozptyl 0,25, FOSY 1,1, FOSU 1,25, FOS_sep 1,2, FOS_slip 1,1.
-
-### Kontroly
-- Šroub bez předpětí, F_V,min <= 0, součinitel menší než 1, rozptyl mimo 0 ... 1: `CommandError`.
-
-### Ověření
-- `tests/test_bolt_assessment.py::test_ecss_bolt_margins_by_hand`: dvě desky s M10 8.8, F_V 10 kN, F_A 4 kN, F_Q 500 N:
-  čtyři rezervy ručně ze sil MKP na 1e-12; stav předpětí nemá rezervu rozevření ani prokluzu.
-- `test_a_bolt_without_friction_carries_the_transverse_force`: M8 8.8 s 20 kN příčně: bez tření záporná rezerva.
-
-### Zdroje
-1. ECSS-E-HB-32-23A: Space engineering - Threaded fasteners handbook. ESA-ESTEC, 2010. (neověřeno)
-2. VDI 2230 Part 1: Systematic calculation of highly stressed bolted joints. VDI, 2015 (ztráta sednutím F_Z).
-3. NASA-STD-5020B: Requirements for threaded fastening systems in spaceflight hardware. NASA, 2021. (neověřeno)
-
 ## tied
 
 ### Účel

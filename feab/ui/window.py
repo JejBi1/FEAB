@@ -597,12 +597,16 @@ class MainWindow(QMainWindow):
                                     Item("export_csv", "CSV", "table", lambda: self.export_results("csv")),
                                     Item("export_vtu", "VTU", "export", lambda: self.export_results("vtu"))])],
         }.get(phase, [])
+        groups = [(title, kept) for title, items in groups if (kept := [i for i in items if i is not None])]
         self.ribbon.set_groups(groups, theme.palette(self._theme)["ribbon_icon"])
         if phase == "results":
             self._update_ribbon()
 
-    def _ribbon_tool(self, cmd: str, label: str, icon: str) -> Item:
-        """A ribbon button that opens the dialog of a session command (its help is the tool tip)."""
+    def _ribbon_tool(self, cmd: str, label: str, icon: str) -> Item | None:
+        """A ribbon button that opens the dialog of a session command (its help is the tool tip); None for a command of an
+        optional module that is not installed (`margins` of feab-space)."""
+        if cmd not in self._commands_meta:
+            return None
         return Item(cmd, label, icon, lambda: self.open_tool_dialog(cmd), self._tool_title(cmd))
 
     def _update_ribbon(self) -> None:
@@ -1090,6 +1094,8 @@ class MainWindow(QMainWindow):
         fracture = ("stress_intensity",) if "stress_intensity" in avail else ()
         for cmd in ("margins", "assess_bolts", "bolt_margins", "assess_welds", "steel_check", "crack_assessment", *fracture,
                     "sine_assessment"):
+            if cmd not in avail:                        # margins, bolt_margins: the optional module feab-space
+                continue
             ass_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
         ver_m = t.addMenu("&Verification && Study")
         ver_cmds = ["cross_check", "verification", "reproducibility", "convergence", "refine_hot_spots", "adapt_mesh",
