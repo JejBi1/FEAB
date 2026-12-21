@@ -42,26 +42,40 @@ def _flat_points(X6: np.ndarray, rs: np.ndarray) -> np.ndarray:
     return np.einsum("qi,kic->kqc", L, X6)
 
 
+class Beams:
+    """Parallel beams on tri6 faces (normals out of the lit side), shaded by the tri6 faces `blockers` (None = no shadows):
+    the points of the faces and the hierarchy of the facets once, for any number of directions."""
+
+    def __init__(self, nodes: np.ndarray, tris: np.ndarray, blockers: np.ndarray | None, divisions: int = 2):
+        rs, w = sub_rule(divisions)
+        self.N = np.stack([tri6_N(r, t) for r, t in rs])
+        dN = np.stack([tri6_dN(r, t) for r, t in rs])
+        X = nodes[tris]
+        self.a = np.cross(np.einsum("qi,kic->kqc", dN[:, 0], X), np.einsum("qi,kic->kqc", dN[:, 1], X)) * w[None, :, None]
+        self.tiny = 1e-12 * np.linalg.norm(self.a, axis=2)
+        self.V = None
+        if blockers is not None and len(blockers):
+            self.V = np.ascontiguousarray(nodes[blockers[:, SUB]].reshape(-1, 3, 3), float)
+            self.bvh = build_bvh(self.V)
+            self.reach = 2.0 * float(np.linalg.norm(np.ptp(np.concatenate([self.V.reshape(-1, 3), X.reshape(-1, 3)]), axis=0)))
+            self.P = np.ascontiguousarray(_flat_points(X, rs).reshape(-1, 3))
+
+    def direct(self, to_sun: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Beam of unit flux from the unit direction `to_sun` -> (fe (k, 6) = int N_i cos(theta) V dA per face, E (k,) = its
+        sum = the lit projected area of every face [mm^2])."""
+        proj = self.a @ to_sun
+        lit = proj > self.tiny
+        if self.V is not None and lit.any():
+            ok = lit.ravel().copy()
+            _shade(self.P, np.ascontiguousarray(to_sun * self.reach), self.V, *self.bvh, ok)
+            lit = ok.reshape(lit.shape)
+        q = np.where(lit, proj, 0.0)
+        return q @ self.N, q.sum(axis=1)
+
+
 def direct(nodes: np.ndarray, tris: np.ndarray, to_sun: np.ndarray, blockers: np.ndarray | None, divisions: int = 2):
-    """Parallel beam of unit flux from the unit direction `to_sun` on tri6 faces (normals out of the lit side), shaded by the
-    tri6 faces `blockers` (None = no shadows). -> (fe (k, 6) = int N_i cos(theta) V dA per face, E (k,) = its sum = the lit
-    projected area of every face [mm^2])."""
-    rs, w = sub_rule(divisions)
-    N = np.stack([tri6_N(r, t) for r, t in rs])
-    dN = np.stack([tri6_dN(r, t) for r, t in rs])
-    X = nodes[tris]
-    a = np.cross(np.einsum("qi,kic->kqc", dN[:, 0], X), np.einsum("qi,kic->kqc", dN[:, 1], X)) * w[None, :, None]
-    proj = a @ to_sun
-    size = np.linalg.norm(a, axis=2)
-    lit = proj > 1e-12 * size
-    if blockers is not None and len(blockers) and lit.any():
-        V = np.ascontiguousarray(nodes[blockers[:, SUB]].reshape(-1, 3, 3), float)
-        reach = 2.0 * float(np.linalg.norm(np.ptp(np.concatenate([V.reshape(-1, 3), X.reshape(-1, 3)]), axis=0)))
-        ok = lit.ravel().copy()
-        _shade(_flat_points(X, rs).reshape(-1, 3).copy(), np.ascontiguousarray(to_sun * reach), V, *build_bvh(V), ok)
-        lit = ok.reshape(lit.shape)
-    q = np.where(lit, proj, 0.0)
-    return np.einsum("kq,qi->ki", q, N), q.sum(axis=1)
+    """One beam of `Beams`."""
+    return Beams(nodes, tris, blockers, divisions).direct(to_sun)
 
 
 def face_weights(nodes: np.ndarray, tris: np.ndarray) -> np.ndarray:

@@ -49,7 +49,12 @@ Uniform heating without a heat analysis: the load `uniform_temperature` (`T`, `T
 **Sunlight and infrared (two bands)**: the load `solar_load` gives the absorbed sunlight (`selections`, `absorptivity`,
 `direction` in which the light travels, `flux`), with shadows and optional `reflections`. The supports `radiation` or
 `cavity_radiation` give the infrared band with their own `emissivity`. Hot case and cold case: two load cases or two
-analyses. The infrared and the albedo of the Earth go in as `heat_flux`.
+analyses.
+
+**A spacecraft on an orbit**: the load `orbit_load` gives the Sun with the eclipse, the albedo and the infrared of the planet on
+the outer faces (`selections`, `absorptivity`, `emissivity`, the table `points` in the axes of the model, `period`).
+`transient_heat` follows the orbit, `heat` takes the mean of a revolution. Add the support `radiation` with an ambient of
+-270 degC. The optional module `feab-gmat` makes the table from a report of GMAT (menu Tools > Model Setup > Import GMAT Orbit).
 
 **Temperature-dependent material**: in the material dialog the group **Temperature dependence** > **Temperature table**:
 rows of T and any of E, nu, alpha, k, cp, Re, Rm. Linear between the rows, constant beyond the ends. Where an analysis type
@@ -282,6 +287,7 @@ Overview of the remaining boundary conditions in **Supports**, **Loads** and **C
 | Thermal contact conductance | `contact_conductance` | Heat transfer across a contact pair `slave`–`master` with conductance `h`. |
 | Radiation between faces (cavity) | `cavity_radiation` | View-factor radiation inside a closed or open cavity (`selections`, `emissivity`). |
 | Sunlight (solar band) | `solar_load` | Absorbed sunlight with shadows and reflections (`selections`, `absorptivity`, `direction`, `flux`). |
+| Orbital heating | `orbit_load` | The Sun with the eclipse, albedo and infrared of the planet (`selections`, `absorptivity`, `emissivity`, `points`, `period`). |
 | Tied (bonded) contact | `tied` | Bonds two faces with non-conforming meshes (`slave`, `master`, `tolerance`). |
 | Cyclic symmetry | `cyclic_symmetry` | Solves one sector of a rotationally periodic structure (`low`, `high`, `sectors`). |
 | Submodel boundary | `submodel_boundary` | Maps displacements from a global analysis (`source`, `case`) onto cut faces of a submodel. |

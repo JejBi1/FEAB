@@ -936,8 +936,10 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
                 arrays[f"cav{i}_group"] = np.concatenate([np.full(len(x[1]), j) for j, x in enumerate(c["surfaces"])]).astype(np.int32)
                 cav_info.append({k: v for k, v in c.items() if k != "surfaces"} | {"selections": [x[0] for x in c["surfaces"]]})
             info["cavities"] = cav_info
-        if ctx.curved or "film_curves" in info or ctx.g_curves:
+        if transient and (ctx.curved or "film_curves" in info or ctx.g_curves):
             F = _thermal_histories(ctx, arrays, info, F)
+        elif "film_curves" in info:                            # steady: every curve at factor 1
+            F = F + integrate.face_scalar(mesh.nodes, arrays["film_tris"], arrays["film_h"] * arrays["film_T"])[:, None]
         open_cavity = any(not c["closed"] for c in ctx.cavities)
         if not ctx.fixed.any() and not ctx.films and not rad and not open_cavity:
             raise DiscretizationError(f"analysis {analysis.name!r} has no prescribed temperature, no convection, no radiation and no "

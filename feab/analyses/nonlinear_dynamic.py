@@ -107,14 +107,16 @@ Results = NonlinearDynamicResults
 
 def amplitude_table(curve: dict, end_time: float) -> np.ndarray:
     """(k, 2) table (step time, factor) of a load-time curve over 0 ... end_time for a CalculiX *AMPLITUDE: the points of
-    a table, the corners of a ramp (exact), a sine / half sine at CURVE_POINTS per period / pulse (and a point just after
+    a table (of every period, with a point just before the next one), the corners of a ramp (exact), a sine / half sine at CURVE_POINTS per period / pulse (and a point just after
     the end of a sine of finite duration: the jump to 0)."""
     shape = curve.get("shape", "table")
     s0, d = float(curve.get("start", 0.0)), float(curve.get("duration", 0.0))
     T = float(end_time)
     ts = [0.0, T]
     if shape == "table":
-        ts += [float(p[0]) for p in curve["points"]]
+        p = float(curve.get("period") or 0.0)
+        starts = p * np.arange(int(np.ceil(T / p)) + 1) if p else np.zeros(1)
+        ts += [float(s + q[0]) for s in starts for q in curve["points"]] + [float(s - 1e-9 * T) for s in starts[1:]]
     elif shape == "ramp":
         ts += [s0, s0 + d]
     elif shape == "half_sine":

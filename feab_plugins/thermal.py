@@ -96,6 +96,19 @@ class ContactConductance(Feature):
                             self.h * W_M2)
 
 
+def absorbing_faces(ctx: Context, kind: str, selections: list[str], sides: list[str], *values: list[float]) -> tuple:
+    """(faces, selection index of every face, one array per list of `values`: its value of every face) of a load on several
+    selections; a list with one value is for all; two selections with a common face are refused."""
+    groups = _sided(ctx, selections, sides)
+    for i, (sa, ta) in enumerate(groups):
+        for sb, tb in groups[i + 1:]:
+            if shared_faces(ta, tb):
+                raise DiscretizationError(f"{kind}: the selections {sa!r} and {sb!r} share faces; every face must be in one selection only")
+    group = np.concatenate([np.full(len(t), i) for i, (_, t) in enumerate(groups)])
+    return (np.concatenate([t for _, t in groups]), group,
+            *(np.asarray(v * len(groups) if len(v) == 1 else v, float)[group] for v in values))
+
+
 @feature("radiation", "support", "Radiation to the ambient", physics="thermal")
 class Radiation(Feature):
     """Radiation exchange eps sigma (T_ambient^4 - T^4) (absolute temperatures) between the selected faces and a large
@@ -205,7 +218,7 @@ class SolarLoad(Feature):
     """Sunlight absorbed by the selected faces: a parallel beam of the flux S in a direction, alpha S cos(theta) on every
     lit point, with shadows of all outer faces of the model and (optionally) diffuse reflections between the selected
     faces. alpha is the SOLAR absorptivity; the infrared emissivity is given in radiation / cavity_radiation: together a
-    two-band (solar + infrared) radiation model. Not included: albedo and infrared of a planet (use heat_flux)."""
+    two-band (solar + infrared) radiation model. Not included: albedo and infrared of a planet (orbit_load)."""
 
     selections: list[str] = field(help="Selections of faces that absorb (and reflect) sunlight; the other faces only cast shadows")
     absorptivity: list[float] = field(unit="-", help="Solar absorptivity alpha per selection (one value = all)")
@@ -236,15 +249,7 @@ class SolarLoad(Feature):
     def discretize(self, ctx: Context) -> None:
         from feab.kernel import cavity, solar
         nodes, mesh = ctx.mesh.nodes, ctx.mesh
-        groups = _sided(ctx, self.selections, self.sides)
-        for i, (sa, ta) in enumerate(groups):
-            for sb, tb in groups[i + 1:]:
-                if shared_faces(ta, tb):
-                    raise DiscretizationError(f"solar_load: the selections {sa!r} and {sb!r} share faces; every face must be in "
-                                              "one selection only")
-        tris = np.concatenate([t for _, t in groups])
-        group = np.concatenate([np.full(len(t), i) for i, (_, t) in enumerate(groups)])
-        alpha = np.asarray(self.absorptivity * len(groups) if len(self.absorptivity) == 1 else self.absorptivity, float)[group]
+        tris, group, alpha = absorbing_faces(ctx, "solar_load", self.selections, self.sides, self.absorptivity)
         to_sun = -np.asarray(self.direction, float) / np.linalg.norm(self.direction)
         S = self.flux * W_M2
         outer = mesh.tris[mesh.tri_parts[:, 1] < 0] if self.shadows else None
@@ -271,7 +276,7 @@ class SolarLoad(Feature):
         if self.flux > 0 and not E.any():
             ctx.note("solar_load: the light does not reach any selected face (it comes from behind them or they are in the "
                      "shade); check the direction and, on shells, the side")
-        for i, (s, _) in enumerate(groups):
+        for i, s in enumerate(self.selections):
             on = group == i
             f = np.bincount(tris[on].ravel(), fe[on].ravel(), minlength=len(nodes))
             ctx.add_load(f, f"solar {s}", curve=curve_json(self.curve))

@@ -755,8 +755,8 @@ temperatures. It is a load, not a part of the Newton iteration. Mirror-like (spe
 ### Internal procedure
 - `feab.kernel.solar`: `direct` (nodal loads and lit projected areas), `Reflections` (one LU solve, kept for all cases).
 - `divisions` n gives 6 n^2 test points per face; the edge of a shadow is as sharp as these points.
-- Not included: albedo and infrared of a planet, an orbit. Give them as `heat_flux` per position. In
-  `transient_heat` the field `curve` scales the load over time (eclipse), but it does not turn the direction.
+- Not included: albedo and infrared of a planet, an orbit: that is `orbit_load`. In `transient_heat` the field `curve` scales
+  the load over time, but it does not turn the direction.
 
 ### Checks
 - `info["solar"]` per case: incident, directly absorbed, absorbed after reflections and reflected power [W].
@@ -769,6 +769,49 @@ of a disc; the reflections in a hemisphere against alpha S pi r^2 / (1 - (1 - al
 ### Sources
 1. J. R. Howell, M. P. Menguc, R. Siegel: Thermal Radiation Heat Transfer. CRC Press (semigrey enclosures, net radiation method). (not verified)
 2. G. Kopp, J. L. Lean: A new, lower value of total solar irradiance. Geophysical Research Letters 38, L01706, 2011 (1360.8 W/m^2). (not verified)
+
+## orbit_load
+
+### Purpose
+Heat absorbed by the faces of a spacecraft on an orbit: the Sun with the eclipse, the sunlight reflected by the planet
+(albedo) and the infrared radiation of the planet. The table of the orbit is in the axes of the model; it is typed in, or
+the optional module `feab-gmat` makes it from a report of GMAT. The emission of the faces is a support of its own
+(`radiation`, or `cavity_radiation` to space).
+
+### Method
+- Sun: as `solar_load` (parallel beam, shadows of the model), times the visible part of the Sun.
+- The planet is a sphere with a diffuse surface. A face sees it as a cap of the sky of the half angle asin(R / d). The cap is
+  divided into rays: Gauss points in sin^2 of the angle from its centre (`rings`) times 12 directions. Every ray is a beam
+  with the shadows of the model.
+- Radiance of a ray: solar band a S mu / pi, infrared (q + q_day mu) / pi. mu = max(cos zeta, 0), zeta is the zenith angle of the
+  Sun where the ray meets the surface. Absorbed: alpha times the solar band, eps times the infrared.
+- Time: every point of the table is one load vector with a triangular load-time curve, so the load is linear between the
+  points. `period` repeats the table. The weights of the curves are chosen so that the sum at factor 1 is the time mean: the
+  steady `heat` analysis uses it.
+
+### Why this option
+The absorbed heat does not depend on the temperature, so it is a load. The kernel knows the format of no orbit program, so a
+project opens and solves without the module `feab-gmat`. For a face that sees the whole planet the integration over the cap
+is exact.
+
+### Internal procedure
+- `feab.kernel.orbit`: `cap_rays`, `PlanetView` (a planet direction that changes by less than 0.25 deg shares the shadow tests), `hat_tables`.
+- Memory: one load vector per point of the table in `transient_heat`. A large model needs tens of points, not hundreds.
+- Not included: reflections between the faces, a different albedo of ocean and land, mirror-like reflection. The time step `dt`
+  must be short against the eclipse; edges shorter than the step are only approximate.
+
+### Checks
+- `info["orbit"]`: the times and the absorbed power from the Sun, the albedo and the planet [W] at every point, and the means.
+- Refused: times that do not increase, a zero direction, a distance below the surface of the planet, a face in two selections.
+
+### Validation
+`tests/test_orbit_load.py`: the view factor of a sphere (R/d)^2 cos(lambda) and a plate parallel to the direction of the
+planet; the albedo and the day side of a Lambert sphere (2/3); the time mean in the steady analysis; a thin plate over two
+revolutions against the ordinary differential equation.
+
+### Sources
+1. D. G. Gilmore (ed.): Spacecraft Thermal Control Handbook, Vol. I. The Aerospace Press, 2002 (orbit environment). (not verified)
+2. J. R. Howell: A Catalog of Radiation Heat Transfer Configuration Factors (sphere and plane element). (not verified)
 
 ## thermal_strain
 
