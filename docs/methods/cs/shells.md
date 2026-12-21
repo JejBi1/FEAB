@@ -467,6 +467,79 @@ pruty) vstoupí s nastavením `beams` 1 do `shell_static` a `shell_modal` jako p
    src/e_c3d.f (integrace rozvinutého nosníku), src/gen3dforc.f (momenty v uzlech nosníku: knot nebo střední pootočení).
    https://github.com/Dhondtguido/CalculiX
 
+## shell_heat
+
+### Účel
+Vedení tepla v tenkých dílech (`heat`, `transient_heat`) na síti tri6 plošných dílů, samotných nebo s tělesy.
+
+### Metoda
+- Jedna teplota přes tloušťku: K_ij = integrál k t grad N_i . grad N_j dA, kapacita rho cp t N_i N_j. Skladba dá součet
+  přes vrstvy: podél vlákna k, napříč k2, otočené o úhel vrstvy.
+- Skořepina a těleso se společnými uzly mají společné teploty (teplo prochází spojem bez odporu).
+- Dvě strany: `convection` a `radiation` mají pole `side` (top = strana normály prvku, bottom, both), `cavity_radiation`
+  a `solar_load` seznam `sides`. Každá strana je samostatná plocha se stejnými uzly.
+- Teploty přejdou do `shell_static` zatížením `temperature_field`: volné přetvoření alfa dT každé vrstvy, rovnoměrné přes
+  její tloušťku, dá teplotní N a M (M u posunuté sítě nebo nesouměrné skladby).
+
+### Proč tato volba
+Kovový panel tloušťky 2 mm má Bi = h t / k pod 0,001: rozdíl přes tloušťku je zanedbatelný. Pro sendvič nebo izolaci,
+kde se strany liší, použijte tělesa nebo dvě skořepiny s `contact_conductance`.
+
+### Vnitřní postup
+Bloky dělá `feab.kernel.heat.ShellHeat`; sestavení je přičte k blokům tet10. Teplotní síly statiky:
+`feab.kernel.shell.thermal_load`; napětí volné přetvoření odečtou (`_mixed._shell_stresses`).
+
+### Kontroly
+- Skořepinový díl bez tloušťky: odmítne se. Teplotní tabulka k nebo cp na skořepinovém dílu: odmítne se.
+- V `shell_static` potřebuje teplota vlastní řešič (`solver` feab), nenulové alfa a model bez prutů.
+- Tepelná bilance jako u těles ([jádro: equilibrium_checks](kernel.md#equilibrium_checks)).
+
+### Ověření
+`tests/test_shell_heat.py`: žebro s přestupem na obou stranách proti cosh; plášť na kvádru; přechodový děj pásu proti
+stejnému tenkému tělesu; skladba podél a napříč vlákna; stínicí plech mezi dvěma deskami.
+`tests/test_shell_thermal_stress.py`: bráněná roztažnost -E alfa dT / (1 - nu), volná roztažnost bez napětí, Timošenkův
+bimetalový pás, plášť na tělese.
+
+### Zdroje
+1. F. P. Incropera, D. P. DeWitt, T. L. Bergman, A. S. Lavine: Fundamentals of Heat and Mass Transfer, 6. vydání. Wiley, 2007 (žebra, stínicí plechy). (neověřeno)
+2. S. P. Timoshenko: Analysis of bi-metal thermostats. J. Opt. Soc. Am. 11 (1925) 233-255. (neověřeno)
+
+## shell_response
+
+### Účel
+`harmonic`, `random_vibration` a `response_spectrum` skořepinového nebo smíšeného modelu: vazba `basis` míří na analýzu
+`shell_modal` vlastního řešiče.
+
+### Metoda
+Rovnice jsou stejné jako v [analýzy: harmonic](analyses.md#harmonic), [random_vibration](analyses.md#random_vibration)
+a [response_spectrum](analyses.md#response_spectrum), se 6 stupni volnosti v uzlu: K a M z `mixed_model_own` (soustředěná
+hmotnost skořepin), tvary kmitu s natočeními a statická korekce oříznutých tvarů. Napětí se počítá na horním a dolním
+povrchu; výsledek si v každém uzlu nechá větší von Mises z obou (náhodné kmitání: povrch s větší RMS, se všemi jeho
+spektrálními momenty).
+
+### Proč tato volba
+Stejný kód superpozice slouží tělesům i skořepinám; liší se jen neznámé a výpočet napětí. Tvary z CalculiX nemají natočení
+uzlů, proto nemohou být bází.
+
+### Vnitřní postup
+- `_response.build`: nastavení `solver`, `joint`, `beams` a `material_temperature` se berou z báze, podpory také.
+- `_shell_space.ShellSpace`: K a M volných stupňů volnosti v osách uzlů, pole a napětí jejich vektorů.
+- Zatížení: `sine_base`, `random_base`, `shock_base`; v `harmonic` i zatížení skořepin.
+- Sonda bere nejbližší bod skořepiny; její napětí je napětí HORNÍHO povrchu.
+
+### Kontroly
+- Báze z CalculiX, jiné podpory než v bázi, zatížení pro tělesa: odmítne se.
+- `transient`, `buckling` a nelineární typy skořepiny neberou.
+
+### Ověření
+`tests/test_shell_response.py`: modální = přímá metoda; 0,01 Hz = `shell_static`; konzolový pás v rezonanci, pod bílým šumem
+(Miles) a pod rázovým spektrem: posuv do 1,2 % od prvního tvaru nosníku.
+`tests/test_shell_e2e.py`: slunce, infračervené sálání, teplotní napětí a náhodné kmitání jednoho modelu STEP; deska na
+kvádru s tuhým spojem a šikmou podporou, modální = přímá metoda do 1 %.
+
+### Zdroje
+Viz [analýzy: harmonic](analyses.md#harmonic).
+
 ## mixed_model_own
 
 ### Účel
@@ -482,7 +555,7 @@ uzlu skořepiny bez kloubu kolem normály. Kód: `feab/analyses/_mixed.py`, prve
   průřezu, uvolnění zůstanou v prutu (žádné vázané uzly).
 - Skořepiny: vlastní prvek tri6 (`feab.kernel.shell`): membrána šestiuzlového trojúhelníku v rovině rohů prvku, ohyb DKT
   na jeho čtyřech rovinných fasetách, natočení kolem normály svázané s natočením membrány penalizací (gamma = G, Hughes
-  a Brezzi); průřez [A B; B D] k ploše sítě (prostá stěna: t C, t^3 / 12 C; skladba: CLT; posunutí posunem A B D);
+  a Brezzi; podíl 1e-4 v každém rohu fasety odstraní dva tvary bez energie na pravidelných sítích); průřez [A B; B D] k ploše sítě (prostá stěna: t C, t^3 / 12 C; skladba: CLT; posunutí posunem A B D);
   soustředěná hmotnost.
 - Tělesa: tet10 jádra FEAB (tuhost a konzistentní hmotnost) na posuvech jejich uzlů.
 - Pruty: každý kvadratický prvek řetězu = dva přesné Timošenkovy prvky (konec - střed, střed - konec) rámového jádra

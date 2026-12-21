@@ -49,8 +49,9 @@ class ViewFactorError(ValueError):
 @nb.njit(cache=True)
 def _point_tri(x, na, T, nt, poly):
     """Unobstructed view factor of the differential area (x, na) to the flat triangle T (3, 3) with the normal nt."""
-    if nt[0] * (x[0] - T[0, 0]) + nt[1] * (x[1] - T[0, 1]) + nt[2] * (x[2] - T[0, 2]) <= 0.0:
-        return 0.0                                          # the triangle faces away (or x lies in its plane)
+    rx, ry, rz = x[0] - T[0, 0], x[1] - T[0, 1], x[2] - T[0, 2]
+    if nt[0] * rx + nt[1] * ry + nt[2] * rz <= 1e-11 * (abs(rx) + abs(ry) + abs(rz)):
+        return 0.0                                          # it faces away, or x lies in its plane (the other side of a shell)
     m = 0
     for k in range(3):                                      # clip by the tangent plane of x (Sutherland-Hodgman)
         j = (k + 1) % 3

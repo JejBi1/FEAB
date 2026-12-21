@@ -2220,5 +2220,21 @@
   "The other end of the crack front": "Druhý konec čela trhliny",
   "Direction of crack growth (a vector)": "Směr růstu trhliny (vektor)",
   "Length of the seam from the front back to the free surface": "Délka švu od čela zpět k volnému povrchu",
-  "Position of the mid-side nodes next to the front (0.25 = quarter points, 0.5 = in the middle)": "Poloha uzlů uprostřed hran u čela (0,25 = čtvrtinové uzly, 0,5 = uprostřed)"
+  "Position of the mid-side nodes next to the front (0.25 = quarter points, 0.5 = in the middle)": "Poloha uzlů uprostřed hran u čela (0,25 = čtvrtinové uzly, 0,5 = uprostřed)",
+  "Selection of faces (on shell parts also an edge: a plane through it, or curves)": "Výběr ploch (na skořepinových dílech i hrana: rovina, která jí prochází, nebo křivky)",
+  "Shell parts: the side of the surface normal (top), the other side (bottom) or both; solids have one side": "Skořepinové díly: strana normály plochy (top), druhá strana (bottom), nebo obě (both); objemy mají jednu stranu",
+  "Shell parts: top (the side of the surface normal), bottom or both, per selection (one value = all, empty = top); solids have one side": "Skořepinové díly: top (strana normály plochy), bottom, nebo both, pro každý výběr (jedna hodnota = všechny, prázdné = top); objemy mají jednu stranu",
+  "Sunlight absorbed by the selected faces: a parallel beam of the flux S in a direction, alpha S cos(theta) on every lit point, with shadows of all outer faces of the model and (optionally) diffuse reflections between the selected faces. alpha is the SOLAR absorptivity; the infrared emissivity is given in radiation / cavity_radiation: together a two-band (solar + infrared) radiation model. Not included: albedo and infrared of a planet (use heat_flux).": "Sluneční světlo pohlcené vybranými plochami: rovnoběžný svazek s tokem S v daném směru, alfa S cos(theta) v každém osvětleném bodě, se stíny všech vnějších ploch modelu a (volitelně) s difúzními odrazy mezi vybranými plochami. Alfa je SLUNEČNÍ pohltivost; infračervená emisivita se zadává v radiation / cavity_radiation: dohromady dvoupásmový (sluneční + infračervený) model sálání. Nezahrnuje albedo a infračervené záření planety (použijte heat_flux).",
+  "Sunlight (solar band)": "Sluneční záření (sluneční pásmo)",
+  "Selections of faces that absorb (and reflect) sunlight; the other faces only cast shadows": "Výběry ploch, které světlo pohlcují (a odrážejí); ostatní plochy jen vrhají stín",
+  "Solar absorptivity alpha per selection (one value = all)": "Sluneční pohltivost alfa pro každý výběr (jedna hodnota = všechny)",
+  "Direction in which the light travels (from the Sun to the model)": "Směr, kterým světlo letí (od Slunce k modelu)",
+  "Flux on a plane normal to the beam (1361 = mean at the Earth)": "Tok na rovinu kolmou ke svazku (1361 = střední hodnota u Země)",
+  "True: the outer faces of the model shade each other": "Zapnuto: vnější plochy modelu si navzájem stíní",
+  "True: diffuse reflections (1 - alpha) between the selected faces, the rest to space": "Zapnuto: difúzní odrazy (1 - alfa) mezi vybranými plochami, zbytek do vesmíru",
+  "Shadow test points: 6 n^2 per face": "Body testu stínu: 6 n^2 na plochu prvku",
+  "Reflections: size of the patches (0 = one patch per mesh face)": "Odrazy: velikost plošek (0 = jedna ploška na plochu prvku)",
+  "Reflections: largest number of patches (dense matrices of np^2 values)": "Odrazy: největší počet plošek (plné matice np^2 hodnot)",
+  "Reflections: rays per patch pair for the shadowing (0 = no shadowing)": "Odrazy: počet paprsků na dvojici plošek pro stínění (0 = bez stínění)",
+  "Sunlight": "Sluneční záření"
 }

@@ -23,9 +23,8 @@ import numpy as np
 
 from feab.analyses import _response as rsp
 from feab.analyses._response import (CONSTRAINTS, INHERIT_SUPPORTS, INPUTS, OPTIONAL_INPUTS, PHYSICS, PROBES,  # noqa: F401
-                                     TEXT_SETTINGS, attach)
+                                     SHELL_BASIS, TEXT_SETTINGS, attach, build)
 from feab.discrete import DiscreteModel
-from feab.kernel.recovery import recover
 from feab.kernel.solver import SymmetricSweep, add_warnings, merge_info
 from feab.post import ResponseResults
 from feab.post.probes import Probes
@@ -154,9 +153,9 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         # contiguous planes (case, node) of every component, the layout of the envelopes below.
         K = len(lam) + len(cols)
         phi_T = np.ascontiguousarray(np.concatenate([phi, R], axis=1).reshape(n, 3, K).transpose(2, 1, 0))     # (K, 3, n)
-        S_T = np.ascontiguousarray(np.concatenate([rsp.modal_stresses(dm, phi), rsp.modal_stresses(dm, R)], axis=2).transpose(2, 1, 0))   # (K, 6, n)
-        if pr is not None:                                                 # the probes work on their small bases
-            Bp, Sp = pr.nodal(phi_T.transpose(2, 1, 0)), pr.nodal(S_T.transpose(2, 1, 0))      # (np, 3, K), (np, 6, K)
+        S_T = np.ascontiguousarray(np.concatenate([sysm.stresses(phi, phi_r), sysm.stresses(R, sysm.R_red)], axis=2).transpose(2, 1, 0))   # (K, 6, ns)
+        if pr is not None:                                                 # the probes work on their small bases (shells: the top)
+            Bp, Sp = pr.nodal(phi_T.transpose(2, 1, 0)), pr.nodal(S_T[:, :, :n].transpose(2, 1, 0))      # (np, 3, K), (np, 6, K)
         dfun = rsp.damping_terms(s, lam)
         info["modes"] = int(len(lam))
         if nb:
@@ -176,8 +175,8 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
             Z = np.concatenate([Q, Wr], axis=0)                            # (k + m, nc) complex
             Zr = np.concatenate([Z.real, Z.imag], axis=1)                  # (k + m, 2 nc) real
             UR = (Zr.T @ phi_T.reshape(K, 3 * n)).reshape(2, nc, 3, n)     # real, imaginary part of the components
-            SR_ = (Zr.T @ S_T.reshape(K, 6 * n)).reshape(2, nc, 6, n)
-            ur, ui, sr, si = (a.transpose(1, 0, 2) for a in (UR[0], UR[1], SR_[0], SR_[1]))     # (3 or 6, nc, n) planes
+            SR_ = (Zr.T @ S_T.reshape(K, -1)).reshape(2, nc, 6, -1)
+            ur, ui, sr, si = (a.transpose(1, 0, 2) for a in (UR[0], UR[1], SR_[0], SR_[1]))     # (3 or 6, nc, n or ns) planes
             if nb:
                 Bf[:, j] = np.einsum("brk,kc->brc", Bcat, Z)
             if pr is not None:
@@ -188,14 +187,14 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
             U = space.expand(X, offsets=False)
             if nb:
                 Bf[:, j] = space.bolt_components(X)
-            Sri = recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, np.ascontiguousarray(np.concatenate([U.real, U.imag], axis=1)))[0]
+            Sri = sysm.stresses(np.concatenate([U.real, U.imag], axis=1), np.concatenate([X.real, X.imag], axis=1))
             U3 = U.reshape(n, 3, nc)
             ur, ui = (np.ascontiguousarray(a.transpose(1, 2, 0)) for a in (U3.real, U3.imag))           # (3, nc, n)
-            sr, si = (np.ascontiguousarray(a.transpose(1, 2, 0)) for a in (Sri[:, :, :nc], Sri[:, :, nc:]))   # (6, nc, n)
+            sr, si = (np.ascontiguousarray(a.transpose(1, 2, 0)) for a in (Sri[:, :, :nc], Sri[:, :, nc:]))   # (6, nc, ns)
             if pr is not None:
-                pu, ps = pr.vectors(U), pr.nodal(Sri[:, :, :nc] + 1j * Sri[:, :, nc:])      # (np, 3, nc), (np, 6, nc)
+                pu, ps = pr.vectors(U), pr.nodal(Sri[:n, :, :nc] + 1j * Sri[:n, :, nc:])      # (np, 3, nc), (np, 6, nc)
         um = max_over_phase_norm(ur, ui)
-        vm = rsp.vm_envelope(np.moveaxis(sr, 0, -1), np.moveaxis(si, 0, -1))   # (nc, n)
+        vm = sysm.worst(rsp.vm_envelope(np.moveaxis(sr, 0, -1), np.moveaxis(si, 0, -1)))   # (nc, n)
         b = (W.T @ basedir)                                                # (nc, 3) base acceleration amplitude per case
         am = max_over_phase_norm(-om * om * ur + b.T[:, :, None], -om * om * ui) / rsp.G
         u_env, vm_env, a_env = np.maximum(u_env, um), np.maximum(vm_env, vm), np.maximum(a_env, am)

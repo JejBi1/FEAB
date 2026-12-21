@@ -45,7 +45,8 @@ class Probe(Feature):
         quantities = list(dict.fromkeys(self.quantities))
         if self.point is not None:
             try:
-                nodes, w, meta = locate(ctx.mesh.nodes, ctx.mesh.tets, self.point, self.location, self.tolerance, self.name)
+                nodes, w, meta = locate(ctx.mesh.nodes, ctx.mesh.tets, self.point, self.location, self.tolerance, self.name,
+                                        shells=getattr(ctx, "shell_tris", None))
             except ProbeError as e:
                 raise DiscretizationError(str(e)) from None
         else:
@@ -54,3 +55,5 @@ class Probe(Feature):
             meta = {"name": self.name, "method": "mean", "selection": self.selection}
         meta.update(quantities=quantities, nodes=int(len(nodes)))
         ctx.add_probe(self.name, nodes, w, meta)
+
+    apply_shell = discretize

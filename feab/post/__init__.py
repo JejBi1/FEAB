@@ -297,6 +297,7 @@ class ModalResults(_Modes, _Saved):
     rigid: np.ndarray            # (k,) bool
     info: dict = dc.field(default_factory=dict)
     T: np.ndarray | None = None  # (n,) degC: the temperature of temperature-dependent materials (None = the constants)
+    rotations: np.ndarray | None = None   # (n, 3, k) rad: nodal rotations of the modes (own shell model; None = no such DOFs)
 
     def summary(self) -> dict:
         modes, tot = _modal_rows(self.frequencies, self.rigid, self.effective_mass, self.total_mass)

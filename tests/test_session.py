@@ -108,14 +108,14 @@ def test_one_worker_shares_the_stiffness_between_analyses(tmp_path):
 
 
 def test_a_link_needs_a_source_of_the_named_type():
-    """A response analysis takes its basis only from a `modal` analysis (not from a shell_modal or a static one)."""
+    """A response analysis takes its basis only from a `modal` or `shell_modal` analysis (not from a twod_modal or a static one)."""
     from feab.app.session import CommandError
     s = Session()
     s.run("add_analysis", name="S", type="static")
-    s.run("add_analysis", name="SM", type="shell_modal")
+    s.run("add_analysis", name="SM", type="twod_modal", kind="plane_stress")
     s.run("add_analysis", name="H", type="harmonic")
     for src in ("S", "SM"):
-        with pytest.raises(CommandError, match="needs a modal analysis"):
+        with pytest.raises(CommandError, match="needs a modal \\| shell_modal analysis"):
             s.run("link_analysis", analysis="H", role="basis", source=src)
     s.run("add_analysis", name="M", type="modal")
     s.run("link_analysis", analysis="H", role="basis", source="M")

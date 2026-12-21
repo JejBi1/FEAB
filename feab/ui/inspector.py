@@ -413,14 +413,17 @@ class Inspector(QWidget):
     _edit_support = _edit_load = _edit_connection = _edit_probe = _edit_feature
 
     def _kinds_for(self, analysis: str, domain: str) -> list[str]:
+        from feab.analyses import physics_of
         a = self.session.project_data().analysis(analysis)
         atypes = self.analysis_types()["types"]
         meta = atypes[a.type]
+        physics = physics_of(self.session.project_data(), a)       # a response on a shell_modal basis takes shell features
         all_exc = {e for t in atypes.values() for e in t["excitations"]}
         if domain == "probe":
             return ["probe"]
         return [k for k, s in self._fschemas.items()
-                if s["x-domain"] == domain and s["x-physics"] == meta["physics"] and (k in meta["excitations"] or k not in all_exc)]
+                if s["x-domain"] == domain and (s["x-physics"] == physics or k in meta["extra_features"] or k in meta["excitations"])
+                and (k in meta["excitations"] or k not in all_exc)]
 
     def _new_feature(self, domain: str, analysis: str, initial: dict | None) -> None:
         kinds = self._kinds_for(analysis, domain)
