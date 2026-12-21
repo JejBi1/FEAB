@@ -6,7 +6,7 @@ has a help text (`feab.ui.tool_help`): the short summary at the top of the dialo
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Callable
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -27,6 +27,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from shiboken6 import isValid
+
 from feab.app.session import CommandError, Session
 from feab.model import SchemaError, dump
 from feab.ui import i18n, tool_help
@@ -34,6 +36,8 @@ from feab.ui.forms import FormContext, SchemaForm
 from feab.ui.plots import CurvePlot
 
 # commands that work without an analysis of the project
+# commands that solve or mesh several times: they run in the background when the window gives a runner
+LONG = {"cross_check", "verification", "convergence", "adapt_mesh", "parametric_study"}
 NO_ANALYSIS = {"gmat_orbit", "verification", "reproducibility", "set_memory_budget", "parametric_study", "set_frame", "set_shell_layup"}
 
 
@@ -252,6 +256,16 @@ def _analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str
         "compare_op2": {"properties": {"analysis": an_prop,
                                        "path": _p("string", "", "File", "The Nastran OP2 result file to compare with.")},
                         "required": ["analysis"]},
+        "export_calculix": {"properties": {"analysis": an_prop,
+                                           "path": _p("string", "calculix/model.inp", "File", "The CalculiX input file to write "
+                                                      "(relative = the folder of the project).")},
+                            "required": ["analysis", "path"]},
+        "import_calculix": {"properties": {"analysis": an_prop,
+                                           "path": _p("string", "calculix/model.frd", "File", "The CalculiX result file (.frd, the "
+                                                      ".dat beside it). It replaces the result of the analysis."),
+                                           "check_nodes": _p("boolean", True, "Check the nodes", "Compare the coordinates of the "
+                                                             "file with the mesh of the analysis.")},
+                            "required": ["analysis", "path"]},
         "export_ansys": {"properties": {"analysis": an_prop,
                                         "path": _p("string", "ansys/model.inp", "File", "The input file of Ansys Mechanical APDL to "
                                                    "write (relative = the folder of the project)."),
@@ -448,6 +462,8 @@ TOOL_TITLES: dict[str, str] = {
     "set_memory_budget": "Solver Memory Budget...",
     "export_bdf": "Export Nastran BDF...",
     "compare_op2": "Compare Nastran OP2...",
+    "export_calculix": "Export CalculiX input...",
+    "import_calculix": "Import CalculiX result...",
     "export_ansys": "Export Ansys APDL...",
     "compare_ansys": "Compare Ansys Results...",
     "gmat_orbit": "GMAT Orbit: Overview...",
@@ -515,21 +531,19 @@ class CommandRunnerDialog(QDialog):
 
     executed = Signal(str)
 
-    def __init__(self, session: Session, cmd: str, active_analysis: str = "", parent: QWidget | None = None) -> None:
+    def __init__(self, session: Session, cmd: str, active_analysis: str = "", parent: QWidget | None = None,
+                 runner: Callable[[str, dict, Callable[[Any, str], None]], bool] | None = None) -> None:
+        """`runner(command, arguments, done(result, error))` runs a LONG command in the background (False = busy)."""
         super().__init__(parent)
         self.session = session
         self.cmd = cmd
+        self._runner = runner
         self.setWindowTitle(i18n.tr(TOOL_TITLES.get(cmd, cmd)))
         self.resize(900, 680)
 
         p = session.project_data()
         analyses = [a.name for a in p.analyses]
         an = active_analysis if active_analysis in analyses else (analyses[0] if analyses else "")
-        cases = [c.name for c in p.analysis(an).cases] if an else []
-        combos = [c.name for c in getattr(p.analysis(an), "combinations", [])] if an else []
-        probes = [getattr(pr, "name", "") for pr in p.analysis(an).probes if getattr(pr, "name", "")] if an else []
-        parts = next((m.part_names for m in (session.cached_mesh(n) for n in p.mesh_names()) if m is not None), [])
-        selections = [s.name for s in p.selections]
 
         lay = QVBoxLayout(self)
         summary = QLabel(tool_help.summary(cmd, i18n.language()), self)
@@ -551,15 +565,15 @@ class CommandRunnerDialog(QDialog):
         self.lbl_missing.setVisible(self.missing_analysis)
         lay.addWidget(self.lbl_missing)
 
-        sc = _analysis_schema(cmd, analyses, an, cases, probes, list(parts), dump(p.frame) if p.frame is not None else None,
-                              combos)
+        self._analysis = an
+        sc, ctx = self._schema(an)
         top = QWidget(self)
         tl = QVBoxLayout(top)
         tl.setContentsMargins(0, 0, 0, 0)
         if sc.get("properties"):
-            ctx = FormContext(selections=selections, materials=[m.name for m in p.materials], cases=cases, analyses=analyses, parts=list(parts))
             self.form: SchemaForm | None = SchemaForm(sc, context=ctx)
-            scroll = QScrollArea(self)
+            self.form.changed.connect(self._follow_analysis)
+            self._scroll = scroll = QScrollArea(self)
             scroll.setWidgetResizable(True)
             scroll.setWidget(self.form)
             scroll.setMinimumHeight(min(90 + 34 * len(sc["properties"]), 260))
@@ -610,7 +624,55 @@ class CommandRunnerDialog(QDialog):
         if on and self.width() < 1100:
             self.resize(1200, max(self.height(), 680))
 
+    def _schema(self, an: str) -> tuple[dict, FormContext]:
+        """The fields of the tool with the load cases, combinations and probes of the analysis `an`, and the names they offer."""
+        p = self.session.project_data()
+        a = p.analysis(an) if an else None
+        cases = [c.name for c in a.cases] if a else []
+        combos = [c.name for c in getattr(a, "combinations", [])] if a else []
+        probes = [pr.name for pr in a.probes if getattr(pr, "name", "")] if a else []
+        parts = list(next((m.part_names for m in (self.session.cached_mesh(n) for n in p.mesh_names()) if m is not None), []))
+        analyses = [x.name for x in p.analyses]
+        ctx = FormContext(selections=[s.name for s in p.selections], materials=[m.name for m in p.materials], cases=cases,
+                          analyses=analyses, parts=parts)
+        return _analysis_schema(self.cmd, analyses, an, cases, probes, parts, dump(p.frame) if p.frame is not None else None,
+                                combos), ctx
+
+    def _follow_analysis(self) -> None:
+        """Another analysis was chosen: the form offers its cases, combinations and probes. A value that was typed stays when
+        the new fields allow it."""
+        old = self.form.quiet_values()
+        an = old.get("analysis", self._analysis)
+        if an == self._analysis or an not in [a.name for a in self.session.project_data().analyses]:
+            return
+        before, _ = self._schema(self._analysis)
+        self._analysis = an
+        sc, ctx = self._schema(an)
+        new = sc["properties"]
+        typed = {k: v for k, v in old.items() if k in new and v != before["properties"].get(k, {}).get("default")
+                 and v in new[k].get("enum", [v])}
+        self.form = SchemaForm(sc, context=ctx)
+        self.form.set_values({**typed, "analysis": an})
+        self.form.changed.connect(self._follow_analysis)
+        was = self._scroll.takeWidget()                  # its signal is being handled: deleted later
+        self._scroll.setWidget(self.form)
+        was.deleteLater()
+
+    def _ran(self, out: Any, error: str) -> None:
+        """The end of a command that ran in the background."""
+        if not isValid(self):                            # the window was closed meanwhile
+            return
+        if error:
+            self._show_error(error)
+        else:
+            self._show_output(out)
+
+    def _show_error(self, text: str) -> None:
+        self.txt.setPlainText(text)
+        self.tabs.setCurrentWidget(self.txt)
+
     def run_command(self) -> Any:
+        """Run the tool with the values of the form: its result, or None after an error and while it runs in the background."""
         try:
             kw = self.form.values() if self.form is not None else {}
             if self.cmd == "parametric_study":
@@ -632,12 +694,18 @@ class CommandRunnerDialog(QDialog):
                 kw.pop("mode" if kw.get("quantity") != "frequency" else "case", None)
                 if not kw.get("case"):
                     kw.pop("case", None)
+            if self._runner is not None and self.cmd in LONG:
+                self._show_error(i18n.tr("Running. The progress and the button Cancel are at the bottom of the main window."))
+                if not self._runner(self.cmd, kw, self._ran):
+                    self._show_error(i18n.tr("Another job is running, wait for its end."))
+                return None
             out = self.session.run(self.cmd, **kw)
         except (CommandError, SchemaError, ValueError, KeyError, json.JSONDecodeError) as e:
-            self.txt.setPlainText(str(e))
-            self.tabs.setCurrentWidget(self.txt)
+            self._show_error(str(e))
             return None
+        return self._show_output(out)
 
+    def _show_output(self, out: Any) -> Any:
         self.txt.setPlainText(json.dumps(out, indent=2, default=str))
         rows = _extract_rows(out)
         self.table.clear()

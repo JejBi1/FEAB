@@ -67,6 +67,9 @@ def _combine(X: np.ndarray, rho: np.ndarray | None) -> np.ndarray:
 def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0) -> ResponseResults:
     s = {**SETTINGS, **dm.info.get("settings", {})}
     t0 = time.perf_counter()
+    if np.any(dm.g):
+        raise rsp.ResponseError("prescribed displacements are not used by a response spectrum analysis: hold the faces and "
+                                "use shock_base for a moving base")
     sysm = rsp.System(dm, mass=True)
     cols, forces, dirs, _ = _columns(dm, sysm.force_loads(), "srs")
     if forces:

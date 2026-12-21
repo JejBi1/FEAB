@@ -261,3 +261,19 @@ def test_no_unused_imports_variables_or_arguments():
     r = subprocess.run([sys.executable, "-m", "vulture", "feab", "feab_plugins", *mods, "--min-confidence", "80"], capture_output=True,
                        text=True, cwd=ROOT)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_setup_check_knows_every_kind_that_acts_on_faces():
+    """checks.py lists the supports that hold a face and the loads on faces by hand: a new kind goes into a list there, or
+    here when the check of a load on a held face does not concern it."""
+    import dataclasses
+
+    import feab.app  # noqa: F401 - registers the features
+    from feab.app import checks
+    from feab.model.schema import REGISTRY
+    not_concerned = {"convection", "contact_conductance", "radiation", "cavity_radiation", "cyclic_symmetry", "submodel_boundary",
+                     "initial_velocity", "remote_displacement", "case_displacement"}
+    known = {*checks.SUPPORT_HOLDS, *checks.LOAD_ON_FACES, *not_concerned}
+    found = {k for k, c in REGISTRY.items() if c.DOMAIN in ("support", "load")
+             and {f.name for f in dataclasses.fields(c)} & {"selection", "selections"}}
+    assert not found - known, f"kinds that feab/app/checks.py does not know: {sorted(found - known)}"

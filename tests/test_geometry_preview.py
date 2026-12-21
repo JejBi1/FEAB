@@ -157,3 +157,19 @@ def test_errors_and_cancel(session, bracket, tmp_path):
     pv_mod._MEMORY.clear()
     with pytest.raises(MeshError, match="cancelled"):
         pv_mod.make_preview({"kind": "step", "path": str(fresh), "boxes": []}, tmp_path, tmp_path / "w2", cancel=lambda: True)
+
+
+def test_solids_with_shells_have_the_numbers_and_names_of_the_mesh(session, tmp_path):
+    def build(occ):                                                  # a sheet standing on a block (its edge cuts the top face)
+        occ.addBox(0, 0, 0, 20, 20, 5)
+        s = occ.addRectangle(0, 0, 0, 20, 10)
+        occ.rotate([(2, s)], 0, 0, 0, 1, 0, 0, np.pi / 2)
+        occ.translate([(2, s)], 0, 10, 5)
+    step = _step(tmp_path / "mixed.step", build)
+    session.run("set_geometry", kind="step", path=str(step))
+    out = session.run("geometry_preview")
+    m = session.mesh_object()
+    assert len(out["parts"]) == 2 and m.part_names == out["parts"]
+    assert sorted(set(m.tri_face.tolist())) == sorted(f["id"] for f in out["faces"])
+    sheet = [f for f in out["faces"] if f["parts"] == [out["parts"][1]]]
+    assert len(sheet) == 1 and sheet[0]["area"] == pytest.approx(200)

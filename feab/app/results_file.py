@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 from feab import __version__
-from feab.app.session import CommandError, Session, _hash, command
+from feab.app.session import CAD_FORMATS, MESH_FORMATS, CommandError, Session, _hash, command
 from feab.model import SchemaError
 
 FORMAT = 1
@@ -90,6 +90,8 @@ def pack_project(self: Session, path: str = "") -> dict:
         f = (f if f.is_absolute() else self.base / f).resolve()
         if not f.is_file():
             raise CommandError(f"pack_project: the geometry file {f} does not exist")
+        if f.suffix.lower() not in (CAD_FORMATS if g.kind == "step" else MESH_FORMATS):      # a project from elsewhere
+            raise CommandError(f"pack_project: {f} is no geometry file, it is not packed")
         if f not in used:
             name, i = f"geometry/{f.name}", 1
             while name in files:                                   # two files of one name from different folders

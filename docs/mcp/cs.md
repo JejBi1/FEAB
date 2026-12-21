@@ -48,11 +48,13 @@ Běh:
   `feab_cancel` úlohu zastaví (analýza ukazuje `needs_update`, ne `failed`). Úloha delší než 60 s, jejíž projekt má soubor,
   uloží aktuální výsledky do `<projekt>.feabres` (`feab_load_results` po restartu serveru). Ukončení serveru ukončí
   výpočetní proces i s podřízenými procesy (i běžící ccx).
+- Stejně na pozadí běží `feab_convergence`, `feab_parametric_study`, `feab_adapt_mesh`, `feab_cross_check` a
+  `feab_verification`. Jejich výsledek je po doběhnutí v `feab_status` (`job.result`); `feab_cancel` zastaví celou studii.
 - Příkazy jen pro čtení dostanou odpověď i během dlouhého příkazu: `status`, `state`, `project_graph`, `summary`,
   `analysis_types`, `feature_kinds`, `calculator_kinds`, `calculate`, `list_materials` (a `feab_schema`). Registr je označuje
   (`@command(readonly=True)`) a jejich nástroje mají nápovědu MCP `readOnlyHint`. Nový příkaz jen pro čtení potřebuje jen označení.
-  Výjimka je `feab_convergence`: po dobu běhu vkládá do projektu jemnější nastavení sítě, takže i volání jen pro čtení dostane
-  v té době chybu `busy`.
+  Výjimka jsou `feab_convergence` a `feab_parametric_study`: po dobu běhu vkládají do projektu dočasné hodnoty, takže i volání
+  jen pro čtení dostane v té době chybu `busy`. Odpoví jen `feab_status` (pouze úloha) a `feab_cancel`.
 - `feab_solve`, `feab_mesh`, `feab_cross_check`, `feab_export_bdf`, `feab_compare_op2`, `feab_assess_bolts` a `feab_assess_welds`
   pracují s kopií projektu pořízenou při spuštění příkazu. Úprava provedená mezitím (oknem nebo jiným klientem) změní projekt,
   ale ne běžící příkaz; výsledek patří ke starým vstupům, takže analýza potom ukazuje `needs_update`.

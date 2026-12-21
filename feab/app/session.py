@@ -246,7 +246,14 @@ class Session:
         if getattr(self._tls, "project", None) is not None:
             yield
             return
-        self._tls.project = copy.deepcopy(self._project)
+        for last in (False, False, False, True):              # a change in another thread can break into the copying
+            try:
+                self._tls.project = copy.deepcopy(self._project)
+                break
+            except RuntimeError:                             # a dictionary changed its size
+                if last:
+                    raise
+                time.sleep(0.01)
         try:
             yield
         finally:
@@ -314,14 +321,40 @@ class Session:
 
     @command
     def save(self, path: str = "") -> str:
-        """Save the project (to `path`, or where it was opened)."""
+        """Save the project (to `path`, or where it was opened). In another folder the relative paths of the geometry files
+        are written anew, so that they lead to the same files."""
         p = Path(path).resolve() if path else self.path
         if p is None:
             raise CommandError("save: no path")
         self._note_faces()
-        self.project.save(p)
+        old = self._rebase(p.parent)
+        try:
+            self.project.save(p)
+        except Exception:
+            for g, path0 in old:                             # not saved: the project stays in its folder
+                g.path = path0
+            raise
         self.path = p
         return str(p)
+
+    def _rebase(self, folder: Path) -> list[tuple[Any, str]]:
+        """Relative geometry paths for a project file in `folder`; returns what was changed as (geometry, old path)."""
+        old = []
+        p = self.project
+        if folder.resolve() == self.base.resolve():
+            return old
+        for g in [p.geometry, *(p.mesh_settings(n).geometry for n in p.mesh_names())]:
+            if g is None or g.kind not in ("step", "mesh") or not g.path or Path(g.path).is_absolute():
+                continue
+            f = (self.base / g.path).resolve()
+            if not f.is_file() or any(g is x for x, _ in old):
+                continue
+            old.append((g, g.path))
+            try:
+                g.path = Path(os.path.relpath(f, folder)).as_posix()
+            except ValueError:                               # another drive
+                g.path = str(f)
+        return old
 
     @command
     def set_geometry(self, kind: str = "step", path: str = "", boxes: list | None = None, feature_angle: float = 40.0) -> dict:
@@ -364,7 +397,13 @@ class Session:
 
     @command
     def assign_material(self, part: str, material: str) -> None:
-        """Assign a material to a part ("*" = default of all parts)."""
+        """Assign a material to a part ("*" = default of all parts); an empty material takes the assignment away."""
+        if not material:
+            if part == "*":
+                self.project.default_material = type(self.project)().default_material
+            else:
+                self.project.assignment.pop(part, None)
+            return
         self.project.material(material)
         if part == "*":
             self.project.default_material = material
@@ -500,9 +539,15 @@ class Session:
 
     @command
     def link_analysis(self, analysis: str, role: str, source: str) -> dict:
-        """Link an input of an analysis to another analysis (for example role 'basis' -> a modal analysis)."""
+        """Link an input of an analysis to another analysis (for example role 'basis' -> a modal analysis); an empty source
+        takes the link away."""
         from feab.analyses import TYPES
         a = self.project.analysis(analysis)
+        if not source:
+            if role not in a.links:
+                raise CommandError(f"{analysis!r} has no link {role!r}")
+            a.links.pop(role)
+            return dict(a.links)
         self.project.analysis(source)
         roles = getattr(TYPES[a.type], "INPUTS", {})
         if role not in roles:

@@ -277,3 +277,47 @@ def test_every_field_of_the_project_that_changes_the_result_is_in_its_key():
         assert k[0][0] != k[1][0] and k[1][1] != k[2][1] and k[2] == k[3]
         s.run("add_coordinate_system", name="View", kind="cylindrical")          # nothing refers to it: only shown components
         assert keys() == k[3]
+
+
+def test_save_in_another_folder_keeps_the_way_to_the_geometry(tmp_path):
+    (tmp_path / "a" / "cad").mkdir(parents=True)
+    f = tmp_path / "a" / "cad" / "part.step"
+    f.write_text("ISO-10303-21;")
+    s = Session(workdir=tmp_path / "w", in_process=True)
+    s.run("save", path=str(tmp_path / "a" / "p.feab.json"))
+    s.run("set_geometry", kind="step", path="cad/part.step")
+    s.run("save", path=str(tmp_path / "b" / "c" / "p.feab.json") if (tmp_path / "b" / "c").mkdir(parents=True) is None else "")
+    g = s.project.geometry
+    assert g.path == "../../a/cad/part.step" and (s.base / g.path).resolve() == f.resolve()
+    s.run("save", path=str(tmp_path / "a" / "p2.feab.json"))
+    assert s.project.geometry.path == "cad/part.step"
+    s.close()
+
+
+def test_pack_takes_geometry_files_only(tmp_path):
+    from feab.app.session import CommandError
+    secret = tmp_path / "secret.txt"
+    secret.write_text("x")
+    s = Session(workdir=tmp_path / "w", in_process=True)
+    s.run("save", path=str(tmp_path / "p.feab.json"))
+    s.project.geometry.kind, s.project.geometry.path = "step", str(secret)       # as in a project file from elsewhere
+    with pytest.raises(CommandError, match="no geometry file"):
+        s.run("pack_project")
+    s.close()
+
+
+def test_a_curve_times_the_ambient_temperature_is_doubtful_at_zero(tmp_path):
+    s = Session(workdir=tmp_path / "w", in_process=True)
+    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 10]])
+    s.run("add_selection", name="Top", plane={"point": [0, 0, 10], "normal": [0, 0, 1]})
+    s.run("add_analysis", name="H", type="transient_heat")
+
+    def codes(**fields):
+        s.project.analysis("H").supports.clear()
+        s.run("add_support", analysis="H", kind="radiation", selection="Top", emissivity=0.8, **fields)
+        return [i["code"] for i in s.run("check_setup", analysis="H")]
+    ramp, table = {"shape": "ramp", "duration": 5.0}, {"shape": "table", "points": [[0, 0.5], [9, 1.0]]}
+    assert "ambient_curve" in codes(ambient=-270.0, curve=ramp)
+    assert "ambient_curve" not in codes(ambient=-270.0, curve=table)
+    assert "ambient_curve" not in codes(ambient=1.0, curve={"shape": "table", "points": [[0, 0.0], [9, -200.0]]})
+    s.close()

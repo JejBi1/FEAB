@@ -34,6 +34,7 @@ class CompareView(QWidget):
         self.cmb_analysis.setToolTip(tr("The solved analysis shown beside the main view"))
         self._viewer: VtkViewer | None = None                   # made when first needed: a VTK view costs seconds to start
         self._view, self._mesh_key, self._observer = None, None, None
+        self._drawn: tuple | None = None                        # (field, scale, legend) of the picture
         self._src: tuple | None = None                          # (result object, nodes) the view describes
         head = QWidget()
         head.setObjectName("vpHeader")
@@ -114,6 +115,10 @@ class CompareView(QWidget):
         if emit:
             self.changed.emit()
 
+    def _step_at(self, time: float | None) -> int:
+        times = None if self._view is None else self._view.times
+        return -1 if times is None or time is None else min(range(len(times)), key=lambda j: abs(float(times[j]) - time))
+
     def data_range(self, field: str, legend: dict) -> tuple[float, float] | None:
         """The automatic range of `field` in the chosen result under the legend options of the main view (surface only,
         symmetric, peaks cut off); None without it."""
@@ -122,9 +127,16 @@ class CompareView(QWidget):
             return None
         return self.viewer.scene.auto_range(v.field(field, max(self.cmb_case.currentIndex(), 0)), legend)
 
-    def show(self, field: str, scale_mult: float, legend: dict) -> bool:
+    def show_time(self, time: float) -> None:
+        """The same picture at the output time nearest to `time` (the main view shows another one)."""
+        if self._drawn is not None and self._view is not None and self._view.times is not None:
+            self.show(*self._drawn, time)
+
+    def show(self, field: str, scale_mult: float, legend: dict, time: float | None = None) -> bool:
         """Draw the chosen result coloured by `field` (when it has it, else its own default) with the legend options of the
-        main view; False (nothing drawn) without a result."""
+        main view, a time result at the output time nearest to `time` (None: the last); False (nothing drawn) without a
+        result."""
+        self._drawn = (field, scale_mult, legend)
         v = self._view
         sc = self.viewer.scene
         if v is None or not v.cases:
@@ -132,5 +144,6 @@ class CompareView(QWidget):
             self.viewer.render()
             return False
         sc.set_legend(**legend, redraw=False)                   # the options of the main view, drawn once by the show
-        self.viewer.show_result(v, max(self.cmb_case.currentIndex(), 0), field if field in v.fields else "", -1, scale_mult)
+        self.viewer.show_result(v, max(self.cmb_case.currentIndex(), 0), field if field in v.fields else "",
+                                self._step_at(time), scale_mult)
         return True
