@@ -38,7 +38,7 @@ def compatible_roles(source_type: str, target_type: str, inputs_by_type: dict[st
 class SchematicWidget(QWidget):
     """Interactive card-and-link overview of the project's analyses (`project_graph`)."""
 
-    stepActivated = Signal(str, str)       # (analysis_name, phase: "model" | "setup" | "results")
+    stepActivated = Signal(str, str)       # (analysis_name, row: "geometry" | "mesh" | "setup" | "results")
     linkRequested = Signal(str, str, str)  # (source, target, role)
     solveRequested = Signal(str)
     checkRequested = Signal(str)
@@ -63,6 +63,7 @@ class SchematicWidget(QWidget):
         self._press_pos: QPointF | None = None
         self._drag_pos: QPointF | None = None
         self._dragging = False
+        self._hover = QRectF()                                      # the row under the mouse (a click opens it)
         self.setMinimumSize(360, 220)
         self.setMouseTracking(True)
 
@@ -92,11 +93,25 @@ class SchematicWidget(QWidget):
                 return what, mesh
         return None
 
+    def _row_rect_at(self, pos: QPointF) -> QRectF:
+        """The clickable row (of the model or of an analysis) at the position; empty when there is none."""
+        return next((r for r, *_ in [*self._model_rows, *self._hitboxes] if r.contains(pos)), QRectF())
+
+    def _set_hover(self, r: QRectF) -> None:
+        if r != self._hover:
+            self._hover = r
+            self.setCursor(Qt.CursorShape.ArrowCursor if r.isEmpty() else Qt.CursorShape.PointingHandCursor)
+            self.update()
+
+    def leaveEvent(self, event) -> None:                     # noqa: N802 (Qt name)
+        self._set_hover(QRectF())
+        super().leaveEvent(event)
+
     def _model_lines(self) -> list[tuple[str, str, str]]:
         """The rows of the model card: (label, state, what, mesh)."""
         m = self._graph.get("model") or {}
         g = m.get("geometry") or {}
-        has_geo = bool(g.get("path")) if g.get("kind") == "step" else bool(g.get("kind"))
+        has_geo = bool(g.get("path") or g.get("boxes"))
         mats = list(m.get("materials") or [])
         rows = [(f"{i18n.tr('Geometry')}" + (f": {g.get('path', '').replace(chr(92), '/').rsplit('/', 1)[-1]}"
                                                if g.get("kind") == "step" and g.get("path") else ""),
@@ -211,6 +226,8 @@ class SchematicWidget(QWidget):
         p.drawText(hr.adjusted(8, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, i18n.tr("Model"))
         for i, (label, st, what, mesh) in enumerate(lines):
             rr = QRectF(r.left(), r.top() + head_h + i * row_h, r.width(), row_h)
+            if rr == self._hover:
+                p.fillRect(rr.adjusted(1, 1, -1, -1), QColor(pal["btn_hover"]))
             p.setPen(QColor(pal["border_soft"]))
             p.drawLine(rr.bottomLeft(), rr.bottomRight())
             p.setPen(QColor(pal["text"]))
@@ -240,15 +257,17 @@ class SchematicWidget(QWidget):
         p.drawText(hr.adjusted(8, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, f"{letter}: {name} ({kind})")
 
         steps = [
-            (f"1. {i18n.tr('Geometry')}", "up_to_date", "model"),
+            (f"1. {i18n.tr('Geometry')}", "up_to_date", "geometry"),
             (f"2. {i18n.tr('Mesh')}: {card.get('mesh') or 'default'}",
              (self._graph.get("model") or {}).get("meshes", {}).get(card.get("mesh") or "default",
-                                                                     "up_to_date" if meshed else "needs_update"), "model"),
+                                                                     "up_to_date" if meshed else "needs_update"), "mesh"),
             (f"3. {i18n.tr('Setup')}", "input_missing" if state == "input_missing" else "up_to_date", "setup"),
             (f"4. {i18n.tr('Results')}", state, "results"),
         ]
         for i, (label, st, phase) in enumerate(steps):
             rr = QRectF(r.left(), r.top() + head_h + i * row_h, r.width(), row_h)
+            if rr == self._hover:
+                p.fillRect(rr.adjusted(1, 1, -1, -1), QColor(pal["btn_hover"]))
             p.setPen(QColor(pal["border_soft"]))
             p.drawLine(rr.bottomLeft(), rr.bottomRight())
             p.setPen(QColor(pal["text"]))
@@ -275,6 +294,7 @@ class SchematicWidget(QWidget):
                 self._dragging = True
                 self._drag_pos = pos
                 self.update()
+        self._set_hover(QRectF() if self._dragging else self._row_rect_at(event.position()))
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:              # noqa: N802 (Qt name)

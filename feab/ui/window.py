@@ -103,6 +103,7 @@ class MainWindow(QMainWindow):
         self._panel_key: tuple | None = None
         self.last_probe: dict | None = None                   # the last result of the probe mode (command probe_point)
         self._active_analysis: str = ""
+        self._result_put_away = False                            # the schematic showed the plain model over a result
         self._active_mesh: str = DEFAULT_MESH
         self._analysis_names: list[str] = [a.name for a in self._project().analyses]
         self._calcs: dict | None = None
@@ -542,6 +543,8 @@ class MainWindow(QMainWindow):
             if phase == "results":
                 self.dock_display.raise_()
         self._populate_rail(phase)
+        if phase == "results" and self._result_put_away and self._shown is not None and self._shown["view"].kind != "none":
+            self._on_color_mode("Result")
         if phase == "schematic":
             self.schematic.set_analysis_types(self.inspector.analysis_types()["types"])
             self.schematic.set_graph(self.session.run("project_graph"))
@@ -609,36 +612,61 @@ class MainWindow(QMainWindow):
                 reason = i18n.tr("The shown result cannot be animated")
             self.ribbon.set_available(key, i18n.tr("Wait for the running job") if busy and not reason else reason)
 
-    def _on_schematic_step(self, analysis_name: str, phase: str) -> None:
+    def _on_schematic_step(self, analysis_name: str, row: str) -> None:
+        """A row of an analysis card: its geometry, mesh or setup on the plain model, or its results."""
         self._active_analysis = analysis_name
-        self.set_phase(phase)
+        self._active_mesh = self._project().analysis(analysis_name).mesh
+        self._update_mesh_buttons()
+        self._load_results_if_ready(switch_color=row == "results")
         self._update_results_panel()
-        self.update_scene()
+        self._update_summary()
+        self._update_enabled()
+        if row == "results":
+            self.set_phase("results")
+            self.update_scene()
+            self._update_setup()
+        elif row in ("geometry", "mesh"):
+            self._on_schematic_model(row, self._active_mesh)
+        else:
+            self._show_plain_model(row)
+            self._show_in_inspector("analysis", analysis_name)
+
+    def _show_plain_model(self, phase: str) -> None:
+        """A phase with the undeformed model without the result colours (they come back with the phase Results)."""
+        self.set_phase(phase)
+        self.anim.stop()
+        if self.cmb_color.currentData() == "Result":
+            self._on_color_mode("Part")
+            self._result_put_away = True
+        else:
+            self.update_scene()
+            self._update_setup()
+
+    def _show_in_inspector(self, kind: str, key: Any) -> None:
+        if self.tree.select(kind, key):
+            self.inspector.show_item(kind, key)
+            self.dock_inspector.show()
+            self.dock_inspector.raise_()
 
     def _on_schematic_model(self, what: str, mesh: str) -> None:
         """A row or an action of the model card of the schematic: the geometry (import when there is none), the materials,
         a mesh (its form), a new material / mesh, mesh all, a new analysis on a mesh."""
         p = self._project()
         if what == "geometry":
-            g = p.geometry
-            if g.kind == "step" and g.path:
-                self.set_phase("model")
-                self.tree.select("geometry", "")
+            if p.geometry.path or p.geometry.boxes:
+                self._show_plain_model("model")
+                self._show_in_inspector("geometry", "")
             else:
                 self.import_step_dialog()
         elif what == "material" or (what == "materials" and not p.materials):
             self.add_material_dialog()
         elif what == "materials":
-            self.set_phase("model")
-            if self.tree.select("material", p.materials[0].name):
-                self.inspector.show_item("material", p.materials[0].name)
-                self.dock_inspector.show()
+            self._show_plain_model("model")
+            self._show_in_inspector("material", p.materials[0].name)      # the others are beside it in the tree
         elif what == "mesh":
             self._active_mesh = mesh
-            self.set_phase("model")
-            if self.tree.select("mesh", mesh):
-                self.inspector.show_item("mesh", mesh)
-                self.dock_inspector.show()
+            self._show_plain_model("model")
+            self._show_in_inspector("mesh", mesh)
             self._update_mesh_buttons()
         elif what == "add_mesh":
             self.add_item("mesh")
@@ -1633,6 +1661,7 @@ class MainWindow(QMainWindow):
         self.chk_setup.blockSignals(False)
 
     def _on_color_mode(self, mode: str) -> None:
+        self._result_put_away = False
         self._set_color(mode)
         self.update_scene()
         self._update_setup()
