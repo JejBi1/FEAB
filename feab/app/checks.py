@@ -19,7 +19,7 @@ SUPPORT_HOLDS = ("fixed", "displacement", "temperature", "shell_support", "twod_
                  "cylindrical_support", "elastic_support", "compression_only_support")                                                       # supports that hold a face
 LOCAL_SUPPORTS = ("remote_support", "cylindrical_support", "elastic_support", "compression_only_support")      # their directions are not global: no mechanism guess
 LOAD_ON_FACES = ("force", "pressure", "remote_force", "hydrostatic_pressure", "bearing_load", "shell_force", "shell_moment", "shell_pressure", "twod_pressure", "twod_force", "heat_flux",
-                 "heat_flow", "solar_load")
+                 "heat_flow", "solar_load", "orbit_load")
 THERMAL_STRAIN_LOADS = ("uniform_temperature", "temperature_expression", "temperature_field", "twod_temperature",
                         "member_temperature")
 

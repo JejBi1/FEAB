@@ -34,7 +34,7 @@ from feab.ui.forms import FormContext, SchemaForm
 from feab.ui.plots import CurvePlot
 
 # commands that work without an analysis of the project
-NO_ANALYSIS = {"verification", "reproducibility", "set_memory_budget", "parametric_study", "set_frame", "set_shell_layup"}
+NO_ANALYSIS = {"gmat_orbit", "verification", "reproducibility", "set_memory_budget", "parametric_study", "set_frame", "set_shell_layup"}
 
 
 def _p(tp: str, default: Any, title: str, description: str = "", **kw: Any) -> dict[str, Any]:
@@ -79,6 +79,11 @@ def _analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str
            "KM": _p("number", 1.0, "KM", "Model factor (uncertainty of the model; 1 = none).", minimum=0.1),
            "KP": _p("number", 1.0, "KP", "Project factor (a margin that the project asks for; 1 = none).", minimum=0.1),
            "KQ": _p("number", 1.0, "KQ", "Qualification factor (1 = none).", minimum=0.1)}
+    gmat = {"path": _p("string", "", "Report file", "The text file of a GMAT ReportFile (relative = the folder of the project)."),
+            "spacecraft": _p("string", "", "Spacecraft", "Name of the spacecraft in the report (empty = the only one)."),
+            "planet": _p("string", "Earth", "Planet", "The central body.", enum=["Earth", "Moon"]),
+            "start": _p("number", 0.0, "Start", "Start of the window from the first row of the report.", minimum=0.0, unit="s"),
+            "duration": _p("number", 0.0, "Duration", "Length of the window (0 = one revolution, repeated).", minimum=0.0, unit="s")}
     specs: dict[str, dict[str, Any]] = {
         "cross_check": {"properties": {"analysis": an_prop,
                                        "keep_files": _p("boolean", False, "Keep the CalculiX files",
@@ -247,6 +252,34 @@ def _analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str
         "compare_op2": {"properties": {"analysis": an_prop,
                                        "path": _p("string", "", "File", "The Nastran OP2 result file to compare with.")},
                         "required": ["analysis"]},
+        "export_ansys": {"properties": {"analysis": an_prop,
+                                        "path": _p("string", "ansys/model.inp", "File", "The input file of Ansys Mechanical APDL to "
+                                                   "write (relative = the folder of the project)."),
+                                        "modes": _p("integer", 0, "Modes", "Number of modes of a modal analysis "
+                                                    "(0 = as in the analysis).", minimum=0)},
+                         "required": ["analysis", "path"]},
+        "compare_ansys": {"properties": {"analysis": an_prop,
+                                         "folder": _p("string", "ansys", "Folder", "The folder where Ansys wrote the files "
+                                                      "feab_*.txt.")},
+                          "required": ["analysis", "folder"]},
+        "gmat_orbit": {"properties": gmat, "required": ["path"]},
+        "import_gmat": {"properties": {
+            "analysis": _p("string", first, "Analysis", "The heat or transient_heat analysis that gets the load.",
+                           **({"enum": analyses} if analyses else {})),
+            "case": _p("string", cases[0] if cases else "Orbit", "Load case", "The load case that gets the load (made when it is missing)."),
+            **gmat,
+            "selections": _p("array", [], "Outer faces", "Selections of the faces that the Sun and the planet can see.",
+                             items={"type": "string"}),
+            "absorptivity": _p("array", [0.3], "Solar absorptivity", "One value, or one per selection.", items={"type": "number"}),
+            "emissivity": _p("array", [0.8], "Infrared emissivity", "One value, or one per selection.", items={"type": "number"}),
+            "attitude": _p("string", "file", "Attitude", "How the model is turned on the orbit.", enum=["file", "nadir", "sun"],
+                           **{"x-labels": {"file": "From the report (Q1 ... Q4)", "nadir": "An axis to the planet",
+                                           "sun": "An axis to the Sun"}}),
+            "pointing_axis": _vec([0.0, 0.0, -1.0], "Pointing axis", "Axis of the model that looks at the planet or the Sun."),
+            "velocity_axis": _vec([1.0, 0.0, 0.0], "Velocity axis", "Axis of the model that is kept near the flight direction."),
+            "samples": _p("integer", 36, "Steps", "Equal steps of the table; the edges of the eclipse are added.", minimum=4, maximum=360),
+            "replace": _p("boolean", False, "Replace", "On: the new load replaces the orbit loads of the case.")},
+            "required": ["analysis", "case", "path", "selections", "absorptivity", "emissivity"]},
         "stress_intensity": {"properties": {
             "analysis": an_prop,
             "start": _vec([0.0, 0.0, 0.0], "Front start", "One end of the crack front (an edge of the geometry)."),
@@ -415,6 +448,10 @@ TOOL_TITLES: dict[str, str] = {
     "set_memory_budget": "Solver Memory Budget...",
     "export_bdf": "Export Nastran BDF...",
     "compare_op2": "Compare Nastran OP2...",
+    "export_ansys": "Export Ansys APDL...",
+    "compare_ansys": "Compare Ansys Results...",
+    "gmat_orbit": "GMAT Orbit: Overview...",
+    "import_gmat": "Import GMAT Orbit...",
     "stress_intensity": "Stress Intensity (J, K) of a Meshed Crack",
     "envelope": "Envelope",
     "margins": "ECSS Margins of Safety",

@@ -77,7 +77,7 @@ ready-made solver, not our own equation solver.
   `radiation` (emissivity 0..1, ambient (sink) temperature in degC; nonlinear), `cavity_radiation` (radiation between faces
   with view factors and shadowing, optionally open to space; nonlinear, see [kernel: cavity_radiation](kernel.md#cavity_radiation)).
 - Loads of a case: `heat_flux` [W/m^2], `heat_flow` [W, spread by area], `heat_generation` [W in parts, uniform per volume],
-  `solar_load` (sunlight, [kernel: solar_load](kernel.md#solar_load)). Shell parts: [shells: shell_heat](shells.md#shell_heat).
+  `solar_load` (sunlight, [kernel: solar_load](kernel.md#solar_load)), `orbit_load` (an orbit, [kernel: orbit_load](kernel.md#orbit_load)). Shell parts: [shells: shell_heat](shells.md#shell_heat).
 - Settings: none. Results: T [degC], q [W/m^2] (from mW/mm^2), heat flows [W] per condition, positive into the body.
 - Newton: start at the highest known temperature (prescribed, film and radiation ambients) on every free node.
   A backtracking line search halves the step until the residual falls and no face point is at or below 0 K.
@@ -261,7 +261,8 @@ M = T^T M T + the bolt beam masses. With a preload the start state is the static
 ### Internal procedure
 - Settings: `end_time` (required), `dt` (required), `frames` 10, `rayleigh_a` 0, `rayleigh_b` 0, `alpha` 0.
 - Curve: the field `curve` of `force`, `pressure` and `acceleration`. Shapes:
-  `table` = linear between the (time, factor) points, the end values hold outside the table;
+  `table` = linear between the (time, factor) points, the end values hold outside the table; `period` > 0 repeats the
+  table (the times of the points lie between 0 and the period);
   `ramp` = 0 until `start`, linear to 1 at `start` + `duration`, then 1;
   `half_sine` = sin(pi (t - start) / duration) during the pulse, 0 outside;
   `sine` = sin(2 pi `frequency` (t - start)) from `start` on, for `duration` (0 = no end), 0 outside.

@@ -77,7 +77,7 @@ jednou a znovu se rozkládají jen hodnoty (`Factorization.refactor`, s pravidle
   `radiation` (emisivita 0..1, teplota okolí (jímky) v °C; nelineární), `cavity_radiation` (sálání mezi plochami s činiteli
   osálání a stíněním, volitelně otevřené do vesmíru; nelineární, viz [jádro: cavity_radiation](kernel.md#cavity_radiation)).
 - Zatížení stavu: `heat_flux` [W/m^2], `heat_flow` [W, rozdělený podle plochy], `heat_generation` [W v dílech, rovnoměrně v objemu],
-  `solar_load` (slunce, [jádro: solar_load](kernel.md#solar_load)). Skořepiny: [skořepiny: shell_heat](shells.md#shell_heat).
+  `solar_load` (slunce, [jádro: solar_load](kernel.md#solar_load)), `orbit_load` (oběžná dráha, [jádro: orbit_load](kernel.md#orbit_load)). Skořepiny: [skořepiny: shell_heat](shells.md#shell_heat).
 - Nastavení: žádná. Výsledky: T [°C], q [W/m^2] (z mW/mm^2), tepelné toky [W] podle podmínek, kladné do tělesa.
 - Newton: začíná na nejvyšší známé teplotě (předepsané, okolí filmů a sálání) ve všech volných uzlech.
   Zpětné hledání na přímce půlí krok, dokud reziduum neklesne a žádný bod plochy není na 0 K nebo pod ní.
@@ -260,7 +260,8 @@ M = T^T M T + hmoty nosníků šroubů. S předpětím je počáteční stav sta
 ### Vnitřní postup
 - Nastavení: `end_time` (povinné), `dt` (povinné), `frames` 10, `rayleigh_a` 0, `rayleigh_b` 0, `alpha` 0.
 - Průběh: pole `curve` u `force`, `pressure` a `acceleration`. Tvary:
-  `table` = lineárně mezi body (čas, součinitel), mimo tabulku platí krajní hodnoty;
+  `table` = lineárně mezi body (čas, součinitel), mimo tabulku platí krajní hodnoty; `period` > 0 tabulku opakuje
+  (časy bodů leží mezi 0 a periodou);
   `ramp` = 0 do `start`, lineárně na 1 v `start` + `duration`, potom 1;
   `half_sine` = sin(pi (t - start) / duration) během pulsu, mimo něj 0;
   `sine` = sin(2 pi `frequency` (t - start)) od `start` po dobu `duration` (0 = bez konce), mimo ni 0.

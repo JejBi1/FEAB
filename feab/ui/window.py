@@ -1046,13 +1046,14 @@ class MainWindow(QMainWindow):
         t.addAction("&Calculators...", self.open_calculator_form)
         t.addSeparator()
         mod_m = t.addMenu("&Model Setup")
-        for cmd in ("set_frame", "set_shell_layup", "set_case_category", "add_combination", "remove_combination", "set_memory_budget"):
+        avail = self.session.commands()                 # the optional modules bring commands of their own
+        gmat = tuple(c for c in ("gmat_orbit", "import_gmat") if c in avail)
+        for cmd in ("set_frame", "set_shell_layup", "set_case_category", "add_combination", "remove_combination", "set_memory_budget", *gmat):
             mod_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
         post_m = t.addMenu("&Post-processing")
         for cmd in ("path_results", "section_force", "hotspots", "error_estimate", "plasticity_assessment", "en1990_combinations", "envelope"):
             post_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
         ass_m = t.addMenu("&Assessments")
-        avail = self.session.commands()                 # the optional modules bring commands of their own
         fracture = ("stress_intensity",) if "stress_intensity" in avail else ()
         for cmd in ("margins", "assess_bolts", "bolt_margins", "assess_welds", "steel_check", "crack_assessment", *fracture,
                     "sine_assessment"):
@@ -1060,7 +1061,7 @@ class MainWindow(QMainWindow):
         ver_m = t.addMenu("&Verification && Study")
         ver_cmds = ["cross_check", "verification", "reproducibility", "convergence", "refine_hot_spots", "adapt_mesh",
                     "parametric_study"]
-        for cmd in ("export_bdf", "compare_op2"):
+        for cmd in ("export_bdf", "compare_op2", "export_ansys", "compare_ansys"):
             if cmd in avail:
                 ver_cmds.append(cmd)
         for cmd in ver_cmds:

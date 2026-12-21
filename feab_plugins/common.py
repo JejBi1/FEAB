@@ -22,7 +22,7 @@ CURVE_SHAPES = ("table", "ramp", "sine", "half_sine")    # = feab.analyses._dyna
 class Curve:
     """Load-time curve a(t) of the time integrations (transient, explicit_dynamics); the load acts as a(t) times its value.
 
-    table: linear between the (time, factor) points, the end values hold outside the table. ramp: 0 until `start`,
+    table: linear between the (time, factor) points, the end values hold outside the table; `period` repeats it. ramp: 0 until `start`,
     linear to 1 at start + duration, then 1. half_sine: sin(pi (t - start) / duration) during the pulse, 0 outside.
     sine: sin(2 pi frequency (t - start)) from `start` on, for `duration` (0 = no end), 0 outside.
     """
@@ -32,6 +32,7 @@ class Curve:
     start: float = field(0.0, unit="s", min=0.0, help="ramp, sine, half_sine: start time")
     duration: float = field(0.0, unit="s", min=0.0, help="ramp: rise time; half_sine: pulse length; sine: length (0 = no end)")
     frequency: float = field(0.0, unit="Hz", min=0.0, help="sine: frequency")
+    period: float = field(0.0, unit="s", min=0.0, help="table: repeat it with this period (0 = no repetition)")
 
     def validate(self) -> None:
         if self.shape == "table":
@@ -40,8 +41,12 @@ class Curve:
             ts = [p[0] for p in self.points]
             if any(b <= a for a, b in zip(ts, ts[1:])):
                 raise SchemaError("curve: the times of the table must increase")
+            if self.period and not (ts[0] >= 0 and ts[-1] <= self.period * (1 + 1e-9)):
+                raise SchemaError("curve: the times of a repeated table lie between 0 and the period")
         elif self.points:
             raise SchemaError(f"curve: points belong to the shape 'table', not {self.shape!r}")
+        if self.period and self.shape != "table":
+            raise SchemaError(f"curve: a period belongs to the shape 'table', not {self.shape!r}")
         if self.shape in ("ramp", "half_sine") and not self.duration > 0:
             raise SchemaError(f"curve: a {self.shape} needs a positive duration")
         if self.shape == "sine" and not self.frequency > 0:

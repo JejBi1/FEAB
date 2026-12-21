@@ -84,6 +84,7 @@ Install the optional modules (solver cross-checks, fracture mechanics) into the 
 ```bash
 pip install -e modules/feab-nastran
 pip install -e modules/feab-ansys     # input for Ansys Mechanical APDL and the comparison of its results
+pip install -e modules/feab-gmat      # orbit and attitude from a GMAT report as a thermal load
 pip install -e modules/feab-fracture   # J and K_I, K_II, K_III of a meshed crack
 ```
 
@@ -149,7 +150,7 @@ For HTTP transport, run `python -m feab.mcp --transport streamable-http --port 8
 | `feab/ui/` | PySide6 + VTK desktop window, ribbon, schematic, dialogs, calculator window, themes, and Czech localization. |
 | `feab/report/` | HTML, PDF, and DOCX calculation report generators. |
 | `feab_plugins/` | Built-in load, support, mass, contact, bolt, weld, probe, and submodel feature plugins. |
-| `modules/` | Optional plugin packages (`feab-nastran`, `feab-ansys`, `feab-fracture`). |
+| `modules/` | Optional plugin packages (`feab-nastran`, `feab-ansys`, `feab-gmat`, `feab-fracture`). |
 
 ## Tests and Verification
 
@@ -205,6 +206,8 @@ MSC Nastran is a trademark of Hexagon AB. Altair and OptiStruct are trademarks o
 Inventor are trademarks of Autodesk, Inc. ANSYS is a trademark of ANSYS, Inc. Other names are trademarks of their
 owners. FEAB is an independent project. It is not affiliated with, endorsed by, or sponsored by any of these companies.
 These names are used only to identify file formats, interoperability, and published reference values.
+
+The optional module `feab-gmat` only reads report files of GMAT (General Mission Analysis Tool, NASA).
 
 The optional modules `feab-nastran` and `feab-ansys` only write and read files of these programs. They do not contain
 any part of them. To run a commercial solver, you need your own valid license for it.

@@ -163,7 +163,9 @@ Jednotky: mm, N, t, s, MPa; teplo ve °C, W, W/m^2, W/(m K), J/(kg K).
   `feab_steel_check(analysis, cases, ...)`.
 - **Ověření, studie a externí řešiče**: `feab_verification(cases, csv_path)`, `feab_reproducibility`,
   `feab_parametric_study(watch, parameters, mode, points, csv_path)`,
-  `feab_export_ansys(analysis, path, modes)`, `feab_compare_ansys(analysis, folder, tol)` (modul feab-ansys).
+  `feab_export_ansys(analysis, path, modes)`, `feab_compare_ansys(analysis, folder, tol)` (modul feab-ansys),
+  `feab_gmat_orbit(path, ...)` ukáže dráhu z reportu GMATu a `feab_import_gmat(analysis, case, path, selections, absorptivity,
+  emissivity, attitude, ...)` z ní vytvoří zatížení `orbit_load` (modul feab-gmat).
 - **Decky CalculiX a externí běhy**: `feab_export_calculix(analysis, path)` zapíše deck analýzy nonlinear_static (nebo
   static) tak, jak ho FEAB spouští (tuhé plochy jako *EQUATION k uzlům REF / ROT, kroky podle `sequence`), a mapu
   `<deck>.feabmap.json` (číslování uzlů FEAB + 1, časy konců kroků, uzly REF / ROT každého referenčního bodu);

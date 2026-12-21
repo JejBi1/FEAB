@@ -750,8 +750,8 @@ ne součást Newtonovy iterace. Zrcadlový odraz zahrnut není.
 ### Vnitřní postup
 - `feab.kernel.solar`: `direct` (uzlová zatížení a osvětlené průměty), `Reflections` (jedno řešení LU, společné všem stavům).
 - `divisions` n dá 6 n^2 bodů testu na plochu; okraj stínu je tak ostrý jako tyto body.
-- Nezahrnuje albedo a infračervené záření planety ani dráhu. Zadejte je jako `heat_flux` pro danou polohu.
-  V `transient_heat` pole `curve` zatížení v čase násobí (zatmění), ale neotáčí směr.
+- Nezahrnuje albedo a infračervené záření planety ani dráhu: to je `orbit_load`. V `transient_heat` pole `curve` zatížení
+  v čase násobí, ale neotáčí směr.
 
 ### Kontroly
 - `info["solar"]` pro každý stav: dopadající, přímo pohlcený, po odrazech pohlcený a odražený výkon [W].
@@ -764,6 +764,46 @@ v polokouli proti alfa S pi r^2 / (1 - (1 - alfa) / 2).
 ### Zdroje
 1. J. R. Howell, M. P. Menguc, R. Siegel: Thermal Radiation Heat Transfer. CRC Press (pološedé dutiny, metoda čistého sálání). (neověřeno)
 2. G. Kopp, J. L. Lean: A new, lower value of total solar irradiance. Geophysical Research Letters 38, L01706, 2011 (1360,8 W/m^2). (neověřeno)
+
+## orbit_load
+
+### Účel
+Teplo pohlcené plochami družice na oběžné dráze: slunce se zatměním, sluneční světlo odražené planetou (albedo)
+a infračervené záření planety. Tabulka dráhy je v osách modelu; zadá se ručně, nebo ji z reportu GMATu vytvoří volitelný
+modul `feab-gmat`. Vlastní sálání ploch je samostatná podpora (`radiation` nebo `cavity_radiation` do vesmíru).
+
+### Metoda
+- Slunce: jako `solar_load` (rovnoběžný svazek, stíny modelu), krát viditelná část Slunce.
+- Planeta je koule s difúzním povrchem. Plocha ji vidí jako vrchlík oblohy s polovičním úhlem asin(R / d). Vrchlík se rozdělí
+  na paprsky: Gaussovy body v sin^2 úhlu od středu (`rings`) krát 12 směrů. Každý paprsek je svazek se stíny modelu.
+- Zář paprsku: sluneční pásmo a S mu / pi, infračervené (q + q_den mu) / pi. mu = max(cos zeta, 0), zeta je zenitový úhel
+  Slunce v místě, kde paprsek protne povrch. Pohlceno: alfa krát sluneční pásmo, eps krát infračervené.
+- Čas: každý bod tabulky je jeden vektor zatížení s trojúhelníkovou časovou křivkou, takže zatížení je mezi body lineární.
+  `period` tabulku opakuje. Váhy křivek jsou zvolené tak, že součet při činiteli 1 je časový průměr: ten bere ustálená
+  analýza `heat`.
+
+### Proč tato volba
+Pohlcené teplo nezávisí na teplotě, je to tedy zatížení. Jádro nezná formát žádného programu pro dráhy. Projekt proto
+jde otevřít a spočítat i bez modulu `feab-gmat`. Pro plochu, která vidí celou planetu, je integrace přes vrchlík přesná.
+
+### Vnitřní postup
+- `feab.kernel.orbit`: `cap_rays`, `PlanetView` (směr planety, který se nezmění o víc než 0,25 stupně, sdílí testy stínů), `hat_tables`.
+- Paměť: jeden vektor zatížení na bod tabulky v `transient_heat`. Velký model má mít desítky bodů, ne stovky.
+- Nezahrnuje odrazy mezi plochami, rozdílné albedo oceánu a pevniny ani zrcadlový odraz. Časový krok `dt` má být krátký
+  proti zatmění; okraje kratší než krok se vystihnou jen přibližně.
+
+### Kontroly
+- `info["orbit"]`: časy a pohlcený výkon ze Slunce, albeda a planety [W] v každém bodě a jejich průměr.
+- Odmítnou se časy, které nerostou, nulový směr, vzdálenost pod povrchem planety a plocha ve dvou výběrech.
+
+### Ověření
+`tests/test_orbit_load.py`: činitel osálání koule (R/d)^2 cos(lambda) a deska rovnoběžná se směrem k planetě; albedo
+a denní strana Lambertovy koule (2/3); časový průměr v ustálené analýze; tenká deska přes dva oběhy proti obyčejné
+diferenciální rovnici.
+
+### Zdroje
+1. D. G. Gilmore (ed.): Spacecraft Thermal Control Handbook, Vol. I. The Aerospace Press, 2002 (tepelné prostředí dráhy). (neověřeno)
+2. J. R. Howell: A Catalog of Radiation Heat Transfer Configuration Factors (koule a rovinný prvek). (neověřeno)
 
 ## thermal_strain
 

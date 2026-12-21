@@ -48,7 +48,11 @@ Rovnoměrný ohřev bez tepelné analýzy: zatížení `uniform_temperature` (`T
 **Slunce a infračervené sálání (dvě pásma)**: zatížení `solar_load` dá pohlcené sluneční světlo (`selections`, `absorptivity`,
 `direction` = směr letu světla, `flux`), se stíny a volitelnými odrazy `reflections`. Infračervené pásmo dají podpory
 `radiation` nebo `cavity_radiation` s vlastní `emissivity`. Horký a studený případ: dva zatěžovací stavy nebo dvě analýzy.
-Infračervené záření a albedo Země zadejte jako `heat_flux`.
+
+**Družice na oběžné dráze**: zatížení `orbit_load` dá slunce se zatměním, albedo a infračervené záření planety na vnější plochy
+(`selections`, `absorptivity`, `emissivity`, tabulka `points` v osách modelu, `period`). `transient_heat` dráhu sleduje, `heat`
+bere průměr za oběh. Přidejte podporu `radiation` s okolím -270 °C. Tabulku z reportu GMATu vytvoří volitelný modul
+`feab-gmat` (nabídka Tools > Model Setup > Importovat dráhu z GMATu).
 
 **Teplotně závislý materiál**: v dialogu materiálu skupina **Teplotní závislost** > **Teplotní tabulka**: řádky T a libovolné
 z E, nu, alpha, k, cp, Re, Rm. Mezi řádky lineárně, za koncem konstantně. Tam, kde typ analýzy tabulku nevyhodnocuje,
@@ -274,6 +278,7 @@ Přehled pokročilých okrajových podmínek ze skupin **Podpory**, **Zatížen�
 | Tepelná vodivost kontaktu | `contact_conductance` | Přenos tepla přes styčnou plochu `slave`–`master` se součinitelem `h`. |
 | Sálání mezi plochami (dutina) | `cavity_radiation` | Vzájemné sálání ploch v uzavřené nebo otevřené dutině (`selections`, `emissivity`). |
 | Sluneční záření (sluneční pásmo) | `solar_load` | Pohlcené sluneční světlo se stíny a odrazy (`selections`, `absorptivity`, `direction`, `flux`). |
+| Ohřev na oběžné dráze | `orbit_load` | Slunce se zatměním, albedo a infračervené záření planety (`selections`, `absorptivity`, `emissivity`, `points`, `period`). |
 | Pevné spojení nenavazujících sítí | `tied` | Pevné svázání ploch dvou dílů s rozdílnou sítí (`slave`, `master`, `tolerance`). |
 | Cyklická symetrie | `cyclic_symmetry` | Výpočet jen jedné výseče rotačně periodického modelu (`low`, `high`, `sectors`). |
 | Okraj submodelu | `submodel_boundary` | Přenos posunů z globální analýzy (`source`, `case`) na řezné plochy detailního submodelu. |
