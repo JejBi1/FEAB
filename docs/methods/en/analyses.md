@@ -77,7 +77,7 @@ ready-made solver, not our own equation solver.
   `radiation` (emissivity 0..1, ambient (sink) temperature in degC; nonlinear), `cavity_radiation` (radiation between faces
   with view factors and shadowing, optionally open to space; nonlinear, see [kernel: cavity_radiation](kernel.md#cavity_radiation)).
 - Loads of a case: `heat_flux` [W/m^2], `heat_flow` [W, spread by area], `heat_generation` [W in parts, uniform per volume],
-  `solar_load` (sunlight, [kernel: solar_load](kernel.md#solar_load)), `orbit_load` (an orbit, module [feab-space](../../modules/feab-space/docs/en.md)). Shell parts: [shells: shell_heat](shells.md#shell_heat).
+  `solar_load` (sunlight, [kernel: solar_load](kernel.md#solar_load)), `orbit_load` (an orbit, module [feab-space](../../../modules/feab-space/docs/en.md)). Shell parts: [shells: shell_heat](shells.md#shell_heat).
 - Settings: none. Results: T [degC], q [W/m^2] (from mW/mm^2), heat flows [W] per condition, positive into the body.
 - Newton: start at the highest known temperature (prescribed, film and radiation ambients) on every free node.
   A backtracking line search halves the step until the residual falls and no face point is at or below 0 K.
