@@ -40,6 +40,13 @@ EXTRA_FEATURES = _shell.TEMPERATURE_LOADS       # loads of the structural analys
 build = _shell.build
 
 
+def offset_moments(dm, F: np.ndarray) -> np.ndarray:
+    """(6n, nc) the moments of the nodal forces F (6n, nc) about the DOFs of shells with an offset (`_mixed`); for the
+    inputs of other programs."""
+    from feab.analyses import _mixed
+    return _mixed._offset_moments(dm, F)
+
+
 @dc.dataclass
 class ShellStaticResults(StaticResults):
     """StaticResults of a shell: S = mid-surface stress, vm = the larger von Mises of the top and bottom surfaces;

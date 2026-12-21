@@ -1,0 +1,16 @@
+[project]
+name = "feab-ansys"
+version = "0.1.0.dev0"
+description = "Optional FEAB module: Ansys cross-check (Mechanical APDL input of the same mesh, reader of its result files, comparison). Not affiliated with ANSYS, Inc."
+license = "GPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = ["feab"]
+
+[project.entry-points."feab.modules"]
+ansys = "feab_ansys.commands"
+
+[tool.setuptools.packages.find]
+include = ["feab_ansys*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
