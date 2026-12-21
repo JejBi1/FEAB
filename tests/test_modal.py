@@ -117,3 +117,20 @@ def test_residual_check_rejects_a_wrong_pair():
         _eigen.check_residuals(_eigen.residuals(K, M, lam * np.where(zero, 1.0, 1 + 1e-3), V), zero=zero)
     with pytest.raises(_eigen.EigenError, match="rigid-body"):
         _eigen.check_residuals(_eigen.residuals(K, M, lam, np.column_stack([V[:, 6], V[:, 1:]])), zero=zero)
+
+
+def test_the_slow_bending_modes_of_a_slender_free_strip_are_not_rigid():
+    """1 x 10 x 300 mm: the first bending mode lies at 1e-9 of the largest K_ii / M_ii, below any bound of the size alone."""
+    L, t = 300.0, 1.0
+    r = run(project([], modes=3), box_mesh((t, 10.0, L), (1, 5, 150)))
+    f = 1.02827 * t / L ** 2 * np.sqrt(E / RHO) * np.array([1.0, 2.7566, 5.404])       # Euler-Bernoulli, free - free
+    assert r.rigid.sum() == 6 and not r.rigid[6:].any()
+    assert np.allclose(r.frequencies[6:9], f, rtol=5e-3)
+
+
+def test_two_separate_free_bodies_have_twelve_zero_modes():
+    from tests.helpers import two_blocks
+    m = two_blocks((1, 1, 1), (1, 1, 1))
+    m.nodes[len(m.nodes) // 2:, 2] += 5.0                            # apart
+    r = run(project([], modes=8), m)
+    assert r.rigid.sum() == 12 and (r.frequencies[12:] > 1000).all()

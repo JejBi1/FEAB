@@ -1647,10 +1647,11 @@ amplitude.
 - S-N curve in amplitudes (Basquin with a knee): N = N_D (S_D / S)^k for S >= S_D; below the knee by the Miner variant
   (Haibach 2006, 6.2): original = fatigue limit (no damage), elementary = slope k, Haibach = k2 = 2k - 1, custom k2.
 - Component fatigue strength S_D = sigma_W C_s C_d C_R / K_f (or sigma_W / K_total); sigma_W given or estimated
-  f_W Rm (FKM guideline 2020: f_W = 0.45 for steel); C_R of Shigley table 6-5.
+  f_W Rm (FKM guideline 2020: f_W of the material `group`, steel 0.45, aluminium 0.30); C_R of Shigley table 6-5.
 - Mean stress: equivalent fully reversed amplitude S_ar = S_a S_D / S_A(S_m) with Goodman 1 - S_m/Rm, Gerber
-  1 - (S_m/Rm)^2, Soderberg 1 - S_m/Re (a compressive mean gives no benefit); FKM (4.4.2.3) M = 0.35e-3 Rm - 0.1, S_ar
-  = the S_W of the Haigh diagram through the point by regime: R > 1 S_a (1 - M), -inf < R <= 0 S_a + M S_m,
+  1 - (S_m/Rm)^2, Soderberg 1 - S_m/Re (a compressive mean gives no benefit); FKM (4.4.2.3) M = a_M 1e-3 Rm + b_M
+  of the `group` (steel 0.35, -0.10; cast steel 0.35, 0.05; ductile iron 0.35, 0.08; malleable iron 0.35, 0.13; grey iron 0, 0.5;
+  wrought aluminium 1.0, -0.04; cast aluminium 1.0, 0.20; from memory of the guideline, not verified), S_ar = the S_W of the Haigh diagram through the point by regime: R > 1 S_a (1 - M), -inf < R <= 0 S_a + M S_m,
   0 < R < 0.5 (1 + M)(S_a + M S_m / 3)/(1 + M/3), R >= 0.5 S_a (1 + M)^2/(1 + M/3); SWT S_ar = sqrt((S_a + S_m) S_a).
 - Load: a constant amplitude, a spectrum (amplitude, mean, cycles) or a time series counted by rainflow (ASTM E1049-85
   (2017) 5.4.4, three-point method; the residue as half cycles; a repeated block is first rotated to its largest

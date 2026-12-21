@@ -43,7 +43,7 @@ def test_quasi_static_loads_superpose_the_unit_cases(tmp_path):
     s = session(tmp_path, {"Z": {"kind": "force", "selection": "F6", "F": [0, 0, 1000.0]},
                            "X": {"kind": "force", "selection": "F6", "F": [0, 0, 0.0]},
                            "Y": {"kind": "force", "selection": "F6", "F": [0, 0, 0.0]}})
-    out = s.run("margins", analysis="S", unit_cases={"x": "X", "y": "Y", "z": "Z"}, axial_g=7.5, lateral_g=3.0)
+    out = s.run("margins", analysis="S", unit_cases={"x": "X", "y": "Y", "z": "Z"}, axial_g=7.5, lateral_g=3.0, directions=8)
     assert out["load_cases"] == 2 + 2 * 8 + 8
     sig = 7.5 * 1000.0 / A
     assert out["minimum"]["sigma_MPa"] == pytest.approx(sig, rel=1e-9)
@@ -73,3 +73,44 @@ def test_qsl_vectors_and_the_governing_row():
     assert rows[0]["node"] == 1 and rows[1]["MoS_yield"] is None
     g = governing({"A": rows, "B": part_margins(2 * vm, part, [300.0, 0.0], [400.0, 0.0], Factors())})
     assert g[0]["case"] == "B" and 1 not in g                     # a part without Re / Rm has no margin
+
+
+@pytest.mark.parametrize("heated", [0, 1])
+def test_each_part_is_assessed_with_its_own_stress_at_the_interface(tmp_path, heated):
+    """Aluminium on steel, heated: at the nodes of the interface each part has its own stress and its own strength; the
+    result must not depend on which part owns the shared nodes."""
+    from feab.app import Session
+    from feab.kernel.recovery import von_mises
+    s = Session(workdir=tmp_path, in_process=True)
+    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 20, 10, 10], [20, 0, 0, 20, 10, 10]])
+    s.run("set_mesh", size=5.0)
+    s.run("add_material", name="Alu", E=70000.0, nu=0.33, alpha=23e-6, Re=280.0, Rm=320.0)
+    s.run("add_material", name="Steel", E=210000.0, nu=0.3, alpha=12e-6, Re=100.0, Rm=1000.0)
+    parts = s.run("mesh")["parts"]
+    s.run("assign_material", part=parts[heated], material="Steel")
+    s.run("assign_material", part=parts[1 - heated], material="Alu")
+    s.run("add_analysis", name="A")
+    for i, n in enumerate("xyz"):
+        s.run("add_selection", name=n, plane={"point": [0, 0, 0], "normal": [float(i == j) for j in range(3)], "tol": 1e-6})
+        s.run("add_support", analysis="A", kind="displacement", selection=n, **{"u" + n: 0.0})
+    s.run("add_load", analysis="A", case="T", kind="uniform_temperature", T=120.0, T_ref=20.0)
+    s.run("solve", analysis="A")
+    m, res, out = s.mesh_object(), s.results("A"), s.run("margins", analysis="A")["parts"]
+    plastic = s.run("plasticity_assessment", analysis="A")
+    for p, name in enumerate(parts):
+        nodes = np.unique(m.tets[m.tet_part == p])
+        vm = von_mises(res.part_stress(p)[nodes])[:, 0].max()
+        assert out[name]["sigma_MPa"] == pytest.approx(vm, rel=1e-9)
+        assert out[name]["MoS_yield"] == pytest.approx(s.project.material_of(name).Re / (1.1 * vm) - 1, rel=1e-9)
+        assert out[name]["node"] in nodes
+    steel = next(r for r in next(iter(plastic["cases"].values())) if r["part"] == parts[heated])
+    nodes = np.unique(m.tets[m.tet_part == heated])
+    assert steel["elastic_MPa"] == pytest.approx(von_mises(res.part_stress(heated)[nodes])[:, 0].max(), rel=1e-9)
+
+
+def test_the_default_directions_of_the_lateral_load_miss_less_than_half_a_percent():
+    """A stress proportional to the lateral g along any direction: the largest of the generated vectors against the exact one."""
+    d = np.array([v[:2] for name, v in qsl_vectors(0.0, 1.0)])
+    t = np.linspace(0, 2 * np.pi, 721)
+    worst = (d @ np.array([np.cos(t), np.sin(t)])).max(axis=0).min()
+    assert worst > 1 - 0.0045

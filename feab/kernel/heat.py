@@ -152,6 +152,7 @@ class RadiationFaces:
         add_blocks(self.tris, H, free, np.zeros(self.nn), indptr, indices, data, np.zeros(int((free >= 0).sum())))
 
 
+GAP_BESIDE = 0.01                    # a master point this far beside the slave normal (x the face size) is still over it
 GAP_DIVISIONS = 4                    # the slave face rule: n x n sub-triangles of the 6-point rule (non-matching meshes)
 
 
@@ -172,18 +173,27 @@ def gap_conductance(nodes: np.ndarray, slave: np.ndarray, master: np.ndarray, h:
     rule of a slave face (`sub_rule`: the master faces cut a slave face, so N_m is only piecewise smooth on it) is
     projected onto the master faces (nearest point, `feab.kernel.surface.project`); per point v = [N_s, -N_m] on its 12
     nodes (the slave face, the master face it hits) and w = h dA. The block of a point is w v v^T
-    (`conductance_blocks`). Returns (conn (pk, 12), v (pk, 12), w (pk,))."""
+    (`conductance_blocks`). A point with no master face over it (its nearest point lies beside the normal of the slave
+    face, on the edge of the master) conducts nothing. Returns (conn (pk, 12), v (pk, 12), w (pk,), (coupled area, slave
+    area))."""
     from feab.kernel.surface import project
     rs, wq = sub_rule(divisions)
     N = np.stack([tri6_N(r, t) for r, t in rs])                       # (q, 6)
     dN = np.stack([tri6_dN(r, t) for r, t in rs])                     # (q, 2, 6)
     X = nodes[slave]
     x = np.einsum("qi,kic->kqc", N, X)
-    da = np.linalg.norm(np.cross(np.einsum("qi,kic->kqc", dN[:, 0], X), np.einsum("qi,kic->kqc", dN[:, 1], X)), axis=2) * wq
+    nrm = np.cross(np.einsum("qi,kic->kqc", dN[:, 0], X), np.einsum("qi,kic->kqc", dN[:, 1], X))
+    da = np.linalg.norm(nrm, axis=2) * wq
+    size = np.repeat(np.sqrt(da.sum(axis=1)), len(N))                 # of the slave face
     face, Nm, _ = project(nodes, master, x.reshape(-1, 3))
+    d = np.einsum("pi,pic->pc", Nm, nodes[master[face]]) - x.reshape(-1, 3)
+    n = nrm.reshape(-1, 3) / np.linalg.norm(nrm.reshape(-1, 3), axis=1, keepdims=True)
+    gap = np.einsum("pc,pc->p", d, n)
+    over = np.linalg.norm(d - gap[:, None] * n, axis=1) <= GAP_BESIDE * size + 0.5 * np.abs(gap)
     v = np.concatenate([np.tile(N, (len(slave), 1)), -Nm], axis=1)
     conn = np.concatenate([np.repeat(slave, len(N), axis=0), master[face]], axis=1)
-    return conn.astype(np.int64), v, float(h) * da.ravel()
+    w = da.ravel()
+    return conn.astype(np.int64)[over], v[over], float(h) * w[over], (float(w[over].sum()), float(w.sum()))
 
 
 def conductance_blocks(v: np.ndarray, w: np.ndarray) -> np.ndarray:

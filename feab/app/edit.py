@@ -84,6 +84,10 @@ def _selection_refs(project: Project, name: str) -> list[_Ref]:
                     refs.append(_Ref(f"{_where(a, domain, case, f)} (field {k})",
                                      lambda new, f=f, k=k: setattr(f, k, [new if x == name else x for x in getattr(f, k)]),
                                      lambda lst=lst, f=f: _drop_from(lst, f)))
+                elif k == "edges" and name in [x for pair in v or [] for x in pair]:           # the pairs of a weld
+                    refs.append(_Ref(f"{_where(a, domain, case, f)} (field {k})",
+                                     lambda new, f=f, k=k: setattr(f, k, [type(p)(new if x == name else x for x in p) for p in getattr(f, k)]),
+                                     lambda lst=lst, f=f: _drop_from(lst, f)))
     for mn in project.mesh_names():
         ms = project.mesh_settings(mn)
         for fs in ms.face_sizes:
@@ -103,6 +107,10 @@ def _material_refs(project: Project, name: str) -> list[_Ref]:
     if p.default_material == name:
         refs.append(_Ref("it is the default material of the parts", lambda new: setattr(p, "default_material", new),
                          lambda: setattr(p, "default_material", "")))
+    for part, lay in p.shell_layups.items():
+        plies = [ply for ply in lay.plies if ply.material == name]
+        if plies:                                      # not removable: the laminate without the ply would be another one
+            refs.append(_Ref(f"the layup of the part {part!r}", lambda new, plies=plies: [setattr(ply, "material", new) for ply in plies]))
     for sec in (p.frame.sections if p.frame is not None else []):
         if sec.material == name:
             refs.append(_Ref(f"frame section {sec.name!r}", lambda new, sec=sec: setattr(sec, "material", new)))

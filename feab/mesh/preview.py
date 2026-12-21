@@ -111,6 +111,16 @@ def preview_key(geometry: dict, base: Path) -> str:
     return mesh_key(geometry, {"preview": VERSION}, base)
 
 
+def faces_key(geometry: dict, base: Path) -> str:
+    """`Project.faces_key` of a geometry: the version of the face table and its hash."""
+    return f"{VERSION}:{preview_key(geometry, base)}"
+
+
+def changed_in_place(noted: str, geometry: dict, base: Path) -> bool:
+    """The file of the geometry is not the one the face numbers were taken from (`noted` = `Project.faces_key`)."""
+    return noted.startswith(f"{VERSION}:") and noted != faces_key(geometry, base)
+
+
 _MEMORY: dict[str, Preview] = {}                 # key -> preview, the last few used (a preview is small, reading it is not free)
 
 
@@ -124,7 +134,11 @@ def _remember(key: str, pv: Preview) -> Preview:
 
 def cached_preview(geometry: dict, base: Path, workdir: Path) -> Preview | None:
     """The preview of a geometry when it is in the cache (memory, then `workdir/preview_<key>`), else None: no child process."""
-    key = preview_key(geometry, base)
+    return preview_by_key(preview_key(geometry, base), workdir)
+
+
+def preview_by_key(key: str, workdir: Path) -> Preview | None:
+    """The cached preview of a key (`preview_key`), also of a file that no longer has that content."""
     hit = _MEMORY.get(key)
     if hit is not None:
         return hit

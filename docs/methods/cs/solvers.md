@@ -370,7 +370,11 @@ Nastavení:
 - Výměna geometrie (`replace_geometry`): tabulky ploch starého a nového náhledu se spárují (`match_faces`:
   nejbližší těžiště do 5 % velikosti modelu, normála do asi 25 st., plocha do dvojnásobku, plochu žádanou dvakrát
   dostane bližší); čísla ploch ve výběrech a otiscích se přečíslují, plochy bez páru se odeberou a ohlásí. Čísla
-  křivek a bodů se nepřečíslují.
+  křivek a bodů se nepřečíslují. Výběr, kterému nezbyla žádná plocha, dostane číslo 0, které geometrie nemá: nevybírá nic,
+  zatímco prázdný seznam by znamenal všechny vnější plochy a zatížení by šlo na celý díl.
+- Soubor přepsaný na místě: projekt si pamatuje obsah souboru, ke kterému čísla ploch patří (`Project.faces_key`).
+  `replace_geometry` s tímtéž souborem se porovná s náhledem původního obsahu, dokud je v pracovní složce; bez něj ohlásí,
+  že čísla nelze ověřit. Do té doby hlásí kontrola nastavení `geometry_changed`.
 ### Kontroly
 - Jiný typ prvku než tet10: návratový kód 3. Žádné těleso: návratový kód 2.
 - Povrchový trojúhelník, který nepatří žádnému čtyřstěnu: chyba.
@@ -386,7 +390,8 @@ Rychlé testy používají `tests/helpers.box_mesh` (strukturovanou síť tet10 
 - `tests/test_crack_mesh.py`: šev zdvojí uzly pásu a čelo nechá spojené, obě líce míří ven, uzly leží ve čtvrtině, odmítnutí.
   Přesnost K: `modules/feab-fracture`.
 - `tests/test_replace_geometry.py`: výběr a otisk sledují horní plochu kvádru, který se přečísloval a zvýšil; plocha,
-  která zmizela, vyprázdní svůj výběr; `match_faces` odmítne otočenou normálu a pětinásobnou plochu.
+  která zmizela, vyprázdní svůj výběr; `match_faces` odmítne otočenou normálu a pětinásobnou plochu;
+  soubor STEP přepsaný na místě s jiným pořadím těles; výběr bez ploch nevybírá nic.
 ### Zdroje
 1. C. Geuzaine, J.-F. Remacle: Gmsh: A 3-D finite element mesh generator with built-in pre- and post-processing facilities. International Journal for Numerical Methods in Engineering 79 (11), 1309-1331, 2009.
 2. C. Marot, J. Pellerin, J.-F. Remacle: One machine, one minute, three billion tetrahedra. International Journal for Numerical Methods in Engineering, 2019, doi:10.1002/nme.5987. (ročník a strany neověřeny)

@@ -360,6 +360,22 @@ def layup_info(project, mesh, ip: int, name: str, lay) -> dict:
             "plies": plies}
 
 
+def _combinations(analysis, names: list[str], own: bool) -> list[dict]:
+    """The load combinations of a shell analysis for the model info."""
+    from feab.model.project import COMBINED_TYPES, check_combinations
+    if analysis.type not in COMBINED_TYPES:
+        raise DiscretizationError(f"analysis {analysis.name!r} ({analysis.type}): load combinations superpose the cases of a "
+                                  "linear static analysis only")
+    if not own:
+        raise DiscretizationError(f"analysis {analysis.name!r}: the load combinations of shells need the own solver (setting "
+                                  "solver = feab)")
+    try:
+        check_combinations(analysis.combinations, names)
+    except SchemaError as e:
+        raise DiscretizationError(f"analysis {analysis.name!r}: {e}") from None
+    return [{"name": c.name, "factors": dict(c.factors), "kind": c.kind} for c in analysis.combinations]
+
+
 def build(project, mesh, analysis, physics: str, inputs=None, settings=None, require_support: bool = True) -> DiscreteModel:
     """Shell DiscreteModel of an analysis (the signature of `feab.discrete.build`)."""
     from feab import plugins
@@ -461,6 +477,8 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
                          "coupling": "shared nodes: CalculiX ties the expanded shell to the solid elements there"}
     if beams is not None:
         info["beams"] = _beams.info(beams)
+    if getattr(analysis, "combinations", None):          # superposed by the own solver (`_mixed.solve_static`)
+        info["combinations"] = _combinations(analysis, names, own)
     if ctx.excitation:
         info["excitation"] = {names[k]: v for k, v in ctx.excitation.items()}
     if ctx.dropped_drilling:

@@ -919,6 +919,14 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
             arrays["tc_conn"], arrays["tc_v"], arrays["tc_w"] = (np.concatenate([p[i] for p in pts]) for i in range(3))
             arrays["tc_label"] = np.concatenate([np.full(len(p[2]), i) for i, p in enumerate(pts)]).astype(np.int32)
             info["conductance_labels"] = [c[0] for c in ctx.conductances]
+            info["conductance_area_mm2"] = {c[0]: {"coupled": p[3][0], "slave": p[3][1]} for c, p in zip(ctx.conductances, pts)}
+            for label, a in info["conductance_area_mm2"].items():
+                if not a["coupled"] > 0:
+                    raise DiscretizationError(f"contact_conductance {label}: no master face lies over the slave faces")
+                if a["coupled"] < 0.99 * a["slave"]:
+                    info.setdefault("warnings", []).append(
+                        f"contact_conductance {label}: {100 * a['coupled'] / a['slave']:.0f} % of the slave area has a master face "
+                        "over it; only this part conducts")
         rad = [r for r in ctx.radiations if r[2] > 0.0]
         if rad:
             arrays["rad_tris"] = np.concatenate([r[1] for r in rad]).astype(np.int64)

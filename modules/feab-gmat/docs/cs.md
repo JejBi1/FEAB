@@ -23,7 +23,8 @@ FeabReport.Add = {Sat.UTCGregorian, Sat.ElapsedSecs, Sat.EarthMJ2000Eq.X, Sat.Ea
 - Sloupce `VX` až `VZ` a `Q1` až `Q4` jsou nepovinné. Bez `Q1` až `Q4` použijte orientaci `nadir` nebo `sun`.
 - Místo `UTCGregorian` stačí `UTCModJulian` nebo `A1ModJulian`. Oddělovač může být mezera, čárka, středník i tabulátor.
 - Směr ke Slunci se spočítá z data. Přesnější je přidat polohu v souřadnicovém systému se středem ve Slunci, osami MJ2000Eq
-  a názvem, který začíná `Sun`.
+  a názvem, který začíná `Sun`. Směr se kontroluje proti datu (nejvýše 1 stupeň); hlášení bez data musí mít v názvu
+  `MJ2000Eq` nebo `ICRF`. Poloha v otáčejících se nebo ekliptikálních osách se odmítne.
 - Měsíc: `planet` = `Moon` a poloha v systému se středem v Měsíci a osami MJ2000Eq (název zadejte do `frame`).
 
 ## Postup

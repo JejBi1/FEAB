@@ -8,7 +8,7 @@ section forces, the error estimate, submodels and the plasticity assessment. Cod
 ## combinations
 
 ### Purpose
-Combinations of the load cases of a linear static analysis: user combinations (a factor per case) and the combinations of
+Combinations of the load cases of a linear static analysis (`static`, `shell_static`): user combinations (a factor per case) and the combinations of
 EN 1990 generated from the action category of every case.
 
 ### Method
@@ -34,14 +34,19 @@ class, or three numbers), accidental A; variable cases of one exclusive group ne
   accidental, SLS characteristic, SLS frequent, SLS quasi-permanent) and `replace` drops only those.
 - Factors equal to 0 are left out; equal combinations are generated once; at most 2000.
 - Bolt forces and the clamp report of the cases are not combined (info keeps the cases).
+- `shell_static` (own solver): the displacements are superposed first and the results are made of them, so the stresses of
+  both faces, the ply failure of a layup, the member forces and the reaction moments of a combination are those of the
+  combined loads.
 
 ### Checks
-- A combination outside `static`, with an unknown case, without a factor, or named like a case or another combination:
+- A combination outside `static` and `shell_static`, of a `shell_static` with solver = calculix, with an unknown case, without a factor, or named like a case or another combination:
   `DiscretizationError` / `CommandError`.
 - A psi class that is not in the table and not three numbers in 0 ... 1: `CombinationError`.
 
 ### Validation
 - `tests/test_combinations.py::test_a_combination_is_the_superposition_of_its_cases`: U, S, von Mises and reactions.
+- `tests/test_shell_own.py::test_a_combination_of_shell_cases_is_the_case_of_the_combined_loads`: a layup plate with a
+  rib, the combination equals a case with the scaled loads (stresses 1e-8, first-ply reserve factor 1e-6).
 - `test_en1990_uls_and_sls_factors`, `test_en1990_610ab_accidental_and_exclusive_groups`: the factors of the expressions.
 - `test_session_generates_combinations_and_the_envelope_names_the_governing_case`.
 
@@ -455,7 +460,8 @@ cases.
   A margin >= 0 passes.
 - Quasi-static loads: static cases of 1 g along +x, +y, +z (`unit_cases`); an acceleration (gx, gy, gz) [g] has the stress
   tensor gx S_x + gy S_y + gz S_z (superposition) and its von Mises stress. Generated vectors (`qsl_vectors`): axial +-a
-  with the lateral l in `directions` directions of the lateral plane, axial +-a alone and lateral l alone.
+  with the lateral l in `directions` directions of the lateral plane (default 36: a worst direction between two of them adds
+  at most 0.4 %; 8 directions 7.6 %), axial +-a alone and lateral l alone.
 
 ### Why this option
 - The factors of the project depend on the verification approach (qualification or protoflight model, test or analysis
@@ -470,6 +476,7 @@ cases.
 - `exclude` = selections whose nodes, and the nodes within `exclude_radius` mm, do not count (stress singularities at
   supports and at point loads); `parts` limits the table.
 - A part whose material has no Re or Rm gets no margin and a note.
+- A node on the interface of two parts is assessed once per part, each time with the stresses and the strength of that part.
 
 ### Checks
 - A factor below 1: `CommandError`. `unit_cases` without x, y and z, or without axial_g / lateral_g: `CommandError`.
@@ -479,7 +486,8 @@ cases.
 - `tests/test_margins.py`: a bar on rollers in uniform tension (sigma = F / A exact): both margins to 1e-9 with
   FOSY 1.25, FOSU 1.4, KM 1.1; the same with KQ 1.25 fails; QSL 7.5 g axial with 3 g lateral from unit cases: the
   governing stress 7.5 sigma_1 and its margin to 1e-9, 26 load vectors; the exclusion of a loaded face; the QSL vectors
-  and the governing row.
+  and the governing row; aluminium on steel, heated: the largest stress and the margin of each part from its own elements,
+  in both orders of the parts.
 
 ### Sources
 1. ECSS-E-ST-32-10C Rev.2: Space engineering - Structural factors of safety for spaceflight hardware. ESA-ESTEC, 2019.
@@ -541,14 +549,17 @@ Member checks of a steel frame in the form of EN 1993-1-1 from a solved `frame_s
 cross-section resistance, flexural and lateral-torsional buckling and their interaction, per member and load case.
 
 ### Method
-- Per member and case: N_Ed = the largest compression along the member, M_y,Ed and M_z,Ed = the largest |M|, V_Ed = the
-  largest |V|; psi = the ratio of the end moments (the smaller over the larger with its sign; none when the largest moment
+- Per member and case: N_Ed = the largest compression and the largest tension along the member, M_y,Ed and M_z,Ed = the largest
+  |M|, V_y,Ed and V_z,Ed = the largest |V| of each direction; psi = the ratio of the end moments (the smaller over the larger with its sign; none when the largest moment
   lies in the span).
 - Class (Table 5.2, eps = sqrt(235 / fy)): I sections (flange outstand 9 / 10 / 14 eps, web 72 / 83 / 124 eps in bending,
   33 / 38 / 42 eps under compression), RHS walls c = b - 3 t, CHS d / t <= 50 / 70 / 90 eps^2; other shapes class 3
-  assumed; class 4 flagged (effective sections not covered).
+  assumed; class 4: the effective section of I and RHS (EN 1993-1-5 4.4; I in weak axis bending: the outstand with the largest
+  compression at its free edge, k = 0.57 - 0.21 psi + 0.07 psi^2), other shapes flagged.
 - Resistances: N_Rk = A fy, M_Rk = W_pl fy (class 1, 2) or W_el fy (class 3), V_pl,Rd = A_v fy / (sqrt 3 gamma_M0); section
-  check N / N_Rd + M_y / M_y,Rd + M_z / M_z,Rd <= 1 (6.2.1(7)), V / V_pl,Rd <= 1.
+  check N / N_Rd + M_y / M_y,Rd + M_z / M_z,Rd <= 1 (6.2.1(7)) for compression and for tension (N_Rd = A fy / gamma_M0),
+  V / V_pl,Rd <= 1 with the shear area of each direction; above V_pl,Rd / 2 the moment resistance x (1 - (2 V / V_pl,Rd - 1)^2)
+  (6.2.8, taken for the whole section: on the safe side).
 - Flexural buckling (6.3.1): chi of the curve of Table 6.2, L_cr = k L (k per member, default 1).
 - Lateral-torsional buckling of I sections (6.3.2.2): M_cr = C1 pi^2 E I_z / (k L)^2 sqrt(I_w / I_z + (k L)^2 G I_t /
   (pi^2 E I_z)), C1 = 1.88 - 1.40 psi + 0.52 psi^2 <= 2.70 (1.0 with the largest moment in the span), curve of Table 6.4;
@@ -567,7 +578,7 @@ cross-section resistance, flexural and lateral-torsional buckling and their inte
 - `feab/post/steel_check.py` (numerics, `chi_buckling` of the column calculator), the session command `steel_check` in
   `feab/app/evaluate.py` (readonly): fy = Re of the material of the section, G = E / (2 (1 + nu)), gamma_M0 = gamma_M1 = 1.0
   (settable); `buckling` {member: {ky, kz, k_LT}}, `restrained` members without LTB; curved members are not checked.
-- Not covered: class 4 sections, the fy reduction of thick parts (t > 40 mm), torsion, local load introduction,
+- Not covered: class 4 of other shapes than I and RHS, the net section at holes in tension, the fy reduction of thick parts (t > 40 mm), torsion, local load introduction,
   mono-symmetric LTB (z_j), shear buckling of slender webs.
 
 ### Checks
@@ -580,6 +591,8 @@ cross-section resistance, flexural and lateral-torsional buckling and their inte
   (1e-6), chi_LT of curve a (1e-9); a restrained beam has chi_LT = 1 and a smaller 6.61.
 - `test_section_classes_and_curves`: IPE 200 class 1, a slender welded I class 4 (web), a CHS 100 x 1.6 class 2 in S235 and
   class 4 in S355, the class 4 member is not ok.
+- `test_tension_and_the_shear_of_the_weak_direction_count`: tension 0.8 with bending 0.5 gives 1.3; V_z against A_v,z, V_y against
+  A_v,y; at V = 0.75 V_pl,Rd the moment resistance falls to 3/4. `test_slender_flange_in_weak_axis_bending`: k by hand.
 
 ### Sources
 1. EN 1993-1-1:2005 Eurocode 3: Design of steel structures - General rules and rules for buildings (Tables 5.2, 6.1, 6.2,

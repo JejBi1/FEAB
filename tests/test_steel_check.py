@@ -69,9 +69,9 @@ def test_section_classes_and_curves():
     chs = shapes.tube(100.0, 1.6)                                                 # d / t = 62.5: class 2 (50 < 62.5 <= 70)
     assert section_class(chs, 235.0, True)[0] == 2
     assert section_class(chs, 355.0, True)[0] == 4                               # S355: 90 eps^2 = 59.6 < 62.5
-    r = check_member(slender, 235.0, 210000.0, 80769.0, 5000.0, 0.0, (1e6, 1e6, 1e6), (0, 0, 0), 0.0)
+    r = check_member(slender, 235.0, 210000.0, 80769.0, 5000.0, 0.0, (1e6, 1e6, 1e6), (0, 0, 0), (0.0, 0.0))
     assert r["class"] == 4 and r["ok"] and r["W_eff_y"] < slender.Wel_y and "note" not in r
-    r_chs = check_member(chs, 355.0, 210000.0, 80769.0, 2000.0, 1000.0, (0, 0, 0), (0, 0, 0), 0.0)
+    r_chs = check_member(chs, 355.0, 210000.0, 80769.0, 2000.0, 1000.0, (0, 0, 0), (0, 0, 0), (0.0, 0.0))
     assert r_chs["class"] == 4 and not r_chs["ok"] and "class 4" in r_chs["note"]
 
 
@@ -84,10 +84,47 @@ def test_class4_effective_section_en1993_1_5():
     rho_w = (lam_w - 0.22) / lam_w ** 2
     assert A_eff == pytest.approx(slender.A - (1.0 - rho_w) * 776.0 * 5.0, rel=1e-9)
     assert W_eff_y < slender.Wel_y and W_eff_z == pytest.approx(slender.Wel_z, rel=1e-9)
-    r = check_member(slender, 235.0, 210000.0, 80769.0, 5000.0, 1.0e5, (1e6, 1e6, 1e6), (0, 0, 0), 0.0)
+    r = check_member(slender, 235.0, 210000.0, 80769.0, 5000.0, 1.0e5, (1e6, 1e6, 1e6), (0, 0, 0), (0.0, 0.0))
     assert r["N_Rk"] == pytest.approx(A_eff * 235.0, rel=1e-9)
     assert r["My_Rk"] == pytest.approx(W_eff_y * 235.0, rel=1e-9)
 
     rhs = shapes.rhs(300.0, 4.0, 200.0)                                          # Class 4 walls at S355
     A_r, Wy_r, Wz_r = effective_section(rhs, 355.0)
     assert A_r < rhs.A and Wy_r < rhs.Wel_y and Wz_r < rhs.Wel_z
+
+
+def test_tension_and_the_shear_of_the_weak_direction_count():
+    sec = profiles.get("IPE 200")
+    N, M = sec.A * FY, sec.Wpl_y * FY
+    args = (sec, FY, 210000.0, 80769.0, 1000.0, 0.0)
+    m = (0.5 * M,) * 3
+    zero = (0.0, 0.0, 0.0)
+    r = check_member(*args, m, zero, (0.0, 0.0), N_t=0.8 * N, restrained=True)
+    assert r["utilization"]["section"] == pytest.approx(1.3, rel=1e-12) and not r["ok"]
+    vz, vy = sec.Av_z * FY / math.sqrt(3), sec.Av_y * FY / math.sqrt(3)
+    assert vz < 0.9 * vy
+    assert check_member(*args, zero, zero, (0.0, 0.9 * vz))["utilization"]["shear"] == pytest.approx(0.9, rel=1e-12)
+    assert check_member(*args, zero, zero, (0.9 * vy, 0.0))["utilization"]["shear"] == pytest.approx(0.9, rel=1e-12)
+    r = check_member(*args, m, zero, (0.0, 0.75 * vz), restrained=True)                    # 6.2.8: rho = 0.25
+    assert r["utilization"]["section"] == pytest.approx(0.5 / 0.75, rel=1e-12)
+
+
+def test_the_steel_check_of_a_tie_takes_the_tension():
+    s = session("column", [{"node": "A", "fixed": ["ux", "uy", "uz", "rz"]}, {"node": "B", "fixed": ["ux", "uy", "rz"]}])
+    s.run("add_load", analysis="F", case="N", kind="node_load", node="B", force=[0, 0, 100000.0])
+    s.run("solve", analysis="F")
+    r = s.run("steel_check", analysis="F")["members"]["M"]["cases"]["N"]
+    assert r["utilization"]["section"] == pytest.approx(100000.0 / (profiles.get("IPE 200").A * FY), rel=1e-6)
+
+
+def test_slender_flange_in_weak_axis_bending():
+    """EN 1993-1-5 Table 4.2, the largest compression at the free edge of the outstand: k = 0.57 - 0.21 psi + 0.07 psi^2."""
+    b, tw, tf, fy = 600.0, 8.0, 10.0, 355.0
+    sec = shapes.i_shape(400.0, b, tw, tf)
+    c, psi = (b - tw) / 2, tw / b
+    lam = c / tf / (28.4 * math.sqrt(235.0 / fy) * math.sqrt(0.57 - 0.21 * psi + 0.07 * psi ** 2))
+    lost = (1 - (lam - 0.188) / lam ** 2) * c
+    a, at = 2 * lost * tf, b / 2 - lost / 2                                        # both flanges, the strips at the compressed edges
+    y = -a * at / (sec.A - a)
+    W = (sec.Iz + sec.A * y ** 2 - a * (at - y) ** 2) / (b / 2 - y)
+    assert effective_section(sec, fy)[2] == pytest.approx(W, rel=1e-9) and W < 0.75 * sec.Wel_z

@@ -71,6 +71,7 @@ TEXT: dict[str, dict[str, str]] = {
         "equilibrium": "Equilibrium (relative residual)",
         "equilibrium_ok": "balanced",
         "equilibrium_bad": "NOT balanced",
+        "equilibrium_unknown": "not checked",
         "safety": "Safety factors",
         "safety_note": "Safety against yield Re and tensile strength Rm from the nodal von Mises stress of the part "
                        "(a stress at a support edge, a sharp corner or a point load is a singularity: it grows with the "
@@ -182,6 +183,7 @@ TEXT: dict[str, dict[str, str]] = {
         "equilibrium": "Rovnováha (relativní reziduum)",
         "equilibrium_ok": "v rovnováze",
         "equilibrium_bad": "NENÍ v rovnováze",
+        "equilibrium_unknown": "nekontrolována",
         "safety": "Bezpečnosti",
         "safety_note": "Bezpečnost proti mezi kluzu Re a pevnosti Rm z uzlového napětí von Mises v dílu (napětí na hraně "
                        "podpory, v ostrém rohu nebo u bodové síly je singularita: roste se zjemněním sítě a bezpečnost "

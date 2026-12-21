@@ -89,3 +89,12 @@ def test_history_input():
 def test_refusals(f, msg):
     with pytest.raises(SchemaError, match=msg):
         calculate("fatigue_life", {"Rm": 600.0, **f})
+
+
+def test_the_fkm_constants_follow_the_material_group():
+    """Wrought aluminium Rm 310: M = 0.31 - 0.04 = 0.27 (the constants of steel gave 0.0085), sigma_W = 0.30 Rm."""
+    r = run(Rm=310.0, group="wrought aluminium", sigma_a=50.0, sigma_m=40.0, mean_stress="fkm")["results"]
+    assert r["bins"]["S_ar"][0] == pytest.approx(50.0 + 0.27 * 40.0, rel=1e-12) and r["sigma_W"] == pytest.approx(93.0)
+    low = fat.FatigueLifeCalc(Rm=200.0, mean_stress="fkm")                            # steel below Rm 286 MPa: never negative
+    assert low._M() == 0.0
+    assert run(Rm=310.0, group="wrought aluminium", f_W=0.4, sigma_a=50.0)["results"]["sigma_W"] == pytest.approx(124.0)

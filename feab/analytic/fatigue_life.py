@@ -3,10 +3,10 @@
 Units MPa. S-N curve in stress amplitudes (Basquin with a knee at N_D): N = N_D (S_D / S)^k above S_D, below it the rule
 of Miner: original = fatigue limit (no damage), elementary = the slope k goes on, Haibach = slope k2 = 2 k - 1, custom = k2
 given. The fatigue strength of the component S_D = sigma_W C_s C_size C_R / K_f (or sigma_W / K_total); sigma_W given or
-estimated f_W Rm (FKM: f_W = 0.45 for steel, tension-compression). Reliability factors C_R of Shigley table 6-5.
+estimated f_W Rm (FKM, tension-compression: f_W of the material group, 0.45 for steel). Reliability factors C_R of Shigley table 6-5.
 Mean stress: the equivalent fully reversed amplitude S_ar = S_a S_D / S_A(S_m), S_A = the Haigh curve at the same mean:
 Goodman 1 - S_m/Rm, Gerber 1 - (S_m/Rm)^2, Soderberg 1 - S_m/Re (no benefit of a compressive mean in these three); FKM
-(guideline, 7th ed. 2020, 4.4.2.3) with M = 0.35e-3 Rm - 0.1 in its four regimes of R, S_ar = the S_W of the diagram
+(guideline, 7th ed. 2020, 4.4.2.3) with M = a_M 1e-3 Rm + b_M of the material group (`FKM_GROUPS`) in its four regimes of R, S_ar = the S_W of the diagram
 through the point (regime II S_ar = S_a + M S_m); Smith-Watson-Topper S_ar = sqrt((S_a + S_m) S_a). Rainflow: the three-point method of ASTM E1049-85 (2017) 5.4.4, residue as half cycles; a
 repeated block is first rotated to start and end at its largest absolute value. Damage D = sum n_i / N_i per repetition,
 life = D_limit / D repetitions, safety = the factor on the amplitudes (means fixed) that gives D = D_limit at the required
@@ -60,6 +60,12 @@ def rainflow(x, close: bool = False) -> np.ndarray:
     return np.array(out, float).reshape(-1, 3)
 
 
+# FKM guideline: a_M, b_M of the mean stress sensitivity M = a_M 1e-3 Rm + b_M and f_W = sigma_W / Rm (tension-compression)
+FKM_GROUPS = {"steel": (0.35, -0.10, 0.45), "cast steel": (0.35, 0.05, 0.34), "ductile iron": (0.35, 0.08, 0.34),
+              "malleable iron": (0.35, 0.13, 0.30), "grey iron": (0.0, 0.50, 0.30), "wrought aluminium": (1.0, -0.04, 0.30),
+              "cast aluminium": (1.0, 0.20, 0.30)}
+
+
 @dataclass
 class SpectrumBin:
     amplitude: float = field(unit="MPa", min=0.0, help="stress amplitude")
@@ -75,6 +81,7 @@ class FatigueLifeCalc:
     load spectrum or a time series counted by rainflow (ASTM E1049), the Palmgren-Miner damage sum (original, elementary,
     Haibach), the life in cycles and in repetitions and the safety factor on the stress amplitude."""
     Rm: float = field(unit="MPa", min=0.0, help="tensile strength")
+    group: str = field("steel", choices=tuple(FKM_GROUPS), help="material group: f_W and the FKM mean stress sensitivity")
     load: str = field("constant", choices=("constant", "spectrum", "history"), help="form of the load input")
     sigma_a: float | None = field(None, unit="MPa", min=0.0, help="constant: stress amplitude")
     sigma_m: float = field(0.0, unit="MPa", help="constant: mean stress")
@@ -86,7 +93,8 @@ class FatigueLifeCalc:
     Re: float | None = field(None, unit="MPa", min=0.0, help="yield strength (Soderberg)")
     sigma_W: float | None = field(None, unit="MPa", min=0.0, help="fatigue limit of the material, amplitude at R = -1 "
                                                                   "(None = f_W Rm)")
-    f_W: float = field(0.45, min=0.0, max=1.0, help="estimate sigma_W = f_W Rm (steel 0.45, FKM tension-compression)")
+    f_W: float | None = field(None, min=0.0, max=1.0, help="estimate sigma_W = f_W Rm (None = FKM value of the group: steel "
+                                                          "0.45, aluminium 0.30)")
     N_D: float = field(1.0e6, min=1.0, help="cycles at the knee of the S-N curve")
     k: float = field(5.0, min=1.0, help="slope of the S-N curve above the knee")
     miner: str = field("haibach", choices=("original", "elementary", "haibach", "custom"),
@@ -118,6 +126,11 @@ class FatigueLifeCalc:
             raise SchemaError("history: the stress does not change")
         return rf[:, 0] / 2, rf[:, 1], rf[:, 2], rf
 
+    def _M(self) -> float:
+        """FKM mean stress sensitivity of the material group, not below 0."""
+        a, b, _ = FKM_GROUPS[self.group]
+        return max(a * 1e-3 * self.Rm + b, 0.0)
+
     def _haigh(self, sm, SD: float):
         """Allowable amplitude S_A(S_m) of the chosen criterion through S_D at S_m = 0."""
         sm = np.asarray(sm, float)
@@ -132,7 +145,7 @@ class FatigueLifeCalc:
             return SD * (1 - smp / self.Re)
         if crit == "swt":
             return (np.sqrt(sm * sm + 4 * SD * SD) - sm) / 2
-        M = 0.35e-3 * self.Rm - 0.1                       # FKM mean stress sensitivity of steel
+        M = self._M()
         s3 = SD * (1 + M / 3) / (1 + M) ** 2              # regime III ends at R = 0.5 (S_m = 3 S_A)
         return np.select([sm < -SD / (1 - M), sm <= SD / (1 + M), sm <= 3 * s3],
                          [np.full_like(sm, SD / (1 - M)), SD - M * sm, SD * (1 + M / 3) / (1 + M) - M / 3 * sm], s3)
@@ -141,7 +154,7 @@ class FatigueLifeCalc:
         if self.mean_stress == "swt":
             return np.sqrt(np.maximum(sa + sm, 0.0) * sa)
         if self.mean_stress == "fkm":                     # S_W of the FKM Haigh diagram through (S_m, S_a), by regime (R)
-            M = 0.35e-3 * self.Rm - 0.1
+            M = self._M()
             return np.select([sm < -sa, sm <= sa, sm <= 3 * sa],
                              [sa * (1 - M), sa + M * sm, (1 + M) * (sa + M / 3 * sm) / (1 + M / 3)],
                              sa * (1 + M) ** 2 / (1 + M / 3))
@@ -157,7 +170,7 @@ class FatigueLifeCalc:
         sa, sm, n, rf = self._bins()
         if self.K_total == 0:
             raise SchemaError("K_total: give a positive factor")
-        sW = self.sigma_W if self.sigma_W is not None else self.f_W * self.Rm
+        sW = self.sigma_W if self.sigma_W is not None else (FKM_GROUPS[self.group][2] if self.f_W is None else self.f_W) * self.Rm
         Kt = self.K_total if self.K_total is not None else self.K_f / (self.C_surface * self.C_size * RELIABILITY[self.reliability])
         SD, k = sW / Kt, self.k
         k2 = {"original": math.inf, "elementary": k, "haibach": 2 * k - 1}.get(self.miner, self.k2)
@@ -228,7 +241,8 @@ class FatigueLifeCalc:
                 "method": [f"S-N: N = N_D (S_D / S)^k, k = {k:g}, below the knee {self.miner} (k2 = {k2:g}); "
                            f"S_D = sigma_W / K_total = {sW:.4g} / {Kt:.4g}",
                            f"mean stress: {self.mean_stress}, S_ar = S_a S_D / S_A(S_m)" if self.mean_stress not in ("swt", "fkm")
-                           else "mean stress: FKM, S_ar = S_W of the Haigh diagram through (S_m, S_a), M = 0.35e-3 Rm - 0.1"
+                           else "mean stress: FKM, S_ar = S_W of the Haigh diagram through (S_m, S_a), M = a_M 1e-3 Rm + b_M = "
+                           f"{self._M():.3g} ({self.group})"
                            if self.mean_stress == "fkm"
                            else "mean stress: Smith-Watson-Topper S_ar = sqrt(S_max S_a)",
                            "rainflow ASTM E1049-85 (2017) 5.4.4" if self.load == "history" else f"load: {self.load}",

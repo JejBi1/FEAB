@@ -562,6 +562,9 @@ z hlavních do podřízených ploch = - součet h dA v . T.
   potřebovalo kontaktní tlak z pevnostní úlohy.
 
 ### Vnitřní postup
+- Bod vede teplo, jen když nad ním leží hlavní plocha: jeho průmět smí být vedle normály podřízené plochy o 1 % velikosti
+  plochy + polovinu mezery. Panel větší než jednotka na něm tedy vede jen pod jednotkou, ať je podřízená kterákoli strana.
+  `info["conductance_area_mm2"]` = spojená a celá podřízená plocha.
 - `Context.add_conductance` odmítne plochy se společnými uzly sítě (spojené díly už mají stejnou teplotu).
 - Body se uloží jako `tc_conn` (p, 12), `tc_v` (p, 12), `tc_w` (p,) v diskrétním modelu; `heat.assemble` přičte w v v^T
   k K v ustálené i nestacionární tepelné analýze (i na pravou stranu předepsaných teplot).
@@ -571,11 +574,14 @@ z hlavních do podřízených ploch = - součet h dA v . T.
 ### Kontroly
 - Stejný podřízený a hlavní výběr nebo h <= 0: `SchemaError`.
 - Pevnostní analýza: odmítnuto (tepelná okrajová podmínka).
+- Nad podřízenými plochami neleží žádná hlavní: chyba. Spojeno méně než 99 % podřízené plochy: varování s podílem.
 
 ### Ověření
 - `tests/test_heat.py::test_contact_conductance_in_series_on_non_matching_meshes`: dvě kostky s plochami 2 x 2 a 3 x 3 na
   rozhraní: teplota obou bloků a skok q / h přesně na 1e-8 degC, teplo přes rozhraní rel. 1e-9.
 - `test_contact_conductance_in_a_transient_reaches_the_steady_state`: nestacionární úloha skončí ve stejném ustáleném stavu.
+- `test_contact_conductance_only_where_the_faces_lie_over_each_other`: patka 10 x 10 na panelu 20 x 20: h x 100 mm^2, ať je
+  podřízená kterákoli strana; `test_contact_conductance_of_faces_apart_is_an_error_and_a_partial_one_a_warning`.
 - `test_contact_conductance_refusals`.
 
 ### Zdroje
@@ -638,7 +644,7 @@ o dané teplotě jímky (výchozí -270,15 °C = 3 K).
   pravidlo na každé fazetě, zjemněné na 4^k dílčích trojúhelníků, když je fazeta velká proti své vzdálenosti d k druhé plošce:
   k = 1 + ceil(log2(h / d)), nejvýše `MAX_LEVEL` = 4.
 - Stínění: nezastíněná hodnota krát viditelný podíl `rays` (výchozí 16) pevných vzorkových paprsků mezi oběma ploškami (body
-  s nízkou diskrepancí na jejich fazetách). Paprsek je úsečka testovaná proti všem fazetám dutiny (Möllerův-Trumboreův test
+  s nízkou diskrepancí na jejich fazetách; ploška s více než 4 fazetami: po stejných dílech její plochy, tedy po celé plošce). Paprsek je úsečka testovaná proti všem fazetám dutiny (Möllerův-Trumboreův test
   [4] na hierarchii obalových těles); fazety obou plošek nestíní. Dvojice, jejichž oba činitele jsou pod 1e-5, se paprsky
   netestují.
 - Dvojice, které nelze zastínit, se paprsky netestují (přesně, výsledek se nemění). Každý výběr (skupina) má vlastní
@@ -719,6 +725,9 @@ Syntetické plochy tri6 (`tests/test_cavity_radiation.py`, bez Gmsh):
 - Časová křivka teploty vesmíru (`test_space_temperature_time_curve_in_transient_heat`): vesmír 100 °C s a(t) = 2 dá výsledek
   vesmíru 200 °C na 1e-12; rampa a = 1 -> 2 dá teplotu mezi oběma; ustálená analýza použije činitel 1; křivka, která sníží
   teplotu vesmíru pod absolutní nulu, se odmítne.
+- Čtverce 10 x 10 ve vzdálenosti 5 se stínítkem přes polovinu v půli výšky (`test_half_a_screen_between_patches_of_many_facets`):
+  F = 0,2071 (Monte Carlo): velikost plošky 0: 0,3 %, 2,5 mm: 2 %, 5 mm: 4 %; jedna ploška na celý čtverec se 16 paprsky: 12 %.
+  Plošky mají být malé proti stínům.
 - Rychlost (koule v kouli, úroveň 3: 2560 plošek, 10240 fazet, 16 paprsků, stejné zatížení počítače): sestavení 42,6 s ->
   11,5 s (stínění 33,2 s -> 2,2 s, činitele osálání 6,8 s -> 6,5 s). Matice činitelů F je bitově stejná (největší změna 0).
 

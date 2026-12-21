@@ -37,6 +37,19 @@ CHOICES = {"combination": ("srss", "cqc")}
 Results = ResponseResults
 
 
+def spectrum_at(table: np.ndarray, f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(SRS at the frequencies f, mask of the f below the table). Above the table a mode follows the base: the value at the
+    highest frequency (ZPA). Below it the first slope of the table goes on in log-log, or its first value when the table
+    falls there (a mode without a value would drop out of the result)."""
+    x, y = np.log(table[:, 0]), np.log(np.maximum(table[:, 1], 1e-300))
+    lf = np.log(f)
+    out = np.exp(np.interp(lf, x, y))
+    low = lf < x[0] - 1e-12
+    if low.any() and len(x) > 1 and table[0, 1] > 0:
+        out[low] = np.exp(y[0] + max((y[1] - y[0]) / (x[1] - x[0]), 0.0) * (lf[low] - x[0]))
+    return out, low
+
+
 def cqc_rho(w: np.ndarray, zeta: float) -> np.ndarray:
     """Der Kiureghian correlation of modal peaks (equal damping)."""
     r = w[None, :] / w[:, None]
@@ -78,9 +91,16 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     if pr is not None:
         phi_p, R_p, Sphi_p, SR_p = pr.vectors(phi), pr.vectors(R), pr.nodal(Sphi[:n]), pr.nodal(SR[:n])
         Pu2, Pa2, PS2 = np.zeros((len(pr), 3, nc)), np.zeros((len(pr), 3, nc)), np.zeros((len(pr), 6, nc))
+    below: list[str] = []
     for i, (k, e, _) in enumerate(cols):
         tb = np.asarray(e["table"], float)
-        sa = rsp.G * rsp.loglog(tb, fj)                                   # mm/s^2 at every mode
+        sg, low = spectrum_at(tb, fj)
+        sa = rsp.G * sg                                                   # mm/s^2 at every mode
+        low &= p[:, i] ** 2 > 1e-3 * (p[:, i] ** 2).sum()                 # only the modes that take part
+        if low.any():
+            below.append(f"case {dm.case_names[k]!r}: the SRS starts at {tb[0, 0]:g} Hz, above {int(low.sum())} excited mode(s) from "
+                         f"{fj[low].min():.4g} Hz; the table was extended down by its first slope: give the SRS from a lower "
+                         "frequency")
         q = np.abs(p[:, i]) * sa / lam                                    # peak modal displacement
         zpa = rsp.G * tb[-1, 1]
         Uj = phi * (np.sign(p[:, i]) * q)[None, :]                        # (3n, k) signed modal peaks
@@ -98,7 +118,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
             Pa2[:, :, k] += _combine(Aj, rho) ** 2 + miss ** 2
     U = np.sqrt(U2).reshape(n, 3, nc)
     S = np.sqrt(S2)
-    info = {"combination": s["combination"], "damping": float(s["damping"]), "modes": int(len(lam)), "warnings": rsp.mass_check(dm, dirs),
+    info = {"combination": s["combination"], "damping": float(s["damping"]), "modes": int(len(lam)), "warnings": rsp.mass_check(dm, dirs) + below,
             "dof": int(dm.ndof), "plan": plan, "times_s": {"total": round(time.perf_counter() - t0, 3)}}
     merge_info(info, dm.info)
     add_warnings(info, "static correction factor", sysm)

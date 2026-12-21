@@ -18,6 +18,7 @@ from feab.app.session import CommandError, Session, command, on_snapshot
 
 EXPORTS = ("nonlinear_static", "static")
 MAP_SUFFIX = ".feabmap.json"
+IMPORT_NOTE = "imported from an external CalculiX run: the equilibrium is not checked"
 
 
 def _deck_model(self: Session, analysis: str, cmd: str):
@@ -191,13 +192,14 @@ def import_calculix(self: Session, analysis: str, path: str, check_nodes: bool =
     info = {"backend": "calculix (imported)", "imported": {"frd": str(p), "dat": str(dat) if dat.is_file() else None,
                                                           "map": str(mpath) if mp else None, "frames": len(times),
                                                           "times": times, "max_node_deviation_mm": dev},
-            "dof": 3 * n, "note": "imported from an external CalculiX run: the equilibrium is not checked",
-            **{k: v for k, v in dm.info.items() if k not in ("settings", "material_data")}}
+            "dof": 3 * n, "note": IMPORT_NOTE,
+            **{k: v for k, v in dm.info.items() if k not in ("settings", "material_data")},
+            "warnings": [IMPORT_NOTE, *dm.info.get("warnings", [])]}
     refs = mp.get("reference_points") or []
     if refs:
         from feab.backends.calculix.nonlinear import reference_history
         info["reference_history"] = reference_history(dat_blocks, refs, n)
-    res = NonlinearResults(names, U, S, von_mises(S), reactions, {nm: 0.0 for nm in names}, info, None, PE)
+    res = NonlinearResults(names, U, S, von_mises(S), reactions, {nm: None for nm in names}, info, None, PE)
     self._results[a.name] = (self._result_key(a), res)
     self._failed.pop(a.name, None)
     return {"analysis": a.name, "frames": len(times), "cases": names, "max_u_mm": float(np.linalg.norm(U, axis=1).max()),

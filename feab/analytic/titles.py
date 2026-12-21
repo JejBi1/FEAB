@@ -425,6 +425,7 @@ FIELD_TITLES: dict[str, str] = {
     "flange.E_o": "Flange modulus at design temperature E_o",
     # fatigue_life
     "fatigue_life.Rm": "Tensile strength R_m",
+    "fatigue_life.group": "Material group",
     "fatigue_life.load": "Load input",
     "fatigue_life.sigma_a": "Stress amplitude σ_a",
     "fatigue_life.sigma_m": "Mean stress σ_m",

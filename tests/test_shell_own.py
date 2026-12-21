@@ -319,3 +319,46 @@ def test_curved_panel_layup_and_offset_against_calculix(tmp_path):
     tip = np.abs(s3._mesh_for().nodes[:, 0] - 100) < 1e-9
     assert abs(own.U[tip, 0, 0].mean() / ccx.U[tip, 0, 0].mean() - 1) < 0.01
     assert abs(own.reactions["X"]["Root"][4] / ccx.reactions["X"]["Root"][4] - 1) < 1e-4    # the moment of the offset
+
+
+def test_a_combination_of_shell_cases_is_the_case_of_the_combined_loads(tmp_path):
+    """Stresses of both faces, ply failure, member forces and reactions (forces and moments) of a combination against a
+    load case that holds the scaled loads themselves."""
+    from feab.app.session import CommandError
+    s = session(tmp_path, "a = occ.addRectangle(0, 0, 0, 60, 10); c = occ.addRectangle(0, 10, 0, 60, 10); "
+                          "occ.fragment([(2, a)], [(2, c)])", 5.0, 1.0)
+    part = s.run("mesh")["parts"][0]
+    s.run("add_material", name="CFRP", E=70000.0, nu=0.3, model="orthotropic", E2=8000.0, E3=8000.0, nu13=0.3, nu23=0.4, G12=4000.0,
+          G13=4000.0, G23=3000.0, rho=1.6e-9, ply_Xt=1500.0, ply_Xc=1000.0, ply_Yt=50.0, ply_Yc=200.0, ply_S=70.0)
+    s.run("set_shell_layup", part=part, reference=[1, 0, 0], plies=[{"material": "CFRP", "thickness": 0.25, "angle": a}
+                                                                    for a in (0, 90, 90, 0)])
+    s.run("set_frame", nodes=[{"name": "R", "xyz": [0, 10, 0]}, {"name": "T", "xyz": [60, 10, 0]}],
+          sections=[{"name": "Bar", "material": "Steel", "shape": "rect", "dims": {"b": 2.0, "h": 4.0}}],
+          members=[{"name": "Rib", "start": "R", "end": "T", "section": "Bar"}])
+    s.run("add_analysis", name="A", type="shell_static", beams=1)
+    s.run("add_support", analysis="A", kind="shell_support", selection="Root", type="fixed")
+    for case, tip, weight in (("Tip", 1.0, 0.0), ("Weight", 0.0, 1.0), ("Both", 1.5, -2.0)):
+        if tip:
+            s.run("add_load", analysis="A", case=case, kind="node_load", node="T", force=[3.0 * tip, 0, -5.0 * tip])
+        if weight:
+            s.run("add_load", analysis="A", case=case, kind="shell_acceleration", a=[0.0, 0.0, -9810.0 * weight])
+    s.run("add_combination", analysis="A", name="C", factors={"Tip": 1.5, "Weight": -2.0}, kind="ULS")
+    s.run("solve", analysis="A")
+    r = s.results("A")
+    assert r.case_names == ["Tip", "Weight", "Both", "C"]
+    for f in ("U", "S", "vm", "S_top", "S_bot", "rotation"):
+        x = getattr(r, f)
+        assert np.allclose(x[..., 3], x[..., 2], rtol=0, atol=1e-8 * np.abs(x[..., 2]).max()), f
+    size = np.abs(r.reactions["Both"]["Root"]).max()
+    assert np.allclose(r.reactions["C"]["Root"], r.reactions["Both"]["Root"], atol=1e-7 * size) and len(r.reactions["C"]["Root"]) == 6
+    for k in ("N", "Vz", "My"):
+        b = np.array(r.beam_forces["Both"]["Rib"][k])
+        assert np.allclose(r.beam_forces["C"]["Rib"][k], b, atol=1e-6 * np.abs(b).max())
+    lam = r.info["laminate"]["cases"]
+    assert lam["C"]["min_reserve_factor"] == pytest.approx(lam["Both"]["min_reserve_factor"], rel=1e-6)
+    env = s.run("envelope", analysis="A", over="all", field="von Mises [MPa]")
+    assert env
+    s.project.analysis("A").settings["solver"] = "calculix"
+    with pytest.raises((CommandError, DiscretizationError), match="own solver"):
+        s.run("solve", analysis="A")
+    s.close()

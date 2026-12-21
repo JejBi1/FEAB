@@ -319,6 +319,18 @@ def _group_shape(V, nrm, gfac, gptr, tol, never, convex):
         convex[g] = hi.max() <= tol
 
 
+def _sample_facets(fptr: np.ndarray, cnt: np.ndarray, fa: np.ndarray, nr: int) -> np.ndarray:
+    """(np, nr) facet of each visibility sample. A patch of one tri6 face (up to 4 facets): in turn. A larger patch: at equal
+    steps of its running area, so the samples cover the whole patch, a large facet more often."""
+    pick = fptr[:-1, None] + np.arange(nr)[None, :] % cnt[:, None]
+    run = np.r_[0.0, np.cumsum(fa)]
+    big = np.flatnonzero(cnt > 4)
+    a, b = run[fptr[big]], run[fptr[big + 1]]
+    at = a[:, None] + (np.arange(nr) + 0.5)[None, :] / nr * (b - a)[:, None]
+    pick[big] = np.clip(np.searchsorted(run, at, side="right") - 1, fptr[big, None], fptr[big + 1, None] - 1)
+    return pick
+
+
 def build_bvh(V: np.ndarray, leaf: int = 4):
     """Bounding-volume hierarchy of triangles (median split along the longest axis of the centroids)."""
     m = len(V)
@@ -422,7 +434,7 @@ def view_factors(V: np.ndarray, fpatch: np.ndarray, npatch: int, *, closed: bool
         cnt = np.diff(fptr)
         if (cnt <= 0).any():
             raise ViewFactorError("a patch of the cavity has no facet")
-        pick = fptr[:-1, None] + np.arange(nr)[None, :] % cnt[:, None]          # (np, nr) facet of each sample
+        pick = _sample_facets(fptr, cnt, fa, nr)                                # (np, nr) facet of each sample
         b = SAMPLES[np.arange(nr) % len(SAMPLES)]
         w = np.column_stack([1.0 - b.sum(1), b])
         samp = np.einsum("rj,prjc->prc", w, V[pick])

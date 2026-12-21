@@ -411,6 +411,9 @@ class Combination:
     kind: str = field("", help="What it checks: ULS, ULS accidental, SLS characteristic, ... ('' = user)")
 
 
+COMBINED_TYPES = ("static", "shell_static")            # linear statics: their cases superpose
+
+
 def check_combinations(combinations: list, case_names: list[str]) -> None:
     """SchemaError for a combination whose name is a load case or another combination, that names an unknown case or
     has no factor."""
@@ -474,6 +477,9 @@ class Project:
     shell_offset: dict[str, float] = field(default_factory=dict,
                                            help="Shell analyses: part -> CalculiX OFFSET of the mesh surface in units of the "
                                                 "thickness (0 mid, 0.5 top, -0.5 bottom face; missing = 0)")
+
+    faces_key: str = field("", help="Hash of the geometry whose face numbers the selections and imprints use ('' = none); a "
+                                    "STEP file changed in place is recognized by it")
 
     def __post_init__(self):
         self.notes: list[str] = []          # what `from_json` changed in an older file (not saved)

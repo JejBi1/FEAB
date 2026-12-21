@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from feab.model import field_role
 from feab.ui.richtext import symbol_html
 from feab.ui import i18n
+from feab.ui.numbers import fmt, number, numbers, plain
 
 BIG = 1e300
 INT_MAX = 2_000_000_000
@@ -60,15 +61,6 @@ class FormContext:
 
     def choices(self, role: str) -> list[str]:
         return list(getattr(self, ROLE_CONTEXT.get(role, ""), []) or [])
-
-
-def fmt(v: float) -> str:
-    """A number as short text that reads back exactly enough (7.85e-09, 210000, 0.3)."""
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        return str(v)
-    if isinstance(v, int):
-        return str(v)
-    return f"{v:.12g}"
 
 
 def default_for(spec: dict) -> Any:
@@ -192,13 +184,15 @@ class EnumEditor(Editor):
 
 
 class SciSpin(QDoubleSpinBox):
-    """A spin box for any size of number: the text is 7.85e-09 or 210000 (not a fixed number of decimals), the range is open
-    unless the schema sets one, the arrows change by a tenth of the leading digit."""
+    """A spin box for any size of number: the text is 7.85e-09 or 210000 (not a fixed number of decimals), a decimal comma is
+    taken as the point, the arrows change by a tenth of the leading digit and stop at the limits `lo`, `hi`. A typed value
+    out of the limits stays as it is and `problem()` names it: it is never replaced by another number."""
 
     def __init__(self, lo: float | None = None, hi: float | None = None, parent=None) -> None:
         super().__init__(parent)
+        self.lo, self.hi = lo, hi
         self.setDecimals(300)
-        self.setRange(-BIG if lo is None else float(lo), BIG if hi is None else float(hi))
+        self.setRange(-BIG, BIG)
         self.setStepType(QAbstractSpinBox.StepType.AdaptiveDecimalStepType)
         self.setKeyboardTracking(True)
         self.setMinimumWidth(70)
@@ -207,22 +201,56 @@ class SciSpin(QDoubleSpinBox):
     def textFromValue(self, v: float) -> str:        # noqa: N802 (Qt name)
         return fmt(v)
 
+    def _bare(self, text: str) -> str:
+        """The number in the text of the box, without its prefix and suffix."""
+        return plain(text.removeprefix(self.prefix()).removesuffix(self.suffix()))
+
     def valueFromText(self, text: str) -> float:     # noqa: N802
         try:
-            return float(text.strip())
+            return float(self._bare(text))
         except ValueError:
             return self.value()
 
     def validate(self, text: str, pos: int):
-        t = text.strip()
+        t = self._bare(text)
         try:
             v = float(t)
         except ValueError:
             ok = re.fullmatch(r"[+-]?(\d*\.?\d*)([eE][+-]?\d*)?", t) is not None
             return (QValidator.State.Intermediate if ok else QValidator.State.Invalid), text, pos
-        if not math.isfinite(v):
-            return QValidator.State.Invalid, text, pos
-        return (QValidator.State.Acceptable if self.minimum() <= v <= self.maximum() else QValidator.State.Intermediate), text, pos
+        return (QValidator.State.Acceptable if math.isfinite(v) else QValidator.State.Invalid), text, pos
+
+    def stepBy(self, steps: int) -> None:            # noqa: N802
+        super().stepBy(steps)
+        lo, hi = -BIG if self.lo is None else self.lo, BIG if self.hi is None else self.hi
+        self.setValue(min(max(self.value(), lo), hi))
+
+    def problem(self) -> str:
+        """Why the value cannot be used ('' = it can)."""
+        return out_of_range(self.value(), self.lo, self.hi)
+
+
+def out_of_range(v: float, lo: float | None, hi: float | None) -> str:
+    if lo is not None and v < lo:
+        return f"{fmt(v)} is below the minimum {fmt(lo)}"
+    if hi is not None and v > hi:
+        return f"{fmt(v)} is above the maximum {fmt(hi)}"
+    return ""
+
+
+class IntSpin(QSpinBox):
+    """A spin box of whole numbers that keeps a typed value out of the limits and names it (see `SciSpin`)."""
+
+    def __init__(self, lo: float | None = None, hi: float | None = None, parent=None) -> None:
+        super().__init__(parent)
+        self.lo, self.hi = lo, hi
+        self.setRange(-INT_MAX, INT_MAX)
+
+    def stepBy(self, steps: int) -> None:            # noqa: N802
+        super().stepBy(steps)
+        self.setValue(int(min(max(self.value(), -INT_MAX if self.lo is None else self.lo), INT_MAX if self.hi is None else self.hi)))
+
+    problem = SciSpin.problem
 
 
 class NumberEditor(Editor):
@@ -244,8 +272,7 @@ class NumberEditor(Editor):
             lay.addWidget(self.edit)
             self.spin = None
         elif self.integer:
-            self.spin = QSpinBox(self)
-            self.spin.setRange(int(self.lo) if self.lo is not None else -INT_MAX, int(self.hi) if self.hi is not None else INT_MAX)
+            self.spin = IntSpin(self.lo, self.hi, self)
             self.spin.valueChanged.connect(lambda _v: self.changed.emit())
             lay.addWidget(self.spin)
             self.edit = None
@@ -257,25 +284,26 @@ class NumberEditor(Editor):
 
     def get(self) -> Any:
         if self.spin is not None:
+            if why := self.spin.problem():
+                raise ValueError(why)
             return int(self.spin.value()) if self.integer else float(self.spin.value())
         t = self.edit.text().strip()
         if not t:
             return None
         try:
-            v = int(t) if self.integer else float(t)
+            v = int(t) if self.integer else number(t)
         except ValueError:
             raise ValueError(f"{t!r} is not a {'whole number' if self.integer else 'number'}") from None
         if not math.isfinite(v):
             raise ValueError("a finite number is required")
-        if self.lo is not None and v < self.lo:
-            raise ValueError(f"{fmt(v)} is below the minimum {fmt(self.lo)}")
-        if self.hi is not None and v > self.hi:
-            raise ValueError(f"{fmt(v)} is above the maximum {fmt(self.hi)}")
+        if why := out_of_range(v, self.lo, self.hi):
+            raise ValueError(why)
         return v
 
     def set(self, value: Any) -> None:
         if self.spin is not None:
-            self.spin.setValue(0 if value is None else value)
+            self.spin.setValue(default_for({"type": "integer" if self.integer else "number", "minimum": self.lo, "maximum": self.hi})
+                               if value is None else value)
         else:
             self.edit.setText("" if value is None else fmt(value))
 
@@ -369,6 +397,8 @@ class VecEditor(Editor):
     def get(self) -> list[float] | None:
         if self.switch is not None and not self.switch.isChecked():
             return None
+        if why := next((w for s in self.spins if (w := s.problem())), ""):
+            raise ValueError(why)
         return [float(s.value()) for s in self.spins]
 
     def set(self, value: Any) -> None:
@@ -435,16 +465,10 @@ class IntListEditor(_TextListBase):
 
 
 class NumberListEditor(_TextListBase):
-    PLACEHOLDER = "numbers separated by commas"
+    PLACEHOLDER = "numbers separated by commas or semicolons"
 
     def get(self) -> list[float]:
-        out = []
-        for t in self._tokens():
-            try:
-                out.append(float(t))
-            except ValueError:
-                raise ValueError(f"{t!r} is not a number") from None
-        return self._count(out)
+        return self._count(numbers(self.edit.text()))
 
     def set(self, value: Any) -> None:
         self.edit.setText(", ".join(fmt(v) for v in (value or [])))
@@ -656,13 +680,14 @@ class TableEditor(Editor):
         rows = []
         for r in range(self.table.rowCount()):
             cells = [(self.table.item(r, c).text().strip() if self.table.item(r, c) else "") for c in range(len(self.cols))]
-            for col, text in zip(self.cols, cells):
+            for i, (col, text) in enumerate(zip(self.cols, cells)):
                 try:
                     if col.kind in ("number", "int") and not (col.nullable and not text):
                         try:
-                            v = float(text)
+                            v = number(text)
                         except ValueError:
                             raise ValueError("not a number") from None
+                        cells[i] = plain(text)                          # the codecs of the columns read a decimal point
                         if not math.isfinite(v) or (col.kind == "int" and v != int(v)):
                             raise ValueError("not a whole number" if col.kind == "int" else "not a finite number")
                         if (col.lo is not None and v < col.lo) or (col.hi is not None and v > col.hi):

@@ -39,7 +39,7 @@ CS = {
     "Duplicated {name}": "Duplikováno {name}",
     "Removed {name}": "Odstraněno {name}",
     "Filter...": "Filtrovat...",
-    "numbers separated by commas": "čísla oddělená čárkou",
+    "numbers separated by commas or semicolons": "čísla oddělená čárkou nebo středníkem",
     "names separated by commas": "názvy oddělené čárkou",
     "numbers, ranges: 3, 5, 8-12": "čísla, rozsahy: 3, 5, 8-12",
     "STEP": "STEP", "Selection": "Výběr", "CSYS": "Souř. sys.",
@@ -305,7 +305,7 @@ CS = {
         "Špičková napětí u podpor, ostrých vnitřních rohů a osamělých sil jsou singularity: rostou se zjemněním sítě. "
         "Bezpečnost posuzujte podle napětí mimo ně (horká místa / zjemněná síť).",
     "{analysis}: {kind}, {n} case(s)": "{analysis}: {kind}, stavů: {n}", "EQUILIBRIUM CHECK FAILED in {cases}": "KONTROLA ROVNOVÁHY SELHALA: {cases}",
-    "equilibrium ok": "rovnováha v pořádku", "stress above Re in {n} row(s)": "napětí nad Re v řádcích: {n}",
+    "equilibrium ok": "rovnováha v pořádku", "equilibrium not checked": "rovnováha nekontrolována", "stress above Re in {n} row(s)": "napětí nad Re v řádcích: {n}",
     "{n} warning(s)": "varování: {n}",
     # check, report, material, animation and plot dialogs
     "Check of the setup: {analysis}": "Kontrola nastavení: {analysis}",

@@ -63,7 +63,7 @@ def frequency_grid(dm: DiscreteModel) -> np.ndarray:
     """The frequencies of the sweep: the log or linear grid of the settings plus the points around every mode of the basis
     (resonance, half-power points of the effective damping)."""
     s = {**SETTINGS, **dm.info.get("settings", {})}
-    return rsp.grid(s, dm.arrays["lam"], max(float(s["damping"]), 0.5 * float(s["eta"])), dense=False)
+    return rsp.grid(s, dm.arrays["lam"], dense=False)
 
 
 def base_load_vector(dm: DiscreteModel, direction) -> np.ndarray:

@@ -452,3 +452,13 @@ def test_cavity_refuses_faces_counted_twice():
         p = heat_project("heat", [temp] + (sup if order == 0 else sup[::-1]))
         with pytest.raises(DiscretizationError, match="not in both"):
             run_heat(heat, p, m)
+
+
+@pytest.mark.parametrize("patch_size,tol", [(0.0, 0.02), (2.5, 0.04), (5.0, 0.06)])
+def test_half_a_screen_between_patches_of_many_facets(patch_size, tol):
+    """Squares 10 x 10 at the distance 5 with a screen over one half at mid height: F12 = 0.2071 (Monte Carlo, 1 %). The rays of a
+    large patch used to start in its first facets only."""
+    lower, upper = rect([0, 0, 0], [10, 0, 0], [0, 10, 0], 8, 8), rect([0, 0, 5], [10, 0, 0], [0, 10, 0], 8, 8, flip=True)
+    screen = [rect([0, 0, 2.5], [5, 0, 0], [0, 10, 0], 4, 8, flip=f) for f in (False, True)]
+    G, _ = factors(lower, upper, *screen, patch_size=patch_size)
+    assert G[0, 1] == pytest.approx(0.2071, rel=tol)

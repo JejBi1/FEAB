@@ -104,3 +104,28 @@ def test_tied_interface_in_calculix_equals_the_own_static():
     a.type = "nonlinear_static"
     r = nls.solve(build(p, two_blocks(), a, "structural", None, dict(nls.SETTINGS)))
     assert r.U[:, :, 0] == pytest.approx(r0.U[:, :, 0], abs=2e-6 * np.abs(r0.U).max())
+
+
+@pytest.mark.parametrize("stretch", [1.0, 5.0, 12.0])
+def test_projection_finds_the_nearest_point_of_the_surface(stretch):
+    """Points over a flat mesh of long triangles, and beside one triangle with an acute corner: the exact nearest point."""
+    from feab.kernel.surface import project
+    n = 6
+    g = np.array([[i, j, 0] for i in range(2 * n + 1) for j in range(2 * n + 1)], float) / 2 * [stretch, 1, 1]
+    at = lambda i, j: i * (2 * n + 1) + j  # noqa: E731
+    tris = [t for i in range(0, 2 * n, 2) for j in range(0, 2 * n, 2) for t in (
+        [at(i, j), at(i + 2, j), at(i, j + 2), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)],
+        [at(i + 2, j + 2), at(i, j + 2), at(i + 2, j), at(i + 1, j + 2), at(i + 1, j + 1), at(i + 2, j + 1)])]
+    rng = np.random.default_rng(3)
+    p = np.c_[rng.uniform(0, n * stretch, 2000), rng.uniform(0, n, 2000), np.full(2000, 0.05)]
+    face, N, dist = project(g, np.array(tris), p)
+    assert np.allclose(dist, 0.05, atol=1e-9)
+    assert np.allclose(np.einsum("pi,pic->pc", N, g[np.array(tris)[face]])[:, :2], p[:, :2], atol=1e-9)
+    c = np.array([[0, 0, 0], [stretch, 0, 0], [0, 1, 0]], float)
+    one = np.vstack([c, (c + np.roll(c, -1, axis=0)) / 2])
+    p = rng.uniform([-1, -1, -0.5], [stretch + 1, 2, 0.5], (500, 3))
+    dist = project(one, np.arange(6)[None], p)[2]
+    x = rng.dirichlet(np.ones(3), 20000) @ c                                 # no point of the triangle is nearer
+    edge = np.vstack([a + np.linspace(0, 1, 500)[:, None] * (b - a) for a, b in zip(c, np.roll(c, -1, axis=0))])
+    near = np.array([np.linalg.norm(np.vstack([x, edge]) - q, axis=1).min() for q in p])
+    assert (dist <= near + 1e-9).all() and np.allclose(dist, near, atol=0.02 * stretch)

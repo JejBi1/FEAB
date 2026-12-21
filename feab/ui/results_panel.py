@@ -223,8 +223,10 @@ class ResultsPanel(QWidget):
         bad = [b["case"] for b in ov.get("balance", []) if b.get("ok") is False]
         if bad:
             parts.append(tr("EQUILIBRIUM CHECK FAILED in {cases}", cases=', '.join(bad)))
-        elif ov.get("balance"):
+        elif any(b.get("ok") for b in ov.get("balance", [])):
             parts.append(tr("equilibrium ok"))
+        elif ov.get("balance"):
+            parts.append(tr("equilibrium not checked"))
         weak = [r for r in ov.get("safety", []) if r["safety_Re"] is not None and r["safety_Re"] < 1.0]
         if weak:
             parts.append(tr("stress above Re in {n} row(s)", n=len(weak)))

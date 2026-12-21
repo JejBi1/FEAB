@@ -118,7 +118,7 @@ def refinement_fields(gmsh, s: dict, vol_part: dict, part_names: list) -> dict:
         gmsh.model.mesh.field.setNumber(f, "VOut", size)
         fl.append(f)
     if faces:
-        if any(fs["rule"].get("plane") is not None or fs["rule"].get("box") is not None for fs in faces):
+        if any(fs["rule"].get(k) is not None for fs in faces for k in ("plane", "box", "sphere")):
             gmsh.model.mesh.generate(2)                    # surface mesh at the global size: nodes to test the rules on
             found = [_surfaces_of_rule(gmsh, fs["rule"], vol_part, part_names) for fs in faces]
             gmsh.model.mesh.clear()

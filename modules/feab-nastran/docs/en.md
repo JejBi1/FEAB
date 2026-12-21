@@ -152,7 +152,8 @@ components) and compares the 1-sigma RMS of the relative displacement and of the
    If the meshes are different, the FEAB fields are interpolated to the Nastran grids that lie in the FEAB mesh (tet10
    shape functions of the FEAB element that contains the grid; a grid more than 5 % of the element size outside is left
    out, `mapped_grids` = their number). Without the grid geometry in the OP2 only global values are compared
-   (`limits`).
+   (`limits`). Equal reaction resultants then only say that the loads are equal, so there is no verdict
+   (`agrees` = null); different resultants are a disagreement.
 2. Static, same mesh: maximum relative difference of the displacements, of the reaction of each FEAB support, and
    of the reaction resultant. These values give the verdict `agrees`.
 3. Static, other mesh: the reaction resultant and the displacements interpolated to the mapped grids `U_mapped`

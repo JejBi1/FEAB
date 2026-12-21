@@ -566,6 +566,9 @@ nodes to the matrix pattern. The heat from the master into the slave faces = - s
   the structural contact pressure.
 
 ### Internal procedure
+- A point conducts only when a master face lies over it: its projection may be beside the normal of the slave face by 1 % of
+  the face size + half of the gap. So a panel larger than the unit on it conducts only under the unit, whichever side is the
+  slave. `info["conductance_area_mm2"]` = the coupled and the whole slave area.
 - `Context.add_conductance` refuses faces that share mesh nodes (bonded parts: the same temperature already).
 - The points become `tc_conn` (p, 12), `tc_v` (p, 12), `tc_w` (p,) in the discrete model; `heat.assemble` adds w v v^T
   to K in the steady and the transient heat analyses (also in the right-hand side of the prescribed temperatures).
@@ -575,11 +578,14 @@ nodes to the matrix pattern. The heat from the master into the slave faces = - s
 ### Checks
 - The slave and the master selection the same, or h <= 0: `SchemaError`.
 - A structural analysis: refused (a thermal boundary condition).
+- No master face over the slave faces: error. Less than 99 % of the slave area coupled: a warning with the share.
 
 ### Validation
 - `tests/test_heat.py::test_contact_conductance_in_series_on_non_matching_meshes`: two cubes with 2 x 2 and 3 x 3 faces at
   the interface: the temperature of both blocks and the jump q / h exact to 1e-8 degC, the heat across rel. 1e-9.
 - `test_contact_conductance_in_a_transient_reaches_the_steady_state`: the transient ends in the same steady state.
+- `test_contact_conductance_only_where_the_faces_lie_over_each_other`: a foot 10 x 10 on a panel 20 x 20: h x 100 mm^2 with
+  either side as the slave; `test_contact_conductance_of_faces_apart_is_an_error_and_a_partial_one_a_warning`.
 - `test_contact_conductance_refusals`.
 
 ### Sources
@@ -641,7 +647,7 @@ also radiates to space at a given sink temperature (default -270.15 degC = 3 K).
   3-point rule on each facet, refined into 4^k sub-triangles when the facet is large against its distance d to the other
   patch: k = 1 + ceil(log2(h / d)), at most `MAX_LEVEL` = 4.
 - Shadowing: the unobstructed value times the visible fraction of `rays` (default 16) fixed sample rays between the two patches
-  (low-discrepancy points on their facets). A ray is a segment tested against all facets of the enclosure (Moller-Trumbore [4]
+  (low-discrepancy points on their facets; a patch of more than 4 facets: at equal steps of its area, so over the whole patch). A ray is a segment tested against all facets of the enclosure (Moller-Trumbore [4]
   on a bounding-volume hierarchy); the facets of the two patches do not block. Pairs with both view factors below 1e-5 are not
   ray tested.
 - Pairs that cannot be blocked are not ray tested (exact, the result does not change). Each selection (group) gets its own
@@ -724,6 +730,9 @@ Synthetic tri6 surfaces (`tests/test_cavity_radiation.py`, no Gmsh):
 - Time curve of the space temperature (`test_space_temperature_time_curve_in_transient_heat`): space 100 degC with a(t) = 2
   gives the result of space 200 degC to 1e-12; a ramp a = 1 -> 2 gives a temperature between the two; the steady analysis uses
   factor 1; a curve that takes the space below absolute zero is refused.
+- Squares 10 x 10 at 5 with a screen over one half at mid height (`test_half_a_screen_between_patches_of_many_facets`): F = 0.2071
+  (Monte Carlo): patch size 0: 0.3 %, 2.5 mm: 2 %, 5 mm: 4 %; one patch for a whole square with 16 rays: 12 %. Keep the patches
+  small against the shadows.
 - Speed (sphere in a sphere, level 3: 2560 patches, 10240 facets, 16 rays, same machine load): build 42.6 s -> 11.5 s
   (shadowing 33.2 s -> 2.2 s, view factors 6.8 s -> 6.5 s). The view factor matrix F is bit-identical (max change 0).
 

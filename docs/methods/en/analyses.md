@@ -446,7 +446,10 @@ See [solvers: arpack](solvers.md#arpack). Effective masses are the standard meas
 ### Internal procedure
 - Settings: `modes` 10. The analysis accepts a free body (`REQUIRES_SUPPORT` False).
 - Shift s = 1e-9 min(K_ii / M_ii); a free body uses 1e-6 min(K_ii / M_ii) and asks for 6 more modes.
-- Rigid mode of a free body: lambda < 1e-8 max(K_ii / M_ii); its frequency is reported as 0.
+- Rigid mode of a free body: more than half of its kinetic energy is in the six rigid motions, or lambda < 1e-13
+  max(K_ii / M_ii) (zero to round-off: separate bodies, mechanisms); its frequency is reported as 0, the largest computed one
+  in `info["rigid_max_Hz"]`. The size of lambda alone does not tell: K_ii / M_ii grows with 1/h^2, so the first bending
+  modes of a slender, finely meshed part lie below 1e-8 of it.
 - The total mass counts the free DOFs only: the mass on supported DOFs cannot move.
 - Rotational participation is about the global origin, not about the centre of mass.
 - Prestress: setting `base_case` "" and the optional link `base_state` -> a `static` analysis; supports inherited from it when the
@@ -470,6 +473,8 @@ With bolts and a prestress: the base state and the modal analysis must have the 
 - `tests/test_modal.py::test_sparse_path_equals_the_dense_solution`: rtol 1e-8 (measured 6e-10), effective masses 1e-7.
 - `tests/test_modal.py::test_cantilever_against_beam_theory_and_the_repeated_pair`: f1 to 2 % of Euler-Bernoulli; the repeated pair to 2e-3; effective mass of the pair 0.613 +- 0.03.
 - `tests/test_modal.py::test_free_body_has_six_rigid_modes`: rigid effective mass = mass to 1e-6.
+- `tests/test_modal.py::test_the_slow_bending_modes_of_a_slender_free_strip_are_not_rigid`: 1 x 10 x 300 mm, 59 / 163 / 319 Hz to
+  0.5 % of Euler-Bernoulli; `test_two_separate_free_bodies_have_twelve_zero_modes`.
 - `tests/test_modal.py::test_all_modes_sum_to_the_total_mass`: rtol 1e-9.
 - `tests/test_modal.py::test_axial_mode_of_a_fixed_free_bar`: frequency 1 %, mass share 8/pi^2 to 2 %.
 - `tests/test_prestress.py::test_stress_stiffening_follows_the_axial_force`: pinned column, f^2 = f0^2 (1 - N / N_cr) for N / N_cr = -0.5, 0.5, 0.9
@@ -544,6 +549,11 @@ sqrt((A + B)/2 + sqrt(((A - B)/2)^2 + C^2)) with A = vm^2(a), B = vm^2(b), C = t
 - Prescribed displacements are refused (use `sine_base`).
 - `direct` with damping > 0 is refused (use eta or Rayleigh).
 - Warning when the basis carries less than 90 % of the mass in an excited direction (NASA-STD-5002B goal [3]).
+- The basis must be of this model: with the K and M of the response analysis K phi = lambda M phi (relative residual 1e-4 or
+  backward error 1e-10) and phi^T M phi = 1 (1e-4) for every mode, else an error (for example own supports without the point
+  mass of the modal analysis).
+- A prestressed basis (K + K_G): the state of K_G is stored with the modes, and the response analysis (static correction,
+  direct solution) uses the same K + K_G.
 - FE bolts: a basis with other bolts than the analysis, or mode shapes that do not follow the rigid faces (relative
   fit residual above 1e-6): error. A base state with other bolts or without the case `base_case`: error.
   N_static - amplitude < 0: warning (the joint can separate; the linear model with bonded parts is not valid there).
@@ -552,6 +562,10 @@ sqrt((A + B)/2 + sqrt(((A - B)/2)^2 + C^2)) with A = vm^2(a), B = vm^2(b), C = t
 - `tests/test_response.py::test_modal_superposition_equals_the_direct_solution`: all curves rtol 1e-7, von Mises rtol 1e-7.
 - `tests/test_response.py::test_truncated_basis_with_static_correction_matches_direct`: displacement rtol 2e-3, acceleration 1e-2.
 - `tests/test_response.py::test_low_frequency_sine_is_the_static_inertia_load`: 0.1 Hz response = static 1 g load to 1e-5.
+- `tests/test_response.py::test_a_basis_of_another_model_is_refused`: a lost point mass is an error, the same features again
+  give the inherited result to 1e-9.
+- `tests/test_response.py::test_the_response_on_a_prestressed_basis_has_its_stiffness`: a strip under tension, 6 modes: the
+  quasi-static tip deflection = the sum of the prestressed modes to 2e-3.
 - `tests/test_fe_bolt_dynamics.py::test_harmonic_bolt_force_modal_equals_direct`: two bonded plates with an M10, 30
   modes, 100 ... 6000 Hz (f1 = 20.7 kHz), eta 0.02: N modal = direct to 1e-3 (measured 6e-4; 10 modes 3.6e-3: the bolt
   force is carried by the high modes), shear and bending to 1e-4, 1e-5 at 100 Hz.
@@ -589,7 +603,7 @@ the bending RMS sqrt(var My + var Mz) of the worse end (the same quadratic form 
 ### Internal procedure
 - Settings: `f_min` 0, `f_max` 0 (0 = the range of the PSD tables), `points` 200, `spacing` log, damping as `harmonic`, `base_case` "".
 - Grid: the base grid plus 41 points around every mode, f_j (1 + z x) with x = 2 tan(t), t from -1.45 to 1.45:
-  the peaks are only about 2 zeta f_j wide.
+  the peaks are only about 2 z f_j wide, z = zeta + eta / 2 + a / (2 w_j) + b w_j / 2 of each mode (all damping settings).
 - Results are 1-sigma; the summary also gives 3-sigma (`max_3sigma`). `input_grms` = sqrt(integral S df) per case.
 - Fields: `u_rms_mm`, `von_mises_rms_MPa`, `acc_rms_g`; curves `input_psd_g2Hz`, `max_acc_psd_g2Hz`.
 - Moments `vm_eq` (n, 4, nc): m0, m1, m2, m4 [MPa^2 Hz^p] of the equivalent von Mises stress process, for spectral fatigue ([fatigue](#fatigue)).
@@ -608,6 +622,7 @@ the bending RMS sqrt(var My + var Mz) of the worse end (the same quadratic form 
 - `tests/test_response.py::test_random_tip_rms_against_the_single_mode_formula`: tip RMS to 3 % of the single-mode formula; `input_grms` to 1e-3.
 - `tests/test_response.py::test_random_acceleration_below_the_first_mode_equals_the_input`: below the first mode the structure moves
   with the base: tip acceleration RMS = input grms to 1 %, largest acceleration PSD = input PSD to 2 %.
+- `tests/test_response.py::test_the_random_response_does_not_depend_on_the_grid`: 150 and 3000 points, Rayleigh a, b or eta: 0.5 %.
 - `tests/test_fe_bolt_dynamics.py::test_random_bolt_psd_is_the_harmonic_transfer_and_its_rms_the_integral`: the bolt
   PSD = |N per g of the harmonic analysis|^2 x S at the common frequencies to 1e-9; the RMS = sqrt of the trapezoid
   integral of the PSD to 1e-12.
@@ -641,7 +656,9 @@ the worse end.
 - Displacements and stress components combine per component; von Mises is taken of the combined components
   (common practice; the signs of the components are lost).
 - Several `shock_base` directions of one case combine by SRSS.
-- The SRS table is interpolated in log-log; it is zero outside the table.
+- The SRS table is interpolated in log-log. Above the table a mode has the value of the highest frequency (ZPA: it follows the
+  base). Below the table the first slope goes on (a table that falls there: its first value), with a warning when an excited
+  mode lies there: give the SRS from a lower frequency.
 - Probes ([probes](#probes)): peak values by the same combination, the peak absolute acceleration in g.
 - FE bolts: the reduced system, the static state and the links as `harmonic`. Stored per bolt: `peak` (1 x 8 x cases).
   Summary: `F_axial_peak`, `F_shear_peak`, `M_bending_peak`, `M_torsion_peak`, the static state, N_static +/- the peak.
@@ -652,6 +669,8 @@ warning uses N_static - the peak.
 
 ### Validation
 - `tests/test_response.py::test_shock_tip_against_the_dominant_mode`: SRSS tip displacement to 3 % of the dominant mode; CQC = SRSS to 1 % for separated modes.
+- `tests/test_response.py::test_a_shock_spectrum_above_the_first_mode_still_loads_it`: a flat SRS from 10 Hz and from 500 Hz (above
+  the first mode) give the same displacement; the second one with a warning.
 - `tests/test_fe_bolt_dynamics.py::test_srs_bolt_peak_is_the_hand_mode_combination`: 4 modes, SRSS: the bolt axial peak
   = the hand combination of the modal bolt forces and the missing mass from a separate sparse solve K^-1 (-M r) to 1e-6;
   the modal loads = -Gamma_z of the basis to 1e-9.

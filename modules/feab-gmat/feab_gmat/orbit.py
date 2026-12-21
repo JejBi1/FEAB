@@ -9,6 +9,7 @@ Attitude of the report: C(q) = (q4^2 - q.q) 1 + 2 q q^T - 2 q4 [q x] turns inert
 from __future__ import annotations
 
 import dataclasses as dc
+import re
 
 import numpy as np
 from scipy.interpolate import CubicSpline
@@ -22,6 +23,7 @@ SOLAR_CONSTANT = 1361.0                       # W/m^2 at 1 AU
 # radius [km], albedo, uniform infrared [W/m^2], additional infrared under the Sun [W/m^2]
 BODIES = {"Earth": (6378.137, 0.30, 237.0, 0.0), "Moon": (1737.4, 0.12, 5.0, 1190.0)}
 ATTITUDES = ("file", "nadir", "sun")
+SUN_TOL = 1.0                                 # deg between the Sun of the report and the Sun of its date
 MAX_STEP = 30.0                               # deg between two rows: more is too coarse for the interpolation
 
 
@@ -93,6 +95,8 @@ class Orbit:
         if self.frame not in r.states:
             raise GmatError(f"the report has no position X, Y, Z relative to the {self.planet} in MJ2000Eq axes; it has the "
                             f"frames {', '.join(r.states) or '(none)'}: give the frame, or add the columns in GMAT")
+        if re.search(r"fixed|ec$|ecliptic", self.frame, re.I):
+            raise GmatError(f"the frame {self.frame} does not have the axes MJ2000Eq: report the position in {DEFAULT_FRAME}")
         x = r.states[self.frame]
         self.radius = BODIES[self.planet][0]
         if (np.linalg.norm(x[:, :3], axis=1) <= self.radius).any():
@@ -108,7 +112,17 @@ class Orbit:
         self.velocity = CubicSpline(r.time, x[:, 3:]) if x.shape[1] == 6 else self.position.derivative()
         self.end = float(r.time[-1])
         if r.sun_frame:
-            self._sun = CubicSpline(r.time, -r.states[r.sun_frame][:, :3])
+            sun = -r.states[r.sun_frame][:, :3]
+            if r.jd is not None:                              # the date tells where the Sun is: other axes show here
+                s = sun_vector(r.jd + r.time / 86400.0)
+                off = np.degrees(np.arctan2(np.linalg.norm(np.cross(sun, s), axis=1), np.einsum("ij,ij->i", sun, s)))
+                if off.max() > SUN_TOL:
+                    raise GmatError(f"the Sun of the frame {r.sun_frame} is up to {off.max():.1f} deg from its place at the date of "
+                                    "the report: the coordinate system at the Sun must have the axes MJ2000Eq")
+            elif not re.search("mj2000eq|icrf", r.sun_frame, re.I):
+                raise GmatError(f"the axes of the frame {r.sun_frame} are not known: name the coordinate system SunMJ2000Eq (axes "
+                                f"MJ2000Eq), or add {r.spacecraft}.UTCGregorian so they can be checked")
+            self._sun = CubicSpline(r.time, sun)
         elif r.jd is None:
             raise GmatError(f"the report has no date: add {r.spacecraft}.UTCGregorian (or a coordinate system at the Sun)")
         else:

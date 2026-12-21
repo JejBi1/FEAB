@@ -20,6 +20,10 @@ The window has six areas:
    detached into its own window or hidden and restored from the **View** menu.
 6. **Status bar** at the bottom: messages, job status and a **Cancel** button while meshing or solving.
 
+**Typing numbers:** a decimal comma works like a decimal point (`2,5` = `2.5`). In a list of numbers separate values with a
+comma by semicolons (`0,5; 1,5`); a text with two meanings is refused. A value out of the allowed range is not changed, it is
+marked in red.
+
 ## Analysis schematic
 
 ![Analysis schematic](../images/en/window_schematic.png)

@@ -24,7 +24,8 @@ FeabReport.Add = {Sat.UTCGregorian, Sat.ElapsedSecs, Sat.EarthMJ2000Eq.X, Sat.Ea
 - The columns `VX` to `VZ` and `Q1` to `Q4` are optional. Without `Q1` to `Q4` use the attitude `nadir` or `sun`.
 - `UTCModJulian` or `A1ModJulian` can replace `UTCGregorian`. The delimiter can be a space, comma, semicolon or tab.
 - The direction to the Sun is computed from the date. More exact: add the position in a coordinate system with its origin in
-  the Sun, MJ2000Eq axes and a name that starts with `Sun`.
+  the Sun, MJ2000Eq axes and a name that starts with `Sun`. The direction is checked against the date (at most 1 deg apart);
+  a report without a date needs `MJ2000Eq` or `ICRF` in the name. Positions in turning or ecliptic axes are refused.
 - Moon: `planet` = `Moon` and the position in a system with its origin in the Moon and MJ2000Eq axes (give its name as `frame`).
 
 ## Steps

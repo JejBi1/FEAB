@@ -57,7 +57,7 @@ def frequency_grid(dm: DiscreteModel) -> np.ndarray:
         raise rsp.ResponseError("no random_base excitation")
     s["f_min"] = float(s["f_min"]) or min(tb[0, 0] for tb in tables)
     s["f_max"] = float(s["f_max"]) or max(tb[-1, 0] for tb in tables)
-    return rsp.grid(s, dm.arrays["lam"], max(float(s["damping"]), 0.5 * float(s["eta"])), dense=True)
+    return rsp.grid(s, dm.arrays["lam"], dense=True)
 
 
 def trapezoid_weights(f: np.ndarray) -> np.ndarray:

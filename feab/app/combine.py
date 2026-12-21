@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from feab.app.session import STATIC_RESULTS, CommandError, Session, command
-from feab.model import Combination, SchemaError, dump, load
+from feab.app.session import CommandError, Session, command
+from feab.model import COMBINED_TYPES, Combination, SchemaError, dump, load
 
 
 def _case(a, case: str):
@@ -40,11 +40,11 @@ def set_case_category(self: Session, analysis: str, case: str, category: str, ps
 
 @command
 def add_combination(self: Session, analysis: str, name: str, factors: dict, kind: str = "") -> dict:
-    """Add or replace a combination of the load cases of a static analysis: `factors` = {load case: factor}. The results
+    """Add or replace a combination of the load cases of a static or shell_static analysis: `factors` = {load case: factor}. The results
     get it as one more case (superposition)."""
     from feab.post.combinations import CombinationError, check
     a = self.project.analysis(analysis)
-    if a.type != "static":
+    if a.type not in COMBINED_TYPES:
         raise CommandError(f"analysis {analysis!r} is {a.type}: combinations superpose a linear static analysis")
     try:
         c = load(Combination, {"name": name, "factors": factors, "kind": kind}, f"combination {name}")
@@ -67,7 +67,7 @@ def remove_combination(self: Session, analysis: str, name: str = "") -> dict:
     return {"removed": before - len(a.combinations), "left": len(a.combinations)}
 
 
-@command(results=STATIC_RESULTS)
+@command(results=COMBINED_TYPES)
 def en1990_combinations(self: Session, analysis: str, sets: str = "uls,characteristic,frequent,quasi_permanent",
                         expression: str = "6.10", gamma_G_sup: float = 1.35, gamma_G_inf: float = 1.0, gamma_Q: float = 1.5,
                         xi: float = 0.85, accidental_psi: str = "psi1", replace: bool = True) -> dict:
@@ -78,7 +78,7 @@ def en1990_combinations(self: Session, analysis: str, sets: str = "uls,character
     (user combinations stay)."""
     from feab.post.combinations import KINDS, CombinationError, check, en1990
     a = self.project.analysis(analysis)
-    if a.type != "static":
+    if a.type not in COMBINED_TYPES:
         raise CommandError(f"analysis {analysis!r} is {a.type}: combinations superpose a linear static analysis")
     try:
         gen = en1990(a.cases, [s.strip() for s in sets.split(",") if s.strip()], expression, gamma_G_sup, gamma_G_inf,
@@ -95,7 +95,7 @@ def en1990_combinations(self: Session, analysis: str, sets: str = "uls,character
     return {"added": len(new), "by_kind": counts, "combinations": [dump(c) for c in new]}
 
 
-@command(readonly=True, results=STATIC_RESULTS)
+@command(readonly=True, results=COMBINED_TYPES)
 def envelope(self: Session, analysis: str, field: str = "", over: str = "combinations", kind: str = "", largest: bool = True,
              top: int = 5) -> dict:
     """The envelope of a nodal field of a solved static analysis: per node the largest (or smallest) value over the cases
