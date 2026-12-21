@@ -46,7 +46,7 @@ def _f(x: float) -> str:
     return "%.12e" % float(x)            # 13 significant digits in at most 20 characters (ccx reads 20), always with a point
 
 
-fmt = _f            # public names for the input writers outside this package (feab-abaqus)
+fmt = _f            # public names for the input writers outside this package (optional modules)
 
 
 def elastic_constants(C: np.ndarray) -> tuple[float, float]:

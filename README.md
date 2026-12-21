@@ -83,7 +83,6 @@ Install the optional modules (solver cross-checks, fracture mechanics) into the 
 
 ```bash
 pip install -e modules/feab-nastran
-pip install -e modules/feab-abaqus
 pip install -e modules/feab-fracture   # J and K_I, K_II, K_III of a meshed crack
 ```
 
@@ -149,7 +148,7 @@ For HTTP transport, run `python -m feab.mcp --transport streamable-http --port 8
 | `feab/ui/` | PySide6 + VTK desktop window, ribbon, schematic, dialogs, calculator window, themes, and Czech localization. |
 | `feab/report/` | HTML, PDF, and DOCX calculation report generators. |
 | `feab_plugins/` | Built-in load, support, mass, contact, bolt, weld, probe, and submodel feature plugins. |
-| `modules/` | Optional plugin packages (`feab-nastran`, `feab-abaqus`, `feab-fracture`). |
+| `modules/` | Optional plugin packages (`feab-nastran`, `feab-fracture`). |
 
 ## Tests and Verification
 
@@ -206,5 +205,5 @@ Inventor are trademarks of Autodesk, Inc. ANSYS is a trademark of ANSYS, Inc. Ot
 owners. FEAB is an independent project. It is not affiliated with, endorsed by, or sponsored by any of these companies.
 These names are used only to identify file formats, interoperability, and published reference values.
 
-The optional modules `feab-abaqus` and `feab-nastran` only write and read files in these formats. They do not contain
-any part of these programs. To run a commercial solver, you need your own valid license for it.
+The optional module `feab-nastran` only writes and reads files in this format. It does not contain any part of that
+program. To run a commercial solver, you need your own valid license for it.

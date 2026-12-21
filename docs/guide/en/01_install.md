@@ -22,7 +22,7 @@
 
 `python installer\build_exe.py` (needs Inno Setup 6) builds the setup into `dist\FEAB-Setup-<version>-<commit>.exe`.
 The libraries have the versions of the development `.venv`. Of the optional modules (`modules/`) the setup
-installs `feab-fracture` (J and K of a meshed crack), not the Nastran and Abaqus cross-checks.
+installs `feab-fracture` (J and K of a meshed crack), not the Nastran cross-check.
 
 ## Install from the ZIP
 

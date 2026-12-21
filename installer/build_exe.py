@@ -8,8 +8,8 @@ The setup holds everything, so it installs without internet and without admin ri
 - the libraries of FEAB with the extras ui, mcp and direct (the window, the MCP server, the direct solver rslab), pinned
   to the versions of the local `.venv` (`pip freeze` as constraints) so the setup carries the tested set,
 - the FEAB files of the package (`installer/package.py`: what git tracks, without tests, tools/ and the PDFs).
-- the optional module of MODULES (feab-fracture: needs no other program). The cross-check modules, which need Nastran or
-  Abaqus, are not installed (as `Install FEAB.bat` without `--modules`).
+- the optional module of MODULES (feab-fracture: needs no other program). The cross-check module, which needs Nastran,
+  is not installed (as `Install FEAB.bat` without `--modules`).
 
 FEAB runs from its folder, not as an installed wheel (the code finds `examples/`, `tools/` and its code digest by
 `parents[2]`), so `python/Lib/site-packages/feab.pth` puts the install folder on `sys.path` by a relative line and the

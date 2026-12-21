@@ -22,7 +22,7 @@
 
 Instalátor sestaví `python installer\build_exe.py` (potřebuje Inno Setup 6) do `dist\FEAB-Setup-<verze>-<commit>.exe`.
 Knihovny mají stejné verze jako vývojové `.venv`. Z volitelných modulů (`modules/`) instalátor nainstaluje
-`feab-fracture` (J a K trhliny v síti); moduly pro křížovou kontrolu s Nastranem a Abaqusem ne.
+`feab-fracture` (J a K trhliny v síti); modul pro křížovou kontrolu s Nastranem ne.
 
 ## Instalace ze ZIPu
 
