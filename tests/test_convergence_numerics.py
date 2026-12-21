@@ -17,7 +17,7 @@ def test_pick_peaks_are_the_highest_values_at_least_a_radius_apart():
     assert conv.pick_peaks(v, X, 9, 2.0) == [1, 2, 4]
 
 
-def test_case_index_and_result_points():
+def testcase_index_and_result_points():
     res = types.SimpleNamespace(case_names=["a", "b"])
     assert conv.case_index(res, "b") == 1
     with pytest.raises(conv.ConvergenceError, match="no load case 'c' .cases: a, b."):

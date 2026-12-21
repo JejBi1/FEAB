@@ -1,4 +1,4 @@
-"""Orbital heating (`orbit_load`, feab/kernel/orbit.py) against closed forms: the view factor of a sphere, albedo under the
+"""Orbital heating (`orbit_load`, feab_space/orbit_heat.py) against closed forms: the view factor of a sphere, albedo under the
 Sun, the time mean of a steady analysis, the periodic table in transient_heat. Synthetic meshes, no Gmsh."""
 import numpy as np
 import pytest
@@ -6,9 +6,9 @@ import pytest
 from feab.analyses import heat, transient_heat
 from feab.analyses._dynamics import curve_factor
 from feab.discrete import build
-from feab.kernel import orbit
 from feab.model import SchemaError, load_feature
 from feab_plugins.common import Curve, curve_json
+from feab_space import orbit_heat as orbit
 from tests.helpers import box_mesh
 from tests.test_shell_heat import plates, project
 

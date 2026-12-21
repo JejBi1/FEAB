@@ -161,14 +161,14 @@ Units: mm, N, t, s, MPa; heat in degC, W, W/m^2, W/(m K), J/(kg K).
   `feab_path_results(analysis, start, end, ...)`, `feab_section_force(analysis, point, normal, ...)`,
   `feab_error_estimate(analysis, cases, top)`, `feab_envelope(analysis, field, over, kind, ...)`,
   `feab_export_results(analysis, path, format, case, step)`, `feab_report(analysis, path, lang, ...)`.
-- **Assessments**: `feab_margins(analysis, cases, ...)`, `feab_bolt_margins(analysis, cases, ...)`,
+- **Assessments**: `feab_margins(analysis, cases, ...)` and `feab_bolt_margins(analysis, cases, ...)` (module feab-space),
   `feab_plasticity_assessment(analysis, case, ...)`, `feab_sine_assessment(analysis, probe, case, ...)`,
   `feab_steel_check(analysis, cases, ...)`.
 - **Verification, studies and external solvers**: `feab_verification(cases, csv_path)`, `feab_reproducibility`,
   `feab_parametric_study(watch, parameters, mode, points, csv_path)`,
   `feab_export_ansys(analysis, path, modes)`, `feab_compare_ansys(analysis, folder, tol)` (module feab-ansys),
   `feab_gmat_orbit(path, ...)` shows the orbit of a GMAT report and `feab_import_gmat(analysis, case, path, selections,
-  absorptivity, emissivity, attitude, ...)` makes an `orbit_load` from it (module feab-gmat).
+  absorptivity, emissivity, attitude, ...)` makes an `orbit_load` from it (module feab-space).
 - **CalculiX decks and external runs**: `feab_export_calculix(analysis, path)` writes the deck of a nonlinear_static
   (or static) analysis as FEAB runs it (rigid faces as *EQUATION to REF / ROT nodes, the steps of `sequence`) and the map
   `<deck>.feabmap.json` (node numbering FEAB + 1, step end times, the REF / ROT node of every reference point);

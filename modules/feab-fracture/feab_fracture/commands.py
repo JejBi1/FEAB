@@ -28,7 +28,7 @@ def stress_intensity(self: Session, analysis: str, start: list[float], end: list
         raise CommandError("stress_intensity: points must be 2 to 201 and contours 1 to 20")
     if not (math.isfinite(radius) and radius >= 0):
         raise CommandError("stress_intensity: the radius must be >= 0 mm")
-    _, mesh, dm, _ = self._static_assessment(analysis, "stress_intensity", "")
+    _, mesh, dm, _ = self.static_assessment(analysis, "stress_intensity", "")
     res = self.results(analysis)
     try:
         k = res.case(case)

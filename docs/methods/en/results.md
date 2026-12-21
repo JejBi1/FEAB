@@ -446,55 +446,6 @@ plastic plateau s = the plateau stress and the strain from the rule.
    (1981) 93-100. (not verified)
 
 
-## margins
-
-### Purpose
-The margin-of-safety table of a spacecraft structure in the form of ECSS-E-ST-32-10: per part and limit load case the
-yield and ultimate margins with the factors of safety, the model, project and qualification factors, the governing case
-of every part and the smallest margin; the quasi-static launch loads (axial and lateral g acting together) from three unit
-cases.
-
-### Method
-- Design stress sigma_d = KM KP KQ sigma_vM(limit load); MoS_yield = Re / (FOSY sigma_d) - 1,
-  MoS_ultimate = Rm / (FOSU sigma_d) - 1 at the largest von Mises stress of each part (Re, Rm of the material of the part).
-  A margin >= 0 passes.
-- Quasi-static loads: static cases of 1 g along +x, +y, +z (`unit_cases`); an acceleration (gx, gy, gz) [g] has the stress
-  tensor gx S_x + gy S_y + gz S_z (superposition) and its von Mises stress. Generated vectors (`qsl_vectors`): axial +-a
-  with the lateral l in `directions` directions of the lateral plane (default 36: a worst direction between two of them adds
-  at most 0.4 %; 8 directions 7.6 %), axial +-a alone and lateral l alone.
-
-### Why this option
-- The factors of the project depend on the verification approach (qualification or protoflight model, test or analysis
-  only) of ECSS-E-ST-32-10; they are inputs. The defaults FOSY 1.1 and FOSU 1.25 are the usual values of metallic
-  structures verified by a qualification test.
-- von Mises is the yield criterion of ductile metals; the ultimate margin with the same stress is the usual elastic
-  analysis form. Composites, inserts, bolts and buckling need their own criteria (not here).
-- Three unit cases and superposition give every direction of the lateral load without one static case per combination.
-
-### Internal procedure
-- `feab/post/margins.py` (numerics), session command `margins` in `feab/app/evaluate.py` (readonly).
-- `exclude` = selections whose nodes, and the nodes within `exclude_radius` mm, do not count (stress singularities at
-  supports and at point loads); `parts` limits the table.
-- A part whose material has no Re or Rm gets no margin and a note.
-- A node on the interface of two parts is assessed once per part, each time with the stresses and the strength of that part.
-
-### Checks
-- A factor below 1: `CommandError`. `unit_cases` without x, y and z, or without axial_g / lateral_g: `CommandError`.
-- Not a static result with stresses: `CommandError`.
-
-### Validation
-- `tests/test_margins.py`: a bar on rollers in uniform tension (sigma = F / A exact): both margins to 1e-9 with
-  FOSY 1.25, FOSU 1.4, KM 1.1; the same with KQ 1.25 fails; QSL 7.5 g axial with 3 g lateral from unit cases: the
-  governing stress 7.5 sigma_1 and its margin to 1e-9, 26 load vectors; the exclusion of a loaded face; the QSL vectors
-  and the governing row; aluminium on steel, heated: the largest stress and the margin of each part from its own elements,
-  in both orders of the parts.
-
-### Sources
-1. ECSS-E-ST-32-10C Rev.2: Space engineering - Structural factors of safety for spaceflight hardware. ESA-ESTEC, 2019.
-   (not verified)
-2. ECSS-E-HB-32-26A: Spacecraft mechanical loads analysis handbook. ESA-ESTEC, 2013. (not verified)
-
-
 ## sine_assessment
 
 ### Purpose

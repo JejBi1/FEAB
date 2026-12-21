@@ -1,16 +1,14 @@
 """Commands that evaluate a solved analysis: `path_results` (fields on a line, stress linearization), `section_force`,
-`error_estimate` (Zienkiewicz-Zhu), `plasticity_assessment` (Neuber / Glinka), `margins` (ECSS margins of safety),
+`error_estimate` (Zienkiewicz-Zhu), `plasticity_assessment` (Neuber / Glinka),
 `sine_assessment` (resonances, limit, notching), `steel_check` (EN 1993-1-1 members of a frame), `crack_assessment`
 (BS 7910 FAD and Paris growth on a stress classification line).
-The numerics are in `feab.post` (path, section, error_estimate, plasticity, margins, sine, steel_check, fracture);
+The numerics are in `feab.post` (path, section, error_estimate, plasticity, sine, steel_check, fracture);
 these commands find the result, the mesh and the materials."""
 from __future__ import annotations
 
-import dataclasses as dc
-
 import numpy as np
 
-from feab.app.results_api import STRESS_3D, _case_index, _field_name, unit_of, view_and_mesh
+from feab.app.results_api import STRESS_3D, case_index, _field_name, unit_of, view_and_mesh
 from feab.app.session import NODAL_RESULTS, STATIC_RESULTS, CommandError, Session, command
 
 
@@ -40,7 +38,7 @@ def path_results(self: Session, analysis: str, start: list[float], end: list[flo
         raise CommandError(f"path point {[round(float(x), 4) for x in X[i]]} (s = {s[i]:.4g} mm) is outside the mesh "
                            f"({tr.distance[i]:.4g} mm from it; tolerance {tol:.4g} mm): {len(bad)} point(s) outside")
     conn = mesh.tets[tr.elem]                                   # (n, 10)
-    k = _case_index(view, case)
+    k = case_index(view, case)
     k = 0 if k is None else k
     j = view.step_index(step)
     names = [_field_name(view, f) for f in fields] if fields else list(view.fields)
@@ -65,7 +63,7 @@ def section_force(self: Session, analysis: str, point: list[float], normal: list
     the negative side exerts on the positive one, the normal force N (> 0 tension), shear, torsion and bending moment.
     Surface springs, rigid faces and FE bolts across the cut are not counted (their forces are not element forces)."""
     from feab.post.section import SectionError, section_forces
-    a, mesh, dm, names = self._static_assessment(analysis, "section_force", cases)
+    a, mesh, dm, names = self.static_assessment(analysis, "section_force", cases)
     res = self.results(analysis)
     allc = list(res.case_names)
     unknown = [c for c in names if c not in allc]
@@ -103,7 +101,7 @@ def zz_estimates(self: Session, analysis: str, cases, cmd: str) -> tuple:
     """(mesh, {case: `feab.post.error_estimate.estimate` result}) of a static analysis (solved first when needed); `cases`
     = names (comma separated) or empty for all."""
     from feab.post.error_estimate import estimate_cases
-    _a, mesh, dm, names = self._static_assessment(analysis, cmd, cases)
+    _a, mesh, dm, names = self.static_assessment(analysis, cmd, cases)
     res = self.results(analysis)
     allc = list(res.case_names)
     unknown = [c for c in names if c not in allc]
@@ -139,7 +137,7 @@ def plasticity_assessment(self: Session, analysis: str, case: str = "", n: int =
     view, mesh, res = view_and_mesh(self, analysis)
     if view.kind != "static":
         raise CommandError(f"analysis {analysis!r}: the plasticity assessment needs a static result")
-    k0 = _case_index(view, case)
+    k0 = case_index(view, case)
     pn_ = PartNodes(res, mesh)                         # a node of an interface once per part, with the stresses of the part
     part = pn_.part
     mats = [self.project.material_of(pn) for pn in mesh.part_names]
@@ -160,109 +158,6 @@ def plasticity_assessment(self: Session, analysis: str, case: str = "", n: int =
                  "local plastic zone, the notch rules do not apply (use nonlinear_static)" for p, sh in zones.items()]
         out[view.cases[k]] = rows
     return {"analysis": analysis, "radius_mm": r, "cases": out, "warnings": warn}
-
-
-@command(readonly=True, results=STATIC_RESULTS)
-def margins(self: Session, analysis: str, cases: str = "", FOSY: float = 1.1, FOSU: float = 1.25, KM: float = 1.0,
-            KP: float = 1.0, KQ: float = 1.0, unit_cases: dict | None = None, axial_g: float = 0.0, lateral_g: float = 0.0,
-            axis: str = "z", directions: int = 36, exclude: list[str] | None = None, exclude_radius: float = 0.0,
-            parts: list[str] | None = None) -> dict:
-    """Margins of safety in the form of ECSS-E-ST-32-10 for a solved static analysis: per part and limit load case
-    MoS_yield = Re / (FOSY x KM x KP x KQ x sigma_vM) - 1 and MoS_ultimate = Rm / (FOSU x ...) - 1 at the largest von
-    Mises stress of the part (Re, Rm of its material), the governing case of every part and the smallest margin.
-    Limit load cases: `cases` (comma separated, '' = all cases and combinations), or quasi-static loads: `unit_cases` =
-    {"x": case, "y": case, "z": case} of 1 g along +x, +y, +z, superposed for axial +-`axial_g` along `axis` with
-    `lateral_g` in `directions` lateral directions. `exclude` = selections whose nodes (and the nodes within
-    `exclude_radius` mm of them) do not count: stress singularities at supports and point loads. Temperature-dependent
-    materials (a result with node temperatures): Re(T), Rm(T) of every node, the row at the node of the smallest margin."""
-    from feab.discrete import resolve_selection
-    from feab.kernel.recovery import von_mises
-    from feab.post.margins import Factors, MarginError, governing, part_margins, qsl_vectors, superpose
-    from scipy.spatial import cKDTree
-    from feab.app.results_api import PartNodes, node_temperatures
-    view, mesh, res = view_and_mesh(self, analysis)
-    if view.kind != "static" or not all(nm in view.fields for nm in STRESS_3D):
-        raise CommandError(f"analysis {analysis!r}: margins need a static result with stresses")
-    f = Factors(FOSY, FOSU, KM, KP, KQ)
-    pn_ = PartNodes(res, mesh)                         # a node of an interface once per part, with the stresses of the part
-    n = mesh.n_nodes
-    xyz = mesh.nodes[:n]
-    keep = np.ones(n, bool)
-    for s in exclude or []:
-        try:
-            nodes = np.unique(mesh.tris[resolve_selection(self.project.selection(s), mesh)])
-        except Exception as e:
-            raise CommandError(f"margins: exclude {s!r}: {e}") from None
-        nodes = nodes[nodes < n]
-        keep[nodes] = False
-        if exclude_radius > 0:
-            keep &= cKDTree(xyz[nodes]).query_ball_point(xyz, float(exclude_radius), return_length=True) == 0
-    part, xyz, keep = pn_.part, xyz[pn_.node], keep[pn_.node]
-    if parts:
-        try:
-            want = [mesh.part_index(p) for p in parts]
-        except Exception as e:
-            raise CommandError(f"margins: {e}") from None
-        keep &= np.isin(part, want)
-    mats = [self.project.material_of(pn) for pn in mesh.part_names]
-    Re, Rm = [m.Re for m in mats], [m.Rm for m in mats]
-
-    def stress(k):
-        return pn_.stress(k)
-    loads: list[tuple[str, np.ndarray]] = []
-    if unit_cases:
-        if set(unit_cases) != set("xyz"):
-            raise CommandError("margins: unit_cases must name the 1 g cases of x, y and z")
-        S1 = np.stack([stress(_case_index(view, unit_cases[c])) for c in "xyz"], axis=2)
-        try:
-            loads = [(name, superpose(S1, g)) for name, g in qsl_vectors(axial_g, lateral_g, axis, directions)]
-        except MarginError as e:
-            raise CommandError(f"margins: {e}") from None
-        if not loads:
-            raise CommandError("margins: give axial_g and / or lateral_g with unit_cases")
-    else:
-        names = [c.strip() for c in cases.split(",") if c.strip()] or list(view.cases)
-        loads = [(nm, stress(_case_index(view, nm))) for nm in names]
-    Tn = node_temperatures(res)                        # temperature-dependent materials: Re(T), Rm(T) at the nodes
-    hot = Tn is not None and any(m.temperature_table for m in mats)
-    if hot:
-        from feab.kernel.temperature import property_at
-        def node_T(names):                             # superposed cases / a combination: the hottest of a node over them
-            ks = [k for k in (_case_index(view, nm) for nm in names) if k < Tn.shape[1]]
-            return (Tn[:, ks] if ks else Tn)[pn_.node].max(axis=1)
-        Rn = np.zeros((2, len(part)))
-        for p, m in enumerate(mats):
-            Rn[:, part == p] = [[m.Re], [m.Rm]]
-    table = {}
-    try:
-        for name, S in loads:
-            at = None
-            if hot:
-                T = node_T([unit_cases[c] for c in "xyz"] if unit_cases else [name])
-                for p, m in enumerate(mats):
-                    if m.temperature_table:
-                        sel = part == p
-                        Rn[0, sel], Rn[1, sel] = (property_at(m.temperature_table, x, c, T[sel]) for x, c in (("Re", m.Re), ("Rm", m.Rm)))
-                at = (Rn[0], Rn[1], T)
-            rows = part_margins(von_mises(S), part, Re, Rm, f, keep, at)
-            for r in rows:
-                r["xyz"] = [float(x) for x in xyz[r["node"]]]
-                r["node"] = int(pn_.node[r["node"]])
-            table[name] = rows
-    except MarginError as e:
-        raise CommandError(f"margins: {e}") from None
-    gov = governing(table)
-    notes = [f"part {mesh.part_names[p]!r}: material {mats[p].name!r} has no " + " and no ".join(
-        w for w, v in (("Re", Re[p]), ("Rm", Rm[p])) if not v > 0) for p in range(len(mats)) if not (Re[p] > 0 and Rm[p] > 0)]
-
-    def named(r):
-        return {**r, "part": mesh.part_names[r["part"]]}
-    worst = min(gov.values(), key=lambda r: r["MoS_min"]) if gov else None
-    return {"analysis": analysis, "factors": dc.asdict(f), "design_load_factor": f.load, "load_cases": len(table),
-            "parts": {mesh.part_names[p]: named(r) for p, r in sorted(gov.items())},
-            "minimum": named(worst) if worst else None, "pass": bool(worst is None or worst["MoS_min"] >= 0.0),
-            "cases": {c: [named(r) for r in rows] for c, rows in table.items()}, "notes": notes,
-            "nodes_not_counted": int((~keep).sum())}
 
 
 @command(readonly=True, results=("response",))

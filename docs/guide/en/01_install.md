@@ -22,7 +22,8 @@
 
 `python installer\build_exe.py` (needs Inno Setup 6) builds the setup into `dist\FEAB-Setup-<version>-<commit>.exe`.
 The libraries have the versions of the development `.venv`. Of the optional modules (`modules/`) the setup
-installs `feab-fracture` (J and K of a meshed crack), not the Nastran and Ansys cross-checks.
+installs `feab-fracture` (J and K of a meshed crack) and `feab-space` (spacecraft: orbital heating, GMAT, ECSS margins), not
+the Nastran and Ansys cross-checks.
 
 ## Install from the ZIP
 
@@ -43,8 +44,8 @@ Uninstall: `Uninstall FEAB.bat` removes `.venv`, the launchers and the shortcuts
 
 ## Installation on Linux from one file (no internet)
 
-1. Run `sh FEAB-Setup-<version>-<commit>-linux-x86_64.run`. The file holds its own Python 3.11, all libraries and the module
-   `feab-fracture`; it needs no Python, internet or admin rights. FEAB goes to `~/.local/share/FEAB`; `--target FOLDER` picks
+1. Run `sh FEAB-Setup-<version>-<commit>-linux-x86_64.run`. The file holds its own Python 3.11, all libraries and the modules
+   `feab-fracture` and `feab-space`; it needs no Python, internet or admin rights. FEAB goes to `~/.local/share/FEAB`; `--target FOLDER` picks
    another folder. Install a new release over the old one the same way.
 2. Start FEAB from the applications menu or with `~/.local/share/FEAB/feab-ui`; `feab-cli` is the command line, `feab-mcp` the
    MCP server.

@@ -8,7 +8,7 @@ The setup holds everything, so it installs without internet and without admin ri
 - the libraries of FEAB with the extras ui, mcp and direct (the window, the MCP server, the direct solver rslab), pinned
   to the versions of the local `.venv` (`pip freeze` as constraints) so the setup carries the tested set,
 - the FEAB files of the package (`installer/package.py`: what git tracks, without tests, tools/ and the PDFs).
-- the optional module of MODULES (feab-fracture: needs no other program). The cross-check module, which needs Nastran,
+- the optional modules of MODULES (feab-fracture, feab-space: they need no other program). The cross-check module, which needs Nastran,
   is not installed (as `Install FEAB.bat` without `--modules`).
 
 FEAB runs from its folder, not as an installed wheel (the code finds `examples/`, `tools/` and its code digest by
@@ -84,7 +84,7 @@ TRIM = (
 # Scripts/ of the NuGet Python holds pip's .exe wrappers with an absolute path of the build machine: dropped
 TRIM_DIRS = ("Scripts",)
 
-MODULES = ("feab-fracture",)      # optional modules installed in the setup (folders of modules/)
+MODULES = ("feab-fracture", "feab-space")      # optional modules installed in the setup (folders of modules/)
 
 LAUNCHERS = {   # in the install folder, for the MCP configuration of a client and for a console; the window has shortcuts
     "FEAB.bat": 'start "" "%~dp0python\\pythonw.exe" -E -m feab.ui %*',

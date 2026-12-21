@@ -246,3 +246,11 @@ def test_a_cut_takes_every_part_of_the_picture(win):
     clipped = {id(m) for m in v._clipped_maps}
     left = [n for n, m in vars(v).items() if isinstance(m, vtkMapper) and id(m) in maps - clipped]
     assert left == [], left
+
+
+def test_the_tools_of_a_missing_module_are_not_offered(win):
+    """margins and bolt_margins come with feab-space: without it the ribbon has no button that would open a missing command."""
+    win._commands_meta = {k: v for k, v in win._commands_meta.items() if k not in ("margins", "bolt_margins")}
+    win._populate_rail("results")
+    assert "margins" not in win.ribbon.buttons and "bolt_margins" not in win.ribbon.buttons
+    assert "assess_bolts" in win.ribbon.buttons

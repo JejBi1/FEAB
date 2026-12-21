@@ -54,7 +54,8 @@ analyses.
 **A spacecraft on an orbit**: the load `orbit_load` gives the Sun with the eclipse, the albedo and the infrared of the planet on
 the outer faces (`selections`, `absorptivity`, `emissivity`, the table `points` in the axes of the model, `period`).
 `transient_heat` follows the orbit, `heat` takes the mean of a revolution. Add the support `radiation` with an ambient of
--270 degC. The optional module `feab-gmat` makes the table from a report of GMAT (menu Tools > Model Setup > Import GMAT Orbit).
+-270 degC. The load and the import of the table from a report of GMAT (menu Tools > Model Setup > Import GMAT Orbit) come with the
+optional module `feab-space`.
 
 **Temperature-dependent material**: in the material dialog the group **Temperature dependence** > **Temperature table**:
 rows of T and any of E, nu, alpha, k, cp, Re, Rm. Linear between the rows, constant beyond the ends. Where an analysis type
@@ -135,7 +136,8 @@ point is solved by `arc_length` (example **Limit point**).
 
 1. **Assembly** phase > **Connection** > `bolt` (see above), solve the `static`.
 2. **Results** phase > **Bolts** = the assessment by VDI 2230 (thread, class, preload of the model, forces from the mesh).
-3. Margins by ECSS-E-HB-32-23: **Tools > Assessments > Bolt Margins (ECSS)** (separation, slip, yield, ultimate).
+3. Margins by ECSS-E-HB-32-23 (module `feab-space`): **Tools > Assessments > Bolt Margins (ECSS)** (separation, slip, yield,
+   ultimate).
 
 **Welds** (a `static` with a `weld` connection):
 
