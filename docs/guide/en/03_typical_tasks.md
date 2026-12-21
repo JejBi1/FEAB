@@ -11,8 +11,10 @@ analysis, click it in the tree (the **Inspector**, **Apply**). The theory of eac
 ![Model and analysis cards in the schematic](../images/en/window_schematic.png)
 
 In the **Analysis Schematic** phase the card **Model** is on the left: the geometry, the materials and one row per mesh.
-Prepare the model first (a click on **Geometry** imports a STEP file, on **Materials** adds a material, on a mesh opens its
-settings; the same is in the context menu of the card with **Add mesh...** and **Mesh all**). Then attach an analysis to a
+Prepare the model first: a click on **Geometry** shows the model without results and opens the geometry settings, on
+**Materials** opens the first material (the others are beside it in the tree), on a mesh its settings. When the geometry or
+the material is missing, the click offers the STEP import or a new material. The actions are also in the context menu of
+the card (**Add mesh...**, **Mesh all**). Then attach an analysis to a
 mesh: right-click the mesh row > **Add analysis on the mesh ...**. A dashed line runs from a mesh to every analysis that
 uses it; drag a mesh row onto an analysis card (or the context menu of the card > **Use the mesh**) to change its mesh.
 
@@ -43,6 +45,11 @@ Roles: `base_state` (prestress from `static` for `modal`, `buckling`, the respon
 6. Solve the statics. The heat analysis is solved first by itself.
 
 Uniform heating without a heat analysis: the load `uniform_temperature` (`T`, `T_ref`, `parts`).
+
+**Sunlight and infrared (two bands)**: the load `solar_load` gives the absorbed sunlight (`selections`, `absorptivity`,
+`direction` in which the light travels, `flux`), with shadows and optional `reflections`. The supports `radiation` or
+`cavity_radiation` give the infrared band with their own `emissivity`. Hot case and cold case: two load cases or two
+analyses. The infrared and the albedo of the Earth go in as `heat_flux`.
 
 **Temperature-dependent material**: in the material dialog the group **Temperature dependence** > **Temperature table**:
 rows of T and any of E, nu, alpha, k, cp, Re, Rm. Linear between the rows, constant beyond the ends. Where an analysis type
@@ -180,6 +187,14 @@ lists them.
 5. Layered (composite) plates: **Tools > Model Setup > Shell Layup (PCOMP)...**; failure criterion `failure_criterion`
    (`tsai_wu`, `tsai_hill`, `max_stress`).
 
+**Temperatures and vibration of shells**
+
+6. Heat: `heat` and `transient_heat` take the same surface parts (material `k`). `convection` and `radiation` have `side`:
+   `top` (the side of the normal), `bottom` or `both`. A panel in space usually needs `both`.
+7. Thermal stress: in `shell_static` add the load `temperature_field` (`source` = the heat analysis).
+8. Vibration: solve `shell_modal`, add `harmonic`, `random_vibration` or `response_spectrum` and link it to `shell_modal`
+   (role `basis`). The von Mises stress is the larger one of the two surfaces. A probe shows the stress of the top surface.
+
 Shells with solids in one model: surface parts beside solids, joined by shared nodes. Beams join with the setting `beams` = 1.
 
 Typical mistakes: thickness 0 (the part is no shell; `shell_thickness` in the check); a pressure with the opposite sign
@@ -266,6 +281,7 @@ Overview of the remaining boundary conditions in **Supports**, **Loads** and **C
 | Temperature as a function of position | `temperature_expression` | Spatially varying temperature given by a formula `expression` (e.g. `20 + 0.5*z`). |
 | Thermal contact conductance | `contact_conductance` | Heat transfer across a contact pair `slave`–`master` with conductance `h`. |
 | Radiation between faces (cavity) | `cavity_radiation` | View-factor radiation inside a closed or open cavity (`selections`, `emissivity`). |
+| Sunlight (solar band) | `solar_load` | Absorbed sunlight with shadows and reflections (`selections`, `absorptivity`, `direction`, `flux`). |
 | Tied (bonded) contact | `tied` | Bonds two faces with non-conforming meshes (`slave`, `master`, `tolerance`). |
 | Cyclic symmetry | `cyclic_symmetry` | Solves one sector of a rotationally periodic structure (`low`, `high`, `sectors`). |
 | Submodel boundary | `submodel_boundary` | Maps displacements from a global analysis (`source`, `case`) onto cut faces of a submodel. |

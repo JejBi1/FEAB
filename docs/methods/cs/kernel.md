@@ -729,6 +729,42 @@ Syntetické plochy tri6 (`tests/test_cavity_radiation.py`, bez Gmsh):
 4. T. Möller, B. Trumbore: Fast, minimum storage ray-triangle intersection. Journal of Graphics Tools 2(1), 1997, 21-28. (neověřeno)
 5. Y. Saad, M. H. Schultz: GMRES: a generalized minimal residual algorithm for solving nonsymmetric linear systems. SIAM Journal on Scientific and Statistical Computing 7(3), 1986, 856-869 (používá se implementace SciPy). (neověřeno)
 
+## solar_load
+
+### Účel
+Sluneční světlo pohlcené plochami: sluneční pásmo dvoupásmového modelu sálání. Infračervené pásmo je `radiation` nebo
+`cavity_radiation`. Bílý nátěr má alfa 0,2 a eps 0,9: jedna šedá hodnota nedá obojí.
+
+### Metoda
+- Přímé světlo: q = alfa S cos(theta) v bodech každé plochy tri6; bod ve stínu má 0. S = 1361 W/m^2 je střední hodnota
+  u Země.
+- Stíny: paprsek z bodu ke Slunci proti všem vnějším fasetám modelu (Moller-Trumbore na hierarchii obálek, jako
+  u `cavity_radiation`).
+- Odrazy (volba): difúzní, J = (1 - alfa)(E + F J) na plošku s činiteli osálání F z `cavity_radiation`; pohlceno =
+  alfa (E + F J); zbytek odejde do vesmíru.
+
+### Proč tato volba
+Při teplotách konstrukce se ve slunečním pásmu nic nevyzařuje, takže pohlcené světlo nezávisí na teplotách. Je to zatížení,
+ne součást Newtonovy iterace. Zrcadlový odraz zahrnut není.
+
+### Vnitřní postup
+- `feab.kernel.solar`: `direct` (uzlová zatížení a osvětlené průměty), `Reflections` (jedno řešení LU, společné všem stavům).
+- `divisions` n dá 6 n^2 bodů testu na plochu; okraj stínu je tak ostrý jako tyto body.
+- Nezahrnuje albedo a infračervené záření planety ani dráhu. Zadejte je jako `heat_flux` pro danou polohu.
+  V `transient_heat` pole `curve` zatížení v čase násobí (zatmění), ale neotáčí směr.
+
+### Kontroly
+- `info["solar"]` pro každý stav: dopadající, přímo pohlcený, po odrazech pohlcený a odražený výkon [W].
+- Poznámka, když světlo na žádnou vybranou plochu nedopadne; plocha ve dvou výběrech se odmítne.
+
+### Ověření
+`tests/test_shell_heat.py`: panel na slunci s alfa S = 2 eps sigma T^4; osvětlený průmět koule pi r^2 a stín disku; odrazy
+v polokouli proti alfa S pi r^2 / (1 - (1 - alfa) / 2).
+
+### Zdroje
+1. J. R. Howell, M. P. Menguc, R. Siegel: Thermal Radiation Heat Transfer. CRC Press (pološedé dutiny, metoda čistého sálání). (neověřeno)
+2. G. Kopp, J. L. Lean: A new, lower value of total solar irradiance. Geophysical Research Letters 38, L01706, 2011 (1360,8 W/m^2). (neověřeno)
+
 ## thermal_strain
 
 ### Účel

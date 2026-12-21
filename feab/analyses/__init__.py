@@ -81,5 +81,14 @@ def users_of(excitation: str) -> list[str]:
     return [k for k in TYPES if excitation in excitations_of(k)]
 
 
+def physics_of(project, a) -> str:
+    """The physics of an analysis: that of its type, "shell" for a response analysis on a `shell_modal` basis."""
+    mod = TYPES.get(a.type)
+    src = a.links.get(getattr(mod, "SHELL_BASIS", ""))
+    if src is not None and any(x.name == src and x.type == "shell_modal" for x in project.analyses):
+        return "shell"
+    return getattr(mod, "PHYSICS", "structural")
+
+
 def group_of(kind: str) -> str:
     return next((g for g, (_, kinds) in GROUPS.items() if kind in kinds), "other")

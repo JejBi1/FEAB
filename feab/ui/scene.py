@@ -233,6 +233,7 @@ STYLES: dict[str, tuple[str, tuple[float, float, float]]] = {
     "convection": ("Convection", (0.25, 0.85, 0.55)),
     "radiation": ("Radiation", (0.80, 0.35, 0.65)),
     "cavity_radiation": ("Cavity radiation", (0.80, 0.35, 0.65)),
+    "solar_load": ("Sunlight", (0.98, 0.75, 0.10)),
     "force": ("Force", (0.92, 0.22, 0.20)),
     "shell_force": ("Force", (0.92, 0.22, 0.20)),
     "twod_force": ("Force", (0.92, 0.22, 0.20)),

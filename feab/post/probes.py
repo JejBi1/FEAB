@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from feab.kernel.elements import tet10_N
+from feab.kernel.elements import tet10_N, tri6_dN, tri6_N
 from feab.mesh.transfer import Locator
 
 QUANTITIES = ("displacement", "acceleration", "von_mises", "stress")
@@ -42,8 +42,53 @@ class ProbeError(ValueError):
 
 # ----------------------------------------------------------------------------------------------------- location
 
+def _nearest_on_shell(nodes: np.ndarray, tris: np.ndarray, p: np.ndarray) -> tuple[int, np.ndarray, float]:
+    """(element, (r, s), distance) of the point of the curved tri6 faces nearest to p: among the elements around the nodes
+    nearest to p, Gauss-Newton on every element map with the local coordinates kept in the triangle."""
+    d = np.linalg.norm(nodes - p, axis=1)
+    used = np.unique(tris)
+    near = used[np.argsort(d[used], kind="stable")[:4]]
+    best = (-1, np.zeros(2), np.inf)
+    for e in np.nonzero(np.isin(tris, near).any(axis=1))[0]:
+        X = nodes[tris[e]]
+        for start in ((1 / 3, 1 / 3), (0.0, 0.0), (1.0, 0.0), (0.0, 1.0)):
+            rs = np.array(start)
+            for _ in range(30):
+                J = tri6_dN(*rs) @ X                                      # (2, 3)
+                new = rs + np.linalg.lstsq(J.T, p - tri6_N(*rs) @ X, rcond=None)[0]
+                new = np.maximum(new, 0.0)
+                if new.sum() > 1.0:                                      # onto the edge r + s = 1
+                    r = min(max(0.5 * (1.0 + new[0] - new[1]), 0.0), 1.0)
+                    new = np.array([r, 1.0 - r])
+                step, rs = np.abs(new - rs).max(), new
+                if step < 1e-12:
+                    break
+            dist = float(np.linalg.norm(tri6_N(*rs) @ X - p))
+            if dist < best[2]:
+                best = (int(e), rs, dist)
+    return best
+
+
+def _locate_shell(nodes, tris, p, location, tolerance, name):
+    """`locate` on the tri6 faces of shells: the nearest point of the mid-surface within the tolerance."""
+    e, rs, dist = _nearest_on_shell(nodes, tris, p)
+    size = float(np.ptp(nodes[tris[e]], axis=0).max())
+    tol = float(tolerance) if tolerance > 0 else AUTO_TOL * size
+    meta = {"name": name, "point": [float(x) for x in p], "location": location, "tolerance_mm": tol}
+    if dist > tol:
+        raise ProbeError(f"probe {name!r}: the point {meta['point']} is not on the shell ({dist:.4g} mm away from it, tolerance {tol:.4g} mm)")
+    if location == "node":
+        near = int(tris[e][np.argmin(np.linalg.norm(nodes[tris[e]] - p, axis=1))])
+        meta.update(method="node", node=near, distance_mm=float(np.linalg.norm(nodes[near] - p)))
+        return np.array([near]), np.array([1.0]), meta
+    meta.update(method="interpolated", element=e, local=[float(x) for x in rs])
+    if dist > 1e-9 * size:
+        meta.update(moved_onto_mesh_mm=dist)
+    return tris[e].copy(), tri6_N(*rs), meta
+
+
 def locate(nodes: np.ndarray, tets: np.ndarray, point, location: str = "interpolate", tolerance: float = 0.0,
-           name: str = "") -> tuple[np.ndarray, np.ndarray, dict]:
+           name: str = "", shells: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, dict]:
     """Nodes, weights and a description of a point probe.
 
     interpolate: the element that contains the point (`feab.mesh.transfer.Locator`: local coordinates by Newton on the
@@ -52,10 +97,18 @@ def locate(nodes: np.ndarray, tets: np.ndarray, point, location: str = "interpol
     of the size of the element next to it); when that fails too, the nearest node within the tolerance is taken and
     reported (method "node").
     node: the nearest node (the point must still lie in the mesh or within the tolerance). Farther = ProbeError.
+    `shells`: the tri6 faces (m, 6) of a shell or mixed model: the nearest point of the shells within the tolerance,
+    else (mixed) the solid elements.
     """
     p = np.asarray(point, float)
     if p.shape != (3,) or not np.isfinite(p).all():
         raise ProbeError(f"probe {name!r}: a point (x, y, z) is required")
+    if shells is not None:
+        try:
+            return _locate_shell(nodes, shells, p, location, tolerance, name)
+        except ProbeError:
+            if not len(tets):
+                raise
     d2 = ((nodes - p) ** 2).sum(axis=1)
     near = int(np.argmin(d2))
     d_near = float(np.sqrt(d2[near]))

@@ -878,15 +878,16 @@ class Session:
         return copy.deepcopy(hit[1])                       # the callers add to it (info, solver state)
 
     def _solve_discrete(self, a: Analysis, mod, settings: dict, inputs: dict) -> Any:
+        from feab.analyses import physics_of
         mesh = self._mesh_for(a.mesh)
         if mesh.is_hex and not getattr(mod, "HEX20", False):
             try:
                 mesh.require_tet10(f"analysis {a.name!r} ({a.type})")
             except MeshError as e:
                 raise CommandError(str(e)) from None
-        if not len(mesh.tets) and not mesh.is_hex and mod.PHYSICS not in ("shell", "twod"):
+        if not len(mesh.tets) and not mesh.is_hex and physics_of(self.project, a) not in ("shell", "twod", "thermal"):
             raise CommandError(f"analysis {a.name!r} ({a.type}): the geometry has only surface parts (shells); use "
-                               "shell_static or shell_modal (twod_static or twod_modal for a planar 2D section). Solids "
+                               "shell_static, shell_modal or a response analysis on a shell_modal basis (twod_static or twod_modal for a planar 2D section). Solids "
                                "and shells are not mixed in one analysis")
         dm = self._built(a, mod, inputs, settings, for_worker=not self.in_process)   # the linked inputs (roles) attached
         moved = {k: v.info["mesh_transfer"] for k, v in inputs.items()

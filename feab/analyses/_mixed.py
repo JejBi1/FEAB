@@ -261,6 +261,43 @@ def _truss_share(dm, a: np.ndarray) -> np.ndarray:
     return out
 
 
+def _thermal_NM(dm, sec) -> np.ndarray:
+    """(m, 6) section forces and moments per kelvin of the hindered expansion of every shell element (element axes, about the
+    mesh surface): N_T = int C alpha dz (1 1 0), M_T = int C alpha z dz (1 1 0), one temperature through the thickness."""
+    from feab.kernel import laminate as lm
+    C, z_m = sec[4], sec[5]
+    t, lay, al = dm.arrays["shell_t"], dm.arrays["shell_layup"], dm.arrays["alpha"]
+    A, B = np.zeros_like(C), np.zeros_like(C)
+    plain = lay < 0
+    A[plain] = (al[dm.arrays["shell_mat"][plain]] * t[plain])[:, None, None] * C[plain]
+    for li, L in enumerate(dm.info.get("layups", [])):
+        ps = L["plies"]
+        abd = lm.abd([p["alpha"] * lm.reduced_stiffness(p["E1"], p["E2"], p["nu12"], p["G12"]) for p in ps],
+                     [p["thickness"] for p in ps], [p["angle"] for p in ps])
+        A[lay == li], B[lay == li] = abd[:3, :3], abd[:3, 3:]
+    B = B + z_m[:, None, None] * A
+    return np.concatenate([A[:, :, 0] + A[:, :, 1], B[:, :, 0] + B[:, :, 1]], axis=1)
+
+
+def _thermal_loads(dm, s) -> np.ndarray:
+    """(6n, nc) nodal loads of the hindered thermal expansion of the shells and the solids (0 without temperatures)."""
+    n = len(dm.nodes)
+    out = np.zeros((6 * n, dm.F.shape[1]))
+    dT = dm.arrays.get("dT")
+    if dT is None:
+        return out
+    tris = dm.arrays["shell_tris"]
+    fe = SH.thermal_load(dm.nodes[tris], _thermal_NM(dm, s["shell_sec"]), dT[tris], s["shell_axes"])
+    dofs = (6 * tris[:, :, None] + np.arange(6)[None, None, :]).ravel()
+    for k in range(out.shape[1]):
+        out[:, k] = np.bincount(dofs, fe[:, :, k].ravel(), minlength=6 * n)
+    if len(dm.tets):
+        from feab.kernel.assembly import thermal_forces
+        f3 = thermal_forces(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, dm.arrays["alpha"], dT)
+        out.reshape(n, 6, -1)[:, :3] += f3.reshape(n, 3, -1)
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ constraints
 def _frames(dm) -> sp.csr_matrix:
     """Q (6n, 6n): global DOFs = Q local DOFs (block per node of the node axes `shell_frames`)."""
@@ -399,11 +436,12 @@ def solve_static(dm, budget_gb=None):
     from feab.kernel.solver import Factorization, SolverError
     from feab.post import EquilibriumError, equilibrium_tol
     t0 = time.perf_counter()
-    if not len(dm.case_names) or not (np.abs(dm.F).any() or np.abs(dm.g).any()):
-        raise DiscretizationError("shell_static needs a load case with a load or a prescribed displacement")
+    dT = dm.arrays.get("dT")
+    if not len(dm.case_names) or not (np.abs(dm.F).any() or np.abs(dm.g).any() or (dT is not None and np.any(dT))):
+        raise DiscretizationError("shell_static needs a load case with a load, a temperature or a prescribed displacement")
     s = system(dm)
     K = s["K"]
-    Fg = dm.F + _beam_loads(dm, s) + _offset_moments(dm, dm.F)
+    Fg = dm.F + _beam_loads(dm, s) + _offset_moments(dm, dm.F) + _thermal_loads(dm, s)
     r = reduction(dm, K)
     Q, T = r["Q"], r["T"]
     Kl = r["Kl"]
@@ -464,7 +502,8 @@ def solve_static(dm, budget_gb=None):
     if len(dm.tets):
         from feab.kernel.recovery import recover
         U3 = U6[:, :3].reshape(3 * n, nc)
-        Ssol, _ = recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, np.ascontiguousarray(U3))
+        Ssol, _ = recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, np.ascontiguousarray(U3),
+                          **({} if dT is None else {"alpha": dm.arrays["alpha"], "dT": dT}))
         solid_only = np.setdiff1d(np.unique(dm.tets), shell_nodes)
         for A_ in (St, Sm, Sb):
             A_[solid_only] = Ssol[solid_only]
@@ -494,6 +533,12 @@ def _shell_stresses(dm, s, ug):
     t = dm.arrays["shell_t"]
     lay = dm.arrays["shell_layup"]
     Qtop, Qbot = _layup_faces(dm)
+    dT = dm.arrays.get("dT")                                                   # minus the free thermal strain alpha dT (1 1 0)
+    if dT is not None:
+        lps = [L["plies"] for L in dm.info.get("layups", [])]
+        a_plain = np.where(lay < 0, dm.arrays["alpha"][np.maximum(dm.arrays["shell_mat"], 0)] if len(dm.arrays["alpha"]) else 0.0, 0.0)
+        a_top = np.where(lay < 0, a_plain, np.array([p[-1]["alpha"] for p in lps] or [0.0])[np.maximum(lay, 0)])
+        a_bot = np.where(lay < 0, a_plain, np.array([p[0]["alpha"] for p in lps] or [0.0])[np.maximum(lay, 0)])
     dofs = (6 * tris[:, :, None] + np.arange(6)[None, None, :]).reshape(len(tris), 36)
     out = [np.zeros((n, 6, nc)) for _ in range(3)]
     corners = tris[:, SH.TRI6_SUB].transpose(1, 0, 2).ravel()                  # the facet corners, facet by facet
@@ -502,6 +547,9 @@ def _shell_stresses(dm, s, ug):
         eps, kap = SH.element_strains(X6, ug[dofs, k], axes)                  # (m, 4, 3, 3)
         for which, z in enumerate((z_m + t / 2, z_m, z_m - t / 2)):
             e = eps + z[:, None, None, None] * kap
+            if dT is not None:
+                a = (a_top, 0.5 * (a_top + a_bot), a_bot)[which]
+                e = e - (a[:, None, None] * dT[tris[:, SH.TRI6_SUB], k])[..., None] * np.array([1.0, 1.0, 0.0])
             Cz = np.where((lay >= 0)[:, None, None], Qtop if which == 0 else (Qbot if which == 2 else Qtop), C)
             if which == 1:
                 Cz = np.where((lay >= 0)[:, None, None], 0.5 * (Qtop + Qbot), C)
@@ -556,6 +604,10 @@ def _laminate(dm, s, ug) -> dict:
             plies = L["plies"]
             Qs = [lm.reduced_stiffness(p["E1"], p["E2"], p["nu12"], p["G12"]) for p in plies]
             sig = lm.ply_stresses(eb, et, Qs, [p["thickness"] for p in plies], [p["angle"] for p in plies])
+            if "dT" in dm.arrays:                                  # the free thermal strain (one alpha per ply, isotropic)
+                Tm = dm.arrays["dT"][tris[els], k].mean(axis=1)
+                for j, p in enumerate(plies):
+                    sig[:, j] -= p["alpha"] * Tm[:, None, None] * (Qs[j][:, 0] + Qs[j][:, 1])
             R = np.full(sig.shape[:3], np.inf)
             for j, p in enumerate(plies):
                 if p["strengths"]:
@@ -654,4 +706,5 @@ def solve_modal(dm, budget_gb=None):
             "joint": dm.info.get("settings", {}).get("joint", "hinge"), "rigid_joint_nodes": int(len(r["joint_nodes"])),
             "note": "own shell element (lumped mass), tet10 (consistent mass), exact Timoshenko frame elements (consistent "
                     "mass); participation and effective masses of the free DOFs, rotations about the origin"}
-    return ModalResults(freq, np.where(modes.rigid, 0.0, lam), shapes, gamma, gamma ** 2, total, modes.rigid, info)
+    return ModalResults(freq, np.where(modes.rigid, 0.0, lam), shapes, gamma, gamma ** 2, total, modes.rigid, info,
+                        rotations=vecs.reshape(nn, 6, -1)[:, 3:].copy())

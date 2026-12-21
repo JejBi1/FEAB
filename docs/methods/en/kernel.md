@@ -734,6 +734,42 @@ Synthetic tri6 surfaces (`tests/test_cavity_radiation.py`, no Gmsh):
 4. T. Moller, B. Trumbore: Fast, minimum storage ray-triangle intersection. Journal of Graphics Tools 2(1), 1997, 21-28. (not verified)
 5. Y. Saad, M. H. Schultz: GMRES: a generalized minimal residual algorithm for solving nonsymmetric linear systems. SIAM Journal on Scientific and Statistical Computing 7(3), 1986, 856-869 (the SciPy implementation is used). (not verified)
 
+## solar_load
+
+### Purpose
+Sunlight absorbed by faces: the solar band of a two-band radiation model. The infrared band is `radiation` or
+`cavity_radiation`. A white paint has alpha 0.2 and eps 0.9: one grey value cannot give both.
+
+### Method
+- Direct light: q = alpha S cos(theta) at the points of every tri6 face; a point in the shade gets 0. S = 1361 W/m^2 is the
+  mean at the Earth.
+- Shadows: a ray from the point to the Sun against all outer facets of the model (Moller-Trumbore on a bounding-volume
+  hierarchy, as for `cavity_radiation`).
+- Reflections (option): diffuse, J = (1 - alpha)(E + F J) per patch with the view factors F of `cavity_radiation`; absorbed =
+  alpha (E + F J); the rest goes to space.
+
+### Why this option
+At the temperatures of a structure nothing is emitted in the solar band, so the absorbed light does not depend on the
+temperatures. It is a load, not a part of the Newton iteration. Mirror-like (specular) reflection is not included.
+
+### Internal procedure
+- `feab.kernel.solar`: `direct` (nodal loads and lit projected areas), `Reflections` (one LU solve, kept for all cases).
+- `divisions` n gives 6 n^2 test points per face; the edge of a shadow is as sharp as these points.
+- Not included: albedo and infrared of a planet, an orbit. Give them as `heat_flux` per position. In
+  `transient_heat` the field `curve` scales the load over time (eclipse), but it does not turn the direction.
+
+### Checks
+- `info["solar"]` per case: incident, directly absorbed, absorbed after reflections and reflected power [W].
+- A note when the light reaches no selected face; a face in two selections is refused.
+
+### Validation
+`tests/test_shell_heat.py`: a panel in the Sun with alpha S = 2 eps sigma T^4; the lit area of a sphere pi r^2 and the shadow
+of a disc; the reflections in a hemisphere against alpha S pi r^2 / (1 - (1 - alpha) / 2).
+
+### Sources
+1. J. R. Howell, M. P. Menguc, R. Siegel: Thermal Radiation Heat Transfer. CRC Press (semigrey enclosures, net radiation method). (not verified)
+2. G. Kopp, J. L. Lean: A new, lower value of total solar irradiance. Geophysical Research Letters 38, L01706, 2011 (1360.8 W/m^2). (not verified)
+
 ## thermal_strain
 
 ### Purpose

@@ -36,6 +36,7 @@ SETTINGS: dict[str, float | str | None] = {"equilibrium_tol": 1e-6, "threads": 0
 TEXT_SETTINGS = ("failure_criterion", "solver", "joint", "material_temperature")
 CHOICES = {"failure_criterion": ("tsai_wu", "tsai_hill", "max_stress"),       # `feab.kernel.laminate.CRITERIA`
            "solver": ("feab", "calculix"), "joint": ("hinge", "rigid")}
+EXTRA_FEATURES = _shell.TEMPERATURE_LOADS       # loads of the structural analyses that this type takes too (own solver)
 build = _shell.build
 
 

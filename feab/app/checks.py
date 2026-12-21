@@ -19,7 +19,7 @@ SUPPORT_HOLDS = ("fixed", "displacement", "temperature", "shell_support", "twod_
                  "cylindrical_support", "elastic_support", "compression_only_support")                                                       # supports that hold a face
 LOCAL_SUPPORTS = ("remote_support", "cylindrical_support", "elastic_support", "compression_only_support")      # their directions are not global: no mechanism guess
 LOAD_ON_FACES = ("force", "pressure", "remote_force", "hydrostatic_pressure", "bearing_load", "shell_force", "shell_moment", "shell_pressure", "twod_pressure", "twod_force", "heat_flux",
-                 "heat_flow")
+                 "heat_flow", "solar_load")
 THERMAL_STRAIN_LOADS = ("uniform_temperature", "temperature_expression", "temperature_field", "twod_temperature",
                         "member_temperature")
 
@@ -203,7 +203,7 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
     material or a needed property, a missing link or setting), warnings = doubtful (no loads, a load on a fixed face, a
     possible rigid-body motion), infos = notes (free-free modal, an unused selection, the mesh is not generated yet, a
     source analysis that is solved first). The face checks use the generated mesh, else the cached geometry preview."""
-    from feab.analyses import TYPES
+    from feab.analyses import TYPES, physics_of
     p = self.project
     a = p.analysis(analysis)
     mod = TYPES.get(a.type)
@@ -211,7 +211,7 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
     if mod is None:
         out.error("unknown_type", f"analysis '{a.name}'", f"the analysis type {a.type!r} is unknown")
         return out.rows
-    physics = getattr(mod, "PHYSICS", "structural")
+    physics = physics_of(p, a)
     solves_project = bool(getattr(mod, "SOLVES_PROJECT", False))
     needs_mesh = not solves_project
     where = f"analysis '{a.name}'"
@@ -271,7 +271,7 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
             solids = faces.has_solids
             if solids and physics in ("shell", "twod"):
                 out.error("mesh_kind", f"mesh '{a.mesh}'", f"{a.type} needs surface parts but the geometry is made of solids")
-            elif solids is False and physics not in ("shell", "twod"):
+            elif solids is False and physics not in ("shell", "twod", "thermal"):
                 out.error("mesh_kind", f"mesh '{a.mesh}'", f"{a.type} needs solids but the geometry has only surface parts "
                                                            "(use shell_static / shell_modal)")
             _mesh_quality(out, faces.mesh, a.mesh)

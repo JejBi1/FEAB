@@ -134,7 +134,7 @@ def test_project_graph_for_the_window(tmp_path):
     cards = {c["name"]: c for c in g["analyses"]}
     assert cards["Modal"]["state"] == "up_to_date" and cards["Modal"]["checks"].get("modes_complete", True)
     t = s.run("analysis_types")
-    assert "harmonic" in t["groups"]["dynamics"]["types"] and t["types"]["harmonic"]["inputs"] == {"basis": "modal", "base_state": "static"}
+    assert "harmonic" in t["groups"]["dynamics"]["types"] and t["types"]["harmonic"]["inputs"] == {"basis": "modal | shell_modal", "base_state": "static"}
     assert t["types"]["frame_static"]["needs_mesh"] is False
 
 

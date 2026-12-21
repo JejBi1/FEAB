@@ -22,11 +22,17 @@ totals N_static +/- the dynamic amplitude and the warnings of a separation.
 
 Temperature-dependent materials: K and M of the response are those of the modal basis at its temperature (`ModalResults.T`,
 E(T), nu(T) per element by `_temperature.at_nodes`), so the modes and the static correction agree.
+
+Shells: a `shell_modal` basis of the own solver gives the response of the shell or mixed model (`build`: the model of
+the basis; `_shell_space.ShellSpace`: 6 DOFs per node). Stress fields then have two layers (top and bottom surface,
+`System.layers`), the results keep the larger von Mises stress of the two; probes read the top surface.
 """
 from __future__ import annotations
 
 import numpy as np
 
+from feab import discrete
+from feab.analyses import _shell, _shell_space
 from feab.analyses._space import Space
 from feab.discrete import DiscreteModel
 from feab.kernel.recovery import recover
@@ -38,16 +44,47 @@ from feab.model.units import G  # noqa: F401  (rsp.G of the response analyses)
 DAMPING = {"damping": 0.01, "eta": 0.0, "rayleigh_a": 0.0, "rayleigh_b": 0.0}
 # declarations of the response analysis modules (harmonic, random_vibration, response_spectrum import them)
 PHYSICS = "structural"
-INPUTS = {"basis": "modal", "base_state": "static"}   # base_state (optional): the static state of the bolts
+INPUTS = {"basis": "modal | shell_modal", "base_state": "static"}   # base_state (optional): the static state of the bolts
 OPTIONAL_INPUTS = ("base_state",)
 CONSTRAINTS = True                       # FE bolts: the reduced system of the basis (`_space`)
 TEXT_SETTINGS = ("base_case",)
 PROBES = True                            # records the probes of the analysis (feab.post.probes)
 INHERIT_SUPPORTS = "basis"
+SHELL_BASIS = "basis"                    # the role whose `shell_modal` source makes this a shell analysis (`analyses.physics_of`)
 
 
 class ResponseError(ValueError):
     pass
+
+
+def build(project, mesh, analysis, physics: str, inputs=None, settings=None, require_support: bool = True) -> DiscreteModel:
+    """The discrete model of a response analysis: the solid one (`feab.discrete.build`), or with a `shell_modal` basis the
+    shell model with the model settings of that basis (`_shell.build`)."""
+    basis = (inputs or {}).get(analysis.links.get("basis"))
+    info = getattr(basis, "info", None) or {}
+    if info.get("physics") != "shell":
+        return discrete.build(project, mesh, analysis, physics, inputs, settings, require_support)
+    if getattr(basis, "rotations", None) is None:
+        raise ResponseError("the response of a shell model needs a shell_modal basis of the own solver (setting solver 'feab'): "
+                            "the CalculiX modes have no nodal rotations")
+    if (inputs or {}).get(analysis.links.get("base_state")) is not None:
+        raise ResponseError("the link 'base_state' is the static state of FE bolts; a shell model has none")
+    model = {k: info.get("settings", {})[k] for k in _shell_space.BASIS_SETTINGS if k in info.get("settings", {})}
+    return _shell.build(project, mesh, analysis, "shell", inputs, {**(settings or {}), **model}, require_support)
+
+
+def _attach_shell(dm: DiscreteModel, basis) -> None:
+    """The checks and the rotations of a shell basis: the same nodes and no motion of a held DOF (in the node axes)."""
+    n = len(dm.nodes)
+    if basis.shapes.shape[0] != n:
+        raise ResponseError("the modal basis belongs to another mesh or other frame members")
+    V = np.concatenate([basis.shapes, basis.rotations], axis=1)              # (n, 6, k)
+    T = dm.arrays["shell_frames"]
+    L = np.concatenate([np.einsum("nji,njk->nik", T, V[:, :3]), np.einsum("nji,njk->nik", T, V[:, 3:])], axis=1).reshape(6 * n, -1)
+    limit = 1e-9 * np.repeat(np.abs(V).reshape(n, 2, 3, -1).max(axis=(0, 2)), 3, axis=0)    # rounding of the node axes
+    if (np.abs(L).reshape(n, 6, -1) > limit[None])[dm.fixed.reshape(n, 6)].any():
+        raise ResponseError("the modal basis has other supports than this analysis (it must use the same ones)")
+    dm.arrays["phi_rot"] = np.ascontiguousarray(basis.rotations.reshape(3 * n, -1)[:, ~np.asarray(basis.rigid, bool)])
 
 
 def attach(dm: DiscreteModel, inputs: dict) -> None:
@@ -57,10 +94,12 @@ def attach(dm: DiscreteModel, inputs: dict) -> None:
     if not hasattr(basis, "shapes"):
         raise ResponseError("the 'basis' link must point to a modal analysis")
     n = len(dm.nodes)
-    if basis.shapes.shape[0] != n:
+    if basis.shapes.shape[0] != n and dm.ncomp == 3:
         raise ResponseError("the modal basis belongs to another mesh")
+    if dm.ncomp == 6:
+        _attach_shell(dm, basis)
     phi = basis.shapes.reshape(3 * n, -1)
-    if np.abs(phi[dm.fixed]).max(initial=0.0) > 0:
+    if dm.ncomp == 3 and np.abs(phi[dm.fixed]).max(initial=0.0) > 0:
         raise ResponseError("the modal basis has other supports than this analysis (it must use the same ones)")
     here = [str(m.get("name")) for m in dm.info.get("constraints", {}).get("beams", [])]
     there = [str(m.get("name")) for m in basis.info.get("constraints", {}).get("beams", [])]
@@ -150,7 +189,8 @@ class System:
 
     def __init__(self, dm: DiscreteModel, mass: bool = False):
         self.dm = dm
-        self.space = Space.homogeneous(dm)
+        self.space = _shell_space.ShellSpace(dm) if dm.ncomp == 6 else Space.homogeneous(dm)
+        self.layers = getattr(self.space, "LAYERS", 1)     # stress values per node: 1, shells 2 (top, bottom)
         sp_ = self.space
         self.free, self.indptr, self.indices, self.dK = sp_.free, sp_.indptr, sp_.indices, sp_.dK
         self.mask = sp_.mask
@@ -190,6 +230,15 @@ class System:
         fac.release()
         self.R_red = X - phi @ (p / lam[:, None])
         return self.space.expand(self.R_red, offsets=False), plan
+
+
+    def stresses(self, vectors: np.ndarray, unknowns: np.ndarray) -> np.ndarray:
+        """Nodal stresses (layers n, 6, m) of real displacement fields, given on the mesh DOFs (3n, m) and in the unknowns."""
+        return modal_stresses(self.dm, vectors) if self.layers == 1 else self.space.stresses(unknowns)
+
+    def worst(self, a: np.ndarray) -> np.ndarray:
+        """The largest value over the layers of nodal values (..., layers n) -> (..., n)."""
+        return a if self.layers == 1 else a.reshape(*a.shape[:-1], self.layers, -1).max(axis=-2)
 
 
 def modal_stresses(dm: DiscreteModel, vectors: np.ndarray) -> np.ndarray:

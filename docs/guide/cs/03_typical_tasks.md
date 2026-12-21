@@ -11,10 +11,11 @@ Typ analýzy volíte polem `type` ve formuláři **Analýza**. Nastavení analý
 ![Karty modelu a analýz ve schématu](../images/cs/window_schematic.png)
 
 Ve fázi **Schéma analýzy** je vlevo karta **Model**: geometrie, materiály a jeden řádek pro každou síť. Připravte nejdřív
-model (klik na **Geometrie** naimportuje STEP, na **Materiály** přidá materiál, na síť otevře její nastavení; totéž je
-v kontextové nabídce karty spolu s **Přidat síť...** a **Síťovat vše**). Analýzu pak připojíte k síti: pravé tlačítko na
-řádku sítě > **Přidat analýzu na síť ...**. Čárkovaná čára vede od sítě ke každé analýze, která ji používá; přetažením
-řádku sítě na kartu analýzy (nebo kontextovou nabídkou karty > **Použít síť**) analýze síť změníte.
+model: klik na **Geometrie** ukáže model bez výsledků a otevře nastavení geometrie, na **Materiály** otevře první materiál
+(ostatní jsou vedle ve stromu), na síť její nastavení. Když geometrie nebo materiál chybí, klik nabídne import STEP nebo
+přidání materiálu. Akce jsou i v kontextové nabídce karty (**Přidat síť...**, **Síťovat vše**). Analýzu pak připojíte
+k síti: pravé tlačítko na řádku sítě > **Přidat analýzu na síť ...**. Čárkovaná čára vede od sítě ke každé analýze, která
+ji používá; přetažením řádku sítě na kartu analýzy (nebo kontextovou nabídkou karty > **Použít síť**) analýze síť změníte.
 
 ## Propojení analýz
 
@@ -43,6 +44,11 @@ Teplota ze `heat` do `static` se nepropojuje ve schématu: je to zatížení `te
 6. Řešte statiku. Tepelná analýza se vyřeší sama.
 
 Rovnoměrný ohřev bez tepelné analýzy: zatížení `uniform_temperature` (`T`, `T_ref`, `parts`).
+
+**Slunce a infračervené sálání (dvě pásma)**: zatížení `solar_load` dá pohlcené sluneční světlo (`selections`, `absorptivity`,
+`direction` = směr letu světla, `flux`), se stíny a volitelnými odrazy `reflections`. Infračervené pásmo dají podpory
+`radiation` nebo `cavity_radiation` s vlastní `emissivity`. Horký a studený případ: dva zatěžovací stavy nebo dvě analýzy.
+Infračervené záření a albedo Země zadejte jako `heat_flux`.
 
 **Teplotně závislý materiál**: v dialogu materiálu skupina **Teplotní závislost** > **Teplotní tabulka**: řádky T a libovolné
 z E, nu, alpha, k, cp, Re, Rm. Mezi řádky lineárně, za koncem konstantně. Tam, kde typ analýzy tabulku nevyhodnocuje,
@@ -176,6 +182,14 @@ Re a Rm se berou z materiálu dílu, když je nezadáte. Řešení mají meze pl
 5. Vrstvené (kompozitní) desky: **Nástroje > Nastavení modelu > Skladba skořepiny (PCOMP)...**; kritérium porušení
    `failure_criterion` (`tsai_wu`, `tsai_hill`, `max_stress`).
 
+**Teploty a kmitání skořepin**
+
+6. Teplo: `heat` a `transient_heat` berou stejné plošné díly (materiál `k`). `convection` a `radiation` mají `side`:
+   `top` (strana normály), `bottom`, nebo `both` (obě). Panel ve vesmíru obvykle potřebuje `both`.
+7. Teplotní napětí: v `shell_static` přidejte zatížení `temperature_field` (`source` = tepelná analýza).
+8. Kmitání: vyřešte `shell_modal`, přidejte `harmonic`, `random_vibration` nebo `response_spectrum` a propojte je s `shell_modal`
+   (role `basis`). Napětí von Mises je větší z obou povrchů. Sonda ukazuje napětí horního povrchu.
+
 Skořepiny s tělesy v jednom modelu: plošné díly vedle těles, spojení sdílenými uzly. Pruty se připojí nastavením `beams` = 1.
 
 Typické chyby: tloušťka 0 (díl není skořepina, `shell_thickness` v kontrole); tlak s opačným znaménkem kvůli směru normály.
@@ -259,6 +273,7 @@ Přehled pokročilých okrajových podmínek ze skupin **Podpory**, **Zatížen�
 | Teplota jako funkce polohy | `temperature_expression` | Prostorově proměnná teplota zadaná vzorcem `expression` (např. `20 + 0.5*z`). |
 | Tepelná vodivost kontaktu | `contact_conductance` | Přenos tepla přes styčnou plochu `slave`–`master` se součinitelem `h`. |
 | Sálání mezi plochami (dutina) | `cavity_radiation` | Vzájemné sálání ploch v uzavřené nebo otevřené dutině (`selections`, `emissivity`). |
+| Sluneční záření (sluneční pásmo) | `solar_load` | Pohlcené sluneční světlo se stíny a odrazy (`selections`, `absorptivity`, `direction`, `flux`). |
 | Pevné spojení nenavazujících sítí | `tied` | Pevné svázání ploch dvou dílů s rozdílnou sítí (`slave`, `master`, `tolerance`). |
 | Cyklická symetrie | `cyclic_symmetry` | Výpočet jen jedné výseče rotačně periodického modelu (`low`, `high`, `sectors`). |
 | Okraj submodelu | `submodel_boundary` | Přenos posunů z globální analýzy (`source`, `case`) na řezné plochy detailního submodelu. |

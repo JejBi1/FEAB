@@ -39,7 +39,7 @@ import numpy as np
 
 from feab.analyses._dynamics import Loads, SettingsError, curve_factor, schedule
 from feab.analyses.heat import (FLOOR, Conduction, NonlinearError, TangentSolver, cavity_info, conductance_info, couple, heat_flows,
-                                newton, radiation_faces, radiation_tangent)
+                                lumped, newton, radiation_faces, radiation_tangent, shell)
 from feab.kernel import temperature as kt
 from feab.discrete import ABS_ZERO, W_M2, DiscreteModel
 from feab.kernel import heat as hk
@@ -74,10 +74,14 @@ class _Rad:
         return out, hot
 
 
-def _capacity_coupling(nodes, tets, cap, free, G) -> np.ndarray:
+def _capacity_coupling(nodes, tets, cap, free, G, sh: hk.ShellHeat | None = None) -> np.ndarray:
     """-M_fc G at the free nodes: the consistent capacity (64 points, as the assembly) between the free nodes and the
-    prescribed nodes with the values G; only the elements that have both."""
+    prescribed nodes with the values G; only the elements that have both. `sh` = the thin parts."""
     fixed = free < 0
+    if sh is not None:
+        c = -np.einsum("kij,kj->ki", sh.M, np.where(fixed[sh.tris], G[sh.tris], 0.0))
+        full = np.bincount(sh.tris.ravel(), c.ravel(), minlength=len(nodes))
+        return full[~fixed] + _capacity_coupling(nodes, tets, cap, free, G)
     hasG = (G != 0.0) & fixed
     sel = np.nonzero(hasG[tets].any(axis=1) & (~fixed)[tets].any(axis=1))[0]
     nf = int((~fixed).sum())
@@ -105,7 +109,10 @@ def _conduction_coupling(dm: DiscreteModel, G: np.ndarray) -> np.ndarray:
     hasG = (G != 0.0) & fixed
     tets = dm.tets.astype(np.int64)
     sel = np.nonzero(hasG[tets].any(axis=1) & (~fixed)[tets].any(axis=1))[0]
-    if not len(sel):
+    sh = shell(dm)
+    if sh is not None:
+        sh = sh.select(hasG[sh.tris].any(axis=1) & (~fixed)[sh.tris].any(axis=1))
+    if not len(sel) and (sh is None or not len(sh.tris)):
         return np.zeros(int((~fixed).sum()))
     ft, fh = a.get("film_tris"), a.get("film_h")
     if ft is not None and len(ft):
@@ -116,7 +123,7 @@ def _conduction_coupling(dm: DiscreteModel, G: np.ndarray) -> np.ndarray:
         hit = hasG[cp[0]].any(axis=1)
         cp = tuple(x[hit] for x in cp)
     return hk.assemble(dm.nodes, tets[sel], dm.mat_of[sel], dm.Ctab, np.asarray(a["capacity"], float)[sel], fixed, G, ft, fh,
-                       capacity=False, couple=cp)[5]
+                       capacity=False, couple=cp, shell=sh)[5]
 
 
 class _History:
@@ -137,7 +144,7 @@ class _History:
             self.G.append(Gi)
             kc.append(_conduction_coupling(dm, Gi))
             if not explicit:
-                mc.append(_capacity_coupling(dm.nodes, dm.tets.astype(np.int64), a["capacity"], free, Gi))
+                mc.append(_capacity_coupling(dm.nodes, dm.tets.astype(np.int64), a["capacity"], free, Gi, shell(dm)))
         self.kc = np.stack(kc, axis=1) if kc else np.zeros((nf, 0))
         self.mc = np.stack(mc, axis=1) if mc else np.zeros((nf, 0))
         self.rad_curves = dm.info.get("rad_curves")
@@ -239,7 +246,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     g_const = np.where(a["g_curve"] < 0, dm.g, 0.0) if "g_curve" in a else dm.g
     free, indptr, indices, dK, dM, rhs_g = hk.assemble(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, a["capacity"], dm.fixed, g_const,
                                                        a.get("film_tris"), a.get("film_h"), capacity=not explicit,
-                                                       couple=couple(dm))
+                                                       couple=couple(dm), shell=shell(dm))
     nf, nc = len(rhs_g), dm.F.shape[1]
     hist = _History(dm, free, rhs_g, g_const, explicit) if _varies(dm) else None
     load = dm.F[free >= 0] + rhs_g[:, None] if hist is None else hist.load(0.0)     # constant in time without curves
@@ -258,7 +265,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
                                "radiation_ambients": sum(c is not None for c in hist.rad_curves or []),
                                "convection_ambients": sum(c is not None for c in hist.film_curves or [])}
     if explicit:
-        Cf = mk.lumped(dm.nodes, dm.tets, a["capacity"])[free >= 0]      # one DOF per node: free numbering = node order
+        Cf = lumped(dm, a["capacity"])[free >= 0]      # one DOF per node: free numbering = node order
         K = mk.full_csr(nf, indptr, indices, dK)
         t["assembly"] = time.perf_counter() - t0
         t0 = time.perf_counter()
@@ -266,7 +273,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
             h_max, est = mk.stable_step(K, Cf, "heat")
         else:                     # k(T), cp(T): the limit of the largest k and the smallest cp of every material (any T)
             dKx, capx = cond.bounds()
-            h_max, est = mk.stable_step(mk.full_csr(nf, indptr, indices, dKx), mk.lumped(dm.nodes, dm.tets, capx)[free >= 0], "heat")
+            h_max, est = mk.stable_step(mk.full_csr(nf, indptr, indices, dKx), lumped(dm, capx)[free >= 0], "heat")
             est["temperature_dependent"] = "critical step of the largest k and the smallest cp of the tables"
         t["stability"] = time.perf_counter() - t0
         t0 = time.perf_counter()
@@ -358,7 +365,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         Tj = np.repeat(gj[:, None], nc, axis=1)
         Tj[free >= 0] = Xf
         T[:, j] = Tj
-    q, Qc = hk.recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, T[:, -1]) if cond is None else cond.recover(T[:, -1])
+    q, Qc = hk.recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, T[:, -1], shell(dm)) if cond is None else cond.recover(T[:, -1])
     Mrate = np.zeros((nn, nc))
     Mrate[free >= 0] = Mrate_f                              # capacity heat rate of the last step (free nodes)
     dm_end = dm if hist is None else hist.end_model(nsteps * dt)
@@ -483,12 +490,12 @@ def _implicit_radiation(X, load, K, M, dK, dM, rad: _Rad | None, free, indptr, i
                     dK1, dM1, rg1 = cond.matrix(Tfull, Tfull, cond.capacity(Te0, Tfull))
                     last.update(X=x1.copy(), dK=dK1, dM=dM1)
                     Kk, Mk, bk = Upper(nf, indptr, indices, dK1), Upper(nf, indptr, indices, dM1), b + theta * rg1
-                f, _, _, Tk = rf.evaluate(Tfull) if rf is not None else (None, None, None, np.ones(1))
+                f, qf, _, Tk = rf.evaluate(Tfull) if rf is not None else (None, 0.0, None, np.ones(1))
                 cap = Mk @ (x0 - x1) / dt
                 KX1 = Kk @ x1
                 fr = f[fm] if rf is not None else 0.0
                 r = cap + bk - theta * (KX1 - fr)
-                scale = sc0 + float(np.abs(cap).sum() + theta * (np.abs(KX1).sum() + np.abs(fr).sum())) + 1e-300
+                scale = sc0 + float(np.abs(cap).sum() + theta * (np.abs(KX1).sum() + np.abs(fr).sum() + np.abs(qf).sum())) + 1e-300
                 if cond is not None:                      # + a round-off floor of the products (the matrix changes)
                     scale += float(np.abs(bk - b).sum()) + FLOOR * float(np.abs(dK1).sum() + np.abs(dM1).sum() / dt) * float(np.abs(x1).max())
                 return r, scale, bool(Tk.min() > 0.0)
@@ -502,7 +509,7 @@ def _implicit_radiation(X, load, K, M, dK, dM, rad: _Rad | None, free, indptr, i
                 return tb if rf is None else radiation_tangent(rf, Tfull, fm, x1, tb, free, indptr, indices, theta)
 
             try:
-                Xn[:, k], it, _ = newton(x0, residual, tangent, solve)
+                Xn[:, k], it, _ = newton(x0, residual, tangent, solve, picard=cond is not None)
             except NonlinearError as e:
                 solve.release()
                 raise NonlinearError(f"load case {names[k]!r}, step {step}: {e}") from None

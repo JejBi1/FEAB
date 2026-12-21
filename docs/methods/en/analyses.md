@@ -76,11 +76,13 @@ ready-made solver, not our own equation solver.
 - Boundary conditions ("support" domain): `temperature` (prescribed, eliminated), `convection` (film in the matrix),
   `radiation` (emissivity 0..1, ambient (sink) temperature in degC; nonlinear), `cavity_radiation` (radiation between faces
   with view factors and shadowing, optionally open to space; nonlinear, see [kernel: cavity_radiation](kernel.md#cavity_radiation)).
-- Loads of a case: `heat_flux` [W/m^2], `heat_flow` [W, spread by area], `heat_generation` [W in parts, uniform per volume].
+- Loads of a case: `heat_flux` [W/m^2], `heat_flow` [W, spread by area], `heat_generation` [W in parts, uniform per volume],
+  `solar_load` (sunlight, [kernel: solar_load](kernel.md#solar_load)). Shell parts: [shells: shell_heat](shells.md#shell_heat).
 - Settings: none. Results: T [degC], q [W/m^2] (from mW/mm^2), heat flows [W] per condition, positive into the body.
 - Newton: start at the highest known temperature (prescribed, film and radiation ambients) on every free node.
   A backtracking line search halves the step until the residual falls and no face point is at or below 0 K.
-  Converged when |r|_1 / (sum |b| + sum |K T| + sum |f_r|) <= 1e-10 and the last correction <= 1e-6 K; at most 50 iterations.
+  It also takes only steps on which |r|_1 falls.
+  Converged when |r|_1 / (sum |b| + sum |K T| + sum |f_r| + the gross radiation heat of the faces) <= 1e-10 and the last correction <= 1e-6 K; at most 50 iterations.
   `info["nonlinear"]`: iterations and residual per case, number of factorizations.
 - `radiation` is to a large ambient that the face sees completely (view factor 1). Radiation between the faces of the model
   is `cavity_radiation`: its tangent is dense, so the Newton correction comes from GMRES with the factored sparse tangent as

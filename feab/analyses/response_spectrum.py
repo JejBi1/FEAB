@@ -22,7 +22,7 @@ import numpy as np
 
 from feab.analyses import _response as rsp
 from feab.analyses._response import (CONSTRAINTS, INHERIT_SUPPORTS, INPUTS, OPTIONAL_INPUTS, PHYSICS, PROBES,  # noqa: F401
-                                     TEXT_SETTINGS, attach)
+                                     SHELL_BASIS, TEXT_SETTINGS, attach, build)
 from feab.analyses.harmonic import _columns
 from feab.discrete import DiscreteModel
 from feab.kernel.recovery import von_mises
@@ -63,12 +63,12 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     phi_r = sysm.basis(phi)                                               # the mode shapes in the unknowns
     p = phi_r.T @ L                                                       # (k, m) modal load per unit base acceleration
     R, plan = sysm.static_correction(L, phi_r, lam, p, budget_gb)
-    Sphi, SR = rsp.modal_stresses(dm, phi), rsp.modal_stresses(dm, R)
+    Sphi, SR = sysm.stresses(phi, phi_r), sysm.stresses(R, sysm.R_red)   # (ns, 6, k): shells top, bottom
     w = np.sqrt(lam)
     fj = w / (2 * np.pi)
     rho = cqc_rho(w, float(s["damping"])) if s["combination"] == "cqc" else None
     n, nc = len(dm.nodes), len(dm.case_names)
-    U2, S2 = np.zeros((3 * n, nc)), np.zeros((n, 6, nc))
+    U2, S2 = np.zeros((3 * n, nc)), np.zeros((sysm.layers * n, 6, nc))
     space = sysm.space
     nb = space.n_bolts
     if nb:
@@ -76,7 +76,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         B2 = np.zeros((nb, len(rsp.bd.COMPONENTS), nc))
     pr = Probes.of(dm)
     if pr is not None:
-        phi_p, R_p, Sphi_p, SR_p = pr.vectors(phi), pr.vectors(R), pr.nodal(Sphi), pr.nodal(SR)
+        phi_p, R_p, Sphi_p, SR_p = pr.vectors(phi), pr.vectors(R), pr.nodal(Sphi[:n]), pr.nodal(SR[:n])
         Pu2, Pa2, PS2 = np.zeros((len(pr), 3, nc)), np.zeros((len(pr), 3, nc)), np.zeros((len(pr), 6, nc))
     for i, (k, e, _) in enumerate(cols):
         tb = np.asarray(e["table"], float)
@@ -102,7 +102,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
             "dof": int(dm.ndof), "plan": plan, "times_s": {"total": round(time.perf_counter() - t0, 3)}}
     merge_info(info, dm.info)
     add_warnings(info, "static correction factor", sysm)
-    fields = {"u_mm": np.linalg.norm(U, axis=1), "von_mises_MPa": von_mises(S)}
+    fields = {"u_mm": np.linalg.norm(U, axis=1), "von_mises_MPa": sysm.worst(von_mises(S).T).T}
     probes = {}
     if pr is not None:
         PS = np.sqrt(PS2)

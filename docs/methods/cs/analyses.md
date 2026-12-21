@@ -76,11 +76,13 @@ jednou a znovu se rozkládají jen hodnoty (`Factorization.refactor`, s pravidle
 - Okrajové podmínky (doména „support“): `temperature` (předepsaná, vyloučená), `convection` (film v matici),
   `radiation` (emisivita 0..1, teplota okolí (jímky) v °C; nelineární), `cavity_radiation` (sálání mezi plochami s činiteli
   osálání a stíněním, volitelně otevřené do vesmíru; nelineární, viz [jádro: cavity_radiation](kernel.md#cavity_radiation)).
-- Zatížení stavu: `heat_flux` [W/m^2], `heat_flow` [W, rozdělený podle plochy], `heat_generation` [W v dílech, rovnoměrně v objemu].
+- Zatížení stavu: `heat_flux` [W/m^2], `heat_flow` [W, rozdělený podle plochy], `heat_generation` [W v dílech, rovnoměrně v objemu],
+  `solar_load` (slunce, [jádro: solar_load](kernel.md#solar_load)). Skořepiny: [skořepiny: shell_heat](shells.md#shell_heat).
 - Nastavení: žádná. Výsledky: T [°C], q [W/m^2] (z mW/mm^2), tepelné toky [W] podle podmínek, kladné do tělesa.
 - Newton: začíná na nejvyšší známé teplotě (předepsané, okolí filmů a sálání) ve všech volných uzlech.
   Zpětné hledání na přímce půlí krok, dokud reziduum neklesne a žádný bod plochy není na 0 K nebo pod ní.
-  Konvergence: |r|_1 / (součet |b| + součet |K T| + součet |f_r|) <= 1e-10 a poslední oprava <= 1e-6 K; nejvýše 50 iterací.
+  Bere jen kroky, při kterých klesne i |r|_1.
+  Konvergence: |r|_1 / (součet |b| + součet |K T| + součet |f_r| + hrubé teplo sálání ploch) <= 1e-10 a poslední oprava <= 1e-6 K; nejvýše 50 iterací.
   `info["nonlinear"]`: iterace a reziduum podle stavů, počet rozkladů.
 - `radiation` je do velkého okolí, které plocha vidí celé (činitel osálání 1). Sálání mezi plochami modelu je
   `cavity_radiation`: jeho tečná matice je plná, takže Newtonova oprava je z GMRES s faktorizovanou řídkou tečnou maticí jako

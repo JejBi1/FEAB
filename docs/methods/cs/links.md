@@ -62,12 +62,12 @@ Tuhé tvary volného tělesa se vynechají. Statická korekce používá jeden r
 Jedna modální analýza slouží více odezvovým analýzám. Změna modální analýzy (tvary, síť, materiál) udělá odezvy přes klíč mezipaměti neaktuálními.
 
 ### Vnitřní postup
-- Role `basis`, typ `modal` (`INPUTS = {"basis": "modal"}`); příkaz `link_analysis(analysis, "basis", source)`.
+- Role `basis`, typ `modal` nebo `shell_modal` (`INPUTS = {"basis": "modal | shell_modal"}`; [skořepiny: shell_response](shells.md#shell_response)); příkaz `link_analysis(analysis, "basis", source)`.
 - Info výsledku zaznamená počet tvarů, f_max a efektivní hmoty báze.
 - Báze musí patřit ke stejné síti; jiná pojmenovaná síť se odmítne ([mesh_transfer](#mesh_transfer)).
 
 ### Kontroly
-- Vazba musí mířit na modální analýzu (ani ne na shell_modal). Každá vazba se kontroluje proti typu, který její vstup
+- Vazba musí mířit na analýzu `modal` nebo `shell_modal`. Každá vazba se kontroluje proti typu, který její vstup
   uvádí (`INPUTS`), při `link_analysis` a znovu před výpočtem (soubor projektu může obsahovat jakoukoli vazbu).
 - Báze nesmí mít posuv ve stupních volnosti, které odezvová analýza drží (stejné podpory).
 - Varování pod 90 % hmoty v buzeném směru.
@@ -75,7 +75,7 @@ Jedna modální analýza slouží více odezvovým analýzám. Změna modální 
 ### Ověření
 `tests/test_response.py::test_links_are_checked` (chybějící vazba „needs a link basis“, neznámá role „no input“);
 `test_project_graph_for_the_window` (vazba Modal -> H s rolí basis v grafu projektu);
-`tests/test_session.py::test_a_link_needs_a_source_of_the_named_type` (zdroj static a shell_modal je odmítnut).
+`tests/test_session.py::test_a_link_needs_a_source_of_the_named_type` (zdroj static a twod_modal je odmítnut).
 
 ### Zdroje
 1. R. E. Cornwell, R. R. Craig, C. P. Johnson: On the application of the mode-acceleration method to structural engineering problems. Earthquake Engineering and Structural Dynamics 11 (5), 679-688, 1983.

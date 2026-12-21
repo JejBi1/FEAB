@@ -73,6 +73,8 @@ def layup_cards(li: int, lay: dict, elset: str, off: float, mat_labels: dict) ->
 
 def write_deck(dm, path: str | Path, procedure: str, modes: int = 10, title: str = "") -> dict:
     """Deck of `procedure` 'static' (one *STATIC step per load case) or 'modal' (*FREQUENCY, `modes` modes)."""
+    if np.any(dm.arrays.get("dT", 0.0)):
+        raise DeckError("temperatures of shells are not written to the CalculiX deck: use the own solver (solver 'feab')")
     if dm.ncomp != 6 or "shell_tris" not in dm.arrays:
         raise DeckError("the shell deck needs a shell discrete model (6 DOFs per node)")
     tris = dm.arrays["shell_tris"]

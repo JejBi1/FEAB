@@ -191,16 +191,76 @@ def conductance_blocks(v: np.ndarray, w: np.ndarray) -> np.ndarray:
     return w[:, None, None] * v[:, :, None] * v[:, None, :]
 
 
-def assemble(nodes, tets, mat_of, Ktab, cap, fixed, g, film_tris=None, film_h=None, capacity=True, couple=None):
+class ShellHeat:
+    """Heat conduction in thin parts (shells) on tri6 faces: one temperature through the thickness, in-plane conduction.
+
+    K_ij = int grad_s N_i . kt grad_s N_j dA (6-point rule, `kt` (m, 3, 3) = the conductivity tensor times the thickness [mW/K],
+    of a layup the sum over its plies; grad_s = the gradient in the surface), M_ij = c int N_i N_j dA with c (m,) = rho cp t
+    [mW s/(mm^2 K)]. `t` (m,) = the thickness, for the flux per section area."""
+
+    def __init__(self, nodes, tris, kt, cap, t):
+        self.nodes, self.tris = nodes, np.asarray(tris, np.int64)
+        self.kt, self.cap, self.t = np.asarray(kt, float), np.asarray(cap, float), np.asarray(t, float)
+        G, da = self._gradients(TRI_GAUSS6)
+        self.K = np.einsum("kq,kqic,kcd,kqjd->kij", da * TRI_W6, G, self.kt, G, optimize=True)
+        self.M = face_mass(nodes, self.tris) * self.cap[:, None, None]
+
+    def _gradients(self, rs):
+        """Surface gradients (k, q, 6, 3) of the shape functions at the points rs (q, 2) and |x_r x x_s| (k, q)."""
+        dN = np.stack([tri6_dN(r, s) for r, s in rs])                     # (q, 2, 6)
+        A = np.einsum("qai,kic->kqac", dN, self.nodes[self.tris])         # the tangents x_r, x_s
+        g = np.einsum("kqac,kqbc->kqab", A, A)
+        det = g[..., 0, 0] * g[..., 1, 1] - g[..., 0, 1] ** 2
+        if not (det > 0).all():
+            raise ElementError("degenerate shell element (zero area)")
+        return np.einsum("qai,kqab,kqbc->kqic", dN, np.linalg.inv(g), A, optimize=True), np.sqrt(det)
+
+    def select(self, mask) -> "ShellHeat":
+        out = object.__new__(ShellHeat)
+        out.nodes = self.nodes
+        for k in ("tris", "kt", "cap", "t", "K", "M"):
+            setattr(out, k, getattr(self, k)[mask])
+        return out
+
+    def lumped(self) -> np.ndarray:
+        """HRZ lumped capacity (n,): the diagonal of the consistent one scaled to the capacity of the element."""
+        d = np.einsum("kii->ki", self.M)
+        d = d * (self.M.sum(axis=(1, 2)) / np.maximum(d.sum(axis=1), 1e-300))[:, None]
+        return np.bincount(self.tris.ravel(), d.ravel(), minlength=len(self.nodes))
+
+    def flux(self, T: np.ndarray) -> np.ndarray:
+        """(k, 6, 3, nc) heat flux per section area at the nodes of every element (linear from three inner points)."""
+        rs = np.array([[1, 1], [4, 1], [1, 4]]) / 6.0
+        G, _ = self._gradients(rs)
+        q = -np.einsum("kcd,kqid,kin->kqcn", self.kt / self.t[:, None, None], G, T[self.tris], optimize=True)
+        corner = np.array([[5, -1, -1], [-1, 5, -1], [-1, -1, 5]]) / 3.0
+        ex = np.vstack([corner, 0.5 * (corner[[0, 1, 2]] + corner[[1, 2, 0]])])
+        return np.einsum("iq,kqcn->kicn", ex, q)
+
+    def heat(self, T: np.ndarray) -> np.ndarray:
+        """K T (n, nc)."""
+        r = np.einsum("kij,kjn->kin", self.K, T[self.tris])
+        return np.stack([np.bincount(self.tris.ravel(), r[..., c].ravel(), minlength=len(T)) for c in range(T.shape[1])], axis=1)
+
+
+def _pairs(conn):
+    a, b = np.triu_indices(conn.shape[1])
+    ca, cb = conn[:, a].ravel(), conn[:, b].ravel()
+    return np.minimum(ca, cb), np.maximum(ca, cb)
+
+
+def assemble(nodes, tets, mat_of, Ktab, cap, fixed, g, film_tris=None, film_h=None, capacity=True, couple=None,
+             shell: ShellHeat | None = None):
     """-> (free, indptr, indices, dK, dM | None, rhs_g). Film faces (convection) are added to K (h * int N N), `couple` =
-    (conn, v, w) of `gap_conductance` (contact conductance between faces that share no element) too."""
+    (conn, v, w) of `gap_conductance` (contact conductance between faces that share no element) and `shell` (thin parts)
+    too."""
     nn = len(nodes)
     free = free_numbering(fixed)
-    pairs = None
-    if couple is not None and len(couple[0]):
-        a, b = np.triu_indices(couple[0].shape[1])
-        ca, cb = couple[0][:, a], couple[0][:, b]
-        pairs = (np.minimum(ca, cb), np.maximum(ca, cb))
+    extra = [_pairs(couple[0])] if couple is not None and len(couple[0]) else []
+    coupled = bool(extra)
+    if shell is not None:
+        extra.append(_pairs(shell.tris))
+    pairs = tuple(np.concatenate([e[i] for e in extra]) for i in range(2)) if extra else None
     nptr, ncol = node_pattern(nn, tets, pairs)
     indptr, indices = dof_pattern(nn, nptr, ncol, free, 1)
     del nptr, ncol
@@ -221,8 +281,12 @@ def assemble(nodes, tets, mat_of, Ktab, cap, fixed, g, film_tris=None, film_h=No
     if film_tris is not None and len(film_tris):
         H = face_mass(nodes, film_tris) * np.asarray(film_h, float)[:, None, None]
         add_blocks(film_tris.astype(np.int64), H, free, g, indptr, indices, dK, rhs_g)
-    if pairs is not None:
+    if coupled:
         add_blocks(couple[0], conductance_blocks(couple[1], couple[2]), free, g, indptr, indices, dK, rhs_g)
+    if shell is not None:
+        add_blocks(shell.tris, shell.K, free, g, indptr, indices, dK, rhs_g)
+        if capacity:                                          # no M term of the prescribed temperatures (as the tets)
+            add_blocks(shell.tris, shell.M, free, np.zeros(nn), indptr, indices, dM, np.zeros(nf))
     return free, indptr, indices, dK, (dM if capacity else None), rhs_g
 
 
@@ -286,8 +350,9 @@ def _recover_scatter(tets, start, count, EDGES, qc_all, r_all, Q, cnt, R, own, n
                             Q[n, a, k] += 0.5 * (qc[EDGES[i - 4, 0], a, k] + qc[EDGES[i - 4, 1], a, k])
 
 
-def recover(nodes, tets, mat_of, Ktab, T: np.ndarray):
-    """T (n, nc) -> nodal heat flux q = -k grad T (n, 3, nc) [mW/mm^2] and the conduction heat K T (n, nc) [mW]."""
+def recover(nodes, tets, mat_of, Ktab, T: np.ndarray, shell: ShellHeat | None = None):
+    """T (n, nc) -> nodal heat flux q = -k grad T (n, 3, nc) [mW/mm^2] (the mean of the elements at the node, solid and shell)
+    and the conduction heat K T (n, nc) [mW]."""
     nn, nc = T.shape
     Q = np.zeros((nn, 3, nc))
     cnt = np.zeros(nn, np.int64)
@@ -299,6 +364,13 @@ def recover(nodes, tets, mat_of, Ktab, T: np.ndarray):
     for s, c in parts:
         _recover_batch(nodes, tets64, s, c, mat64, Ktab, T, TET_DN4, TET_W4, TET_EXTRAP, qc, r)
         _recover_scatter(tets64, s, c, TET_EDGES, qc, r, Q, cnt, R, own, nt)
+    if shell is not None:
+        qs, at = shell.flux(T), shell.tris.ravel()
+        for a in range(3):
+            for k in range(nc):
+                Q[:, a, k] += np.bincount(at, qs[:, :, a, k].ravel(), minlength=nn)
+        cnt += np.bincount(at, minlength=nn)
+        R += shell.heat(T)
     used = cnt > 0
     Q[used] /= cnt[used, None, None]
     return Q, R
