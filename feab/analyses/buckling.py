@@ -51,6 +51,9 @@ class BucklingError(RuntimeError):
     pass
 
 
+STATE = ("base_U", "base_U0", "base_beam_N", "base_beam_N0", "base_dT", "base_alpha")    # the arrays of the state, see `attach`
+
+
 def attach(dm: DiscreteModel, inputs: dict, error: type[Exception] = BucklingError) -> None:
     """Copy the prestressed state (displacements of one case, its temperature change) into the discrete model.
     Shared with the prestressed `modal` (which passes its own `error`); nothing is done when no `base_state` is linked."""

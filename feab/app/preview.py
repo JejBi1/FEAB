@@ -7,7 +7,7 @@ import numpy as np
 
 from feab.app.session import CommandError, Session, command
 from feab.mesh import MeshError
-from feab.mesh.preview import Preview, make_preview, match_faces
+from feab.mesh.preview import Preview, changed_in_place, faces_key, make_preview, match_faces, preview_by_key
 from feab.model import Geometry, SchemaError, dump, load
 
 
@@ -41,31 +41,46 @@ def cached_preview_of(self: Session) -> Preview | None:
         return None
 
 
+LOST_FACE = 0            # the face number of a selection that lost all its faces: no face has it (an empty list = all outer faces)
+
+
 @command
 def replace_geometry(self: Session, kind: str = "step", path: str = "", boxes: list | None = None) -> dict:
     """Replace the geometry (a changed STEP file or boxes) and keep the set-up: every face number of the selections and
     of the mesh imprints is mapped to the face of the new geometry at the same place (centroid within 5 % of the model
     size, normal within about 25 deg, area within a factor 2, `feab.mesh.preview.match_faces`). Returns the mapping, the
-    faces without a match (their selections lose them: check them) and the changed selections. Curve and point numbers
-    are not remapped."""
-    old = preview_of(self)
-    before = dump(self.project.geometry)
+    faces without a match (their selections lose them: check them) and the changed selections. A selection that loses every
+    face gets the face number 0 (it selects nothing, the check and the solver report it). A STEP file changed in place is
+    compared with its former content. Curve and point numbers are not remapped."""
+    before, noted = dump(self.project.geometry), self.project.faces_key
+    try:
+        former = changed_in_place(noted, before, self.base)
+    except OSError:
+        former = bool(noted)                                  # the old file is gone: its preview may still be in the cache
+    old = preview_by_key(noted.partition(":")[2], self.workdir) if former else preview_of(self)
     self.set_geometry(kind=kind, path=path, boxes=boxes)
     try:
         new = preview_of(self)
     except CommandError:
         self.project.geometry = load(Geometry, before, "geometry")
         raise
+    self.project.faces_key = faces_key(dump(self.project.geometry), self.base) if noted else ""
+    if old is None:
+        used = [s.name for s in self.project.selections if s.faces]
+        return {"mapping": {}, "unmatched_faces": [], "changed_selections": [], "selections_without_faces": [], "faces_old": None,
+                "faces_new": len(new.faces),
+                "warning": "the geometry file was changed in place and its former faces are not known any more: the face numbers "
+                           "were kept as they are and can now mean other faces; check the selections " + ", ".join(map(repr, used))}
     lo, hi = (np.array(b) for b in new.bbox())
     mapping, lost = match_faces(old.faces, new.faces, float(np.linalg.norm(hi - lo)) or 1.0)
     changed, emptied = [], []
     for sel in self.project.selections:
         if sel.faces:
-            faces = [mapping[f] for f in sel.faces if f in mapping]
+            faces = [mapping[f] for f in sel.faces if f in mapping] or [LOST_FACE]
             if faces != sel.faces:
                 changed.append(sel.name)
-                if not faces:
-                    emptied.append(sel.name)
+            if faces == [LOST_FACE]:
+                emptied.append(sel.name)
             sel.faces = faces
     for ms in [self.project.mesh, *self.project.meshes.values()]:
         ms.imprints = [im for im in ms.imprints if im.face in mapping]
@@ -74,7 +89,14 @@ def replace_geometry(self: Session, kind: str = "step", path: str = "", boxes: l
     out = {"mapping": {str(k): v for k, v in sorted(mapping.items())}, "unmatched_faces": lost,
            "changed_selections": changed, "selections_without_faces": emptied, "faces_old": len(old.faces),
            "faces_new": len(new.faces)}
+    notes = []
     if lost:
-        out["warning"] = (f"{len(lost)} face(s) of the old geometry have no counterpart: they are removed from the selections; "
-                          "check the selections " + ", ".join(repr(n) for n in changed))
+        notes.append(f"{len(lost)} face(s) of the old geometry have no counterpart: they are removed from the selections; "
+                     "check the selections " + ", ".join(repr(n) for n in changed))
+    if emptied:
+        notes.append("no face is left in the selections " + ", ".join(map(repr, emptied)) + ": choose their faces again")
+    if curves := [s.name for s in self.project.selections if s.edges or s.points]:
+        notes.append("curve and point numbers are not remapped: check the selections " + ", ".join(map(repr, curves)))
+    if notes:
+        out["warning"] = "; ".join(notes)
     return out

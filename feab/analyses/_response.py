@@ -32,7 +32,7 @@ from __future__ import annotations
 import numpy as np
 
 from feab import discrete
-from feab.analyses import _shell, _shell_space
+from feab.analyses import _shell, _shell_space, buckling
 from feab.analyses._space import Space
 from feab.discrete import DiscreteModel
 from feab.kernel.recovery import recover
@@ -40,6 +40,9 @@ from feab.kernel.solver import Factorization, Upper
 from feab.post import bolt_dynamics as bd
 from feab.post.sine import loglog  # noqa: F401  (the table interpolation of the excitations: rsp.loglog)
 from feab.model.units import G  # noqa: F401  (rsp.G of the response analyses)
+
+BASIS_TOL = 1e-4         # `System.check_basis`: relative residual and modal mass of the basis on this model
+BASIS_BACKWARD = 1e-10   # ... or this backward error (low modes of a finely divided model: rounding of K)
 
 DAMPING = {"damping": 0.01, "eta": 0.0, "rayleigh_a": 0.0, "rayleigh_b": 0.0}
 # declarations of the response analysis modules (harmonic, random_vibration, response_spectrum import them)
@@ -112,6 +115,7 @@ def attach(dm: DiscreteModel, inputs: dict) -> None:
     dm.info["basis"] = {"modes": int(keep.sum()), "f_max_Hz": float(np.sqrt(basis.eigenvalues[keep].max()) / (2 * np.pi)) if keep.any() else 0.0,
                         "total_mass": [float(x) for x in basis.total_mass[:3]],
                         "effective_mass": [float(x) for x in np.asarray(basis.effective_mass)[keep, :3].sum(axis=0)]}
+    dm.arrays.update(getattr(basis, "prestress", None) or {})    # a prestressed basis: K + K_G here too (`System`)
     if here:
         dm.info["bolt_preload"] = bolt_preload(dm, here, inputs.get("base_state"))
     if getattr(basis, "T", None) is not None:          # the basis at temperature-dependent materials: its E(T), nu(T)
@@ -169,16 +173,18 @@ def residual_factor(s: dict, om: float):
     return 1.0 if d == 0.0 else 1.0 / (1.0 + 1j * d)
 
 
-def grid(s: dict, lam: np.ndarray, zeta_eff: float, dense: bool) -> np.ndarray:
-    """Frequency points: a log or linear grid plus points around every mode (resonance, half-power points)."""
+def grid(s: dict, lam: np.ndarray, dense: bool) -> np.ndarray:
+    """Frequency points: a log or linear grid plus points around every mode (resonance, half-power points), spaced by the
+    damping ratio of the mode from all the damping settings: zeta + eta / 2 + a / (2 w) + b w / 2."""
     f0, f1, npts = float(s["f_min"]), float(s["f_max"]), int(s["points"])
     if not 0 < f0 < f1:
         raise ResponseError("0 < f_min < f_max is required")
     base = np.geomspace(f0, f1, npts) if s.get("spacing", "log") == "log" else np.linspace(f0, f1, npts)
     fj = np.sqrt(np.maximum(lam, 0)) / (2 * np.pi)
-    z = max(zeta_eff, 1e-4)
+    w = np.sqrt(np.maximum(lam, 1e-300))
+    z = np.maximum(float(s["damping"]) + 0.5 * float(s["eta"]) + 0.5 * float(s["rayleigh_a"]) / w + 0.5 * float(s["rayleigh_b"]) * w, 1e-4)
     x = np.tan(np.linspace(-1.45, 1.45, 41)) * 2 if dense else np.array([-3, -1, -0.5, 0, 0.5, 1, 3.0])
-    extra = (fj[:, None] * (1 + z * x[None, :])).ravel()
+    extra = (fj[:, None] * (1 + z[:, None] * x[None, :])).ravel()
     f = np.unique(np.concatenate([base, extra[(extra >= f0) & (extra <= f1)]]))
     return f
 
@@ -198,6 +204,30 @@ class System:
         self.warnings: list[str] = []                      # of the factorizations made here (`add_warnings(info, label, self)`)
         self.dM = sp_.consistent_mass() if mass else None
         self.R_red: np.ndarray | None = None               # the static correction in the unknowns (bolt forces)
+        if "base_U" in dm.arrays:                          # the stress stiffening of a prestressed basis
+            self.dK = self.dK + buckling.prestress(dm, sp_)[0]
+        if "phi" in dm.arrays:
+            self.check_basis(dm.arrays["phi"], dm.arrays["lam"])
+
+    def check_basis(self, phi: np.ndarray, lam: np.ndarray) -> None:
+        """The modes of the basis are modes of this model: K phi = lam M phi and phi^T M phi = 1 with its own K and M (other
+        masses, springs, supports, materials or bolts than the modal analysis would give a wrong response without a sign)."""
+        if not len(lam):
+            return
+        K, M = Upper(self.nf, self.indptr, self.indices, self.dK), self.M()
+        V = self.basis(phi)
+        KV, MV = K @ V, M @ V
+        size = np.maximum(np.linalg.norm(KV, axis=0), lam * np.linalg.norm(MV, axis=0))
+        res = np.linalg.norm(KV - MV * lam, axis=0) / np.maximum(size, 1e-300)
+        back = res * size / np.maximum((K.norm1() + lam * M.norm1()) * np.linalg.norm(V, axis=0), 1e-300)
+        mass = np.abs(np.einsum("ij,ij->j", V, MV) - 1.0)
+        bad = ((res > BASIS_TOL) & (back > BASIS_BACKWARD)) | (mass > BASIS_TOL)
+        if bad.any():
+            j = int(np.flatnonzero(bad)[0])
+            raise ResponseError(f"the modal basis is not of this model (mode {j + 1}, {np.sqrt(lam[j]) / (2 * np.pi):.4g} Hz: residual "
+                                f"{res[j]:.1e}, modal mass {float(V[:, j] @ MV[:, j]):.4g}): the masses, "
+                                "springs, supports, connections and materials must be those of the modal analysis. Leave the supports "
+                                "and connections of this analysis empty to take them from it")
 
     def M(self) -> Upper:
         if self.dM is None:

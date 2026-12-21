@@ -1136,9 +1136,13 @@ class MainWindow(QMainWindow):
 
     def replace_geometry_dialog(self) -> None:
         p, _ = QFileDialog.getOpenFileName(self, i18n.tr("Replace Geometry (STEP)"), "", "STEP (*.step *.stp)")
-        if p and self._run_cmd(lambda: self.session.run("replace_geometry", path=p), i18n.tr("Geometry replaced: {name}", name=Path(p).name)):
+        out: dict = {}
+        if p and self._run_cmd(lambda: out.update(self.session.run("replace_geometry", path=p)),
+                               i18n.tr("Geometry replaced: {name}", name=Path(p).name)):
             self._clear_picks()
             self.refresh_all(reset_view=True, forget=True)
+            if out.get("warning"):
+                QMessageBox.warning(self, "FEAB", out["warning"])
 
     def _on_measure_toggled(self, on: bool) -> None:
         if on and self.btn_probe.isChecked():

@@ -8,7 +8,7 @@ napětí, síly v řezu, odhad chyby, submodely a posouzení plasticity. Kód: `
 ## combinations
 
 ### Účel
-Kombinace zatěžovacích stavů lineární statické analýzy: uživatelské kombinace (součinitel pro každý stav) a kombinace
+Kombinace zatěžovacích stavů lineární statické analýzy (`static`, `shell_static`): uživatelské kombinace (součinitel pro každý stav) a kombinace
 podle EN 1990 vytvořené z kategorie zatížení každého stavu.
 
 ### Metoda
@@ -35,14 +35,18 @@ nebo tři čísla), mimořádné A; proměnné stavy jedné vylučovací skupiny
   SLS characteristic, SLS frequent, SLS quasi-permanent) a `replace` odstraní jen je.
 - Nulové součinitele se vynechají; stejné kombinace se vytvoří jednou; nejvýše 2000.
 - Síly šroubů a zpráva o svěrné síle se nekombinují (info ponechá stavy).
+- `shell_static` (vlastní řešič): nejdřív se složí posuvy a výsledky se počítají z nich. Napětí obou povrchů, porušení
+  vrstev, síly v prutech a momentové reakce kombinace tak patří součtu zatížení.
 
 ### Kontroly
-- Kombinace mimo `static`, s neznámým stavem, bez součinitele nebo se jménem stavu či jiné kombinace:
+- Kombinace mimo `static` a `shell_static`, u `shell_static` s řešičem calculix, s neznámým stavem, bez součinitele nebo se jménem stavu či jiné kombinace:
   `DiscretizationError` / `CommandError`.
 - Třída psi, která není v tabulce a nejsou to tři čísla v 0 ... 1: `CombinationError`.
 
 ### Ověření
 - `tests/test_combinations.py::test_a_combination_is_the_superposition_of_its_cases`: U, S, von Mises a reakce.
+- `tests/test_shell_own.py::test_a_combination_of_shell_cases_is_the_case_of_the_combined_loads`: vrstvená deska se
+  žebrem, kombinace se rovná stavu s násobenými zatíženími (napětí 1e-8, rezerva první vrstvy 1e-6).
 - `test_en1990_uls_and_sls_factors`, `test_en1990_610ab_accidental_and_exclusive_groups`: součinitele výrazů.
 - `test_session_generates_combinations_and_the_envelope_names_the_governing_case`.
 
@@ -456,7 +460,8 @@ a kvalifikačním součinitelem, rozhodující stav každého dílu a nejmenší
   Rezerva >= 0 vyhovuje.
 - Kvazistatická zatížení: statické stavy 1 g ve směrech +x, +y, +z (`unit_cases`); zrychlení (gx, gy, gz) [g] má tenzor
   napětí gx S_x + gy S_y + gz S_z (superpozice) a z něj napětí von Mises. Generované vektory (`qsl_vectors`): osové +-a
-  s příčným l v `directions` směrech příčné roviny, samotné osové +-a a samotné příčné l.
+  s příčným l v `directions` směrech příčné roviny (výchozí 36: nejhorší směr mezi dvěma z nich přidá nejvýše 0,4 %;
+  8 směrů 7,6 %), samotné osové +-a a samotné příčné l.
 
 ### Proč tato volba
 - Součinitele projektu závisí na způsobu ověření (kvalifikační nebo protoletový model, zkouška nebo jen výpočet) podle
@@ -471,6 +476,7 @@ a kvalifikačním součinitelem, rozhodující stav každého dílu a nejmenší
 - `exclude` = výběry, jejichž uzly a uzly do vzdálenosti `exclude_radius` mm se nepočítají (singularity napětí
   u podpor a bodových zatížení); `parts` omezí tabulku.
 - Díl, jehož materiál nemá Re nebo Rm, nedostane rezervu, jen poznámku.
+- Uzel na rozhraní dvou dílů se posuzuje jednou pro každý díl, pokaždé s napětím a pevností tohoto dílu.
 
 ### Kontroly
 - Součinitel menší než 1: `CommandError`. `unit_cases` bez x, y a z nebo bez axial_g / lateral_g: `CommandError`.
@@ -480,7 +486,8 @@ a kvalifikačním součinitelem, rozhodující stav každého dílu a nejmenší
 - `tests/test_margins.py`: tyč na posuvných podporách v rovnoměrném tahu (sigma = F / A přesně): obě rezervy na 1e-9
   s FOSY 1,25, FOSU 1,4, KM 1,1; totéž s KQ 1,25 nevyhoví; QSL 7,5 g osově s 3 g příčně z jednotkových stavů:
   rozhodující napětí 7,5 sigma_1 a jeho rezerva na 1e-9, 26 vektorů zatížení; vyloučení zatížené plochy; vektory QSL
-  a rozhodující řádek.
+  a rozhodující řádek; ohřátý hliník na oceli: největší napětí a rezerva každého dílu z jeho vlastních prvků, v obou
+  pořadích dílů.
 
 ### Zdroje
 1. ECSS-E-ST-32-10C Rev.2: Space engineering - Structural factors of safety for spaceflight hardware. ESA-ESTEC, 2019.
@@ -542,13 +549,16 @@ Posouzení prutů ocelového rámu ve tvaru EN 1993-1-1 z vyřešené analýzy `
 průřezu, vzpěr a klopení a jejich interakce, pro každý prut a zatěžovací stav.
 
 ### Metoda
-- Pro každý prut a stav: N_Ed = největší tlak po délce prutu, M_y,Ed a M_z,Ed = největší |M|, V_Ed = největší |V|; psi =
-  poměr koncových momentů (menší ku většímu se znaménkem; žádný, když největší moment leží v poli).
+- Pro každý prut a stav: N_Ed = největší tlak a největší tah po délce prutu, M_y,Ed a M_z,Ed = největší |M|, V_y,Ed a V_z,Ed =
+  největší |V| každého směru; psi = poměr koncových momentů (menší ku většímu se znaménkem; žádný, když největší moment leží v poli).
 - Třída (tabulka 5.2, eps = sqrt(235 / fy)): průřezy I (přečnívající pásnice 9 / 10 / 14 eps, stojina 72 / 83 / 124 eps
   v ohybu, 33 / 38 / 42 eps v tlaku), stěny RHS c = b - 3 t, CHS d / t <= 50 / 70 / 90 eps^2; ostatní tvary třída 3
-  předpokládána; třída 4 označena (účinné průřezy nejsou zahrnuty).
+  předpokládána; třída 4: účinný průřez I a RHS (EN 1993-1-5 4.4; I v ohybu k slabší ose: přečnívající část s největším
+  tlakem na volném okraji, k = 0,57 - 0,21 psi + 0,07 psi^2), ostatní tvary označeny.
 - Únosnosti: N_Rk = A fy, M_Rk = W_pl fy (třída 1, 2) nebo W_el fy (třída 3), V_pl,Rd = A_v fy / (sqrt 3 gamma_M0);
-  posouzení průřezu N / N_Rd + M_y / M_y,Rd + M_z / M_z,Rd <= 1 (6.2.1(7)), V / V_pl,Rd <= 1.
+  posouzení průřezu N / N_Rd + M_y / M_y,Rd + M_z / M_z,Rd <= 1 (6.2.1(7)) pro tlak i pro tah (N_Rd = A fy / gamma_M0),
+  V / V_pl,Rd <= 1 se smykovou plochou každého směru; nad V_pl,Rd / 2 momentová únosnost x (1 - (2 V / V_pl,Rd - 1)^2)
+  (6.2.8, pro celý průřez: na bezpečné straně).
 - Vzpěr (6.3.1): chi křivky podle tabulky 6.2, L_cr = k L (k pro každý prut, výchozí 1).
 - Klopení průřezů I (6.3.2.2): M_cr = C1 pi^2 E I_z / (k L)^2 sqrt(I_w / I_z + (k L)^2 G I_t / (pi^2 E I_z)),
   C1 = 1,88 - 1,40 psi + 0,52 psi^2 <= 2,70 (1,0 s největším momentem v poli), křivka podle tabulky 6.4; uzavřené a plné
@@ -566,7 +576,7 @@ průřezu, vzpěr a klopení a jejich interakce, pro každý prut a zatěžovac�
 - `feab/post/steel_check.py` (numerika, `chi_buckling` kalkulačky vzpěru), příkaz relace `steel_check` v
   `feab/app/evaluate.py` (jen čtení): fy = Re materiálu průřezu, G = E / (2 (1 + nu)), gamma_M0 = gamma_M1 = 1,0 (lze
   změnit); `buckling` {prut: {ky, kz, k_LT}}, `restrained` pruty bez klopení; zakřivené pruty se neposuzují.
-- Nezahrnuto: průřezy třídy 4, snížení fy tlustých částí (t > 40 mm), kroucení, místní zavedení zatížení, klopení
+- Nezahrnuto: třída 4 jiných tvarů než I a RHS, oslabený průřez u děr v tahu, snížení fy tlustých částí (t > 40 mm), kroucení, místní zavedení zatížení, klopení
   jednoose symetrických průřezů (z_j), boulení stojin ve smyku.
 
 ### Kontroly
@@ -579,6 +589,8 @@ průřezu, vzpěr a klopení a jejich interakce, pro každý prut a zatěžovac�
   (1e-6), chi_LT křivky a (1e-9); podepřený nosník má chi_LT = 1 a menší 6.61.
 - `test_section_classes_and_curves`: IPE 200 třída 1, štíhlý svařovaný I třída 4 (stojina), CHS 100 x 1,6 třída 2 v S235
   a třída 4 v S355, prut třídy 4 nevyhoví.
+- `test_tension_and_the_shear_of_the_weak_direction_count`: tah 0,8 s ohybem 0,5 dá 1,3; V_z proti A_v,z, V_y proti A_v,y; při
+  V = 0,75 V_pl,Rd klesne momentová únosnost na 3/4. `test_slender_flange_in_weak_axis_bending`: k ručně.
 
 ### Zdroje
 1. EN 1993-1-1:2005 Eurokód 3: Navrhování ocelových konstrukcí - Obecná pravidla a pravidla pro pozemní stavby (tabulky

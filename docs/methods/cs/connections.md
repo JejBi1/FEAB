@@ -426,12 +426,15 @@ mez kluzu a pevnosti šroubu a prokluz, pro každý FE šroub a zatěžovací st
 
 ### Metoda
 - Síly v každém stavu z rozdělení MKP podle [bolt_assessment](#bolt_assessment): F_SA (přírůstek síly ve šroubu),
-  F_PA = F_A - F_SA (odlehčení sevřených dílů), F_Q (příčná síla přes rovinu spoje).
+  F_PA = F_A - F_SA (odlehčení sevřených dílů), F_Q (příčná síla přes rovinu spoje), M_b (ohyb šroubu).
 - Předpětí: předpětí MKP F_V je jmenovité; F_V,max = (1 + Gamma) F_V, F_V,min = (1 - Gamma) F_V - F_Z - dF_th (Gamma
   rozptyl metody utahování, F_Z ztráta sednutím podle VDI 2230, pokud není zadaná, dF_th teplotní ztráta).
-- Kd = KM KP KQ. MoS_sep = F_V,min / (FOS_sep Kd F_PA) - 1 (F_PA > 0); MoS_y = Rp0,2 A_s / (F_V,max + FOSY Kd F_SA+) - 1;
-  MoS_u = Rm A_s / (F_V,max + FOSU Kd F_SA+) - 1; MoS_slip = mu q_F (F_V,min - Kd F_PA+) / (FOS_slip Kd F_Q) - 1 (mu > 0).
+- Kd = KM KP KQ. MoS_sep = F_V,min / (FOS_sep Kd F_PA) - 1 (F_PA > 0); MoS_y = 1 / sqrt((sigma / Rp0,2)^2 + 3 (tau / Rp0,2)^2) - 1,
+  sigma = (F_V,max + FOSY Kd F_SA+) / A_s + FOSY Kd |M_b| / W_s, tau = FOSY Kd F_Q / A_s; MoS_u stejně s Rm a FOSU;
+  W_s = pi d_s^3 / 32, d_s = sqrt(4 A_s / pi); MoS_slip = mu q_F (F_V,min - Kd F_PA+) / (FOS_slip Kd F_Q) - 1 (mu > 0).
   Předpětí se součiniteli nenásobí (není to vnější zatížení).
+- tau = 0 jen tehdy, když F_Q přenese tření (zadané mu a MoS_slip >= 0). Bez součinitele tření, nebo když spoj proklouzne,
+  nese celou F_Q šroub (`F_Q_carried_by`), závit ve střižné rovině.
 
 ### Proč tato volba
 - Lineární MKP dá rozdělení sil ve spoji (součinitel zatížení Phi z tuhosti skutečných dílů); rezervy příručky pak
@@ -451,6 +454,7 @@ mez kluzu a pevnosti šroubu a prokluz, pro každý FE šroub a zatěžovací st
 ### Ověření
 - `tests/test_bolt_assessment.py::test_ecss_bolt_margins_by_hand`: dvě desky s M10 8.8, F_V 10 kN, F_A 4 kN, F_Q 500 N:
   čtyři rezervy ručně ze sil MKP na 1e-12; stav předpětí nemá rezervu rozevření ani prokluzu.
+- `test_a_bolt_without_friction_carries_the_transverse_force`: M8 8.8 s 20 kN příčně: bez tření záporná rezerva.
 
 ### Zdroje
 1. ECSS-E-HB-32-23A: Space engineering - Threaded fasteners handbook. ESA-ESTEC, 2010. (neověřeno)

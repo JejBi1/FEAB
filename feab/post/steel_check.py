@@ -1,13 +1,14 @@
 """Member checks of steel frames in the form of EN 1993-1-1 from the internal forces of a frame result.
 
-Per member and case (the largest values along the member: N_Ed compression, M_y,Ed, M_z,Ed, V_Ed; psi = the ratio of
+Per member and case (the largest values along the member: N_Ed compression, N_t,Ed tension, M_y,Ed, M_z,Ed, V_y,Ed, V_z,Ed; psi = the ratio of
 the end moments, the smaller over the larger with its sign):
 - cross-section class (Table 5.2, eps = sqrt(235 / fy)): I sections (flange outstand c = (b - tw - 2 r) / 2 against
   9 / 10 / 14 eps; web c = h - 2 tf - 2 r against 72 / 83 / 124 eps in bending, 33 / 38 / 42 eps when the member is in
   compression), RHS (c = b - 3 t, internal parts, the same limits), CHS / tube (d / t against 50 / 70 / 90 eps^2); other
   shapes: class 3 (elastic) assumed; class 4 (effective sections) is flagged, not covered;
-- resistances (6.2): N_Rk = A fy, M_Rk = W_pl fy (class 1, 2) or W_el fy (class 3), V_pl,Rd = A_v fy / sqrt 3 / gamma_M0;
-  cross-section check N / N_Rd + M_y / M_y,Rd + M_z / M_z,Rd <= 1 (6.2.1(7), conservative), V / V_pl,Rd <= 1;
+- resistances (6.2): N_Rk = A fy, M_Rk = W_pl fy (class 1, 2) or W_el fy (class 3), V_pl,Rd = A_v fy / sqrt 3 / gamma_M0 with
+  the shear area of each direction; cross-section check N / N_Rd + M_y / M_y,Rd + M_z / M_z,Rd <= 1 (6.2.1(7), conservative) for
+  compression and for tension (A fy), M_Rd x (1 - (2 V / V_pl,Rd - 1)^2) for V > V_pl,Rd / 2 (6.2.8), V / V_pl,Rd <= 1;
 - flexural buckling (6.3.1): chi of the curve of Table 6.2 (rolled I: h / b > 1.2: y a, z b (tf > 40: b, c); h / b <= 1.2:
   b, c; welded I: b, c; hollow hot finished a, cold formed c; others c), L_cr = k L;
 - lateral-torsional buckling (6.3.2.2, general case) of I sections not restrained: M_cr = C1 pi^2 E I_z / (k_LT L)^2
@@ -114,7 +115,7 @@ def _plate_rho(width: float, t: float, e: float, psi: float, *, internal: bool) 
             k = 5.98 * (1.0 - psi) ** 2
         lam_p = (width / t) / (28.4 * e * math.sqrt(k))
         return max(_rho_internal(lam_p, psi), 0.0)
-    k = 0.43 if psi >= 1.0 else 0.578 / (psi + 0.34)
+    k = 0.43 if psi >= 1.0 else 0.57 - 0.21 * psi + 0.07 * psi ** 2          # the largest compression at the free edge
     lam_p = (width / t) / (28.4 * e * math.sqrt(k))
     return max(_rho_outstand(lam_p), 0.0)
 
@@ -196,11 +197,13 @@ def effective_section(sec, fy: float) -> tuple[float, float, float] | None:
     return None
 
 
-def check_member(sec, fy: float, E: float, G: float, L: float, N: float, My: tuple, Mz: tuple, V: float, *,
-                 ky: float = 1.0, kz: float = 1.0, k_lt: float = 1.0, restrained: bool = False,
+def check_member(sec, fy: float, E: float, G: float, L: float, N: float, My: tuple, Mz: tuple, V: tuple, *,
+                 N_t: float = 0.0, ky: float = 1.0, kz: float = 1.0, k_lt: float = 1.0, restrained: bool = False,
                  gamma_M0: float = 1.0, gamma_M1: float = 1.0) -> dict:
-    """One member in one case. N = the largest compression (> 0) or 0, My / Mz = (start, end, peak with sign), V = the
-    largest |V|. Returns the class, resistances, reduction factors, k factors and utilizations."""
+    """One member in one case. N = the largest compression (> 0) or 0, N_t = the largest tension (> 0) or 0,
+    My / Mz = (start, end, peak with sign), V = the largest (|Vy|, |Vz|). Section check 6.2.1(7): N / N_Rd + My / My_Rd +
+    Mz / Mz_Rd <= 1 for the compression and for the tension (gross area), the moment resistances reduced by a shear force
+    above one half of its resistance (6.2.8). Returns the class, resistances, reduction factors, k factors and utilizations."""
     if fy <= 0:
         raise SteelCheckError("the material needs a yield strength Re (fy)")
     cls, part = section_class(sec, fy, N > 0)
@@ -247,14 +250,17 @@ def check_member(sec, fy: float, E: float, G: float, L: float, N: float, My: tup
     my_term = MyEd / (chi_lt * MyRk / gamma_M1) if MyRk > 0 else 0.0
     u61 = ny + kyy * my_term + kyz * mz_term
     u62 = nz + kzy * my_term + kzz * mz_term
-    Av = max(sec.Av_z, sec.Av_y) if (sec.Av_z or sec.Av_y) else sec.A
-    VRd = Av * fy / math.sqrt(3) / gamma_M0
-    u_sec = N / (NRk / gamma_M0) + MyEd / (MyRk / gamma_M0) + (MzEd / (MzRk / gamma_M0) if MzRk else 0.0)
-    out = {"class": cls, "class_part": part, "N_Ed": N, "My_Ed": MyEd, "Mz_Ed": MzEd, "V_Ed": V,
-           "N_Rk": NRk, "My_Rk": MyRk, "Mz_Rk": MzRk, "V_pl_Rd": VRd, "curves": {"y": cy, "z": cz, "LT": clt if lt else None},
+    Vy, Vz = (abs(float(v)) for v in V)
+    VyRd, VzRd = ((a or b or sec.A) * fy / math.sqrt(3) / gamma_M0 for a, b in ((sec.Av_y, sec.Av_z), (sec.Av_z, sec.Av_y)))
+    left = lambda v: max(1.0 - min(max(2.0 * v - 1.0, 0.0), 1.0) ** 2, 1e-9)      # noqa: E731  (6.2.8: 1 - rho)
+    u_m = MyEd / (left(Vz / VzRd) * MyRk / gamma_M0) + (MzEd / (left(Vy / VyRd) * MzRk / gamma_M0) if MzRk else 0.0)
+    u_sec = max(N / (NRk / gamma_M0), N_t / (sec.A * fy / gamma_M0)) + u_m
+    out = {"class": cls, "class_part": part, "N_Ed": N, "N_t_Ed": N_t, "My_Ed": MyEd, "Mz_Ed": MzEd,
+           "Vy_Ed": Vy, "Vz_Ed": Vz,
+           "N_Rk": NRk, "My_Rk": MyRk, "Mz_Rk": MzRk, "Vy_pl_Rd": VyRd, "Vz_pl_Rd": VzRd, "curves": {"y": cy, "z": cz, "LT": clt if lt else None},
            "lambda_y": lam_y, "lambda_z": lam_z, "chi_y": chi_y, "chi_z": chi_z, "chi_LT": chi_lt, "M_cr": Mcr,
            "lambda_LT": lam_lt, "psi_y": psi_y, "psi_z": psi_z, "k": {"yy": kyy, "yz": kyz, "zy": kzy, "zz": kzz},
-           "utilization": {"section": u_sec, "shear": V / VRd, "6.61": u61, "6.62": u62}}
+           "utilization": {"section": u_sec, "shear": max(Vy / VyRd, Vz / VzRd), "6.61": u61, "6.62": u62}}
     if eff is not None:
         out["A_eff"], out["W_eff_y"], out["W_eff_z"] = eff
     out["governing"] = max(out["utilization"], key=out["utilization"].get)

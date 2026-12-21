@@ -365,3 +365,27 @@ def test_the_snapshot_is_per_thread_and_nested_calls_keep_the_first(monkeypatch)
         s.run("add_selection", name="InSnapshot", faces=[2])                    # a command of this thread edits the copy
     assert s.project is s._project and not any(x.name == "InSnapshot" for x in s.project.selections)
     assert isinstance(SchemaError("x"), ValueError)
+
+
+def test_welds_and_layups_follow_a_rename():
+    """The pairs of selections of a weld and the materials of the plies are references too."""
+    s = Session(in_process=True)
+    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 10]])
+    for m in ("Ply", "Core"):
+        s.run("add_material", name=m, E=70000.0, nu=0.3)
+    for n in ("A", "B"):
+        s.run("add_selection", name=n, faces=[1])
+    s.run("add_analysis", name="St")
+    s.run("add_connection", analysis="St", kind="weld", name="W", parts=["P", "Q"], edges=[["A", "B"]], a=3.0)
+    s.run("set_shell_layup", part="P", plies=[{"material": "Ply", "thickness": 0.5}, {"material": "Core", "thickness": 5.0}])
+    s.run("rename", kind="selection", name="A", new_name="A2")
+    s.run("rename", kind="material", name="Ply", new_name="Skin")
+    p = s.project_data()
+    assert [list(e) for e in p.analysis("St").connections[0].edges] == [["A2", "B"]]
+    assert [x.material for x in p.shell_layups["P"].plies] == ["Skin", "Core"]
+    with pytest.raises(CommandError, match="connection weld"):
+        s.run("remove_selection", name="B")
+    with pytest.raises(CommandError, match="layup of the part"):
+        s.run("remove_material", name="Core", force=True)
+    s.run("remove_selection", name="B", force=True)
+    assert not s.project_data().analysis("St").connections

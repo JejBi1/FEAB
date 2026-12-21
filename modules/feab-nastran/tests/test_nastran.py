@@ -265,11 +265,18 @@ def test_static_comparison_finds_a_difference_and_another_mesh(tmp_path):
     # another mesh of the same cantilever: only global quantities
     dm2 = cantilever((2, 2, 12))
     own2 = static.solve(dm2)
-    r = nastran.compare(dm, own, "static", nastran.read_op2(write_op2(tmp_path / "b.op2", dm2.nodes, static_res=own2, dm=dm2)))
-    assert "differ" in r["node_match"] and "limits" in r
+    op = nastran.read_op2(write_op2(tmp_path / "b.op2", dm2.nodes, static_res=own2, dm=dm2))
+    assert nastran.compare(dm, own, "static", op)["agrees"]      # the grids are known: the displacements at them are compared
+    # the file of the coarser mesh without its grid geometry: only global quantities
+    op = nastran.read_op2(write_op2(tmp_path / "c.op2", dm.nodes, static_res=own, dm=dm))
+    op.xyz = None
+    r = nastran.compare(dm2, own2, "static", op)
+    assert "limits" in r
     tip = r["cases"]["Tip"]
     assert tip["reaction_resultant_N"]["rel"] < 1e-6 and tip["max_U_mm"]["rel"] < 2e-2
-    assert r["agrees"]                                          # the verdict is the reaction resultant only
+    assert r["agrees"] is None and "no verdict" in r["limits"]   # equal resultants: the same loads, not the same model
+    own2.reactions = {c: {k: [1.01 * x for x in v] for k, v in sup.items()} for c, sup in own2.reactions.items()}
+    assert nastran.compare(dm2, own2, "static", op)["agrees"] is False
 
 
 @needs_pynastran

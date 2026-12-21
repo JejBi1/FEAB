@@ -28,8 +28,9 @@ from typing import Callable
 
 import numpy as np
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton, QSlider, QToolButton, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSlider, QToolButton, QWidget
 
+from feab.ui.forms import SciSpin
 from feab.ui.scene import auto_scale
 from feab.ui.i18n import tr
 
@@ -350,7 +351,7 @@ class AnimationBar(QWidget):
         self.btn_loop.setChecked(anim.loop)
         self.btn_loop.toggled.connect(anim.set_loop)
         self.btn_export = tool("film", "Export the animation (GIF or PNG frames)", self.exportRequested.emit)
-        self.spn = QDoubleSpinBox()
+        self.spn = SciSpin(0.05, 20.0)
         self.spn.setRange(0.05, 20.0)
         self.spn.setSingleStep(0.25)
         self.spn.setValue(1.0)

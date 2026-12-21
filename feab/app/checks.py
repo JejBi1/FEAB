@@ -7,7 +7,7 @@ from __future__ import annotations
 import numpy as np
 
 from feab.app.session import CommandError, Session, command
-from feab.model import Selection, selection_names
+from feab.model import SchemaError, Selection, dump, selection_names
 
 # analyses that need no load (what they compute does not come from the loads)
 NO_LOAD_TYPES = frozenset({"modal", "buckling", "model_check", "fatigue", "shell_modal", "twod_modal", "frame_modal"})
@@ -29,6 +29,17 @@ def _mesh_refs(project) -> set[str]:
     for name in project.mesh_names():
         refs |= {fs.selection for fs in project.mesh_settings(name).face_sizes}
     return refs
+
+
+def _file_changed(project, base) -> bool:
+    """The file of the geometry was written over since the face numbers were chosen."""
+    from feab.mesh.preview import changed_in_place
+    if not project.faces_key:
+        return False
+    try:
+        return changed_in_place(project.faces_key, dump(project.geometry), base)
+    except (SchemaError, OSError):                                   # a missing file has its own row
+        return False
 
 
 def used_selections(project) -> set[str]:
@@ -275,6 +286,9 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
                 out.error("mesh_kind", f"mesh '{a.mesh}'", f"{a.type} needs solids but the geometry has only surface parts "
                                                            "(use shell_static / shell_modal)")
             _mesh_quality(out, faces.mesh, a.mesh)
+    if geometry_ok and physics != "frame" and _file_changed(p, self.base):
+        out.warn("geometry_changed", "geometry", "the geometry file changed after the faces of the selections were chosen, so their "
+                                                 "numbers may belong to other faces: run replace_geometry with the same file")
     if physics == "frame" and (p.frame is None or not p.frame.members):
         out.error("frame_missing", "frame", "the project has no frame model (nodes, sections, members)")
 
@@ -404,7 +418,22 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
             out.error("no_material", "materials", "the project has no material")
         else:
             used: dict[str, list[str]] = {}
+            of_plies: set[str] = set()
+            shell_parts = set(part_names or []) if physics == "shell" else set()
+            if physics in ("shell", "thermal") and faces is not None and faces.mesh is not None:
+                from feab.discrete import shell_part_ids
+                shell_parts = {faces.mesh.part_names[i] for i in shell_part_ids(faces.mesh)}
             for pn in (part_names if part_names is not None else []):
+                lay = p.shell_layups.get(pn) if pn in shell_parts else None
+                if lay is not None:                    # a laminate: the materials of its plies, none of the part itself
+                    for nm in dict.fromkeys(ply.material for ply in lay.plies):
+                        if nm in mats:
+                            used.setdefault(nm, []).append(pn)
+                            of_plies.add(nm)
+                        else:
+                            out.error("material_unknown", f"part '{pn}'", f"the layup of the part {pn!r} has the material {nm!r}, "
+                                                                          "which does not exist")
+                    continue
                 nm = p.assignment.get(pn) or p.default_material
                 if not nm and len(p.materials) == 1:
                     nm = p.materials[0].name
@@ -443,7 +472,9 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
                     out.error("material_property", item, f"the material {nm!r} has no density: {a.type} needs the mass")
                 elif m.rho <= 0 and "acceleration" in kinds | {"shell_acceleration", "twod_acceleration"}:
                     out.warn("material_property", item, f"the material {nm!r} has no density: the acceleration (gravity) load is zero on it")
-                if m.alpha <= 0 and kinds & set(THERMAL_STRAIN_LOADS):
+                expands = (m.alpha != 0 or any(row.alpha is not None for row in m.temperature_table)
+                           or nm in of_plies and m.model == "orthotropic")       # a carbon ply may have 0; a negative one is a value too
+                if not expands and kinds & set(THERMAL_STRAIN_LOADS):
                     out.error("material_property", item, f"the material {nm!r} has no thermal expansion alpha: the temperature load "
                                                          "has no effect")
                 if a.type in ("nonlinear_static", "nonlinear_dynamic") and m.Re <= 0 and not m.plastic_curve:

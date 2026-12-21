@@ -10,10 +10,11 @@ and laid out on its own. `reset()` sets the defaults through the widgets (their 
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QPushButton,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QPushButton,
                                QSlider, QSpinBox, QVBoxLayout, QWidget)
 
 from feab.ui.colormaps import COLORMAPS, DEFAULT as DEFAULT_COLORMAP, DEFAULT_BANDS
+from feab.ui.forms import SciSpin
 from feab.ui.i18n import tr
 
 CMAP_LABELS = {"rainbow": "Rainbow", "jet": "Jet", "turbo": "Turbo", "viridis": "Viridis", "coolwarm": "Blue-white-red",
@@ -25,10 +26,10 @@ CLIPS = ((0.0, "No cut"), (99.9, "Cut 0.1 % peaks"), (99.5, "Cut 0.5 % peaks"), 
 STEPS = 1000                         # positions of a range slider over the data range
 
 
-def _spin(prefix: str = "", lo: float = -1e15, hi: float = 1e15) -> QDoubleSpinBox:
-    s = QDoubleSpinBox()
+def _spin(prefix: str = "", lo: float = -1e15, hi: float = 1e15) -> SciSpin:
+    """A number of any size (strains of 1e-7 too), written with a decimal point or a comma."""
+    s = SciSpin(lo, hi)
     s.setRange(lo, hi)
-    s.setDecimals(6)
     s.setKeyboardTracking(False)
     s.setPrefix(tr(prefix) if prefix else "")
     return s
@@ -44,7 +45,7 @@ class ResultDisplay(QWidget):
         self.cmb_case.setToolTip(tr("The load case, mode or combination that is shown"))
         self.cmb_csys.setToolTip(tr("Components of displacements and stresses also in the axes of a coordinate system"))
         self.spn_scale = _spin("deform x ", 0.0, 100.0)
-        self.spn_scale.setDecimals(2)
+        self.spn_scale.setStepType(SciSpin.StepType.DefaultStepType)
         self.spn_scale.setSingleStep(0.5)
         self.spn_scale.setToolTip(tr("Deformation scale: multiple of the automatic one (10 % of the model size); 0 = undeformed"))
         self.chk_undef = QCheckBox(tr("Undeformed"))

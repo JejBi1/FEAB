@@ -150,7 +150,8 @@ váhy mřížky FEAB, vektorový součet složek) a porovná RMS (1 sigma) relat
    - jen podle souřadnic (preprocesor uzly přečísloval), tolerance 1e-6 x velikost modelu.
    Když jsou sítě různé, pole FEAB se interpolují do uzlů Nastranu, které leží v síti FEAB (tvarové funkce tet10 prvku
    FEAB, který uzel obsahuje; uzel dál než 5 % velikosti prvku vně sítě se vynechá, `mapped_grids` = jejich počet). Bez
-   geometrie uzlů v OP2 se porovnají jen celkové hodnoty (`limits`).
+   geometrie uzlů v OP2 se porovnají jen celkové hodnoty (`limits`). Stejná výslednice reakcí pak říká jen to, že jsou
+   stejná zatížení, proto verdikt chybí (`agrees` = null). Různé výslednice jsou neshoda.
 2. Statika, stejná síť: největší relativní rozdíl posuvů, reakce každé podpory FEAB a výslednice reakcí. Tyto
    hodnoty dávají verdikt `agrees`.
 3. Statika, jiná síť: výslednice reakcí a posuvy interpolované do přiřazených uzlů `U_mapped` (verdikt), největší

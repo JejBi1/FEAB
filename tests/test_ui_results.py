@@ -123,6 +123,8 @@ def test_panel_modes_warnings_and_failed_balance(app, sess):
           "reactions": [{"case": "a", "support": "S", "components": ["Fx", "Fy", "Fz"], "values": [1.0, 2.0, 3.0]}],
           "balance": [{"case": "a", "sum": [1.0, 2.0, 3.0], "imbalance": 0.5, "ok": False}],
           "warnings": ["w1", "w2"]}
+    p._set_status({**ov, "balance": [{"case": "a", "sum": [1.0, 2.0, 3.0], "imbalance": None, "ok": None}]}, [])
+    assert "equilibrium not checked" in p.lbl_status.text() and "equilibrium ok" not in p.lbl_status.text()
     p.set_overview(ov)
     assert p.tabs.isTabVisible(p._tabs["warnings"]) and p.tabs.tabText(p._tabs["warnings"]) == "Warnings (2)"
     assert p.txt_warnings.toPlainText() == "w1\nw2" and "EQUILIBRIUM CHECK FAILED" in p.lbl_status.text()

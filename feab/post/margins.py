@@ -46,9 +46,10 @@ class Factors:
         return self.KM * self.KP * self.KQ
 
 
-def qsl_vectors(axial_g: float, lateral_g: float, axis: str = "z", directions: int = 8) -> list[tuple[str, np.ndarray]]:
+def qsl_vectors(axial_g: float, lateral_g: float, axis: str = "z", directions: int = 36) -> list[tuple[str, np.ndarray]]:
     """[(name, acceleration vector [g])]: axial +-a together with the lateral l in `directions` directions of the plane
-    normal to `axis`, the axial +-a alone and the lateral l alone in the same directions."""
+    normal to `axis`, the axial +-a alone and the lateral l alone in the same directions. The worst direction lies at most
+    180 deg / directions beside one of them: the lateral part of a stress is low by 1 - cos of it at most (8: 7.6 %, 36: 0.4 %)."""
     if axis not in AXES:
         raise MarginError(f"axis must be x, y or z (given {axis!r})")
     if directions < 1:

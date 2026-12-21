@@ -370,7 +370,13 @@ Settings:
 - Geometry replacement (`replace_geometry`): the face tables of the old and the new preview are matched
   (`match_faces`: the nearest centroid within 5 % of the model size, normal within about 25 deg, area within a factor
   2, a face claimed twice goes to the nearer); the face numbers of the selections and imprints are mapped, the
-  faces without a match are removed and reported. Curve and point numbers are not remapped.
+  faces without a match are removed and reported. Curve and point numbers are not remapped. A selection that lost every
+  face gets the number 0, which no geometry has: it selects nothing, while an empty list would mean all outer faces and the
+  load would go onto the whole part.
+- A file written over in place: the project keeps the content of the file that the face numbers belong to
+  (`Project.faces_key`). `replace_geometry` with the same file compares it with the preview of the former content while that
+  is in the working folder; without it the answer says that the numbers cannot be verified. Until then the setup check
+  reports `geometry_changed`.
 ### Checks
 - Element type other than tet10: exit code 3. No solid: exit code 2.
 - A surface triangle that belongs to no tetrahedron: error.
@@ -386,7 +392,8 @@ The fast tests use `tests/helpers.box_mesh` (a structured tet10 mesh without Gms
 - `tests/test_crack_mesh.py`: the seam doubles the nodes of the strip and keeps the front, both faces point outward, the mid-side
   nodes sit at 1/4, the refusals. Accuracy of K: `modules/feab-fracture`.
 - `tests/test_replace_geometry.py`: a selection and an imprint follow the top face of a box that is renumbered and
-  made taller; a face that is gone empties its selection; `match_faces` refuses a flipped normal and a 5 x area.
+  made taller; a face that is gone empties its selection; `match_faces` refuses a flipped normal and a 5 x area;
+  a STEP file written over in place with another order of the bodies; a selection without faces selects nothing.
 ### Sources
 1. C. Geuzaine, J.-F. Remacle: Gmsh: A 3-D finite element mesh generator with built-in pre- and post-processing facilities. International Journal for Numerical Methods in Engineering 79 (11), 1309-1331, 2009.
 2. C. Marot, J. Pellerin, J.-F. Remacle: One machine, one minute, three billion tetrahedra. International Journal for Numerical Methods in Engineering, 2019, doi:10.1002/nme.5987. (volume and pages not verified)

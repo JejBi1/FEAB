@@ -25,6 +25,7 @@ members in one system of 6 DOFs per node, solved by the FEAB kernel instead of C
 """
 from __future__ import annotations
 
+import dataclasses as dc
 import time
 
 import numpy as np
@@ -431,6 +432,21 @@ def _common_pattern(n: int, mats) -> tuple[np.ndarray, np.ndarray, list[np.ndarr
 
 
 # ------------------------------------------------------------------------------------------------ static
+def _with_combinations(dm):
+    """(the model with its load combinations as further cases, the factors W (cases, combinations)): stresses, ply failure,
+    reactions and member forces of a combination then come from the superposed displacements like those of a case."""
+    from feab.model import Combination
+    from feab.post.combinations import matrix
+    combos = [Combination(**c) for c in dm.info["combinations"]]
+    W = matrix(combos, list(dm.case_names))
+    arrays = dict(dm.arrays)
+    if arrays.get("dT") is not None:
+        arrays["dT"] = np.hstack([arrays["dT"], arrays["dT"] @ W])
+    if arrays.get("beam_accel") is not None:
+        arrays["beam_accel"] = np.vstack([arrays["beam_accel"], W.T @ np.asarray(arrays["beam_accel"], float)])
+    return dc.replace(dm, F=np.hstack([dm.F, dm.F @ W]), case_names=[*dm.case_names, *(c.name for c in combos)], arrays=arrays), W
+
+
 def solve_static(dm, budget_gb=None):
     from feab.analyses.shell_static import ShellStaticResults
     from feab.kernel.solver import Factorization, SolverError
@@ -459,6 +475,10 @@ def solve_static(dm, budget_gb=None):
                                "freely") from None
     ur, sinfo = fac.solve(np.ascontiguousarray(rhs))
     ul = T @ ur + r["u_p"][:, None]
+    if dm.info.get("combinations"):                                         # superposed before the results are made of them
+        dm, W = _with_combinations(dm)
+        ul, Fl, Fg = (np.hstack([a, a @ W]) for a in (ul, Fl, Fg))
+        dT = dm.arrays.get("dT")
     ug = Q @ ul
     n, nc = len(dm.nodes), Fg.shape[1]
     Rl = Kl @ ul - Fl                                                      # in the node axes
@@ -660,7 +680,7 @@ def _force_summary(forces: dict) -> dict:
 # ------------------------------------------------------------------------------------------------ modal
 def solve_modal(dm, budget_gb=None):
     from feab.analyses._eigen import modal_modes
-    from feab.kernel.solver import Upper
+    from feab.kernel.solver import Upper, add_warnings
     from feab.post import ModalResults
     t0 = time.perf_counter()
     want = int(dm.info.get("settings", {}).get("modes", 10))
@@ -679,13 +699,7 @@ def solve_modal(dm, budget_gb=None):
     free_body = not (r["fixed"] & ~r["unused"]).any()
     trans = (np.nonzero(r["kept"])[0] % 6) < 3                          # the rigid-mode bound: the median K_ii / M_ii of the
     ratio = Kr.diagonal() / Mr.diagonal()                               # translations (the light rotations would lift a max)
-    modes = modal_modes(Upper(n, indptr, indices, dK), Upper(n, indptr, indices, dM), n, indptr, indices, dK, dM, want,
-                        free_body=free_body, rigid_scale=float(np.median(ratio[trans])) if trans.any() else None,
-                        budget_gb=budget_gb, retries=3 if free_body else 0)
-    vecs_l = T @ modes.vecs
-    vecs = Q @ vecs_l
     nn = len(dm.nodes)
-    shapes = vecs.reshape(nn, 6, -1)[:, :3]
     rg = np.zeros((6 * nn, 6))
     X = dm.nodes
     for j in range(3):
@@ -696,6 +710,12 @@ def solve_modal(dm, budget_gb=None):
         rg.reshape(nn, 6, 6)[:, 3 + j, 3 + j] = 1.0
     rl = Q.T @ rg
     rl[r["fixed"]] = 0.0
+    modes = modal_modes(Upper(n, indptr, indices, dK), Upper(n, indptr, indices, dM), n, indptr, indices, dK, dM, want,
+                        free_body=free_body, rigid_scale=float(np.median(ratio[trans])) if trans.any() else None,
+                        rigid_motions=rl[r["kept"]], budget_gb=budget_gb, retries=3 if free_body else 0)
+    vecs_l = T @ modes.vecs
+    vecs = Q @ vecs_l
+    shapes = vecs.reshape(nn, 6, -1)[:, :3]
     gamma = (vecs_l.T @ (Ml @ rl))
     total = np.einsum("ij,ij->j", rl, Ml @ rl)
     lam = modes.lam
@@ -706,5 +726,10 @@ def solve_modal(dm, budget_gb=None):
             "joint": dm.info.get("settings", {}).get("joint", "hinge"), "rigid_joint_nodes": int(len(r["joint_nodes"])),
             "note": "own shell element (lumped mass), tet10 (consistent mass), exact Timoshenko frame elements (consistent "
                     "mass); participation and effective masses of the free DOFs, rotations about the origin"}
+    if modes.rigid.any() and not modes.rigid.all():
+        low, first = modes.info["rigid_max_Hz"], float(freq[~modes.rigid].min())
+        if low > 0.01 * first:
+            add_warnings(info, "FEAB", [f"the rigid motions of the free shell have up to {low:.3g} Hz instead of 0 (the first "
+                                        f"elastic mode: {first:.4g} Hz): the curved elements are too coarse, refine the mesh"])
     return ModalResults(freq, np.where(modes.rigid, 0.0, lam), shapes, gamma, gamma ** 2, total, modes.rigid, info,
                         rotations=vecs.reshape(nn, 6, -1)[:, 3:].copy())

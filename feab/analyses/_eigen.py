@@ -24,7 +24,8 @@ RES_TOL = 1e-8
 BACKWARD_TOL = 1e-12
 SHIFT_REL = 1e-9         # natural frequencies: s = SHIFT_REL * min(K_ii / M_ii); a free body or a prestressed one SHIFT_REL_FREE
 SHIFT_REL_FREE = 1e-6
-RIGID_REL = 1e-8          # lambda below RIGID_REL * max(K_ii / M_ii) is a rigid-body mode (free body only)
+RIGID_REL = 1e-8          # lambda below RIGID_REL * max(K_ii / M_ii) may be a zero mode: the larger shift, no relative residual
+ZERO_REL = 1e-13          # a free body: a mode this small is zero to round-off whatever its shape (separate bodies, mechanisms)
 SHIFT_STEP = 100.0        # a free body whose modes fail the residual check is solved again with the shift x SHIFT_STEP
 
 
@@ -51,11 +52,16 @@ class Modes(NamedTuple):
     plan: dict
 
 
-def modal_modes(K: Upper, M: Upper, n, indptr, indices, dK, dM, want, *, free_body: bool, rigid_scale: float | None = None,
-                stressed: bool = False, retries: int = 0, dense_limit: int = 600, budget_gb=None, threads: int = 0) -> Modes:
+def modal_modes(K: Upper, M: Upper, n, indptr, indices, dK, dM, want, *, free_body: bool, rigid_motions: np.ndarray | None = None,
+                rigid_scale: float | None = None, stressed: bool = False, retries: int = 0, dense_limit: int = 600,
+                budget_gb=None, threads: int = 0) -> Modes:
     """The lowest `want` natural modes of K phi = lam M phi (a free body: and its 6 rigid-body modes) on one pattern, shared by
-    `modal` and `frame_modal`: the shift below the spectrum, the driver `lowest`, the mass normalization, the rigid-body flags
-    (lam below RIGID_REL x `rigid_scale`, default the largest K_ii / M_ii) and the residual check of every elastic pair.
+    `modal`, `frame_modal` and the shells: the shift below the spectrum, the driver `lowest`, the mass normalization, the
+    rigid-body flags and the residual check of every elastic pair. A mode of a free body is rigid by its shape: more than half
+    of its kinetic energy is in the motions `rigid_motions` (n, 6) (`rigid_share`), or it is zero to round-off (ZERO_REL x
+    `rigid_scale`, default the largest K_ii / M_ii). The size of lam alone does not tell: K_ii / M_ii grows with 1 / h^2, so
+    the bending modes of a slender, finely meshed part lie below any fixed fraction of it. info["rigid_max_Hz"] = the
+    largest frequency of the rigid modes, 0 to round-off for an element that carries rigid motions without strain.
     K, M are the `Upper` of dK, dM (the caller checked the mass diagonal). `stressed` (K includes K_G): the larger shift, and
     a compression above the critical load (K + K_G not positive definite) is an EigenError. A free body whose elastic modes
     fail the residual check is solved again with the shift x SHIFT_STEP, up to `retries` times (the factor of K + s M is near
@@ -77,8 +83,14 @@ def modal_modes(K: Upper, M: Upper, n, indptr, indices, dK, dM, want, *, free_bo
         if stressed and not free_body and vals[0] < 0:
             raise EigenError("K + K_G is not positive definite: the compression of the base state is above the critical load")
         vecs = vecs / np.sqrt(np.einsum("ij,ij->j", vecs, M @ vecs))
-        zero = vals < RIGID_REL * float(ratio.max() if rigid_scale is None else rigid_scale)
-        rigid = zero if free_body else np.zeros(len(vals), bool)
+        scale = float(ratio.max() if rigid_scale is None else rigid_scale)
+        zero = vals < RIGID_REL * scale
+        rigid = np.zeros(len(vals), bool)
+        if free_body:
+            rigid = vals < ZERO_REL * scale
+            if rigid_motions is not None:
+                rigid |= rigid_share(M, vecs, rigid_motions) > 0.5
+            zero = zero | rigid
         if zero.any() and s < s_free:
             # a supported body with rigid motions left (a mechanism, e.g. only uz held): the small shift assumed K
             # positive definite; near its zero modes the factor of K + s M is so near singular that the Lanczos vectors
@@ -96,7 +108,18 @@ def modal_modes(K: Upper, M: Upper, n, indptr, indices, dK, dM, want, *, free_bo
             s *= SHIFT_STEP
             info["shift_retries"] = attempt
     info.update(einfo)
+    if rigid.any():
+        info["rigid_max_Hz"] = float(np.sqrt(max(vals[rigid].max(), 0.0)) / (2 * np.pi))
     return Modes(np.where(rigid, 0.0, vals), vecs, rigid, info, plan)
+
+
+def rigid_share(M, vecs: np.ndarray, R: np.ndarray) -> np.ndarray:
+    """(k,) the part of the kinetic energy of the mass-normalized modes `vecs` (n, k) in the span of the motions R (n, 6)."""
+    MR = M @ R
+    d = np.sqrt(np.maximum(np.einsum("ij,ij->j", R, MR), 1e-300))
+    val, Q = np.linalg.eigh((R / d).T @ (MR / d))
+    ok = val > 1e-12 * val.max()                          # e.g. a straight line of points: no rotation about itself
+    return (((vecs.T @ (MR / d)) @ Q[:, ok]) ** 2 / val[ok]).sum(axis=1)
 
 
 def buckling_modes(n, indptr, indices, dK, dB, k, **kw) -> tuple[np.ndarray, np.ndarray, dict, dict, float]:

@@ -166,3 +166,25 @@ def test_session_commands(tmp_path):
     s.run("add_analysis", name="S", type="static")
     with pytest.raises(CommandError, match="transient_heat"):
         s.run("import_gmat", **{**args, "analysis": "S"})
+
+
+def test_the_axes_of_the_sun_and_of_the_position_are_checked(tmp_path):
+    """A report of the Sun in other axes than MJ2000Eq (ecliptic: 23.4 deg off) would turn the heating silently."""
+    import dataclasses as dc
+    r = read_report(report(tmp_path / "r.txt"))
+    t = r.jd + r.time / 86400.0
+    sun = O.sun_vector(t)
+    c, s = np.cos(np.radians(23.44)), np.sin(np.radians(23.44))
+
+    def with_sun(x, name="SunMJ2000Eq", **kw):
+        return dc.replace(r, states={**r.states, name: np.hstack([-x, 0 * x])}, **kw)
+    O.Orbit(with_sun(sun))
+    turned = Rotation.from_euler("z", 90, degrees=True).apply(sun) @ np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
+    with pytest.raises(GmatError, match="must have the axes MJ2000Eq"):
+        O.Orbit(with_sun(turned))
+    with pytest.raises(GmatError, match="are not known"):
+        O.Orbit(with_sun(sun, "SunView", jd=None))
+    O.Orbit(with_sun(sun, jd=None))
+    fixed = dc.replace(r, states={"EarthFixed": r.states["EarthMJ2000Eq"]})
+    with pytest.raises(GmatError, match="does not have the axes MJ2000Eq"):
+        O.Orbit(fixed, "Earth", "EarthFixed")

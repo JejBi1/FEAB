@@ -432,12 +432,15 @@ clamped parts, bolt yield and ultimate, and slip, per FE bolt and load case (ses
 
 ### Method
 - Forces per case from the FE split of [bolt_assessment](#bolt_assessment): F_SA (bolt force increment), F_PA = F_A - F_SA
-  (unloading of the clamped parts), F_Q (transverse force through the joint plane).
+  (unloading of the clamped parts), F_Q (transverse force through the joint plane), M_b (bending of the bolt).
 - Preload: the FE preload F_V is nominal; F_V,max = (1 + Gamma) F_V, F_V,min = (1 - Gamma) F_V - F_Z - dF_th (Gamma the
   scatter of the tightening method, F_Z the embedding loss of VDI 2230 unless given, dF_th a thermal loss).
-- Kd = KM KP KQ. MoS_sep = F_V,min / (FOS_sep Kd F_PA) - 1 (F_PA > 0); MoS_y = Rp0.2 A_s / (F_V,max + FOSY Kd F_SA+) - 1;
-  MoS_u = Rm A_s / (F_V,max + FOSU Kd F_SA+) - 1; MoS_slip = mu q_F (F_V,min - Kd F_PA+) / (FOS_slip Kd F_Q) - 1 (mu > 0).
+- Kd = KM KP KQ. MoS_sep = F_V,min / (FOS_sep Kd F_PA) - 1 (F_PA > 0); MoS_y = 1 / sqrt((sigma / Rp0.2)^2 + 3 (tau / Rp0.2)^2) - 1
+  with sigma = (F_V,max + FOSY Kd F_SA+) / A_s + FOSY Kd |M_b| / W_s and tau = FOSY Kd F_Q / A_s; MoS_u the same with Rm and
+  FOSU; W_s = pi d_s^3 / 32, d_s = sqrt(4 A_s / pi); MoS_slip = mu q_F (F_V,min - Kd F_PA+) / (FOS_slip Kd F_Q) - 1 (mu > 0).
   The preload is not multiplied by the factors (it is not an external load).
+- tau = 0 only when friction carries F_Q (mu given and MoS_slip >= 0). Without a friction coefficient, or when the joint slips,
+  the bolt carries the whole F_Q (`F_Q_carried_by`), with the thread in the shear plane.
 
 ### Why this option
 - The linear FE gives the force split of the joint (the load factor Phi from the stiffness of the real parts); the margins
@@ -458,6 +461,7 @@ clamped parts, bolt yield and ultimate, and slip, per FE bolt and load case (ses
 ### Validation
 - `tests/test_bolt_assessment.py::test_ecss_bolt_margins_by_hand`: two plates with M10 8.8, F_V 10 kN, F_A 4 kN, F_Q 500 N:
   the four margins by hand from the FE forces to 1e-12; the preload case has no separation and no slip margin.
+- `test_a_bolt_without_friction_carries_the_transverse_force`: M8 8.8 with 20 kN across: negative without friction.
 
 ### Sources
 1. ECSS-E-HB-32-23A: Space engineering - Threaded fasteners handbook. ESA-ESTEC, 2010. (not verified)

@@ -170,12 +170,15 @@ def compare_static(own, op: Op2Data, dm: DiscreteModel, tol: dict | None = None)
         if mapped is not None:
             worst["U_mapped"] = max(c["U_mapped"] for c in cases.values())
             agrees = agrees and worst["U_mapped"] <= tol["U_mapped"]
-    out = {"cases": cases, "node_match": how, "worst": worst, "agrees": bool(agrees),
+    if idx is None and mapped is None and agrees:
+        agrees = None                                                      # the resultant follows from the loads of any model
+    out = {"cases": cases, "node_match": how, "worst": worst, "agrees": agrees if agrees is None else bool(agrees),
            "not_compared": [n for n in own.case_names if n not in names],
            "tolerances": {q: tol[q] for q in ("U", "reactions", "U_mapped")}, "stress_note": STRESS_NOTE}
     if idx is None and mapped is None:
-        out["limits"] = ("the meshes differ: only the reaction resultant (in the verdict) and the largest displacement "
-                         "(informative) are compared")
+        out["limits"] = ("the meshes differ and the OP2 has no grid geometry: only the reaction resultant and the largest "
+                         "displacement are compared. Equal resultants say that the loads are equal, not the models: no verdict "
+                         "(agrees = null); different ones are a disagreement")
     elif idx is None:
         out["mapped_grids"] = int(len(mapped[0]))
         out["limits"] = ("the meshes differ: the FEAB displacements interpolated to the Nastran grids inside the FEAB mesh "
@@ -471,6 +474,11 @@ MYSTRAN_COUPMASS = ("MYSTRAN 19.0 computes the grid point weight of a deck with 
                     "frequencies agree): informative, not in the verdict")
 
 
+def _both(a: bool | None, b: bool | None) -> bool | None:
+    """Two verdicts together: a disagreement of one is a disagreement, no verdict of one (None) is no verdict."""
+    return False if a is False or b is False else None if a is None or b is None else True
+
+
 def compare(dm: DiscreteModel, own, kind: str, op: Op2Data, tol: dict | None = None, mesh=None,
             sections: list[dict] | None = None, mass_note: str = "") -> dict:
     """Dispatch by the FEAB analysis type ('static' | 'modal'), with the mass properties when the OP2 has them (`mass_note`
@@ -494,14 +502,14 @@ def compare(dm: DiscreteModel, own, kind: str, op: Op2Data, tol: dict | None = N
         out["mass_properties"] = mass
         if mass.get("agrees") is not None:
             out["worst"]["mass"] = mass["worst"]
-            out["agrees"] = bool(out["agrees"] and mass["agrees"])
+            out["agrees"] = _both(out["agrees"], mass["agrees"])
     if sections:
         if kind != "static" or mesh is None:
             raise Op2Error("section forces are compared for a static analysis with its mesh")
         sec = compare_sections(mesh, dm, own, op, sections, tol)
         out["section_forces"] = sec
         out["worst"]["sections"] = sec["worst"]
-        out["agrees"] = bool(out["agrees"] and sec["agrees"])
+        out["agrees"] = _both(out["agrees"], sec["agrees"])
     out = {"backend": "nastran", "type": kind, "op2": op.path, "op2_info": op.info, **out}
     json.dumps(out)
     return out

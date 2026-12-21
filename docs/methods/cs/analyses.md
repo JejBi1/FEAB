@@ -445,7 +445,10 @@ Viz [řešiče: arpack](solvers.md#arpack). Efektivní hmoty jsou standardní m�
 ### Vnitřní postup
 - Nastavení: `modes` 10. Analýza přijímá volné těleso (`REQUIRES_SUPPORT` False).
 - Posun s = 1e-9 min(K_ii / M_ii); volné těleso používá 1e-6 min(K_ii / M_ii) a žádá o 6 tvarů více.
-- Tuhý tvar volného tělesa: lambda < 1e-8 max(K_ii / M_ii); jeho frekvence se uvede jako 0.
+- Tuhý tvar volného tělesa: více než polovina jeho kinetické energie je v šesti tuhých pohybech, nebo lambda < 1e-13
+  max(K_ii / M_ii) (nula v mezích zaokrouhlení: oddělená tělesa, mechanismy); jeho frekvence se uvede jako 0, největší
+  vypočtená je v `info["rigid_max_Hz"]`. Samotná velikost lambda nestačí: K_ii / M_ii roste s 1/h^2, takže první ohybové
+  tvary štíhlého dílu s jemnou sítí leží pod jeho 1e-8.
 - Celková hmota počítá jen volné stupně volnosti: hmota ve vázaných stupních volnosti se nemůže pohybovat.
 - Participace rotací je ke globálnímu počátku, ne k těžišti.
 - Předpětí: nastavení `base_case` "" a nepovinná vazba `base_state` -> analýza `static`; podpory se od ní převezmou, když modální
@@ -469,6 +472,8 @@ Se šrouby a s předpětím: výchozí stav a modální analýza musí mít stej
 - `tests/test_modal.py::test_sparse_path_equals_the_dense_solution`: rtol 1e-8 (změřeno 6e-10), efektivní hmoty 1e-7.
 - `tests/test_modal.py::test_cantilever_against_beam_theory_and_the_repeated_pair`: f1 na 2 % od Eulerova-Bernoulliho nosníku; násobná dvojice s 2e-3; efektivní hmota dvojice 0,613 +- 0,03.
 - `tests/test_modal.py::test_free_body_has_six_rigid_modes`: efektivní hmota tuhých tvarů = hmota s 1e-6.
+- `tests/test_modal.py::test_the_slow_bending_modes_of_a_slender_free_strip_are_not_rigid`: 1 x 10 x 300 mm, 59 / 163 / 319 Hz na
+  0,5 % od Eulera-Bernoulliho; `test_two_separate_free_bodies_have_twelve_zero_modes`.
 - `tests/test_modal.py::test_all_modes_sum_to_the_total_mass`: rtol 1e-9.
 - `tests/test_modal.py::test_axial_mode_of_a_fixed_free_bar`: frekvence 1 %, podíl hmoty 8/pi^2 na 2 %.
 - `tests/test_prestress.py::test_stress_stiffening_follows_the_axial_force`: kloubový sloup, f^2 = f0^2 (1 - N / N_cr) pro N / N_cr = -0,5, 0,5, 0,9
@@ -539,6 +544,11 @@ sqrt((A + B)/2 + sqrt(((A - B)/2)^2 + C^2)) s A = vm^2(a), B = vm^2(b), C = bili
 - Předepsané posuvy se odmítnou (použijte `sine_base`).
 - `direct` s damping > 0 se odmítne (použijte eta nebo Rayleigha).
 - Varování, když báze nese v buzeném směru méně než 90 % hmoty (cíl NASA-STD-5002B [3]).
+- Báze musí patřit k tomuto modelu: s K a M analýzy odezvy platí K phi = lambda M phi (poměrné reziduum 1e-4 nebo zpětná
+  chyba 1e-10) a phi^T M phi = 1 (1e-4) pro každý tvar, jinak chyba (například vlastní podpory bez bodové hmoty z modální
+  analýzy).
+- Předepjatá báze (K + K_G): stav pro K_G se ukládá s tvary a analýza odezvy (statická korekce, přímé řešení) používá
+  stejnou K + K_G.
 - Šrouby MKP: báze s jinými šrouby než analýza, nebo vlastní tvary, které nesledují tuhé plochy (poměrné residuum
   proložení nad 1e-6): chyba. Základní stav s jinými šrouby nebo bez stavu `base_case`: chyba.
   N_static - amplituda < 0: varování (spoj se může otevřít; lineární model se spojenými díly tam neplatí).
@@ -547,6 +557,10 @@ sqrt((A + B)/2 + sqrt(((A - B)/2)^2 + C^2)) s A = vm^2(a), B = vm^2(b), C = bili
 - `tests/test_response.py::test_modal_superposition_equals_the_direct_solution`: všechny křivky rtol 1e-7, von Mises rtol 1e-7.
 - `tests/test_response.py::test_truncated_basis_with_static_correction_matches_direct`: posuv rtol 2e-3, zrychlení 1e-2.
 - `tests/test_response.py::test_low_frequency_sine_is_the_static_inertia_load`: odezva při 0,1 Hz = statické zatížení 1 g s 1e-5.
+- `tests/test_response.py::test_a_basis_of_another_model_is_refused`: ztracená bodová hmota je chyba, znovu zadané stejné
+  prvky dají zděděný výsledek na 1e-9.
+- `tests/test_response.py::test_the_response_on_a_prestressed_basis_has_its_stiffness`: pásek v tahu, 6 tvarů: kvazistatický
+  průhyb konce = součet předepjatých tvarů na 2e-3.
 - `tests/test_fe_bolt_dynamics.py::test_harmonic_bolt_force_modal_equals_direct`: dvě spojené desky s M10, 30 tvarů,
   100 ... 6000 Hz (f1 = 20,7 kHz), eta 0,02: N modálně = přímo na 1e-3 (změřeno 6e-4; 10 tvarů 3,6e-3: sílu šroubu
   nesou vyšší tvary), smyk a ohyb na 1e-4, při 100 Hz 1e-5.
@@ -584,7 +598,7 @@ sqrt(var My + var Mz) horšího konce (stejná kvadratická forma jako RMS podle
 ### Vnitřní postup
 - Nastavení: `f_min` 0, `f_max` 0 (0 = rozsah tabulek PSD), `points` 200, `spacing` log, tlumení jako u `harmonic`, `base_case` "".
 - Síť: základní síť plus 41 bodů kolem každého tvaru, f_j (1 + z x) s x = 2 tan(t), t od -1,45 do 1,45:
-  vrcholy jsou široké jen asi 2 zeta f_j.
+  vrcholy jsou široké jen asi 2 z f_j, z = zeta + eta / 2 + a / (2 w_j) + b w_j / 2 každého tvaru (všechna nastavení tlumení).
 - Výsledky jsou 1 sigma; souhrn uvádí i 3 sigma (`max_3sigma`). `input_grms` = sqrt(integrál S df) pro každý stav.
 - Pole: `u_rms_mm`, `von_mises_rms_MPa`, `acc_rms_g`; křivky `input_psd_g2Hz`, `max_acc_psd_g2Hz`.
 - Momenty `vm_eq` (n, 4, nc): m0, m1, m2, m4 [MPa^2 Hz^p] procesu ekvivalentního napětí podle von Misese, pro spektrální únavu ([fatigue](#fatigue)).
@@ -603,6 +617,7 @@ sqrt(var My + var Mz) horšího konce (stejná kvadratická forma jako RMS podle
 - `tests/test_response.py::test_random_tip_rms_against_the_single_mode_formula`: RMS konce na 3 % od jednotvarového vzorce; `input_grms` s 1e-3.
 - `tests/test_response.py::test_random_acceleration_below_the_first_mode_equals_the_input`: pod prvním tvarem se konstrukce pohybuje
   se základnou: RMS zrychlení konce = vstupní grms na 1 %, největší PSD zrychlení = vstupní PSD na 2 %.
+- `tests/test_response.py::test_the_random_response_does_not_depend_on_the_grid`: 150 a 3000 bodů, Rayleigh a, b nebo eta: 0,5 %.
 - `tests/test_fe_bolt_dynamics.py::test_random_bolt_psd_is_the_harmonic_transfer_and_its_rms_the_integral`: PSD síly
   šroubu = |N na g harmonické analýzy|^2 x S na společných frekvencích na 1e-9; RMS = odmocnina lichoběžníkového
   integrálu PSD na 1e-12.
@@ -636,7 +651,9 @@ ohybu stejně pro horší konec.
 - Posuvy a složky napětí se kombinují po složkách; von Mises se počítá ze zkombinovaných složek
   (běžná praxe; znaménka složek se ztratí).
 - Několik směrů `shock_base` v jednom stavu se kombinuje metodou SRSS.
-- Tabulka SRS se interpoluje v log-log; mimo tabulku je nulová.
+- Tabulka SRS se interpoluje v log-log. Nad tabulkou má tvar hodnotu nejvyšší frekvence (ZPA: sleduje základnu). Pod tabulkou
+  pokračuje její první sklon (tabulka, která tam klesá: její první hodnota) s varováním, když tam leží buzený tvar: zadejte
+  SRS od nižší frekvence.
 - Sondy ([probes](#probes)): špičkové hodnoty stejnou kombinací, špičkové absolutní zrychlení v g.
 - Šrouby MKP: redukovaná soustava, statický stav a vazby jako u `harmonic`. Uloženo pro šroub: `peak` (1 x 8 x stavy).
   Souhrn: `F_axial_peak`, `F_shear_peak`, `M_bending_peak`, `M_torsion_peak`, statický stav, N_static +/- špička.
@@ -647,6 +664,8 @@ Síly ve stavu se odmítnou. Varování při méně než 90 % efektivní hmoty j
 
 ### Ověření
 - `tests/test_response.py::test_shock_tip_against_the_dominant_mode`: posuv konce SRSS na 3 % od dominantního tvaru; CQC = SRSS na 1 % pro oddělené tvary.
+- `tests/test_response.py::test_a_shock_spectrum_above_the_first_mode_still_loads_it`: ploché SRS od 10 Hz a od 500 Hz (nad prvním
+  tvarem) dají stejný posuv; druhé s varováním.
 - `tests/test_fe_bolt_dynamics.py::test_srs_bolt_peak_is_the_hand_mode_combination`: 4 tvary, SRSS: špička osové síly
   šroubu = ruční kombinace modálních sil šroubu a chybějící hmoty ze samostatného řídkého řešení K^-1 (-M r) na 1e-6;
   modální zatížení = -Gamma_z báze na 1e-9.

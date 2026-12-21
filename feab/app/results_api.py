@@ -825,6 +825,29 @@ def _nodes_of_part(mesh, part: int) -> np.ndarray:
     return np.empty(0, np.int64)
 
 
+class PartNodes:
+    """The nodes of the parts one after the other: a node on the interface of parts once per part, each time with the
+    stresses of that part alone (`StaticResults.part_stress`; a result without them: the averaged ones in every part)."""
+
+    def __init__(self, res, mesh):
+        idx = [i[i < mesh.n_nodes] for i in (_nodes_of_part(mesh, p) for p in range(len(mesh.part_names)))]
+        self.res, self.node = res, np.concatenate([*idx, np.zeros(0, np.int64)]).astype(np.int64)
+        self.part = np.repeat(np.arange(len(idx)), [len(i) for i in idx])
+        self.at, self.rows = np.zeros(0, np.int64), np.zeros(0, np.int64)
+        if getattr(res, "side_node", None) is not None:
+            start = np.r_[0, np.cumsum([len(i) for i in idx])]
+            at = [start[p] + np.searchsorted(idx[p], n) for n, p in zip(res.side_node, res.side_part)]
+            ok = np.array([a < start[p + 1] and self.node[a] == n for a, n, p in zip(at, res.side_node, res.side_part)], bool)
+            self.at, self.rows = np.asarray(at, np.int64)[ok], np.flatnonzero(ok)
+
+    def stress(self, k: int) -> np.ndarray:
+        """(entries, 6) of the case k."""
+        S = self.res.S[self.node, :, k]
+        if len(self.at):
+            S[self.at] = self.res.side_S[self.rows, :, k]
+        return S
+
+
 def safety_rows(res, mesh, project) -> list[dict]:
     """Per case and part: largest von Mises stress (of a transient result: over all output times) and the safety factors
     against Re and Rm of the material. The one implementation: the result panel, the MCP tool and the report show these rows."""

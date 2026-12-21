@@ -60,3 +60,14 @@ def test_heated_bar_between_rollers_carries_minus_E_alpha_dT_A(tmp_path):
     assert r["normal_force_N"] == pytest.approx(-E * ALPHA * 50.0 * H * H, rel=1e-9)
     with pytest.raises(CommandError, match="no element on one side"):
         s.run("section_force", analysis="S", point=[0, 0, 100.0], normal=[0, 0, 1])
+
+
+def test_section_force_with_temperature_dependent_stiffness(tmp_path):
+    """E falls to one half at 620 degC: the force through the cut is the applied one, whatever E is."""
+    s = bar_session(tmp_path, [{"kind": "fixed", "selection": "F5"}], {"T": {"kind": "force", "selection": "F6", "F": [P, 0, 0]}})
+    s.run("add_load", analysis="S", case="T", kind="uniform_temperature", T=620.0, T_ref=20.0)
+    s.run("add_material", name="Steel", E=E, nu=NU, rho=7.85e-9, alpha=ALPHA,
+          temperature_table=[{"T": 20.0, "E": E}, {"T": 620.0, "E": E / 2}])
+    r = s.run("section_force", analysis="S", point=[5, 5, 30.0], normal=[0, 0, 1])["cases"]["T"]
+    assert np.allclose(r["force_N"], [-P, 0, 0], atol=1e-6 * P)
+    assert r["bending_moment_Nmm"] == pytest.approx(P * 30.0, rel=1e-6)

@@ -691,3 +691,25 @@ def test_bolts_with_a_temperature_change_are_refused_in_the_deck(tmp_path):
     dm = build(p, m, a, "structural", None, dict(nls.SETTINGS))
     with pytest.raises(DeckError, match="thermal expansion of FE bolts"):
         ccxnl.write_nonlinear_deck(dm, tmp_path / "b.inp", [(-1, 0.0), (0, 1.0)], [None])
+
+
+def test_load_path_follows_the_true_step_times():
+    """A creep step holds the loads for its duration: the increments after it belong to the next step (one unit per step was assumed)."""
+    from feab.backends.calculix.nonlinear import load_path
+    u = np.array([[1.0, 0.0, 0.0]])
+    disp = [(t, None, u) for t in (0.5, 1.0, 51.0, 101.0, 101.5, 102.0)]
+    out = load_path(disp, [(0, 1.0), (0, 1.0), (0, 2.0)], [1.0, 101.0, 102.0])
+    assert np.allclose(out["load_factor"], [0.5, 1.0, 1.0, 1.0, 1.5, 2.0])
+
+
+def test_the_bolt_elongation_is_read_at_the_end_of_the_preload_step(monkeypatch):
+    from types import SimpleNamespace
+
+    from feab.analyses.nonlinear_static import _bolts
+    from feab.backends.calculix import constraints
+    g = np.array([[0.01, 0.02, 0.05, 0.05]])                                # 3 output times of the preload step, 1 of the load step
+    monkeypatch.setattr(constraints, "bolt_forces", lambda *a: (np.zeros((1, 12, 4)), g))
+    cp = SimpleNamespace(axial=[(0, 0, 0, 1000.0)])
+    dm = SimpleNamespace(info={})
+    out = _bolts(cp, None, dm, ["a", "b", "Preload", "L"], [(-1, 1.0), (0, 1.0)], None, 2)
+    assert out["gaps_mm"] == {"Bolt 1": 0.05} and out["preload_case"] == "Preload"

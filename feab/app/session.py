@@ -34,6 +34,11 @@ from feab.model import (DEFAULT_MESH, Analysis, Frame, Geometry, LoadCase, Mater
                         dump, load, load_feature)
 from feab.model.project import material_data
 
+# fields of the project in the result key of a mesh analysis (`_result_key`); every field not named here is in it as well
+KEYED_FIELDS = frozenset({"geometry", "mesh", "meshes", "ignored_parts",                              # through the mesh key
+                          "materials", "assignment", "default_material", "selections", "analyses"})  # by themselves
+VIEW_ONLY_FIELDS = frozenset({"version", "hidden_parts", "faces_key"})
+
 
 class CommandError(RuntimeError):
     pass
@@ -48,6 +53,14 @@ CROSS_MESH_REFUSED = {
     "source": "fatigue evaluates the nodal stresses of its source; give the fatigue analysis the mesh of its source",
     "base_state": "the static state of the bolts of a response analysis belongs to the discrete model of its basis",
 }
+
+
+def _texts(data) -> set[str]:
+    """Every text value in JSON data (the names it can refer to)."""
+    if isinstance(data, str):
+        return {data}
+    items = data.values() if isinstance(data, dict) else data if isinstance(data, (list, tuple)) else ()
+    return set().union(*map(_texts, items))
 
 
 def _result_checks(res) -> dict:
@@ -305,6 +318,7 @@ class Session:
         p = Path(path).resolve() if path else self.path
         if p is None:
             raise CommandError("save: no path")
+        self._note_faces()
         self.project.save(p)
         self.path = p
         return str(p)
@@ -335,7 +349,7 @@ class Session:
             self.project.mesh = ms
         else:
             self.project.meshes[name] = ms
-
+        self._note_faces()
 
     @command
     def add_material(self, name: str, **props) -> dict:
@@ -412,7 +426,21 @@ class Session:
         normal, tol} and box {lo, hi} filter them."""
         s = load(Selection, {"name": name, **rules}, f"selection {name}")
         self.project.selections = [x for x in self.project.selections if x.name != name] + [s]
+        self._note_faces()
         return dump(s)
+
+    def _note_faces(self) -> None:
+        """Remember the geometry that the face numbers of the selections and imprints belong to (`Project.faces_key`), when
+        the first of them is made; a later change of the file in place is then seen (`replace_geometry`, the setup check)."""
+        from feab.mesh.preview import faces_key
+        p = self.project
+        if not any(s.faces for s in p.selections) and not any(ms.imprints for ms in (p.mesh, *p.meshes.values())):
+            p.faces_key = ""
+        elif not p.faces_key:
+            try:
+                p.faces_key = faces_key(dump(p.geometry), self.base)
+            except (SchemaError, OSError):
+                pass                                          # no geometry yet
 
     @command
     def add_coordinate_system(self, name: str, kind: str = "rectangular", origin=(0.0, 0.0, 0.0), z=(0.0, 0.0, 1.0),
@@ -747,11 +775,20 @@ class Session:
             mk = memo.get(("m", a.mesh))
             if mk is None:
                 mk = memo[("m", a.mesh)] = self._mesh_key(a.mesh)
-            key = _hash({"mesh": mk, "materials": [material_data(m) for m in p.materials], "assignment": p.assignment,
-                         "default": p.default_material, "selections": dump(p.selections), "analysis": dump(a),
-                         **({"shell_thickness": p.shell_thickness} if p.shell_thickness else {}),
-                         **({"shell_offset": p.shell_offset} if p.shell_offset else {}),
-                         "budget": self.memory_budget_gb, "inputs": deps})
+            # every other field of the project counts, so a new one makes the results old by itself (empty ones are left
+            # out: the keys of older files stay); KEYED = in the key above and below, VIEW_ONLY = does not touch a result
+            rest = {f.name: v for f in dataclasses.fields(p) if f.name not in KEYED_FIELDS and f.name not in VIEW_ONLY_FIELDS
+                    and (v := dump(getattr(p, f.name)))}
+            if p.mesh_settings(a.mesh).hex_full_integration:              # not in the mesh key: the element of the deck
+                rest["hex_full_integration"] = True
+            what = {"mesh": mk, "materials": [material_data(m) for m in p.materials], "assignment": p.assignment,
+                    "default": p.default_material, "selections": dump(p.selections), "analysis": dump(a), **rest}
+            if "coordinate_systems" in what:                 # one that only turns the shown components is no input
+                systems = what.pop("coordinate_systems")
+                named = _texts([dump(p.materials), what])
+                if used := [c for c in systems if c["name"] in named]:
+                    what["coordinate_systems"] = used
+            key = _hash({**what, "budget": self.memory_budget_gb, "inputs": deps})
         memo[("r", a.name)] = key
         return key
 
@@ -1057,7 +1094,8 @@ class Session:
                      preload_meaning: str = "after_settlement") -> dict:
         """Margins of safety of every FE bolt of a static analysis in the form of ECSS-E-HB-32-23 (feab/post/bolt_ecss.py):
         separation (gapping), bolt yield and ultimate, slip (with `mu` > 0), per case from the FE force split of
-        assess_bolts (F_SA, F_PA, F_Q through the joint plane). The FE preload is the nominal one: F_V,min = (1 - scatter)
+        assess_bolts (F_SA, F_PA, F_Q through the joint plane, bending M_b). Without `mu`, or when the joint slips, the bolt
+        carries F_Q in shear (yield and ultimate of tension with bending and shear). The FE preload is the nominal one: F_V,min = (1 - scatter)
         F_V - F_Z - dF_th, F_V,max = (1 + scatter) F_V (F_Z: the VDI 2230 embedding loss unless given). Returns per bolt
         and case the margins and the governing one, the smallest margin of every bolt and pass / fail."""
         from feab.analytic import fasteners as fs
@@ -1085,7 +1123,7 @@ class Session:
                     fz = float(F_Z) if F_Z is not None else float(c.get("result", {}).get("results", {}).get("F_Z", 0.0) or 0.0)
                     rows[cn] = case_margins(F_V, float(fe.get("F_SA", 0.0) or 0.0), float(fe.get("F_PA", 0.0) or 0.0),
                                             float(fe.get("F_Q", 0.0) or 0.0), float(m["A_s_mm2"]), mat.Rp02, mat.Rm, f, fz,
-                                            dF_th, mu, q_F)
+                                            dF_th, mu, q_F, float(fe.get("M_b", 0.0) or 0.0))
                 gc = min(rows, key=lambda k: rows[k]["MoS_min"])
                 out[name] = {"F_V_N": F_V, "class": m["bolt_class"], "d_mm": m["d"], "A_s_mm2": m["A_s_mm2"], "cases": rows,
                              "governing_case": gc, "MoS_min": rows[gc]["MoS_min"], "governing": rows[gc]["governing"]}

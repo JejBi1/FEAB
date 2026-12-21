@@ -199,18 +199,18 @@ def _constraint_residual(cp, r: dict, F: np.ndarray, seq, fixed: np.ndarray) -> 
     return np.stack(res, axis=1), scale
 
 
-def _bolts(cp, U_all: np.ndarray, dm: DiscreteModel, snames: list[str], seq, anchors=None) -> dict:
+def _bolts(cp, U_all: np.ndarray, dm: DiscreteModel, snames: list[str], seq, anchors=None, last: int = 0) -> dict:
     """info["bolts"] as in `static`: the preload case, the locked elongation g of the preloaded bolts and the forces of
-    every bolt per step (F_axial > 0 tension, F_shear, M_bending, M_torsion)."""
+    every bolt per step (`last` = the frame at the end of the first step; F_axial > 0 tension, F_shear, M_bending, M_torsion)."""
     from feab.analyses.static import _bolt_forces
     from feab.backends.calculix import constraints as ccxcon
     fl, g = ccxcon.bolt_forces(cp, U_all, anchors)
     beams = dm.info.get("constraints", {}).get("beams", [])
     names = [(m.get("name") or f"Bolt {i + 1}") for i, m in enumerate(beams)] or [f"Bolt {i + 1}" for i in range(len(fl))]
     pre = [i for i, a in enumerate(cp.axial) if not np.isnan(a[3])]
-    first = 0 if seq and seq[0][0] < 0 else None
-    return {"preload_case": snames[0] if first == 0 else None,
-            "gaps_mm": {names[i]: float(g[i, 0]) for i in pre} if first == 0 else {},
+    first = last if seq and seq[0][0] < 0 else None         # the end of the preload step, not its first output time
+    return {"preload_case": None if first is None else snames[first],
+            "gaps_mm": {} if first is None else {names[i]: float(g[i, first]) for i in pre},
             "forces": {names[i]: {nm: _bolt_forces(fl[i, :, j]) for j, nm in enumerate(snames)} for i in range(len(fl))}}
 
 
@@ -378,7 +378,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
                                         f"{info['limit_load_factor']:.6g} of step {snames[-1]!r} (the last converged increment)"])
     if cp is not None:
         if cp.axial:
-            info["bolts"] = _bolts(cp, r["U_all"], dm, snames, seq, r["anchors"])
+            info["bolts"] = _bolts(cp, r["U_all"], dm, snames, seq, r["anchors"], int(np.flatnonzero(step_of == 0)[-1]) if len(step_of) and step_of[0] == 0 else 0)
         if opts["nlgeom"] and (cp.axial or len(cp.rigid) < len(dm.info.get("reference_points", [])) or not cp.rigid):
             add_warnings(info, "FEAB", ["NLGEOM with constraint equations: " + (
                 f"{len(cp.rigid)} rigid face(s) as *RIGID BODY (large rotations), the other equations and the bolts stay "

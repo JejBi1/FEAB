@@ -86,6 +86,8 @@ Hlášení jsou anglicky (zprávy jádra se nepřekládají). Kód je ve výstup
 | `no_load`, `empty_case` | varování | bez zatížení / prázdný stav: výsledek je nula | přidejte zatížení |
 | `no_excitation` | chyba | odezva bez buzení (`sine_base`, `random_base`, `shock_base`) | přidejte buzení |
 | `selection_empty` | chyba / varování | výběr nemá plochu na síti nebo geometrii | opravte výběr; po změně STEP síťujte znovu |
+| `selection_faces` | varování | výběr obsahuje čísla ploch, která geometrie nemá | vyberte plochy znovu |
+| `geometry_changed` | varování | soubor geometrie se po výběru ploch přepsal; čísla mohou patřit jiným plochám | nahraďte geometrii tímtéž souborem (`replace_geometry`) |
 | `selection_unused` | poznámka | výběr nic nepoužívá | smažte nebo použijte |
 | `load_on_support` | varování | zatížení na plochách, které drží podpora: jde rovnou do reakce | přesuňte zatížení |
 | `support_overlap` | varování | dvě podpory drží stejné plochy: přeurčení | nechte jednu |

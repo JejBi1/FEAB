@@ -246,3 +246,34 @@ def test_the_cached_discrete_model_follows_the_stored_results_of_its_sources(tmp
     s._dm_cache = kept              # as if Heat had been solved without a model of its own (a result put back, a frame)
     assert s._discrete(static).arrays["dT"].max() == pytest.approx(200.0)
     s.close()
+
+
+def test_every_field_of_the_project_that_changes_the_result_is_in_its_key():
+    """A turned coordinate system, another layup or offset must not leave the results of the old model marked as valid."""
+    import dataclasses as dc
+    from feab.app.session import KEYED_FIELDS, VIEW_ONLY_FIELDS
+    from feab.model import Project
+    names = {f.name for f in dc.fields(Project)}
+    assert KEYED_FIELDS | VIEW_ONLY_FIELDS <= names
+    with Session(in_process=True) as s:
+        s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 10]])
+        s.run("add_material", name="Steel", E=210000.0, nu=0.3)
+        s.run("add_selection", name="A", faces=[1])
+        s.run("add_coordinate_system", name="CS", kind="rectangular", z=[0, 0, 1], x=[1, 0, 0])
+        s.run("add_analysis", name="St", type="static")
+        s.run("add_support", analysis="St", kind="displacement", selection="A", ux=0.0, csys="CS")
+        s.run("add_analysis", name="Sh", type="shell_static")
+        s.run("set_shell_layup", part="P1", plies=[{"material": "Steel", "thickness": 0.5, "angle": 0.0}])
+
+        def keys():
+            return [s._result_key(a) for a in s.project.analyses]
+        k = [keys()]
+        s.run("add_coordinate_system", name="CS", kind="rectangular", z=[0, 0, 1], x=[0, 1, 0])
+        k.append(keys())
+        s.run("set_shell_layup", part="P1", plies=[{"material": "Steel", "thickness": 5.0, "angle": 90.0}])
+        k.append(keys())
+        s.project.hidden_parts = ["P1"]
+        k.append(keys())
+        assert k[0][0] != k[1][0] and k[1][1] != k[2][1] and k[2] == k[3]
+        s.run("add_coordinate_system", name="View", kind="cylindrical")          # nothing refers to it: only shown components
+        assert keys() == k[3]

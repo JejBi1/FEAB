@@ -1642,10 +1642,11 @@ bez sítě: součet poškození, životnost v cyklech a v opakováních bloku za
   Minerova pravidla (Haibach 2006, 6.2): původní = mez únavy (bez poškození), elementární = sklon k, Haibach =
   k2 = 2k - 1, vlastní k2.
 - Mez únavy součásti S_D = sigma_W C_s C_d C_R / K_f (nebo sigma_W / K_total); sigma_W zadaná nebo odhad f_W Rm
-  (směrnice FKM 2020: f_W = 0,45 pro ocel); C_R podle Shigleyho tabulky 6-5.
+  (směrnice FKM 2020: f_W podle skupiny materiálu `group`, ocel 0,45, hliník 0,30); C_R podle Shigleyho tabulky 6-5.
 - Střední napětí: ekvivalentní amplituda souměrného cyklu S_ar = S_a S_D / S_A(S_m) s Goodmanem 1 - S_m/Rm, Gerberem
-  1 - (S_m/Rm)^2, Soderbergem 1 - S_m/Re (tlakové střední napětí nepomáhá); FKM (4.4.2.3) M = 0,35e-3 Rm - 0,1, S_ar =
-  S_W Haighova diagramu procházejícího bodem podle oblasti: R > 1 S_a (1 - M), -inf < R <= 0 S_a + M S_m,
+  1 - (S_m/Rm)^2, Soderbergem 1 - S_m/Re (tlakové střední napětí nepomáhá); FKM (4.4.2.3) M = a_M 1e-3 Rm + b_M
+  podle `group` (ocel 0,35, -0,10; ocelolitina 0,35, 0,05; tvárná litina 0,35, 0,08; temperovaná litina 0,35, 0,13; šedá litina
+  0, 0,5; tvářený hliník 1,0, -0,04; litý hliník 1,0, 0,20; hodnoty směrnice zpaměti, neověřeno), S_ar = S_W Haighova diagramu procházejícího bodem podle oblasti: R > 1 S_a (1 - M), -inf < R <= 0 S_a + M S_m,
   0 < R < 0,5 (1 + M)(S_a + M S_m / 3)/(1 + M/3), R >= 0,5 S_a (1 + M)^2/(1 + M/3); SWT S_ar = sqrt((S_a + S_m) S_a).
 - Zatížení: stálá amplituda, spektrum (amplituda, střední napětí, cykly) nebo časový průběh počítaný metodou rainflow
   (ASTM E1049-85 (2017) 5.4.4, tříbodová metoda; zbytek jako půlcykly; opakovaný blok se nejprve pootočí k největší

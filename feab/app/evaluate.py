@@ -132,24 +132,27 @@ def plasticity_assessment(self: Session, analysis: str, case: str = "", n: int =
     plastic_curve). `n` peaks at least `radius` mm apart (0 = 5 % of the model size) per case ('' = all cases);
     `strain_limit` > 0 = the allowed total strain (pass / fail with the Neuber strain, the larger one). A part whose share
     of nodes above the yield exceeds `plastic_zone_limit` is reported: the rules hold for a local plastic zone only."""
-    from feab.app.results_api import node_temperatures, part_of_nodes
+    from feab.app.results_api import PartNodes, node_temperatures
+    from feab.kernel.recovery import von_mises
     from feab.post.convergence import pick_peaks
     from feab.post.plasticity import assess
     view, mesh, res = view_and_mesh(self, analysis)
     if view.kind != "static":
         raise CommandError(f"analysis {analysis!r}: the plasticity assessment needs a static result")
     k0 = _case_index(view, case)
-    part = part_of_nodes(mesh)
+    pn_ = PartNodes(res, mesh)                         # a node of an interface once per part, with the stresses of the part
+    part = pn_.part
     mats = [self.project.material_of(pn) for pn in mesh.part_names]
     xyz = mesh.nodes[:mesh.n_nodes]
     r = float(radius) if radius > 0 else 0.05 * (float(np.linalg.norm(xyz.max(axis=0) - xyz.min(axis=0))) or 1.0)
     out, warn = {}, []
     Tn = node_temperatures(res)                        # temperature-dependent materials: Re(T), E(T) at the nodes
     for k in (range(len(view.cases)) if k0 is None else [k0]):
-        vm = view.field("von Mises [MPa]", k)
-        rows, zones = assess(vm, part[:len(vm)], mats, lambda v: pick_peaks(v, xyz, max(int(n), 1), r), strain_limit,
-                             plastic_zone_limit, None if Tn is None or k >= Tn.shape[1] else Tn[:len(vm), k])
+        vm = von_mises(pn_.stress(k))
+        rows, zones = assess(vm, part, mats, lambda v: pick_peaks(v, xyz[pn_.node], max(int(n), 1), r), strain_limit,
+                             plastic_zone_limit, None if Tn is None or k >= Tn.shape[1] else Tn[pn_.node, k])
         for row in rows:
+            row["node"] = int(pn_.node[row["node"]])
             row["part"] = mesh.part_names[row["part"]]
             if "error" not in row:
                 row["xyz"] = [float(x) for x in xyz[row["node"]]]
@@ -162,7 +165,7 @@ def plasticity_assessment(self: Session, analysis: str, case: str = "", n: int =
 @command(readonly=True, results=STATIC_RESULTS)
 def margins(self: Session, analysis: str, cases: str = "", FOSY: float = 1.1, FOSU: float = 1.25, KM: float = 1.0,
             KP: float = 1.0, KQ: float = 1.0, unit_cases: dict | None = None, axial_g: float = 0.0, lateral_g: float = 0.0,
-            axis: str = "z", directions: int = 8, exclude: list[str] | None = None, exclude_radius: float = 0.0,
+            axis: str = "z", directions: int = 36, exclude: list[str] | None = None, exclude_radius: float = 0.0,
             parts: list[str] | None = None) -> dict:
     """Margins of safety in the form of ECSS-E-ST-32-10 for a solved static analysis: per part and limit load case
     MoS_yield = Re / (FOSY x KM x KP x KQ x sigma_vM) - 1 and MoS_ultimate = Rm / (FOSU x ...) - 1 at the largest von
@@ -176,14 +179,14 @@ def margins(self: Session, analysis: str, cases: str = "", FOSY: float = 1.1, FO
     from feab.kernel.recovery import von_mises
     from feab.post.margins import Factors, MarginError, governing, part_margins, qsl_vectors, superpose
     from scipy.spatial import cKDTree
-    from feab.app.results_api import node_temperatures, part_of_nodes
+    from feab.app.results_api import PartNodes, node_temperatures
     view, mesh, res = view_and_mesh(self, analysis)
     if view.kind != "static" or not all(nm in view.fields for nm in STRESS_3D):
         raise CommandError(f"analysis {analysis!r}: margins need a static result with stresses")
     f = Factors(FOSY, FOSU, KM, KP, KQ)
+    pn_ = PartNodes(res, mesh)                         # a node of an interface once per part, with the stresses of the part
     n = mesh.n_nodes
     xyz = mesh.nodes[:n]
-    part = part_of_nodes(mesh)
     keep = np.ones(n, bool)
     for s in exclude or []:
         try:
@@ -194,6 +197,7 @@ def margins(self: Session, analysis: str, cases: str = "", FOSY: float = 1.1, FO
         keep[nodes] = False
         if exclude_radius > 0:
             keep &= cKDTree(xyz[nodes]).query_ball_point(xyz, float(exclude_radius), return_length=True) == 0
+    part, xyz, keep = pn_.part, xyz[pn_.node], keep[pn_.node]
     if parts:
         try:
             want = [mesh.part_index(p) for p in parts]
@@ -204,7 +208,7 @@ def margins(self: Session, analysis: str, cases: str = "", FOSY: float = 1.1, FO
     Re, Rm = [m.Re for m in mats], [m.Rm for m in mats]
 
     def stress(k):
-        return np.stack([view.field(nm, k) for nm in STRESS_3D], axis=1)
+        return pn_.stress(k)
     loads: list[tuple[str, np.ndarray]] = []
     if unit_cases:
         if set(unit_cases) != set("xyz"):
@@ -225,8 +229,8 @@ def margins(self: Session, analysis: str, cases: str = "", FOSY: float = 1.1, FO
         from feab.kernel.temperature import property_at
         def node_T(names):                             # superposed cases / a combination: the hottest of a node over them
             ks = [k for k in (_case_index(view, nm) for nm in names) if k < Tn.shape[1]]
-            return Tn[:n, ks].max(axis=1) if ks else Tn[:n].max(axis=1)
-        Rn = np.zeros((2, n))
+            return (Tn[:, ks] if ks else Tn)[pn_.node].max(axis=1)
+        Rn = np.zeros((2, len(part)))
         for p, m in enumerate(mats):
             Rn[:, part == p] = [[m.Re], [m.Rm]]
     table = {}
@@ -243,6 +247,7 @@ def margins(self: Session, analysis: str, cases: str = "", FOSY: float = 1.1, FO
             rows = part_margins(von_mises(S), part, Re, Rm, f, keep, at)
             for r in rows:
                 r["xyz"] = [float(x) for x in xyz[r["node"]]]
+                r["node"] = int(pn_.node[r["node"]])
             table[name] = rows
     except MarginError as e:
         raise CommandError(f"margins: {e}") from None
@@ -337,12 +342,12 @@ def steel_check(self: Session, analysis: str, cases: str = "", members: list[str
         rows = {}
         for cn in names:
             d = res.member(m.name, cn)
-            N = max(-float(np.min(d["N"])), 0.0)
+            N, N_t = max(-float(np.min(d["N"])), 0.0), max(float(np.max(d["N"])), 0.0)
             ends = lambda q: (float(q[0]), float(q[-1]), float(q[int(np.argmax(np.abs(q)))]))   # noqa: E731
-            V = float(np.max(np.hypot(d["Vy"], d["Vz"])))
+            V = float(np.max(np.abs(d["Vy"]))), float(np.max(np.abs(d["Vz"])))
             try:
                 rows[cn] = check_member(sec, float(mat.Re), mat.E, mat.E / (2 * (1 + mat.nu)), L, N, ends(np.asarray(d["My"])),
-                                        ends(np.asarray(d["Mz"])), V, ky=float(bk.get("ky", 1.0)), kz=float(bk.get("kz", 1.0)),
+                                        ends(np.asarray(d["Mz"])), V, N_t=N_t, ky=float(bk.get("ky", 1.0)), kz=float(bk.get("kz", 1.0)),
                                         k_lt=float(bk.get("k_LT", 1.0)), restrained=m.name in (restrained or []),
                                         gamma_M0=gamma_M0, gamma_M1=gamma_M1)
             except SteelCheckError as e:

@@ -20,6 +20,9 @@ Okno má šest částí:
    odepnout do samostatného okna nebo zavřít a znovu zapnout v nabídce **Zobrazení**.
 6. **Stavový řádek** dole: hlášení, stav úlohy a při delším výpočtu nebo síťování tlačítko **Zrušit**.
 
+**Zadávání čísel:** desetinná čárka platí stejně jako tečka (`2,5` = `2.5`). V seznamu čísel oddělujte hodnoty s čárkou
+středníkem (`0,5; 1,5`); zápis se dvěma významy okno odmítne. Hodnotu mimo povolený rozsah okno nezmění, označí ji červeně.
+
 ## Schéma analýzy
 
 ![Schéma analýzy](../images/cs/window_schematic.png)
