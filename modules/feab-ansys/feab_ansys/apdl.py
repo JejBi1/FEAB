@@ -27,9 +27,8 @@ import numpy as np
 from feab.backends import elastic_constants
 from feab.backends.calculix.deck import text
 from feab.backends.calculix.shell import groups
-from feab.discrete import DiscreteModel
+from feab.discrete import SIGMA_SB, DiscreteModel
 
-SIGMA = 5.670374419e-11                     # mW/(mm^2 K^4)
 STRESS = ("X", "Y", "Z", "XY", "XZ", "YZ")  # the FEAB order of the components
 FILES = {"run": "feab_run.txt", "u": "feab_u_{k}.txt", "rf": "feab_rf_{k}.txt", "s": "feab_s_{k}.txt", "sb": "feab_sb_{k}.txt",
          "t": "feab_t_{k}.txt", "freq": "feab_freq.txt"}
@@ -379,7 +378,7 @@ def write_heat(dm: DiscreteModel, path: str | Path, title: str = "") -> dict:
         films = [f"SFE,{e},1,CONV,{w},{_n(v)}" for e, h, Ta in zip(range(first, d.eid + 1), a["film_h"], a["film_T"])
                  for w, v in ((1, h), (2, Ta))]
     if has_rad:
-        d.add(f"R,1,1,{_n(SIGMA)}", "TOFFST,273.15")
+        d.add(f"R,1,1,{_n(SIGMA_SB)}", "TOFFST,273.15")
         node = len(dm.nodes)
         for eps, Ta in sorted({(float(e), float(x)) for e, x in zip(a["rad_eps"], a["rad_T"])}):
             els = np.nonzero((a["rad_eps"] == eps) & (a["rad_T"] == Ta))[0]

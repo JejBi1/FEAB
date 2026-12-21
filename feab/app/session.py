@@ -984,6 +984,16 @@ class Session:
         mod = TYPES[a.type]
         return self._built(a, mod, None, {**mod.SETTINGS, **a.settings})
 
+    def discrete_model(self, analysis: str, solve: bool = False) -> tuple:
+        """(discrete model, own results or None) of a mesh analysis for the command modules of optional packages (inputs of other
+        programs and their comparison). solve = the analysis too; else only its sources (a heat analysis of a temperature field)."""
+        if solve:
+            self.solve(analysis)
+        else:
+            for name in self.solve_order(analysis)[:-1]:
+                self._solve_one(name)
+        return self._discrete(self.project.analysis(analysis)), (self.results(analysis) if solve else None)
+
     def _static_assessment(self, analysis: str, cmd: str, cases):
         """(analysis, mesh, discrete model, case names) of a solved static analysis for the bolt / weld assessments."""
         a = self.project.analysis(analysis)
