@@ -531,6 +531,9 @@ class Cavity:
         self.tris = np.asarray(tris, np.int64)
         self.nn, self.z, self.sigma = len(nodes), float(abs_zero), float(sigma)
         k = len(self.tris)
+        if k and not np.any(np.asarray(eps_face, float) > 0.0):
+            raise ViewFactorError("every face of the cavity has the emissivity 0: nothing radiates in it (give the "
+                                  "emissivities, or remove the cavity)")
         patch = make_patches(nodes, self.tris, np.asarray(group_face), patch_size)
         npch = int(patch.max()) + 1 if k else 0
         if npch > max_patches:

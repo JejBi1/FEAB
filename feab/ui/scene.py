@@ -460,4 +460,8 @@ def probe_text(out: dict, limit: int = 4) -> str:
     head = ", ".join(f"{v:.4g}" for v in out["point"])
     parts = [f"{name} = {val:.4g}" + (f" {units[name]}" if units.get(name) and "[" not in name else "") for name, val in list(vals.items())[:limit]]
     t = out.get("time_s")
+    side = out.get("located") or {}
+    if side.get("stresses") and side.get("part"):          # the picture draws one value per node: the mean of the parts there
+        from feab.ui.i18n import tr
+        parts.append(tr("stresses of {part} alone, the picture shows the mean at the interface", part=side["part"]))
     return f"({head}) " + "; ".join(parts) + (f" [{case}]" if len(out["values"]) > 1 else "") + (f" t={t:.4g} s" if t is not None else "")

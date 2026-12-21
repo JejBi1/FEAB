@@ -221,3 +221,14 @@ def test_the_random_response_does_not_depend_on_the_grid(tmp_path, damping):
         s.run("solve", analysis=f"R{points}")
         rms.append(s.results(f"R{points}").fields["u_rms_mm"].max())
     assert rms[0] == pytest.approx(rms[1], rel=5e-3)
+
+
+@pytest.mark.parametrize("kind, load, fields", [("random_vibration", "random_base", {"psd": [[20, 0.01], [2000, 0.01]]}),
+                                                ("response_spectrum", "shock_base", {"srs": [[10, 100.0], [10000, 100.0]]})])
+def test_a_prescribed_displacement_is_refused_not_ignored(tmp_path, kind, load, fields):
+    s = session(tmp_path)
+    add(s, "R", kind, load)
+    s.run("add_load", analysis="R", case="L", kind=load, direction=[0, 1, 0], **fields)
+    s.run("add_support", analysis="R", kind="displacement", selection="F5", ux=0.0, uy=1.0, uz=0.0)
+    with pytest.raises(Exception, match="prescribed displacements are not used"):
+        s.run("solve", analysis="R")

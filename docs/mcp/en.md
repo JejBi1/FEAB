@@ -49,11 +49,13 @@ Run time:
   not `failed`). A job longer than 60 s whose project has a file saves the up-to-date results to `<project>.feabres`
   (`feab_load_results` after a restart of the server). Ending the server ends the compute worker with its child
   processes (a running ccx too).
+- `feab_convergence`, `feab_parametric_study`, `feab_adapt_mesh`, `feab_cross_check` and `feab_verification` run in the
+  background the same way. Their result is in `feab_status` when they are done (`job.result`); `feab_cancel` stops the whole study.
 - Read-only commands are answered also while a long command runs: `status`, `state`, `project_graph`, `summary`,
   `analysis_types`, `feature_kinds`, `calculator_kinds`, `calculate`, `list_materials` (and `feab_schema`). The registry marks them
   (`@command(readonly=True)`), and their tools have the MCP hint `readOnlyHint`. A new read-only command needs only the mark.
-  The exception is `feab_convergence`: it puts finer mesh settings into the project while it runs, so a read-only call in
-  that time gets the error `busy` too.
+  The exceptions are `feab_convergence` and `feab_parametric_study`: they put temporary values into the project while they run, so
+  a read-only call in that time gets the error `busy` too. Only `feab_status` (the job alone) and `feab_cancel` answer.
 - `feab_solve`, `feab_mesh`, `feab_cross_check`, `feab_export_bdf`, `feab_compare_op2`, `feab_assess_bolts` and `feab_assess_welds`
   work on a copy of the project taken when the command starts. An edit made meanwhile (by the window or another client) changes the
   project but not the running command; the result belongs to the old inputs, so the analysis shows `needs_update` afterwards.

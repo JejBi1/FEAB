@@ -68,6 +68,8 @@ class Inspector(QWidget):
         kl.addWidget(self.cmb_kind, 1)
         self.row_kind.hide()
         self._new_context: tuple[str, str, dict | None] = ("", "", None)
+        self._start: dict = {}                           # the values of the form when it was opened or applied
+        self._drafts: dict[tuple, tuple[str, dict]] = {}       # (kind, key, new) -> (title, values) left without Apply
         self.cmb_kind.currentIndexChanged.connect(lambda _i: self._kind_changed())
         lay.addWidget(self.row_kind)
         self.scroll = QScrollArea(self)
@@ -138,11 +140,43 @@ class Inspector(QWidget):
                            nodes=[n.name for n in fr.nodes] if fr else [], members=[m.name for m in fr.members] if fr else [],
                            csys=[c.name for c in p.coordinate_systems])
 
+    # -- edits that were not applied
+    def is_dirty(self) -> bool:
+        """The open form holds other values than when it was opened (or last applied)."""
+        return self.form is not None and self._apply is not None and self.form.quiet_values() != self._start
+
+    def _remember(self) -> None:
+        """Another page opens: keep the values of the form that were not applied, they come back with its item."""
+        if self.current is None or self.adding and self.current[0] in FEATURE_KINDS:
+            return
+        if self.is_dirty():
+            self._drafts[(*map(repr, self.current), self.adding)] = (self.lbl_title.text(), self.form.quiet_values())
+            self.status.emit(i18n.tr("{item}: the changes are not applied, they wait in the form", item=self.lbl_title.text()))
+
+    def _restore(self) -> None:
+        self._start = {} if self.form is None else self.form.quiet_values()
+        draft = self._drafts.pop((*map(repr, self.current), self.adding), None) if self.current is not None else None
+        if draft is not None and self.form is not None:
+            self.form.set_values(draft[1])
+            self._message("These changes are not applied yet.", ok=False)
+
+    def unapplied(self) -> list[str]:
+        """The titles of the items with changes that were not applied."""
+        return [t for t, _v in self._drafts.values()] + ([self.lbl_title.text()] if self.is_dirty() else [])
+
+    def forget(self) -> None:
+        """Close the page and drop every edit that was not applied (another project, an undo, a deleted item)."""
+        self._drafts.clear()
+        self.current = None
+        self.clear()
+
     def show_item(self, kind: str, key: Any) -> None:
         """Show an item of the project for editing (kind, key as the model tree gives them)."""
+        self._remember()
         self.current, self.adding = (kind, key), False
         try:
             getattr(self, f"_edit_{kind}", self._edit_none)(kind, key)
+            self._restore()
         except ERRORS as e:                              # the item is gone (deleted meanwhile)
             self.clear(f"{kind}: {e}")
 
@@ -150,6 +184,7 @@ class Inspector(QWidget):
         """Show the form of a new item. kind: material | selection | mesh | analysis | support | load | connection | probe (key = the
         analysis of a feature; the active analysis when empty). `initial` = values to start with (for example the picked faces)."""
         kind = GROUP_HINT.get(kind, kind)
+        self._remember()
         self.current, self.adding = (kind, key), True
         try:
             if kind in FEATURE_KINDS:
@@ -159,6 +194,10 @@ class Inspector(QWidget):
                 getattr(self, f"_new_{kind}")(kind, key, initial)
             else:
                 self._edit_none(kind, key)
+            if initial is None:
+                self._restore()
+            else:
+                self._start = {} if self.form is None else self.form.quiet_values()
         except ERRORS as e:
             self.clear(f"{kind}: {e}")
 
@@ -192,6 +231,18 @@ class Inspector(QWidget):
             return "update", "geometry", ""
         self._set_page(build(), "Geometry", "A STEP file must exist (a relative path is read from the folder of the project).", apply)
 
+    def _edit_parts(self, kind: str, key: Any) -> None:
+        def build():
+            now = self.session.project_data().default_material
+            schema = {"properties": {"material": {"type": "string", "default": "", "nullable": True, "title": "Default material",
+                                                  "description": "The material of every part without a material of its own"}}}
+            return SchemaForm(schema, initial={"material": now}, context=self.context())
+
+        def apply():
+            self.session.run("assign_material", part="*", material=self.form.values(omit_none=False)["material"] or "")
+            return "update", "parts", key
+        self._set_page(build(), "Parts", "The default material. A part has its own material on its page.", apply)
+
     def _edit_part(self, kind: str, key: Any) -> None:
         def build():
             p = self.session.project_data()                 # a snapshot read when the page is built (again after an apply)
@@ -204,8 +255,8 @@ class Inspector(QWidget):
 
         def apply():
             v = self.form.values(omit_none=False)
-            if v["material"]:
-                self.session.run("assign_material", part=key, material=v["material"])
+            if v["material"] or key in self.session.project_data().assignment:       # an empty one takes it away
+                self.session.run("assign_material", part=key, material=v["material"] or "")
             if v["shell_thickness"] > 0 or key in self.session.project_data().shell_thickness:
                 self.session.run("set_shell_thickness", part=key, thickness=v["shell_thickness"], offset=v["shell_offset"])
             return "update", "part", key
@@ -413,11 +464,13 @@ class Inspector(QWidget):
     _edit_support = _edit_load = _edit_connection = _edit_probe = _edit_feature
 
     def _kinds_for(self, analysis: str, domain: str) -> list[str]:
-        from feab.analyses import physics_of
-        a = self.session.project_data().analysis(analysis)
+        p = self.session.project_data()
+        a = p.analysis(analysis)
         atypes = self.analysis_types()["types"]
         meta = atypes[a.type]
-        physics = physics_of(self.session.project_data(), a)       # a response on a shell_modal basis takes shell features
+        src = a.links.get(meta.get("shell_basis", ""))             # a response on a shell_modal basis takes shell features
+        on_shell = any(x.name == src and x.type == "shell_modal" for x in p.analyses)
+        physics = "shell" if on_shell else meta["physics"]         # as feab.analyses.physics_of, without loading the solver
         all_exc = {e for t in atypes.values() for e in t["excitations"]}
         if domain == "probe":
             return ["probe"]
@@ -496,6 +549,7 @@ class Inspector(QWidget):
             self._message(str(e), ok=False)
             self.error.emit(str(e))
             return False
+        self._start = {} if self.form is None else self.form.quiet_values()
         self._message("Added." if action == "add" else "Applied.", ok=True)
         self.status.emit(f"{action}: {kind} {key if not isinstance(key, tuple) else ''}".strip())
         self.modified.emit(action, kind, key)
@@ -507,6 +561,7 @@ class Inspector(QWidget):
         """Show the values of the project again (or the empty form of a new item)."""
         if self.current is None:
             return
+        self._start = {} if self.form is None else self.form.quiet_values()       # not kept as an unapplied edit
         if self.adding:
             self.show_new(*self.current)
         else:

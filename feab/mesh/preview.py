@@ -184,15 +184,22 @@ def _area_centroid(xyz: np.ndarray, tris: np.ndarray) -> tuple[list[float], floa
 
 
 def _tessellate(gmsh, g: dict, out: str, faces_path: str) -> int:
-    from feab.mesh.worker import import_geometry, name_surfaces, name_volumes
+    from feab.mesh.worker import fragment_mixed, import_geometry, name_surfaces, name_volumes
     gmsh.model.add("feab")
     import_geometry(gmsh, g)
     vols = gmsh.model.getEntities(3)
     loose = [e for e in gmsh.model.getEntities(2) if not len(gmsh.model.getAdjacencies(*e)[0])]
-    if vols and loose:
-        print("the geometry mixes solids and surface parts (faces without a solid, shells)", flush=True)
-        return 2
-    if loose:                                                       # surface parts: the same naming as the shell mesh
+    if vols and loose:                                              # solids with shells: as the mesher cuts and names them
+        shell_names = fragment_mixed(gmsh, vols, loose)
+        vols, part_names, vol_part, _ = name_volumes(gmsh, gmsh.model.getEntities(3), fragment=False)
+        surf_part = {}
+        for _, t in gmsh.model.getEntities(2):
+            if not len(gmsh.model.getAdjacencies(2, t)[0]):
+                nm = shell_names.get(t) or f"Shell{t}"
+                if nm not in part_names:
+                    part_names.append(nm)
+                surf_part[t] = part_names.index(nm)
+    elif loose:                                                       # surface parts: the same naming as the shell mesh
         _, part_names, surf_part = name_surfaces(gmsh)
         vol_part: dict = {}
     elif vols:

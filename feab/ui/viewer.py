@@ -314,7 +314,8 @@ class VtkScene:
         self.probe_actor.GetProperty().RenderPointsAsSpheresOn()
         self.probe_actor.VisibilityOff()
         self._clip_plane = vtkPlane()
-        self._clipped_maps = (self._surf_map, self._edge_map, self._hl_map, self._frame_map, self._setup_map)
+        self._clipped_maps = (self._surf_map, self._edge_map, self._hl_map, self._frame_map, self._setup_map, self._arrow_map,
+                              self._extra_map, self._undef_map, self._chl_map, self._vhl_map, self._mm_map, self._probe_map)
         self.stale_actor = self._text(0.5, 0.94, 22, (1.0, 1.0, 1.0), centered=True, bold=True, bg=(0.78, 0.12, 0.10))
         self.scale_actor = self._text(0.20, 0.025, 13, (0.85, 0.88, 0.95))
         self.probe_label = self._text(0.20, 0.075, 14, (1.0, 0.95, 0.6), bold=True, bg=(0.10, 0.11, 0.14))

@@ -462,3 +462,9 @@ def test_half_a_screen_between_patches_of_many_facets(patch_size, tol):
     screen = [rect([0, 0, 2.5], [5, 0, 0], [0, 10, 0], 4, 8, flip=f) for f in (False, True)]
     G, _ = factors(lower, upper, *screen, patch_size=patch_size)
     assert G[0, 1] == pytest.approx(0.2071, rel=tol)
+
+
+def test_a_cavity_where_nothing_radiates_is_refused():
+    L = 10.0
+    with pytest.raises(ValueError, match="emissivity 0"):
+        exchange([rect((0, 0, 0), (0, L, 0), (L, 0, 0), 2, 2), rect((0, 0, L), (L, 0, 0), (0, L, 0), 2, 2)], [0.0, 0.0], [0.0, 100.0], False)

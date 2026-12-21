@@ -71,6 +71,9 @@ def trapezoid_weights(f: np.ndarray) -> np.ndarray:
 def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0) -> ResponseResults:
     s = {**SETTINGS, **dm.info.get("settings", {})}
     t, t0 = {}, time.perf_counter()
+    if np.any(dm.g):
+        raise rsp.ResponseError("prescribed displacements are not used by a random vibration analysis: hold the faces and "
+                                "use random_base for a moving base")
     sysm = rsp.System(dm, mass=True)
     cols, forces, dirs, onehot = _columns(dm, sysm.force_loads(), "psd")
     if forces:

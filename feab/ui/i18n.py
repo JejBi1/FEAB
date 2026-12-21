@@ -164,6 +164,42 @@ CS = {
     "Mesh Convergence": "Konvergence sítě",
     "Refine Hot Spots": "Zjemnit horká místa",
     "Parametric Study": "Parametrická studie",
+    "{item}: the changes are not applied, they wait in the form":
+        "{item}: změny nejsou použity, čekají ve formuláři",
+    "These changes are not applied yet.":
+        "Tyto změny ještě nejsou použity.",
+    "the changes in the panel Properties are not applied: the solve does not use them":
+        "změny v panelu Vlastnosti nejsou použity: výpočet s nimi nepočítá",
+    "The results of {names} are not saved. Save them to a results file?":
+        "Výsledky {names} nejsou uložené. Uložit je do souboru výsledků?",
+    "stresses of {part} alone, the picture shows the mean at the interface":
+        "napětí samotného dílu {part}, obrázek ukazuje na styku průměr",
+    "link {role!r} of {analysis!r}":
+        "vazba {role!r} analýzy {analysis!r}",
+    "cancelled":
+        "zrušeno",
+    "Running. The progress and the button Cancel are at the bottom of the main window.":
+        "Počítá se. Průběh a tlačítko Zrušit jsou dole v hlavním okně.",
+    "Another job is running, wait for its end.":
+        "Běží jiná úloha, počkejte na její konec.",
+    "Default material":
+        "Výchozí materiál",
+    "The material of every part without a material of its own":
+        "Materiál každého dílu, který nemá vlastní",
+    "The default material. A part has its own material on its page.":
+        "Výchozí materiál. Vlastní materiál dílu je na jeho stránce.",
+    "Export CalculiX input...":
+        "Exportovat vstup CalculiX...",
+    "Import CalculiX result...":
+        "Načíst výsledek CalculiX...",
+    "The CalculiX input file to write (relative = the folder of the project).":
+        "Vstupní soubor CalculiX, který se zapíše (relativně = složka projektu).",
+    "The CalculiX result file (.frd, the .dat beside it). It replaces the result of the analysis.":
+        "Soubor výsledků CalculiX (.frd, vedle něj .dat). Nahradí výsledek analýzy.",
+    "Check the nodes":
+        "Zkontrolovat uzly",
+    "Compare the coordinates of the file with the mesh of the analysis.":
+        "Porovnat souřadnice v souboru se sítí analýzy.",
     "No parameters required — click Run.": "Bez parametrů — klikněte na Spustit.",
     "All standards": "Všechny normy", "EN and others": "EN a ostatní", "ČSN (Czech steels with states)": "ČSN (oceli se stavy)",
     "ČSN: each steel with its states of heat treatment (.1 normalized, .3 soft annealed, .6 quenched and tempered ...)":

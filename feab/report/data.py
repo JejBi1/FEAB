@@ -13,7 +13,6 @@ from typing import Any, Callable
 
 import numpy as np
 
-from feab.discrete import shell_part_ids
 from feab.model import DEFAULT_MESH, Analysis, dump, selection_names
 from feab.model.refs import field_role
 from feab.report import images
@@ -183,6 +182,7 @@ def _dof_rows(doc: Doc, mesh, types: set) -> list[tuple[str, int]]:
     n = mesh.n_nodes
     if any(t.startswith("twod_") for t in types):
         return [(doc.t("dof"), 2 * n)]
+    from feab.discrete import shell_part_ids             # here: the start of the program loads no solver
     shells = shell_part_ids(mesh)
     if not len(shells):
         return [(doc.t("dof"), 3 * n)]

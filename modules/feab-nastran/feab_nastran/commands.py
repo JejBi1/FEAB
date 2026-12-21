@@ -39,6 +39,9 @@ def export_bdf(self: Session, analysis: str, path: str, modes: int = 0, grid_for
     section forces of compare_op2). The deck asks for the mass properties (PARAM GRDPNT 0). Returns what was written."""
     import feab_nastran as nastran
     a, dm, _ = _model(self, analysis, "export_bdf", solve=False)
+    for key, what in (("temperature_tables", "temperature-dependent materials"), ("contacts", "contacts")):
+        if dm.info.get(key):                                   # the deck would hold another model without a word
+            raise CommandError(f"export_bdf: not written to the bulk data file yet: {what}")
     if SOL[a.type] == "modal" and modes <= 0:
         modes = int(float(a.settings.get("modes", 10))) + (0 if dm.fixed.any() else 6)
     p = Path(path)

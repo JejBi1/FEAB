@@ -39,7 +39,7 @@ STATE_COLOR = {"solved": "#4caf50", "meshed": "#4caf50", "ok": "", "stale": "#e0
 EDITABLE = {"material", "selection", "csys", "mesh", "analysis", "support", "load", "connection", "probe", "part", "case"}
 RENAMABLE = {"material", "selection", "csys", "mesh", "analysis", "case", "connection", "probe"}
 DUPLICABLE = {"material", "selection", "mesh", "analysis"}
-DELETABLE = {"material", "selection", "csys", "mesh", "analysis", "support", "load", "connection", "probe", "case"}
+DELETABLE = {"material", "selection", "csys", "mesh", "analysis", "support", "load", "connection", "probe", "case", "link"}
 ADD_KIND = {"materials": "material", "selections": "selection", "coordinate_systems": "csys", "meshes": "mesh", "analyses": "analysis",
             "supports": "support",
             "loads": "load", "connections": "connection", "probes": "probe"}
@@ -360,6 +360,8 @@ class ModelTree(QWidget):
         a = self.session.project_data().analysis(key[0]) if isinstance(key, tuple) and key else None
         if kind == "case":
             return tr("load case {case!r} of {analysis!r}", case=key[1], analysis=key[0])
+        if kind == "link":
+            return tr("link {role!r} of {analysis!r}", role=key[1], analysis=key[0])
         if a is not None and kind in ("support", "connection", "probe"):
             return tr("{what} {kind} of {analysis!r}", what=tr(kind), kind=getattr(a, kind + 's')[key[1]].KIND, analysis=key[0])
         if a is not None and kind == "load":
@@ -409,6 +411,8 @@ class ModelTree(QWidget):
             return "remove_mesh", {"name": key}
         if kind == "case":
             return "remove_feature", {"analysis": key[0], "domain": "case", "in_case": key[1]}
+        if kind == "link":
+            return "link_analysis", {"analysis": key[0], "role": key[1], "source": ""}
         if kind == "load":
             return "remove_feature", {"analysis": key[0], "domain": "load", "in_case": key[1], "index": key[2]}
         return "remove_feature", {"analysis": key[0], "domain": kind, "index": key[1]}

@@ -15,7 +15,7 @@ EXCITATION_ONLY = frozenset({"harmonic", "random_vibration", "response_spectrum"
 FREE_BODY_OK = frozenset({"frame_modal"})                      # solved without supports (REQUIRES_SUPPORT is not set there)
 NEEDS_DENSITY = frozenset({"modal", "harmonic", "random_vibration", "response_spectrum", "transient", "explicit_dynamics",
                            "model_check", "shell_modal", "twod_modal", "transient_heat", "nonlinear_dynamic"})
-SUPPORT_HOLDS = ("fixed", "displacement", "temperature", "shell_support", "twod_support", "remote_support",
+SUPPORT_HOLDS = ("fixed", "displacement", "temperature", "shell_support", "shell_displacement", "twod_support", "remote_support",
                  "cylindrical_support", "elastic_support", "compression_only_support")                                                       # supports that hold a face
 LOCAL_SUPPORTS = ("remote_support", "cylindrical_support", "elastic_support", "compression_only_support")      # their directions are not global: no mechanism guess
 LOAD_ON_FACES = ("force", "pressure", "remote_force", "hydrostatic_pressure", "bearing_load", "shell_force", "shell_moment", "shell_pressure", "twod_pressure", "twod_force", "heat_flux",
@@ -408,6 +408,18 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
                         out.warn("load_on_support", _label(role, f, case),
                                  f"the {f.KIND} on {s!r} acts on faces that are held by {sf.KIND} "
                                  f"({', '.join(map(str, sorted(sa & fs)))}): the load goes straight into the support")
+
+    # ---- a curve times a temperature in degC: its zero is 0 degC, not the cold of space
+    if a.type == "transient_heat":
+        for role, case, _, f in a.feature_slots():
+            crv = getattr(f, "curve", None)
+            T_amb = {"radiation": "ambient", "cavity_radiation": "space_temperature"}.get(f.KIND)
+            if crv is None or T_amb is None or abs(getattr(f, T_amb)) in (0.0, 1.0):       # 1 = the curve holds the temperatures
+                continue
+            if crv.shape != "table" or any(abs(pt[1]) < 1e-9 for pt in crv.points):
+                out.warn("ambient_curve", _label(role, f, case), f"the curve multiplies the temperature of the surroundings "
+                         f"({getattr(f, T_amb):g} degC): where it is 0 they have 0 degC = 273 K, they are not switched off; for a "
+                         "changing temperature give 1 here and the temperatures in degC in the table")
 
     # ---- parts, materials
     part_names = faces.parts if faces is not None else None

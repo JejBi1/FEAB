@@ -564,3 +564,17 @@ def test_mystran_mass_properties_and_section_forces(tmp_path):
     assert m["agrees"] and m["mass_properties"]["agrees"] is None and "COUPMASS" in m["mass_properties"]["note"]
     with pytest.raises(CommandError, match="static solid"):
         s.run("compare_op2", analysis="Free", sections=[{"point": [0, 0, 1], "normal": [0, 0, 1]}])
+
+
+def test_export_refuses_what_the_deck_would_leave_out(tmp_path, monkeypatch):
+    s = _session(tmp_path)
+    real = s.discrete_model
+    for key, what in (("temperature_tables", "temperature-dependent"), ("contacts", "contacts")):
+        def model(analysis, solve, key=key):
+            dm, res = real(analysis, solve)
+            dm.info = {**dm.info, key: ["x"]}
+            return dm, res
+        monkeypatch.setattr(s, "discrete_model", model)
+        with pytest.raises(CommandError, match=what):
+            s.run("export_bdf", analysis="Static", path=str(tmp_path / "x.bdf"))
+        assert not (tmp_path / "x.bdf").exists()

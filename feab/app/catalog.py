@@ -82,6 +82,7 @@ def _analysis_types_now() -> dict:
                  **({"settings_help": dict(m.SETTINGS_HELP)} if getattr(m, "SETTINGS_HELP", None) else {}),
                  "needs_mesh": not getattr(m, "SOLVES_PROJECT", False), "excitations": sorted(getattr(m, "EXCITATIONS", ())),
                  "extra_features": list(getattr(m, "EXTRA_FEATURES", ())),
+                 **({"shell_basis": m.SHELL_BASIS} if getattr(m, "SHELL_BASIS", "") else {}),
                  "help": _first_sentence(m.__doc__)}
              for k, m in TYPES.items()}
     return {"groups": {g: {"title": t, "types": list(kinds)} for g, (t, kinds) in GROUPS.items()}, "types": types}
