@@ -89,15 +89,7 @@ def test_a_curved_bar_with_flanges_warns():
     assert "bends the flanges" not in warnings(shape="rect", dims={"b": 10.0, "h": 40.0})
 
 
-# ---------------------------------------------------------------------------------------------------- rotors, vibration
-def test_the_resonance_with_the_second_critical_speed_is_found():
-    n2 = calculate("critical_speed", {"model": "uniform", "L": 1000.0, "d": 50.0})["results"]["n_cr2"]
-    r = calculate("critical_speed", {"model": "uniform", "L": 1000.0, "d": 50.0, "n": n2})
-    assert row(r, "resonance")["utilization"] > 1 and any("mode 2" in w for w in r["warnings"])
-    r = calculate("critical_speed", {"model": "uniform", "L": 1000.0, "d": 50.0, "n": 0.5 * n2})
-    assert row(r, "resonance")["utilization"] < 1
-
-
+# ---------------------------------------------------------------------------------------------------- vibration
 def test_the_first_mode_with_a_very_heavy_tip_mass():
     """N9: a bar with a tip mass 1e4 times its own: omega = sqrt(EA / (L (m + m_bar / 3)))."""
     f = {"model": "bar", "E": 2e5, "L": 100.0, "A": 100.0, "mass_per_length": 1e-8, "tip_mass": 0.01, "modes": 2}
@@ -105,7 +97,7 @@ def test_the_first_mode_with_a_very_heavy_tip_mass():
     assert calculate("natural_frequency", f)["results"]["f"][0] == pytest.approx(want, rel=1e-4)
 
 
-# ---------------------------------------------------------------------------------------------------- plates, springs
+# ---------------------------------------------------------------------------------------------------- plates
 def test_the_stress_under_a_central_force_does_not_depend_on_the_output_points():
     """N14: r_eq = 0.325 t: sigma = 3 P / (2 pi t^2) ((1 + nu) ln(a / r_eq) + 1) of a simply supported plate (Roark)."""
     a, t, nu, P = 100.0, 5.0, 0.3, 1000.0
@@ -119,15 +111,6 @@ def test_a_patch_beyond_the_edge_of_the_plate_is_refused():
     with pytest.raises(SchemaError, match="beyond the edge"):
         calculate("plate", {"shape": "rectangular", "a": 100.0, "b": 100.0, "t": 3.0, "E": E, "P": 1000.0,
                             "edge": "simply_supported", "x0": 95.0, "y0": 50.0, "u": 40.0, "v": 40.0})
-
-
-def test_springs_past_their_travel():
-    disc = {"type": "disc", "De": 50.0, "Di": 25.4, "t": 2.0}
-    with pytest.raises(SchemaError, match="h0 > 0"):
-        calculate("helical_spring", {**disc, "h0": 0.0, "s": 0.5})
-    assert any("beyond the flat position" in w for w in calculate("helical_spring", {**disc, "h0": 1.4, "s": 3.0})["warnings"])
-    r = calculate("helical_spring", {"type": "compression", "d": 3.0, "D": 24.0, "n": 8.0, "L0": 60.0, "s": 50.0})
-    assert any("solid length" in w for w in r["warnings"])
 
 
 # ---------------------------------------------------------------------------------------------------- frames, steel

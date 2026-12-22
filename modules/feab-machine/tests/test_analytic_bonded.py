@@ -4,7 +4,8 @@ import math
 import numpy as np
 import pytest
 
-from feab.analytic import bonded, registry
+from feab.analytic import registry
+from feab_machine import bonded
 
 BASE = {"F": 5000, "b": 25, "L": 12.5, "E1": 70000, "t1": 1.6, "Ga": 1000, "ta": 0.2}
 

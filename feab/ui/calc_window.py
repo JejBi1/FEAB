@@ -29,16 +29,9 @@ GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
                             ("ring", "Ring", "ring"), ("torsion_section", "Torsion", "torsion"),
                             ("beam_torsion", "Bending + torsion", "shaft")]),
     ("Stability", [("column", "Column", "column")]),
-    ("Joints", [("bolt_joint", "Bolted joint", "bolt"), ("bolt_group", "Bolt group", "boltgroup"), ("weld", "Welds", "weld"),
-                ("bonded_lap", "Bonded joint", "lap"), ("press_fit", "Press fit", "pressfit"), ("snap_fit", "Snap-fit", "snap"),
-                ("key_spline", "Key, spline", "key"), ("pin", "Pin", "pin"), ("rivet", "Rivets", "rivet"),
-                ("flange", "Flange", "flange")]),
+    ("Joints", [("bolt_joint", "Bolted joint", "bolt"), ("bolt_group", "Bolt group", "boltgroup"), ("weld", "Welds", "weld")]),
     ("Plates", [("plate", "Plate", "plate")]),
-    ("Dynamics", [("natural_frequency", "Frequencies", "sine"), ("damping", "Damping", "damping"),
-                  ("critical_speed", "Critical speed", "rotor")]),
-    ("Machine parts", [("friction", "Friction", "friction"), ("helical_spring", "Springs", "spring"), ("shaft", "Shaft", "shaft"),
-                       ("rolling_bearing", "Bearings", "bearing")]),
-    ("Materials", [("hardness", "Hardness", "hardness")]),
+    ("Dynamics", [("natural_frequency", "Frequencies", "sine"), ("damping", "Damping", "damping")]),
 ]
 DIAGRAM_SIZE = QSize(400, 170)
 REDRAW_MS = 250                     # the schematic follows the form this long after the last change

@@ -1,4 +1,4 @@
-"""Rolling bearing calculator (feab/analytic/bearing_iso281.py) against ISO 281:2007 by hand.
+"""Rolling bearing calculator (modules/feab-machine/feab_machine/bearing_iso281.py) against ISO 281:2007 by hand.
 
 L10 = (C / P)^3 for a 6309 deep-groove ball bearing (catalogue data C = 55.3 kN, C0 = 31.5 kN, f0 = 13, C_u = 1.34 kN, as
 used in the SKF catalogue calculation example; the data are not re-checked) under Fr = 10 kN at 3000 1/min:
@@ -9,8 +9,8 @@ import math
 
 import pytest
 
-import feab.analytic.bearing_iso281  # noqa: F401
-from feab.analytic.bearing_iso281 import a_iso, nu1
+import feab_machine.bearing_iso281  # noqa: F401
+from feab_machine.bearing_iso281 import a_iso, nu1
 from feab.analytic.registry import calculate
 from feab.model.schema import SchemaError
 

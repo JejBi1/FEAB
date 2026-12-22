@@ -1,4 +1,4 @@
-"""Key, spline, pin and rivet calculators (feab/analytic/mech_joints.py) against hand calculations with the formulas of
+"""Key, spline, pin and rivet calculators (modules/feab-machine/feab_machine/mech_joints.py) against hand calculations with the formulas of
 the sources: DIN 6885-1:1968 key sizes and DIN 6892:2012 (p = 2 T K_lambda / (d h' l_tr n phi), phi = 0.75 for two keys,
 also in the exercise sheet "WNV Aufgaben 1", TU Dresden / Bildungsportal Sachsen); Roloff/Matek, Maschinenelemente, chapter
 "Bolzen- und Stiftverbindungen" (peak shear 4/3 F / (2 A), clevis pin bending M = F (t_S + 2 t_G) / 8, F t_S / 8,
@@ -10,8 +10,8 @@ import math
 
 import pytest
 
-import feab.analytic.mech_joints  # noqa: F401
-from feab.analytic.mech_joints import key_size
+import feab_machine.mech_joints  # noqa: F401
+from feab_machine.mech_joints import key_size
 from feab.analytic.registry import calculate
 from feab.model.schema import SchemaError
 

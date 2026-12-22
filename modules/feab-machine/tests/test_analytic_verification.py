@@ -10,16 +10,16 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq
 
-import feab.analytic.bearing_iso281  # noqa: F401
-import feab.analytic.critical_speed  # noqa: F401
-import feab.analytic.flange  # noqa: F401
-import feab.analytic.hardness  # noqa: F401
-import feab.analytic.mech_joints  # noqa: F401
-from feab.analytic.bearing_iso281 import A1, DGBB
-from feab.analytic.critical_speed import LAMBDA1
-from feab.analytic.flange import fvf_integral, k_factors
-from feab.analytic.hardness import TABLE
-from feab.analytic.mech_joints import KEYS
+import feab_machine.bearing_iso281  # noqa: F401
+import feab_machine.critical_speed  # noqa: F401
+import feab_machine.flange  # noqa: F401
+import feab_machine.hardness  # noqa: F401
+import feab_machine.mech_joints  # noqa: F401
+from feab_machine.bearing_iso281 import A1, DGBB
+from feab_machine.critical_speed import LAMBDA1
+from feab_machine.flange import fvf_integral, k_factors
+from feab_machine.hardness import TABLE
+from feab_machine.mech_joints import KEYS
 from feab.analytic.registry import calculate
 
 
@@ -286,7 +286,7 @@ def test_loose_hub_flange_taylor_forge_example():
         got = [r[case][k] / psi for k in ("S_H", "S_R", "S_T")]
         assert got == pytest.approx(caepipe, rel=1.5e-3)
         assert got == pytest.approx(book, rel=0.025)
-    from feab.analytic.flange import fv_loose
+    from feab_machine.flange import fv_loose
     assert fv_loose(24 / 14, 40 / math.sqrt(830 * 14)) == pytest.approx((2.128, 2.324), abs=6e-4)
 
 

@@ -50,7 +50,7 @@ FEAB processes each analysis in clear steps:
 - **Analysis links:** Static analyses can read temperature fields from `heat` or `transient_heat`. Dynamic response analyses (`harmonic`, `random_vibration`, `response_spectrum`) link to a `modal` basis.
 - **Named meshes:** A project can hold multiple meshes of the same geometry. FEAB transfers temperatures and base displacements across `tet10` meshes automatically.
 - **Engineering checks:** Built-in commands evaluate EN 1990 combinations, ASME stress linearization paths, section forces, Zienkiewicz-Zhu error estimates, adaptive mesh refinement, Neuber/Glinka plasticity, ECSS safety margins, VDI 2230 / ECSS bolts, EN 1993-1-8 welds, EN 1993-1-1 / 1-5 steel members, and BS 7910 fracture mechanics.
-- **Analytic calculators:** FEAB includes standalone calculators with live schematics for sections, beams, combined bending and torsion, columns, plates, shafts (DIN 743), bearings (ISO 281), keys, splines, pins, rivets, bolts, welds, flanges, press fits, snap fits, springs, and fatigue.
+- **Analytic calculators:** FEAB includes standalone calculators with live schematics for sections, beams, combined bending and torsion, columns, plates, shafts (DIN 743), bearings (ISO 281), keys, splines, pins, rivets, bolts, welds, flanges, press fits, snap fits, springs, and fatigue. The calculators of machine parts come with the optional module `feab-machine`, fatigue with `feab-fatigue`.
 
 ### Current Limits
 
@@ -79,7 +79,7 @@ The installer creates `.venv`, installs launchers (`feab-cli`, `feab-ui`, `feab-
 
 ### Optional Modules
 
-Install the optional modules (solver cross-checks, spacecraft, fracture mechanics, fatigue) into the environment when needed:
+Install the optional modules (solver cross-checks, spacecraft, fracture mechanics, fatigue, machine parts) into the environment when needed:
 
 ```bash
 pip install -e modules/feab-nastran
@@ -87,6 +87,7 @@ pip install -e modules/feab-ansys     # input for Ansys Mechanical APDL and the 
 pip install -e modules/feab-space     # spacecraft: orbital heating, the orbit from GMAT, ECSS margins of safety
 pip install -e modules/feab-fracture   # J and K of a meshed crack, crack assessment (BS 7910, Paris)
 pip install -e modules/feab-fatigue    # fatigue of an FE result and the calculator of the fatigue life
+pip install -e modules/feab-machine    # calculators of machine parts: shaft, bearing, key, spring, flange ...
 ```
 
 The menu **Tools > Optional modules** lists the installed modules and switches them off. A project that uses a missing module
@@ -154,7 +155,7 @@ For HTTP transport, run `python -m feab.mcp --transport streamable-http --port 8
 | `feab/ui/` | PySide6 + VTK desktop window, ribbon, schematic, dialogs, calculator window, themes, and Czech localization. |
 | `feab/report/` | HTML, PDF, and DOCX calculation report generators. |
 | `feab_plugins/` | Built-in load, support, mass, contact, bolt, weld, probe, and submodel feature plugins. |
-| `modules/` | Optional plugin packages (`feab-nastran`, `feab-ansys`, `feab-space`, `feab-fracture`, `feab-fatigue`). |
+| `modules/` | Optional plugin packages (`feab-nastran`, `feab-ansys`, `feab-space`, `feab-fracture`, `feab-fatigue`, `feab-machine`). |
 
 ## Tests and Verification
 

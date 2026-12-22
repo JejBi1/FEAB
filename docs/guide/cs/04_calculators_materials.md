@@ -57,7 +57,9 @@ Analytické výpočty bez sítě: rychlý odhad před MKP a kontrola MKP výsled
 | Únavová životnost | `fatigue_life` | Poškození podle Minera, Wöhlerova křivka a rainflow z historie nebo spektra (modul `feab-fatigue`). |
 | Převod tvrdosti a pevnosti | `hardness` | Převod mezi HV, HB, HRC, HRB a odhadem meze pevnosti Rm (ISO 18265). |
 
-Metody a normy každé kalkulačky: [docs/methods/cs/analytic.md](../../methods/cs/analytic.md).
+Metody a normy každé kalkulačky: [docs/methods/cs/analytic.md](../../methods/cs/analytic.md). Kalkulátory strojních
+součástí (`press_fit`, `bonded_lap`, `snap_fit`, `key_spline`, `pin`, `rivet`, `flange`, `shaft`, `rolling_bearing`, `critical_speed`,
+`helical_spring`, `friction`, `hardness`) přináší volitelný modul `feab-machine`: [metody](../../../modules/feab-machine/docs/cs.md).
 
 ### Postup
 

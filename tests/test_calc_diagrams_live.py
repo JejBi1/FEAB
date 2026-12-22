@@ -85,14 +85,11 @@ def test_beam_labels_and_load_positions_follow_the_form():
 
 
 @pytest.mark.parametrize("kind, a, b", [
-    ("helical_spring", {"n": 4}, {"n": 12}),
     ("column", {"case": "pinned-pinned"}, {"case": "fixed-free"}),
     ("bolt_group", {"points": [[0, 0], [80, 0]]}, {"points": [[0, 0], [80, 0], [0, 80], [80, 80], [40, 40]]}),
-    ("rivet", {"n": 2, "rows": 1}, {"n": 6, "rows": 2}),
     ("ring", {"R": 100, "section": {"shape": "rect", "dims": {"h": 10}}},
      {"R": 100, "section": {"shape": "rect", "dims": {"h": 30}}}),
     ("curved_beam", {"R": 60, "section": {"dims": {"h": 20}}}, {"R": 60, "section": {"dims": {"h": 80}}}),
-    ("shaft", {"d": 50, "D": 60, "r": 3}, {"d": 30, "D": 60, "r": 3}),
 ])
 def test_proportions_follow_the_form(kind, a, b):
     sa, sb = cd.diagram_svg(kind, "light", a), cd.diagram_svg(kind, "light", b)

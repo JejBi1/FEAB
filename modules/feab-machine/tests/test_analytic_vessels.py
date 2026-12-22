@@ -5,7 +5,8 @@ import math
 import numpy as np
 import pytest
 
-from feab.analytic import registry, vessels
+from feab.analytic import registry
+from feab_machine import vessels
 from feab.model import SchemaError
 
 E, NU = 210000.0, 0.3

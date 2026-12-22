@@ -1,4 +1,4 @@
-"""Hardness conversion of steels (feab/analytic/hardness.py).
+"""Hardness conversion of steels (modules/feab-machine/feab_machine/hardness.py).
 
 Source: ISO 18265:2013, annex A, table A.1 (unalloyed and low-alloy steels, = the former DIN 50150): the rows
 HV 200 = 640 MPa = 190 HBW = 91.5 HRB, HV 300 = 965 MPa = 285 HBW = 29.8 HRC, HV 400 = 1290 MPa = 380 HBW = 40.8 HRC,
@@ -6,7 +6,7 @@ HV 600 = 1995 MPa = 570 HBW = 55.2 HRC, HV 940 = 68.0 HRC; FKM guideline 7th ed.
 """
 import pytest
 
-import feab.analytic.hardness as hd  # noqa: F401  (registers the calculator)
+import feab_machine.hardness as hd  # noqa: F401  (registers the calculator)
 from feab.analytic.registry import calculate
 from feab.model.schema import SchemaError
 

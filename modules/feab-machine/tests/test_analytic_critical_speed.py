@@ -1,4 +1,4 @@
-"""Critical speed calculator (feab/analytic/critical_speed.py).
+"""Critical speed calculator (modules/feab-machine/feab_machine/critical_speed.py).
 
 References: the first bending frequency of a uniform Euler-Bernoulli beam omega = lambda^2 / L^2 sqrt(E I / (rho A)),
 lambda = pi, 4.73004, 1.87510 (R. D. Blevins, Formulas for Natural Frequency and Mode Shape, table 8-1); a disc on a
@@ -11,7 +11,7 @@ import math
 
 import pytest
 
-import feab.analytic.critical_speed  # noqa: F401
+import feab_machine.critical_speed  # noqa: F401
 from feab.analytic.registry import calculate
 from feab.model.schema import SchemaError
 
