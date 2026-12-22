@@ -351,7 +351,8 @@ def _result_tables(doc: Doc, summary: dict, ov: dict) -> None:
             rows.append([m.get("mode", ""), m.get("frequency_Hz", m.get("load_factor", "-")),
                          doc.t("yes") if m.get("rigid") else "",
                          " / ".join(fmt(em.get(c)) for c in "xyz") if em else "-"])
-        doc.table([doc.t("mode"), doc.t("frequency"), doc.t("rigid"), doc.t("eff_mass")], rows, doc.t("modes"))
+        doc.table([doc.t("mode"), doc.t("frequency" if "frequency_Hz" in modes[0] else "load_factor"), doc.t("rigid"), doc.t("eff_mass")], rows,
+                  doc.t("modes" if "frequency_Hz" in modes[0] else "buckling_modes"))
     top = {k: v for k, v in summary.items() if k not in ("cases", "modes", "info") and isinstance(v, (int, float, str, bool))}
     doc.kv([(pretty_key(k), v) for k, v in top.items()], doc.t("other_results"))
 

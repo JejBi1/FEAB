@@ -573,8 +573,30 @@ def test_export_refuses_what_the_deck_would_leave_out(tmp_path, monkeypatch):
         def model(analysis, solve, key=key):
             dm, res = real(analysis, solve)
             dm.info = {**dm.info, key: ["x"]}
+            if key == "temperature_tables":                     # the tables count only when a temperature reads them
+                dm.arrays["T_ref"] = np.zeros(len(dm.nodes))
             return dm, res
         monkeypatch.setattr(s, "discrete_model", model)
         with pytest.raises(CommandError, match=what):
             s.run("export_bdf", analysis="Static", path=str(tmp_path / "x.bdf"))
         assert not (tmp_path / "x.bdf").exists()
+
+
+def test_a_steel_with_a_temperature_table_exports_when_nothing_reads_it(tmp_path):
+    """S235 of the library has E(T): an analysis without a temperature uses the constants, the deck is complete; with a
+    uniform temperature the table is read and the export refuses."""
+    s = Session(workdir=tmp_path, in_process=True)
+    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 40]])
+    s.run("set_mesh", size=8.0)
+    s.run("add_material", name="S", E=2e5, nu=0.3, alpha=1e-5, rho=7.85e-9, temperature_table=[{"T": 20, "E": 2e5}, {"T": 220, "E": 1e5}])
+    s.run("add_selection", name="a", faces=[5])
+    s.run("add_selection", name="b", faces=[6])
+    s.run("add_analysis", name="A")
+    s.run("add_support", analysis="A", kind="fixed", selection="a")
+    s.run("add_load", analysis="A", case="P", kind="force", selection="b", F=[100.0, 0, 0])
+    s.run("export_bdf", analysis="A", path=str(tmp_path / "x.bdf"))
+    assert "MAT1" in (tmp_path / "x.bdf").read_text()
+    s.run("add_load", analysis="A", case="P", kind="uniform_temperature", T=220.0, T_ref=20.0)
+    with pytest.raises(CommandError, match="temperature-dependent"):
+        s.run("export_bdf", analysis="A", path=str(tmp_path / "y.bdf"))
+    s.close()

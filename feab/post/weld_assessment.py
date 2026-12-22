@@ -17,6 +17,11 @@ Model (the owner's decision for FEAB; FEA Studio `fea_core/joints/evaluate.py` m
 - fillet weld, equal legs, throat at 45 deg (the convention of `feab.analytic.welds.throat` with x = n and the weld on
   the side o): sigma_perp = (f_n + f_o) / (sqrt 2 a), tau_perp = (f_n - f_o) / (sqrt 2 a), tau_par = f_l / a;
 - butt weld (full penetration, a = the thickness): sigma_perp = f_n / a, tau_perp = f_o / a, tau_par = f_l / a;
+- bending of the throat: the nodal forces of a cell also have a moment about its centre line, m = sum((x - c) x F) . e / L
+  [N mm / mm], c = the area centroid of the cell of the segment; sigma_bend = 6 |m| / a^2 (elastic). It counts for a butt
+  weld and for a joint with ONE open fillet line (nothing else carries the moment; EN 1993-1-8 4.12 asks to avoid it): the
+  checks take |sigma_perp| + sigma_bend, a stress range |d sigma_perp| + |d sigma_bend|. Several fillet lines of a part
+  pair carry the moment of the joint as a couple of their f_n; the small rest in each strip is only listed (m_N_mm_mm);
 - checks: EN 1993-1-8:2005 4.5.3.2 (directional method, beta_w of table 4.1, sigma_perp <= 0.9 f_u / gamma_M2) for
   fillet welds, 4.7.1 (a full-penetration butt weld has the resistance of the weaker part: von Mises <= f_y / gamma_M0)
   for butt welds, and optional S-N fatigue (EN 1993-1-9 or IIW) with the stresses of a case as the stress range;
@@ -54,7 +59,8 @@ METHOD = ("FE weld as a line with a throat a: force of the bonded contact cell o
           "/ 4.7.1, optional EN 1993-1-9 / IIW fatigue")
 LIMITATION = ("open root: the contact is bonded only in a strip along each weld line (width = the leg sqrt 2 a of a fillet "
               "weld or the given width); the force of a weld is the force of its cell of the strips. The resultant through "
-              "all welds of a part pair is exact; the strip is a model of the weld, not a weld body. A linear analysis has no "
+              "all welds of a part pair is exact; the strip is a model of the weld, not a weld body. The bending moment of the "
+              "throat counts for butt welds and for a joint with one open fillet line only. A linear analysis has no "
               "contact on the open root: its faces may pass through each other in compression, so the strips carry all of "
               "the compression (conservative); the CalculiX nonlinear_static analysis models the root contact (root_contact)")
 LIMITATION_BONDED = ("bonded root (open_root False): the force of a weld is the force of its cell of the bonded contact "
@@ -262,8 +268,32 @@ def cells(nodes: np.ndarray, cnodes: np.ndarray, lines: list[np.ndarray]) -> tup
     return W, D, S
 
 
+def segment_shares(tris: np.ndarray, area: np.ndarray, s: np.ndarray, L: float, ns: int, closed: bool) -> np.ndarray:
+    """Shares (m, ns) of the contact nodes in ns equal segments of a line of the length L (sum 1 per node): the force of a
+    node belongs to the contact faces around it, so it is spread evenly over their extent along the line (a node on the
+    border of two segments goes to both, a segment shorter than an element is not empty). `tris` (nf, 6) in indices of the
+    contact nodes, `area` (nf,), `s` (m,) arc lengths of the nodes on the line."""
+    lo, hi = s[tris[:, :3]].min(axis=1), s[tris[:, :3]].max(axis=1)
+    if closed:                                             # a face across the seam of a closed line
+        seam = hi - lo > 0.5 * L
+        sw = s[tris[seam, :3]]
+        sw = np.where(sw < 0.5 * L, sw + L, sw)
+        lo[seam], hi[seam] = sw.min(axis=1), sw.max(axis=1)
+    h = L / ns
+    q = np.arange(-ns if closed else 0, 2 * ns if closed else ns)
+    part = np.clip(np.minimum(hi[:, None], (q + 1) * h) - np.maximum(lo[:, None], q * h), 0.0, None)
+    point = hi - lo <= 1e-9 * L                             # a face normal to the line or beyond its end
+    part[point] = q == np.clip((lo[point] / h).astype(np.int64), 0, ns - 1)[:, None]
+    if closed:
+        part = part.reshape(len(part), 3, ns).sum(axis=1)
+    part *= (area / part.sum(axis=1))[:, None]
+    out = np.stack([np.bincount(tris.ravel(), np.repeat(part[:, k], 6), minlength=len(s)) for k in range(ns)], axis=1)
+    return out / out.sum(axis=1, keepdims=True)
+
+
 def segments_of(nodes, tris, cnodes, W, D, S, lines, own, w, name) -> list[dict]:
-    """Per line of the weld (indices `own` in the lines of the part pair) its segments: node weights, axes, length."""
+    """Per line of the weld (indices `own` in the lines of the part pair) its segments: node weights, axes, length, the area
+    centroid c of the cell and whether the bending of the throat counts (`bending`)."""
     _, a = integrate.face_geometry(nodes, tris)
     av = np.zeros((len(nodes), 3))
     at = a.sum(axis=1)                                     # area vector of each face, out of part A
@@ -271,6 +301,7 @@ def segments_of(nodes, tris, cnodes, W, D, S, lines, own, w, name) -> list[dict]
         av[:, c] = np.bincount(tris.ravel(), np.repeat(at[:, c], 6), minlength=len(nodes))
     av = av[cnodes]
     Pc = nodes[cnodes]
+    local = np.searchsorted(cnodes, tris)
     out = []
     for li, j in enumerate(own):
         V = lines[j]
@@ -281,12 +312,14 @@ def segments_of(nodes, tris, cnodes, W, D, S, lines, own, w, name) -> list[dict]
         if not wj.any():
             raise WeldError(f"{name}: no contact node belongs to line {li + 1} (another weld line is nearer everywhere)")
         ns = int(w.segments)
-        k = np.clip((S[:, j] / Lj * ns).astype(np.int64), 0, ns - 1)
+        closed = float(np.linalg.norm(V[0] - V[-1])) <= 1e-9 * Lj
+        share = segment_shares(local, np.linalg.norm(at, axis=1), S[:, j], Lj, ns, closed)
+        bending = w.type == "butt" or (len(lines) == 1 and not closed)
         cell = W[:, j]                                       # the whole cell (a strip of nodes on the line has no side)
         cent_all = (cell[:, None] * Pc).sum(axis=0) / cell.sum()
         segs = []
         for q in range(ns):
-            wq = np.where(k == q, wj, 0.0)
+            wq = wj * share[:, q]
             s0, s1 = q * Lj / ns, (q + 1) * Lj / ns
             p, e = point_at(V, 0.5 * (s0 + s1))
             nv = (wq[:, None] * av).sum(axis=0) if wq.any() else (wj[:, None] * av).sum(axis=0)
@@ -307,7 +340,10 @@ def segments_of(nodes, tris, cnodes, W, D, S, lines, own, w, name) -> list[dict]
                                     "of the fillet is not known")
                 o = np.cross(nv, e)
             o /= np.linalg.norm(o)
+            wa = wq * (av @ nv)                            # the area of the cell: its centroid is the neutral line
+            centre = (wa[:, None] * Pc).sum(axis=0) / wa.sum() if wa.sum() > 0 else c
             segs.append({"s0": s0, "s1": s1, "L": s1 - s0, "point": p, "e": e, "n": nv, "o": o, "w": wq,
+                         "arm": np.cross(e, Pc - centre), "bending": bending,
                          "nodes": int(np.count_nonzero(wq))})
         out.append({"length": Lj, "segments": segs, "weights": wj})
     return out
@@ -352,12 +388,18 @@ def strengths(project, w, name: str, T: np.ndarray | None = None) -> tuple[float
 
 
 def _rows(sp, tp, tl, w, r, fy, steel) -> list[Row]:
+    """`sp` with the bending of the throat (`_with_bending`)."""
     eq = welds.directional(sp, tp, tl)
     if w.type == "butt":
         lim = fy / w.gamma_M0
         return [Row("butt", "sqrt(s_perp^2 + 3 (t_perp^2 + t_par^2)) <= f_y / gamma_M0 (EN 1993-1-8 4.7.1: the weaker part)",
                     eq, lim, "MPa", steel)]
     return welds.directional_rows(eq, sp, r, steel)
+
+
+def _with_bending(sp: float, sb: float) -> float:
+    """The normal stress of the throat at its worse face: sigma_perp +- sigma_bend."""
+    return sp + math.copysign(sb, sp) if sb else sp
 
 
 def _sn_throat(fat, ds: list, dt: list, cycles: list, what: str) -> dict:
@@ -544,9 +586,9 @@ def _pair_fatigue(pairs, lsegs, state, toes, sel, fat, lim) -> dict:
     segs, gov = [], None
     for li, lw in enumerate(lsegs):
         for q, sg in enumerate(lw["segments"]):
-            zero = (0.0, 0.0, 0.0)
-            deltas = [tuple(x - y for x, y in zip(state[(li, q, a)], state[(li, q, b)] if b else zero))
-                      for a, b, _ in pairs]
+            zero = (0.0, 0.0, 0.0, 0.0)
+            diffs = [tuple(x - y for x, y in zip(state[(li, q, a)], state[(li, q, b)] if b else zero)) for a, b, _ in pairs]
+            deltas = [(_with_bending(dp, abs(db)), dq, dl) for dp, dq, dl, db in diffs]
             root = pair_root_fatigue(fat, deltas, cyc)
             root["deltas"] = [list(d) for d in deltas]
             root["utilization"] = root["value"] / root["limit"] if root["limit"] else math.inf
@@ -587,6 +629,8 @@ def _contact_state(mesh, st, fixed: np.ndarray, ia: int, ib: int, tris: np.ndarr
     mA = mesh.tet_part == ia
     FAc = st.forces_at(cnodes, ia)                                       # (m, 3, nc) force of B on A at the contact nodes
     F_contact = FAc.sum(axis=0)                                          # (3, nc)
+    face_area = np.linalg.norm(integrate.face_geometry(mesh.nodes, tris)[1].sum(axis=1), axis=1)
+    node_area = np.bincount(tris[:, 3:].ravel(), np.repeat(face_area / 3, 3), minlength=n)[cnodes]    # tri6: the mid-side nodes
     a_nodes = np.unique(mesh.tets[mA])
     others = np.unique(mesh.tets[~mA & (mesh.tet_part != ib)]) if np.any(~mA & (mesh.tet_part != ib)) else []
     alone = len(np.intersect1d(a_nodes, others)) == 0
@@ -597,7 +641,7 @@ def _contact_state(mesh, st, fixed: np.ndarray, ia: int, ib: int, tris: np.ndarr
     F_rest = FR.sum(axis=0)
     scale_pair = np.maximum(np.abs(F_rest).sum(axis=0) + np.abs(F_contact).sum(axis=0), 1.0)
     return {"tris": tris, "cnodes": cnodes, "W": W, "D": D, "S": S, "FAc": FAc, "F_contact": F_contact, "alone": alone,
-            "F_rest": F_rest, "scale_pair": scale_pair}
+            "F_rest": F_rest, "scale_pair": scale_pair, "node_area": node_area}
 
 
 def _weld_pairs(f, name: str, cmd_pairs, own_pairs: list, sel: list[str], wwarn: list[str]) -> list:
@@ -664,11 +708,14 @@ def _case_segments(ci: int, cn: str, lsegs: list[dict], FAc: np.ndarray, f, r: d
             seg_sum += Fs
             f_n, f_o, f_l = (float(Fs @ sg[k]) / sg["L"] for k in ("n", "o", "e"))
             sp, tp, tl = throat_stresses(f_n, f_o, f_l, f.a, f.type)
-            state[(li, q, cn)] = (sp, tp, tl)
-            rows = _rows(sp, tp, tl, f, r, fy, steel)
+            m = float((sg["w"][:, None] * sg["arm"] * FAc[:, :, ci]).sum()) / sg["L"]      # e . ((x - c) x F)
+            sb = 6.0 * m / f.a ** 2 if sg["bending"] else 0.0                               # signed, for the ranges
+            state[(li, q, cn)] = (sp, tp, tl, sb)
+            sw = _with_bending(sp, abs(sb))
+            rows = _rows(sw, tp, tl, f, r, fy, steel)
             fat = None
             if fat_s is not None and fat_s.spectrum:
-                fr, fat = _fatigue(fat_s, sp, tp, tl)
+                fr, fat = _fatigue(fat_s, sw, tp, tl)
                 rows += fr
             hs_out = None
             if (li, q) in toes:
@@ -677,7 +724,8 @@ def _case_segments(ci: int, cn: str, lsegs: list[dict], FAc: np.ndarray, f, r: d
             gr = governing(rows)
             row = {"line": li + 1, "segment": q + 1, "s0_mm": sg["s0"], "s1_mm": sg["s1"], "point": sg["point"],
                    "nodes": sg["nodes"], "F_N": Fs, "f_n_N_mm": f_n, "f_o_N_mm": f_o, "f_l_N_mm": f_l,
-                   "sigma_perp": sp, "tau_perp": tp, "tau_par": tl, "sigma_eq": welds.directional(sp, tp, tl),
+                   "m_N_mm_mm": m, "sigma_perp": sp, "sigma_bend": abs(sb), "tau_perp": tp, "tau_par": tl,
+                   "sigma_eq": welds.directional(sw, tp, tl),
                    "utilization": gr.utilization if gr else 0.0, "governing": gr.key if gr else None,
                    "checks": [x.to_dict() for x in rows]}
             if fat is not None:
@@ -743,7 +791,19 @@ def _assess_weld(project, mesh, st, sel: list[str], f, name: str, g: dict, lsegs
         wwarn.append("not steel: EN 1993-1-8 does not apply; rows informative")
     if f.type == "fillet" and f.a < 3.0:
         wwarn.append("a < 3 mm (EN 1993-1-8, 4.5.2)")
-    r = welds.resistances(fu, fy, f.gamma_M2, f.beta_w)
+    # beta_w of table 4.1 belongs to the grade of the steel: the yield strength at 20 degC, not Re(T)
+    grade = f.fy if f.fy is not None else min(project.material_of(p).Re for p in f.parts)
+    r = welds.resistances(fu, grade, f.gamma_M2, f.beta_w)
+    if f.type == "fillet" and any(sg["bending"] for lw in lsegs for sg in lw["segments"]):
+        wwarn.append("one fillet line carries the joint alone: the bending of its throat (root in tension) counts as "
+                     "sigma_bend; EN 1993-1-8, 4.12 asks to avoid such an eccentric one-sided weld")
+    if f.type == "butt":
+        area = sum(float((lw["weights"] * cs["node_area"]).sum()) for lw in lsegs)
+        throat = f.a * sum(lw["length"] for lw in lsegs)
+        if throat > 1.1 * area:
+            wwarn.append(f"the throat area a L = {throat:.4g} mm^2 is larger than the contact that belongs to the weld "
+                         f"({area:.4g} mm^2): a is too large (two lines of one butt weld share the thickness), the stresses are "
+                         "too low")
     FAc = cs["FAc"]
     F_weld = sum((lw["weights"][:, None, None] * FAc).sum(axis=0) for lw in lsegs)
     fat_s = f.fatigue

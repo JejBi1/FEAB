@@ -458,7 +458,7 @@ class VtkScene:
         animation passes the full factor while the geometry follows a sine of it)."""
         ref = np.asarray(nodes, dtype=np.float64)
         coords = ref
-        deformed = disp is not None and bool(scale) and len(ref)
+        deformed = disp is not None and bool(scale) and 0 < len(ref) <= len(disp)     # else: of another mesh
         if deformed:
             coords = ref + float(scale) * np.asarray(disp[:len(ref)], dtype=np.float64)
         arr = numpy_to_vtk(np.ascontiguousarray(coords if len(coords) else np.zeros((0, 3), np.float64)), deep=True)

@@ -742,6 +742,7 @@ def verification(self: Session, cases: list[str] | None = None, csv_path: str = 
     rows = []
     base = Path(tempfile.mkdtemp(prefix="verify_", dir=self.workdir))
     for n in names:
+        self.check_stop()
         title, fn = CASES[n]
         try:
             for r in fn(base / n):

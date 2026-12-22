@@ -44,11 +44,12 @@ def capabilities_of(kind: str) -> frozenset[str]:
     nodes: bolts), "probes", "hex20" (a hex20 / wedge15 mesh: the types that run in CalculiX), "temperature_field" (evaluates
     temperature-dependent materials on the temperature field of its loads) and "temperature_own" (handles the temperature
     tables itself: no warning of `feab.discrete.build`), "contacts" (contact pairs, compression-only supports: the CalculiX
-    nonlinear types), "case_values" (the value of a held DOF per load case: the step-wise nonlinear static)."""
+    nonlinear types), "varying_mass" (the design changes the mass: no loads by the mass), "case_values" (the value of a held DOF per load case: the step-wise nonlinear static)."""
     mod = TYPES.get(kind)
     return frozenset(name for name, flag in (("constraints", "CONSTRAINTS"), ("probes", "PROBES"), ("hex20", "HEX20"),
                                              ("contacts", "CONTACTS"), ("case_values", "CASE_VALUES"),
-                                             ("temperature_field", "TEMPERATURE_FIELD"), ("temperature_own", "TEMPERATURE_OWN"))
+                                             ("temperature_field", "TEMPERATURE_FIELD"), ("temperature_own", "TEMPERATURE_OWN"),
+                                             ("varying_mass", "VARYING_MASS"))
                      if getattr(mod, flag, False))
 
 

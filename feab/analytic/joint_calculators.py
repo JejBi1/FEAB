@@ -28,7 +28,8 @@ def _fs_call(fn, *a, **k):
 class EN1993Input:
     """Data of EN 1993-1-8:2005 for one bolt (steel plates)."""
     fu: float = field(unit="MPa", min=0.0, help="ultimate strength of the plates")
-    t: float | None = field(None, unit="mm", help="plate thickness for bearing (None = thinnest layer)")
+    t: float | None = field(None, unit="mm", help="plate thickness for bearing (None = from the layers); with "
+                            "several shear planes the inner plate, which takes the force of two of them")
     e1: float | None = field(None, unit="mm", help="end distance in the force direction (None = not an end bolt)")
     e2: float | None = field(None, unit="mm", help="edge distance across the force (None = not an edge bolt)")
     p1: float | None = field(None, unit="mm", help="spacing in the force direction (None = no inner bolt)")
@@ -41,6 +42,18 @@ class EN1993Input:
     k_s: float = field(1.0, min=0.0)
     gamma_M2: float = field(1.25, min=0.0)
     gamma_M3: float = field(1.25, min=0.0)
+
+
+def _bearing_share(e: EN1993Input, t_layers) -> tuple[float, float]:
+    """(force of the plate in F_v,Ed of one shear plane, thickness) of the plate that governs the bearing: an outer plate
+    takes the force of one shear plane, a plate between two shear planes that of both. Without a layer per plate (n_shear +
+    1) the governing one is not known: the given or the thinnest one as an inner plate (conservative)."""
+    n = e.n_shear
+    if n == 1:
+        return 1.0, e.t or min(t_layers)
+    if e.t is None and len(t_layers) == n + 1:
+        return max(((1.0 if i in (0, n) else 2.0, t) for i, t in enumerate(t_layers)), key=lambda p: p[0] / p[1])
+    return 2.0, e.t or min(t_layers)
 
 
 def _en_rows(e: EN1993Input, d: float, d0: float, mat: fs.BoltMaterial, head: str, F_Q: float, F_A: float, t_layers,
@@ -61,9 +74,11 @@ def _en_rows(e: EN1993Input, d: float, d0: float, mat: fs.BoltMaterial, head: st
     d_m = hd["dk"] if head == "socket" else en.mean_head_width(hd["s"])
     Bp = en.punching_resistance(d_m, min(t_layers), e.fu, e.gamma_M2)
     rows.append(Row("en_punching", "F_t,Ed <= B_p,Rd (thinnest layer)", Ft, Bp, "N", counts, note))
-    b = en.bearing_resistance(d, d0, e.t or min(t_layers), fub, e.fu, e.e1, e.e2, e.p1, e.p2, e.gamma_M2)
+    share, t_b = _bearing_share(e, t_layers)
+    b = en.bearing_resistance(d, d0, t_b, fub, e.fu, e.e1, e.e2, e.p1, e.p2, e.gamma_M2)
     warns += b.pop("warnings")
-    rows.append(Row("en_bearing", "F_b,Ed <= F_b,Rd (table 3.4)", Fv, b["F_b_Rd"], "N", counts, note))
+    rows.append(Row("en_bearing", "F_b,Ed <= F_b,Rd (table 3.4)", share * Fv, b["F_b_Rd"], "N", counts,
+                    note or ("a plate between two shear planes takes 2 F_v,Ed" if share > 1 else "")))
     out = {"F_v_Rd": Fv_Rd, "alpha_v": av, "F_t_Rd": Ft_Rd, "B_p_Rd": Bp, "d_m": d_m, **b}
     if e.category in ("B", "C"):
         s = en.slip_resistance(fub, th.As, e.slip_mu, e.n_shear, Ft, e.k_s, e.gamma_M3)

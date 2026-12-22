@@ -23,6 +23,8 @@ from feab.post.fracture_solutions import (GEOMETRIES, HALF_PI, SOLUTIONS, SQM, F
 __all__ = ["GEOMETRIES", "SHAPES", "SOLUTIONS", "SQM", "Flaw", "FractureError", "assess", "critical_size", "edge", "fad",
            "fad_parameters", "flaw_of", "geometry_factors", "grow", "newman_raju", "ref_stress", "stress_intensity"]
 SHAPES = GEOMETRIES["plate"]
+C_LEADS = 0.05                             # growth of ln c within one step of a above which the steps run in ln c
+C_STEP = 0.02                              # the step of ln c
 E_STEEL = 210000.0                         # MPa, default modulus of mu
 
 
@@ -164,8 +166,11 @@ def grow(crack, a0, c0, t=0.0, dsm=0.0, dsb=0.0, C=1.65e-8, m=3.0, dK_th=0.0, sm
     with the cycles and the other size as the state. Two-point solutions grow a from the point A and c from the point C
     (da/dN = C dK_A^m, dc/dN = C dK_C^m); one-point solutions grow the lead size only (an embedded crack keeps a/c, a
     through crack in a cylinder takes the larger tip K). The geometry factors are evaluated once per crack size for both
-    points and both the range and the maximum stresses. Stops at the limit size of the solution, when the FAD point at the
-    maximum stresses (sm, sb) leaves the line (interpolated) or at the end of the validity range. Below dK_th no growth."""
+    points and both the range and the maximum stresses. Where the crack grows much faster along the surface than into the
+    depth (or the point A is below dK_th and C above it), the steps run in log of c with a and the cycles as the state.
+    Stops at the limit size of the solution, when the FAD point at the
+    maximum stresses (sm, sb) leaves the line (interpolated) or at the end of the validity range. No growth
+    when every growing point is below dK_th (life inf, end "threshold")."""
     f = flaw_of(crack, t, W, **geo)
     sol = f.solution
     by_c, mode = sol.lead == "c", sol.growth
@@ -193,6 +198,22 @@ def grow(crack, a0, c0, t=0.0, dsm=0.0, dsb=0.0, C=1.65e-8, m=3.0, dK_th=0.0, sm
         vy = C * dk[1] ** m if mode == "ac" and dk[1] > dK_th else 0.0
         return x / vx, x * vy / vx
 
+    def rates_c(x, y):                                          # (dN/dv, dx/dv), v = ln y: the point C leads
+        dk = Y(x, y) @ dS
+        vy = C * dk[1] ** m if dk[1] > dK_th else 0.0
+        if vy <= 0:
+            return math.inf, 0.0
+        return y / vy, y * (C * dk[0] ** m if dk[0] > dK_th else 0.0) / vy
+
+    def step(fn, u0, h, z):
+        """One RK4 step of (N, z) over the log size u0 ... u0 + h: (dN, dz), dN = inf where the leading point stops."""
+        lead = (lambda u, v: fn(math.exp(u), v)) if fn is rates else (lambda u, v: fn(v, math.exp(u)))
+        k1 = lead(u0, z)
+        k2 = lead(u0 + h / 2, z + h / 2 * k1[1])
+        k3 = lead(u0 + h / 2, z + h / 2 * k2[1])
+        k4 = lead(u0 + h, z + h * k3[1])
+        return tuple(h / 6 * (p + 2 * q + 2 * r + s) for p, q, r, s in zip(k1, k2, k3, k4))
+
     def margin(x, y):
         a, c = size(x, y)
         return _fad_point(Y(x, y), sol.sref(f, a, c, sm, sb), sm, sb, K_mat, Re, Rm, E)["load_factor"] - 1.0
@@ -201,28 +222,39 @@ def grow(crack, a0, c0, t=0.0, dsm=0.0, dsb=0.0, C=1.65e-8, m=3.0, dK_th=0.0, sm
     hist, g, reason = [(0.0, x0, y)], margin(x0, y), "limit"
     if g <= 0:
         reason = "fad"
-    for u0, u1 in zip(us[:-1], us[1:]):
-        if reason != "limit":
-            break
-        h, x = u1 - u0, math.exp(u0)
+    u0, x, last = float(us[0]), x0, float(us[-1])
+    while reason == "limit" and u0 < last - 1e-12:
+        later = us[us > u0 + 1e-12]
+        u1 = float(later[0]) if len(later) else last
+        h = u1 - u0
         try:
             k1 = rates(x, y)
-            if not math.isfinite(k1[0]):
-                return {"N": [0.0], "a": [a0], "c": [c0], "life": math.inf, "end": "threshold"}
-            xm = math.exp(u0 + h / 2)
-            k2 = rates(xm, y + h / 2 * k1[1])
-            k3 = rates(xm, y + h / 2 * k2[1])
-            k4 = rates(math.exp(u1), y + h * k3[1])
-            N1, y1 = N + h / 6 * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]), y + h / 6 * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1])
-            g1 = margin(math.exp(u1), y1)
+            by_surface = mode == "ac" and (not math.isfinite(k1[0]) or h * k1[1] / y > C_LEADS)
+            if not by_surface:
+                dN, dy = step(rates, u0, h, y)
+                by_surface = mode == "ac" and not math.isfinite(dN)      # the point A falls below dK_th inside the step
+            if by_surface:
+                hc = C_STEP
+                dN, dx = step(rates_c, math.log(y), hc, x)
+                if dx > x * h:                                  # not beyond the next size of the grid
+                    hc *= x * h / dx
+                    dN, dx = step(rates_c, math.log(y), hc, x)
+                x1, y1 = x + dx, y * math.exp(hc)
+            else:
+                x1, y1 = math.exp(u1), y + dy
+            if not math.isfinite(dN):                           # no point of the front grows (any more)
+                N, reason = math.inf, "threshold"
+                break
+            g1 = margin(x1, y1)
         except FractureError:                                   # the next size is outside the validity range
             reason = "validity"
             break
         if g1 <= 0:                                             # left the FAD: linear interpolation to margin 0
             w = g / (g - g1)
-            N1, y1, u1, reason = N + w * (N1 - N), y + w * (y1 - y), u0 + w * h, "fad"
-        N, y, g = N1, y1, g1
-        hist.append((N, math.exp(u1), y))
+            dN, x1, y1, reason = w * dN, x + w * (x1 - x), y + w * (y1 - y), "fad"
+        N, x, y, g = N + dN, x1, y1, g1
+        u0 = math.log(x)
+        hist.append((N, x, y))
     H = np.array(hist)
     a, c = zip(*(size(xx, yy) for xx, yy in H[:, 1:])) if len(H) else ((), ())
     return {"N": H[:, 0].tolist(), "a": [float(v) for v in a], "c": [float(v) for v in c], "life": float(N), "end": reason}

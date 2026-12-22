@@ -145,4 +145,9 @@ def test_frame_and_layup_table_editors():
     ld.cmb_part.setCurrentText("Panel")
     assert ld.apply() and "Panel" in (s.project_data().shell_layups or {})
     ld.close()
+    again = LayupEditorDialog(s)                     # the project now holds a ShellLayup: the editor shows its plies
+    again.cmb_part.setCurrentText("Panel")
+    again._load_part()
+    assert again.tbl.rowCount() == len(s.project_data().shell_layups["Panel"].plies)
+    again.close()
     s.close()

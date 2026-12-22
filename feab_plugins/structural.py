@@ -119,6 +119,7 @@ class Acceleration(Feature):
 
     a: Vec3 = field((0.0, 0.0, -9810.0), unit="mm/s^2", help="Acceleration field (the load acts in its direction)")
     curve: Curve | None = field(None, help=CURVE_HELP)
+    MASS_LOAD = True                                          # the force follows the mass (refused where the mass changes)
 
     def discretize(self, ctx: Context) -> None:
         ctx.add_load(integrate.body_force(ctx.mesh.nodes, ctx.mesh.elements, ctx.density, np.asarray(self.a)), curve=curve_json(self.curve))

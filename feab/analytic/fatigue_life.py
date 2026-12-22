@@ -182,10 +182,12 @@ class FatigueLifeCalc:
                 return np.where(s >= SD, self.N_D * r ** k, np.inf if math.isinf(k2) else self.N_D * r ** k2)
 
         def damage(j=1.0):
-            return float(np.sum(n / life(self._equivalent(j * sa, sm, SD))))
+            with np.errstate(divide="ignore"):
+                return float(np.sum(n / life(self._equivalent(j * sa, sm, SD))))
         sar = self._equivalent(sa, sm, SD)
         Ni = life(sar)
-        D1 = float(np.sum(n / Ni))
+        with np.errstate(divide="ignore"):
+            D1 = float(np.sum(n / Ni))
         reps = self.repetitions if self.load != "constant" else 1.0
         D = D1 * reps
         with np.errstate(divide="ignore"):
@@ -198,7 +200,7 @@ class FatigueLifeCalc:
         while g(hi) < 0 and hi < 1e6:
             hi *= 2
         from scipy.optimize import brentq          # imported here: slow to import, needed by few inputs
-        j = 0.0 if target <= 0 else brentq(g, 0.0, hi, xtol=1e-14, rtol=1e-12) if g(hi) >= 0 else math.inf
+        j = 0.0 if target <= 0 or g(0.0) >= 0 else brentq(g, 0.0, hi, xtol=1e-14, rtol=1e-12) if g(hi) >= 0 else math.inf
         sm_max = self.Re if self.mean_stress == "soderberg" else self.Rm
         xm = np.linspace(-sm_max, sm_max, 81)
         Nc = np.logspace(3, 9, 61)
@@ -210,7 +212,7 @@ class FatigueLifeCalc:
                "life_cycles": life_rep * float(n.sum()), "safety": j, "bins": table,
                "haigh": {"x": xm, "S_a": np.maximum(self._haigh(xm, SD), 0.0)}, "sn_curve": {"x": Nc, "S_a": Sc}}
         checks = [check_item("D (spectrum) / (sum n_i / N_i of S_ar) - 1",
-                             D1 / float(np.sum(n / (self.N_D * (SD / sar) ** np.where(sar >= SD, k, k2)))) - 1 if D1 else 0.0,
+                             D1 / float(np.sum(n / (self.N_D * (SD / sar) ** np.where(sar >= SD, k, k2)))) - 1 if 0 < D1 < math.inf else 0.0,
                              1e-12)]
         if self.load == "history":
             rev = reversals(self.history)

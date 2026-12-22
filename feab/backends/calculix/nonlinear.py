@@ -127,19 +127,21 @@ def plastic_temperatures(dm: DiscreteModel, mi: int, yield0: float) -> list[tupl
     return [(float(t), float(r) / yield0) for t, r in zip(T, Re)]
 
 
+NO_TERM = 1e20                      # 1/MPa: a compressibility D so large that its term 1 / D vanishes
 HYPER_CARD = {"neo_hooke": "NEO HOOKE", "mooney_rivlin": "MOONEY-RIVLIN", "yeoh": "YEOH", "ogden": "OGDEN, N=1"}
 
 
 def material_cards(mat: dict) -> tuple[str, str]:
     """(*HYPERELASTIC card, *CREEP card) of a material dict ('' = none). Data lines in the order of the CalculiX 2.23
-    manual: NEO HOOKE C10, D1; MOONEY-RIVLIN C10, C01, D1; YEOH C10, C20, C30, D1, D2, D3 (D2 = D3 = 0); OGDEN, N=1 mu1,
+    manual: NEO HOOKE C10, D1; MOONEY-RIVLIN C10, C01, D1; YEOH C10, C20, C30, D1, D2, D3 (the terms (J - 1)^4 / D2 and
+    (J - 1)^6 / D3 are left out: D = `NO_TERM`, CalculiX 2.24 refuses 0); OGDEN, N=1 mu1,
     alpha1, D1; *CREEP, LAW=NORTON A, n, m (eps_cr' = A sigma^n t^m, t = the total time). The constants are checked by
     `Material.validate`."""
     from feab.model.project import HYPERELASTIC
     kind = mat.get("hyperelastic") or ""
     hyper = ""
     if kind:
-        v = [float(mat.get(f"hyper_{k}") or 0.0) for k in HYPERELASTIC[kind]] + ([0.0, 0.0] if kind == "yeoh" else [])
+        v = [float(mat.get(f"hyper_{k}") or 0.0) for k in HYPERELASTIC[kind]] + ([NO_TERM, NO_TERM] if kind == "yeoh" else [])
         hyper = f"*HYPERELASTIC, {HYPER_CARD[kind]}\n" + ", ".join(map(_f, v)) + "\n"
     A = float(mat.get("creep_A") or 0.0)
     creep = (f"*CREEP, LAW=NORTON\n{_f(A)}, {_f(float(mat.get('creep_n', 1.0)))}, {_f(float(mat.get('creep_m') or 0.0))}\n"

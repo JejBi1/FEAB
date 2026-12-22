@@ -252,15 +252,18 @@ def check_member(sec, fy: float, E: float, G: float, L: float, N: float, My: tup
     u62 = nz + kzy * my_term + kzz * mz_term
     Vy, Vz = (abs(float(v)) for v in V)
     VyRd, VzRd = ((a or b or sec.A) * fy / math.sqrt(3) / gamma_M0 for a, b in ((sec.Av_y, sec.Av_z), (sec.Av_z, sec.Av_y)))
+    round_ = sec.shape in ("tube", "circle")                      # no axes: the resultant shear counts
+    Vr = math.hypot(Vy, Vz)
+    qy, qz = (Vr / VyRd, Vr / VzRd) if round_ else (Vy / VyRd, Vz / VzRd)
     left = lambda v: max(1.0 - min(max(2.0 * v - 1.0, 0.0), 1.0) ** 2, 1e-9)      # noqa: E731  (6.2.8: 1 - rho)
-    u_m = MyEd / (left(Vz / VzRd) * MyRk / gamma_M0) + (MzEd / (left(Vy / VyRd) * MzRk / gamma_M0) if MzRk else 0.0)
+    u_m = MyEd / (left(qz) * MyRk / gamma_M0) + (MzEd / (left(qy) * MzRk / gamma_M0) if MzRk else 0.0)
     u_sec = max(N / (NRk / gamma_M0), N_t / (sec.A * fy / gamma_M0)) + u_m
     out = {"class": cls, "class_part": part, "N_Ed": N, "N_t_Ed": N_t, "My_Ed": MyEd, "Mz_Ed": MzEd,
            "Vy_Ed": Vy, "Vz_Ed": Vz,
            "N_Rk": NRk, "My_Rk": MyRk, "Mz_Rk": MzRk, "Vy_pl_Rd": VyRd, "Vz_pl_Rd": VzRd, "curves": {"y": cy, "z": cz, "LT": clt if lt else None},
            "lambda_y": lam_y, "lambda_z": lam_z, "chi_y": chi_y, "chi_z": chi_z, "chi_LT": chi_lt, "M_cr": Mcr,
            "lambda_LT": lam_lt, "psi_y": psi_y, "psi_z": psi_z, "k": {"yy": kyy, "yz": kyz, "zy": kzy, "zz": kzz},
-           "utilization": {"section": u_sec, "shear": max(Vy / VyRd, Vz / VzRd), "6.61": u61, "6.62": u62}}
+           "utilization": {"section": u_sec, "shear": max(qy, qz), "6.61": u61, "6.62": u62}}
     if eff is not None:
         out["A_eff"], out["W_eff_y"], out["W_eff_z"] = eff
     out["governing"] = max(out["utilization"], key=out["utilization"].get)

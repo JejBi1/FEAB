@@ -37,7 +37,7 @@ from feab.ui.plots import CurvePlot
 
 # commands that work without an analysis of the project
 # commands that solve or mesh several times: they run in the background when the window gives a runner
-LONG = {"cross_check", "verification", "convergence", "adapt_mesh", "parametric_study"}
+LONG = {"cross_check", "verification", "convergence", "adapt_mesh", "parametric_study", "compare_op2", "compare_ansys", "compare_abaqus"}
 NO_ANALYSIS = {"gmat_orbit", "verification", "reproducibility", "set_memory_budget", "parametric_study", "set_frame", "set_shell_layup"}
 
 

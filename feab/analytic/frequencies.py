@@ -107,9 +107,9 @@ def beam_bending(n: int, left: str, right: str, r: float = 0.0, j: float = 0.0, 
     if right not in ("free", "pinned") and j:
         raise ValueError("a tip rotary inertia needs a right end free in rotation (free or pinned)")
     det = lambda lam: float(np.linalg.det(_beam_matrix(lam, left, right, r, j)))   # noqa: E731
-    # a heavy tip mass pulls mode 1 far below 0.05: start the scan below the Rayleigh estimate lambda^4 = 3 / (r + 0.2357)
-    # of a cantilever with a tip mass (a lower bound of the scan only, the roots come from the exact determinant)
-    start = min(0.05, 0.5 * (3.0 / (r + 0.2357)) ** 0.25) if r else 0.05
+    # a heavy tip mass or inertia pulls the first modes far below 0.05: start the scan below Dunkerley's lower bound
+    # lambda^4 >= 1 / (r / 3 + j + 0.2) (tip flexibilities of a cantilever 1/3 and 1; the roots come from the determinant)
+    start = min(0.05, 0.8 * (1.0 / (r / 3.0 + j + 0.2)) ** 0.25)
     lams = _roots(det, n, start, min(0.01, start), 60.0 + 4.0 * n, vec=lambda x: _beam_dets(x, left, right, r, j))
     xi = np.linspace(0.0, 1.0, npts)
     shapes, w1_end, smallest = [], [], []
@@ -147,7 +147,8 @@ def bar_axial(n: int, left: str, right: str, r: float = 0.0, npts: int = 4001) -
         r0 = np.broadcast_to([1.0, 0.0] if left == "fixed" else [0.0, 1.0], (len(b), 2))
         r1 = np.stack([c, s], axis=1) if right == "fixed" else np.stack([-s - r * b * c, c - r * b * s], axis=1)
         return np.linalg.det(np.stack([r0, r1], axis=1))
-    lams = _roots(lambda b: float(np.linalg.det(mat(b))), n, 0.01, 0.01, 10.0 + 4.0 * n, vec=dets)
+    lams = _roots(lambda b: float(np.linalg.det(mat(b))), n, min(0.01, 0.5 / math.sqrt(r + 0.5)), 0.01, 10.0 + 4.0 * n,
+                  vec=dets)                                        # beta_1 -> 1 / sqrt(r + 1/3) with a heavy tip mass
     xi = np.linspace(0.0, 1.0, npts)
     shapes = []
     for b in lams:

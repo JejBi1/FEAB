@@ -2,7 +2,7 @@
 
 Member axes (EN 1993): x = member axis from `start` to `end`; z = "up" of the section (the web of an I profile); y = z x x
 (the strong axis of an I profile: bending by M_y, deflection along z). `up` = a vector whose part normal to the axis gives
-z (default global Z, for a vertical member global X); an arc without `up` takes `arc_up`: "normal" (z = normal of the arc
+z (default global Z, for a member within 18 deg of the vertical global X: |x_z| >= 0.95); an arc without `up` takes `arc_up`: "normal" (z = normal of the arc
 plane) or "radial" (z towards the centre). `roll` turns the section about the axis [deg].
 
 Supports and loads are features of the frame analyses (physics "frame", `feab_plugins/frame.py`). Data only.
@@ -51,7 +51,8 @@ class FrameMember:
     section: str = field(help="Section name")
     kind: str = field("beam", choices=("beam", "truss"), help="truss = axial force only (hinged ends, no torsion)")
     through: Vec3 | None = field(None, unit="mm", help="a point of a circular arc start - through - end (None = straight)")
-    up: Vec3 | None = field(None, help="direction of the section axis z (None = global Z, a vertical member global X)")
+    up: Vec3 | None = field(None, help="direction of the section axis z (None = global Z; a member within 18 deg of the vertical: "
+                                      "global X, so the section turns when a member passes this limit)")
     arc_up: str = field("normal", choices=("normal", "radial"), help="z of an arc without 'up'")
     roll: float = field(0.0, unit="deg", help="rotation of the section about the member axis")
     release_start: list[str] = field(default_factory=list, help=f"released end forces at the start: {' '.join(END_FORCES)}")

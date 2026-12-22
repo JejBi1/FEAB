@@ -374,7 +374,8 @@ Settings:
   face gets the number 0, which no geometry has: it selects nothing, while an empty list would mean all outer faces and the
   load would go onto the whole part.
 - A file written over in place: the project keeps the content of the file that the face numbers belong to
-  (`Project.faces_key`). `replace_geometry` with the same file compares it with the preview of the former content while that
+  (`Project.faces_key`;
+  selections and imprints whose faces were chosen on another geometry have their own key in `Project.faces_keys`). `replace_geometry` with the same file compares it with the preview of the former content while that
   is in the working folder; without it the answer says that the numbers cannot be verified. Until then the setup check
   reports `geometry_changed`.
 ### Checks

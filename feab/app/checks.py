@@ -31,13 +31,16 @@ def _mesh_refs(project) -> set[str]:
     return refs
 
 
+FACE_FEATURES = {"shell_pressure"}       # shell / 2D: acts on faces; the other features there take the nodes of a selection
+NODE_FEATURES = {"temperature"}          # thermal: takes nodes; the other thermal features act on faces
+
+
 def _file_changed(project, base) -> bool:
     """The file of the geometry was written over since the face numbers were chosen."""
     from feab.mesh.preview import changed_in_place
-    if not project.faces_key:
-        return False
+    keys = set(project.face_owners().values()) - {""}
     try:
-        return changed_in_place(project.faces_key, dump(project.geometry), base)
+        return any(changed_in_place(k, dump(project.geometry), base) for k in sorted(keys))
     except (SchemaError, OSError):                                   # a missing file has its own row
         return False
 
@@ -78,6 +81,27 @@ class Faces:
             return None
         from feab.discrete import selection_edges, selection_points
         return len(selection_edges(sel, self.mesh)), len(selection_points(sel, self.mesh))
+
+    def surface_nodes(self, sel: Selection) -> int | None:
+        """Nodes that a shell or 2D analysis takes for a selection (supports and line loads work on nodes: the nodes of
+        the triangles allowed by its faces / parts rules that satisfy its plane / box / sphere rules, plus its curves and
+        points, as `feab.analyses._shell` resolves them); None without a mesh."""
+        if self.mesh is None:
+            return None
+        from feab.discrete import point_rules, selection_edges, selection_points, selection_tris
+        from feab.mesh import MeshError
+        m = self.mesh
+        try:
+            v = np.unique(m.tris[selection_tris(sel, m, outer=False, rules=False)])
+        except MeshError:                                       # a part the mesh does not know
+            return 0
+        v = v[point_rules(sel, m.nodes[v])] if len(v) else v
+        n = len(v)
+        if sel.edges and len(m.edges):
+            n += len(selection_edges(sel, m))
+        if sel.points and len(m.vertex_node):
+            n += len(selection_points(sel, m))
+        return n
 
     def faces(self, sel: Selection) -> set[int] | None:
         """The geometry faces of a selection (empty set = it selects nothing); None when no mesh and no preview exist."""
@@ -299,19 +323,33 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
     for role, case, _, f in a.feature_slots():
         for s in selection_names(f):
             refs.append((role, case, f, s))
-    reported = set()
+    reported, checked = set(), set()
+    surface = physics in ("shell", "twod") and faces is not None and faces.mesh is not None
+    if physics == "thermal" and faces is not None and faces.mesh is not None:      # shells: a temperature takes nodes
+        from feab.discrete import shell_part_ids
+        surface = bool(len(shell_part_ids(faces.mesh)))
     for role, case, f, s in refs:
         if s not in sel_by_name:
             out.error("selection_unknown", _label(role, f, case), f"{f.KIND} uses the selection {s!r}, which does not exist")
             continue
-        if s in reported or faces is None:
+        on_faces = surface and (f.KIND not in NODE_FEATURES if physics == "thermal" else f.KIND in FACE_FEATURES)
+        if (s, on_faces) in checked or faces is None:
             continue
+        checked.add((s, on_faces))
         reported.add(s)
         sel = sel_by_name[s]
         cp = faces.curves_points(sel) if (sel.edges or sel.points) else None
         if cp is not None and ((sel.edges and not cp[0]) or (sel.points and not cp[1])):
             out.error("selection_empty", f"selection '{s}'", f"the selection {s!r} has no curve or point on the mesh "
                                                              f"(used by {_label(role, f, case)}; an older mesh: mesh again)")
+        if surface:                                              # shell / 2D: supports and line loads take nodes
+            if faces.surface_nodes(sel) == 0:
+                out.error("selection_empty", f"selection '{s}'", f"the selection {s!r} has no node of the surface mesh "
+                                                                 f"(used by {_label(role, f, case)})")
+            elif on_faces and not faces.faces(sel):
+                out.error("selection_empty", f"selection '{s}'", f"the selection {s!r} has only nodes of an edge, no face of the "
+                                                                 f"surface mesh, and {_label(role, f, case)} acts on faces")
+            continue
         fs = faces.faces(sel)
         if fs is not None and not fs:
             out.error("selection_empty", f"selection '{s}'", f"the selection {s!r} has no face on the {faces.source} "
@@ -319,6 +357,10 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
     if faces is not None and faces.source:
         for s in p.selections:
             if s.name in reported or s.name not in used_all:
+                continue
+            if surface:
+                if faces.surface_nodes(s) == 0:
+                    out.warn("selection_empty", f"selection '{s.name}'", f"the selection {s.name!r} has no node of the surface mesh")
                 continue
             fs = faces.faces(s)
             if fs is not None and not fs:
@@ -504,10 +546,16 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
         if why:
             out.warn("temperature_table", where, f"material(s) {', '.join(map(repr, tabbed))} have a temperature table; "
                                                  f"{a.type} uses the constants or the values at T_ref ({why})")
-    if physics == "shell":
-        for pn in (part_names or []):
-            if p.shell_thickness.get(pn, 0.0) <= 0:
-                out.error("shell_thickness", f"part '{pn}'", f"the surface part {pn!r} has no shell thickness (command set_shell_thickness)")
+    thin = part_names or [] if physics == "shell" else []
+    if physics == "thermal" and faces is not None and faces.mesh is not None:
+        from feab.discrete import shell_part_ids
+        thin = [faces.mesh.part_names[i] for i in shell_part_ids(faces.mesh)]
+    if thin:
+        layups = getattr(p, "shell_layups", None) or {}
+        for pn in thin:
+            if p.shell_thickness.get(pn, 0.0) <= 0 and pn not in layups:    # a layup gives the thickness (sum of plies)
+                out.error("shell_thickness", f"part '{pn}'", f"the surface part {pn!r} has no shell thickness "
+                                                             "(command set_shell_thickness or set_shell_layup)")
 
     # ---- selections nobody uses
     for s in p.selections:

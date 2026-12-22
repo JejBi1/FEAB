@@ -28,7 +28,7 @@ Kolik paměti výpočet potřebuje, ukáže plán paměti ve výpisu řešení (
    python -m feab run projekt.feabpack.zip --save-results
    ```
 
-   ZIP se rozbalí do složky `projekt/` vedle něj a spočítají se všechny analýzy (jednu vybere `--analysis Název`).
+   ZIP se rozbalí do složky `projekt/` vedle něj (když tam je jiná verze projektu, zůstane a použije se `projekt_2/`) a spočítají se všechny analýzy (jednu vybere `--analysis Název`).
    Vznikne `projekt/projekt.feabres`, ZIP se sítěmi a výsledky. Když jedna analýza selže, ostatní se spočítají
    a uloží; návratový kód je pak 1 a chyba je ve výpisu JSON. `--memory-gb 40` omezí paměť řešiče (na clusteru
    na paměť, kterou úloha dostala).

@@ -328,6 +328,14 @@ class PlateCalc:
         w = np.array([v["w"] for v in vals])
         Mr, Mt = np.array([v["M_r"] for v in vals]), np.array([v["M_t"] for v in vals])
         sig_r, sig_t = 6 * Mr / t ** 2, 6 * Mt / t ** 2
+        pe = None
+        if self.r_i == 0 and self.P and (P_pt or r0 < 0.5 * t):   # concentrated: the stress by the equivalent radius, so it
+            r_eq = math.sqrt(1.6 * r0 ** 2 + t ** 2) - 0.675 * t  # does not depend on the nearest output point
+            pe = CircularPlate(a, t, self.E, nu, 0.0, self.edge, self.inner_edge,
+                               other + [(0.0, r_eq, self.P / (math.pi * r_eq ** 2))], rings, 0.0)
+            for i in np.flatnonzero(r < r_eq):
+                at = pe.at(r[i])
+                sig_r[i], sig_t[i] = 6 * at["M_r"] / t ** 2, 6 * at["M_t"] / t ** 2
         iw = int(np.argmax(np.abs(w)))
         sabs = np.maximum(np.abs(sig_r), np.abs(sig_t))
         js = int(np.argmax(sabs))
@@ -341,15 +349,13 @@ class PlateCalc:
         for side, rx in res["reactions"].items():
             rad = a if side == "outer" else self.r_i
             rx["R_per_length"] = rx["R"] / (2 * math.pi * rad) if rad > 0 else None
-        if self.r_i == 0 and self.P and (P_pt or r0 < 0.5 * t):
-            r_eq = math.sqrt(1.6 * r0 ** 2 + t ** 2) - 0.675 * t
-            pe = CircularPlate(a, t, self.E, nu, 0.0, self.edge, self.inner_edge,
-                               other + [(0.0, r_eq, self.P / (math.pi * r_eq ** 2))], rings, 0.0)
+        if pe is not None:
             c0 = pe.at(0.0)
             res["sigma_centre_equivalent_radius"] = 6 * c0["M_r"] / t ** 2
             res["equivalent_radius"] = r_eq
             if 6 * abs(c0["M_r"]) / t ** 2 > abs(res["sigma_max"]):
                 res.update(sigma_max=6 * c0["M_r"] / t ** 2, sigma_max_component="radial = tangential", r_sigma_max=0.0)
+            res["sigma_vm_max"] = max(res["sigma_vm_max"], 6 * abs(c0["M_r"]) / t ** 2)   # M_r = M_t at the centre
             warns.append("concentrated central force: the centre stress uses the equivalent radius r'_o = sqrt(1.6 r_o^2 + "
                          "t^2) - 0.675 t (Roark)")
         R = sum(rx["R"] for rx in res["reactions"].values())
@@ -432,6 +438,11 @@ class PlateCalc:
         for name, c, L in (("x0", x0, a), ("y0", y0, b)):
             if c is not None and not 0 <= c <= L:
                 raise SchemaError(f"{name} = {c} lies outside the plate (0 ... {L})")
+        for name, c, size, L in (("u", x0, self.u, a), ("v", y0, self.v, b)):
+            if c is None:
+                c = L / 2
+            if self.P and size and (c - size / 2 < -1e-9 * L or c + size / 2 > L * (1 + 1e-9)):
+                raise SchemaError(f"the loaded patch ({name} = {size}) reaches beyond the edge of the plate")
         W, al, be = navier(a, b, D, nu, self.q, self.P, x0, y0, self.u, self.v)
         n = max(self.points, 3)
         xs = np.unique(np.concatenate([np.linspace(0, a, n), [a / 2] + ([x0] if x0 is not None else [])]))

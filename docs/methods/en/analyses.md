@@ -700,7 +700,12 @@ Diagrams come analytically from the end forces (N, V quadratic, M cubic, displac
 - Settings: `samples` 21 per member (fewer for frames above 150 or 600 members: 11 or 7).
 - Shear areas: [analytic: shear_areas](analytic.md#shear_areas). Shear centre = centroid, no warping.
 - Arcs: chords of at most `arc_angle` (default 2 degrees), at least 8 segments (error O(h^2)).
-- Members without torsion (truss, released torsion) get J = 0; their interior nodes get a spring along the member axis
+- The section axis z without a given `up` is the global Z; a member within 18 degrees of the vertical (|x_z| >= 0.95) takes the
+  global X, so the section turns when a member passes this limit. Give `up` for inclined columns.
+- A released torque at the end of an arc is condensed in the end element like a hinge (the torque changes along an arc with the
+  bending). The end element is a chord, so the error falls with its length: a quarter circle in steps of 2 degrees has a largest
+  torque off by 8 %, in steps of 0.5 degrees by 2 %.
+- Straight members without torsion (truss, released torsion) get J = 0; their interior nodes get a spring along the member axis
   of the largest rotational stiffness, so the spin mode has stiffness (`_spin_penalty`). The solution does not change.
 - Temperature: axial alpha dT and curvature alpha dT_g / h (h = depth of the section outline).
 - One rslab factorization in float64 for all cases, refinement to 1e-14 (at most 5 steps).
@@ -944,6 +949,10 @@ Load history (source `static`):
 - Stress at a node: sigma(t) = sum_i f_i(t) S_i (superposition of the linear static stresses). Several channels on one case add.
 - Equivalent stress with a sign (setting `equivalent`): `signed_von_mises` = von Mises with the sign of the principal
   stress of the largest magnitude, or `max_principal` = that principal stress. Principal stresses: the closed form of Smith [12].
+- Interface of materials: each material is assessed with its own stress at the node (`part_stress`), not with the mean of the parts.
+- Non-proportional history: the signed equivalent can lose the reversal of a shear. Half the range of the equivalent is compared
+  with the equivalent of the largest stress difference between two times (`feab.kernel.rainflow.range_loss`); when it is smaller, a
+  warning recommends `critical_plane`.
 - Rainflow counting: the three-point method of ASTM E1049-85 [1] on the reversals. The residue counts as half cycles,
   so a 2-point history gives one half cycle. A repeated block (`closed_blocks` 1) is first rotated to start and end at
   its largest absolute value; then every cycle of the repetition is closed.
@@ -1860,6 +1869,7 @@ is faster and keeps every time step.
   load history of seconds use the same analysis.
 - HHT with a small negative alpha: second-order accurate, unconditionally stable for linear problems, and it damps the
   high-frequency noise of a closing contact that the trapezoidal rule keeps.
+- Reaction of a support = RF - the load that acts directly on the held nodes.
 - The energies and the reactions come from CalculiX (`ELSE`, `ELKE`, `RF`), the work of the loads and the momentum from
   FEAB: the balance of the two is an independent check of every run.
 
@@ -1958,6 +1968,7 @@ cases of the analysis (a concept for a bracket, a rib pattern, a lighter part), 
 - `feab/analyses/topology.py`: K assembled in parallel by `assemble_values` on the pattern made once, with the scaled
   elasticity of every element (one table row per element; no stored element matrices), the same supports and nodal loads as `static`; mechanical loads only (no temperature change, no constraint
   equations: the analysis type has no constraints capability).
+- Loads of the mass (acceleration, rotation) are refused: gravity would act on the full body, not on the layout.
 - Results `TopologyResults` = `StaticResults` of the final design (analysed once more after the last update) + `density`
   per node (mean of its elements, the viewer field 'density [-]'), `element_density`, `compliance` history.
 

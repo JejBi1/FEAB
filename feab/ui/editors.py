@@ -4,12 +4,11 @@ from __future__ import annotations
 import json
 import math
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
-    QDoubleSpinBox,
     QFormLayout,
     QHBoxLayout,
     QLabel,
@@ -27,6 +26,8 @@ from feab.app.session import CommandError, Session
 from feab.model import SchemaError, dump
 from feab.ui import i18n
 from feab.ui.dialogs import modal
+from feab.ui.forms import SciSpin
+from feab.ui.numbers import fmt, number, numbers
 
 
 def _cell(text: str) -> QTableWidgetItem:
@@ -35,12 +36,12 @@ def _cell(text: str) -> QTableWidgetItem:
 
 def _vec(text: str) -> list[float] | None:
     """'x, y, z' (also spaces or ';') -> [x, y, z]; an empty text = None."""
-    parts = [t for t in text.replace(";", " ").replace(",", " ").split() if t]
-    if not parts:
+    out = numbers(text)
+    if not out:
         return None
-    if len(parts) != 3:
+    if len(out) != 3:
         raise ValueError(f"{text!r}: three numbers x, y, z are expected")
-    return [float(t) for t in parts]
+    return out
 
 
 ARC_SIDES = {"+Z": (0, 0, 1), "-Z": (0, 0, -1), "+Y": (0, 1, 0), "-Y": (0, -1, 0), "+X": (1, 0, 0), "-X": (-1, 0, 0)}
@@ -78,9 +79,8 @@ class ArcDialog(QDialog):
         self.cmb_by.addItem(i18n.tr("Rise of the middle f"), "rise")
         self.cmb_by.addItem(i18n.tr("Radius R"), "radius")
         self.cmb_by.addItem(i18n.tr("Semicircle"), "half")
-        self.spn = QDoubleSpinBox(self)
+        self.spn = SciSpin(0.001, 1e9, self)
         self.spn.setRange(0.001, 1e9)
-        self.spn.setDecimals(3)
         self.spn.setValue(200.0)
         self.spn.setSuffix(" mm")
         self.cmb_side = QComboBox(self)
@@ -203,6 +203,7 @@ class LayupEditorDialog(QDialog):
         lay.addWidget(box)
 
         self.cmb_part.currentTextChanged.connect(lambda _t: self._load_part())
+        self._first_material, self._shown = (mats[0] if mats else "Steel"), False    # _shown: the rows are the layup of a part
         self._load_part()
         if self.tbl.rowCount() == 0:
             self._add_row(mats[0] if mats else "Steel", 0.2, 0.0)
@@ -211,19 +212,26 @@ class LayupEditorDialog(QDialog):
         p = self.session.project_data()
         part = self.cmb_part.currentText().strip()
         layup = (getattr(p, "shell_layups", {}) or {}).get(part)
-        if layup:
+        if not layup and self._shown:                        # the plies of another part must not stay for this one
             self.tbl.setRowCount(0)
-            ref = layup.get("reference") or [1.0, 0.0, 0.0]
-            self.edt_ref.setText(", ".join(f"{float(x):g}" for x in ref))
-            for ply in layup.get("plies", []):
-                self._add_row(ply.get("material", ""), ply.get("thickness", 0.2), ply.get("angle", 0.0))
+            self.edt_ref.setText("1.0, 0.0, 0.0")
+            self._add_row(self._first_material, 0.2, 0.0)
+        self._shown = bool(layup)
+        if layup:
+            def val(obj, key, default):                  # a ShellLayup / Ply of the project, or the same as a dict
+                return obj.get(key, default) if isinstance(obj, dict) else getattr(obj, key, default)
+            self.tbl.setRowCount(0)
+            ref = val(layup, "reference", None) or [1.0, 0.0, 0.0]
+            self.edt_ref.setText(", ".join(fmt(float(x)) for x in ref))
+            for ply in val(layup, "plies", []):
+                self._add_row(val(ply, "material", ""), float(val(ply, "thickness", 0.2)), float(val(ply, "angle", 0.0)))
 
     def _add_row(self, mat: str, th: float, ang: float) -> None:
         r = self.tbl.rowCount()
         self.tbl.insertRow(r)
         self.tbl.setItem(r, 0, _cell(mat))
-        self.tbl.setItem(r, 1, _cell(f"{th:g}"))
-        self.tbl.setItem(r, 2, _cell(f"{ang:g}"))
+        self.tbl.setItem(r, 1, _cell(fmt(th)))
+        self.tbl.setItem(r, 2, _cell(fmt(ang)))
 
     def _del_row(self) -> None:
         r = self.tbl.currentRow()
@@ -235,12 +243,12 @@ class LayupEditorDialog(QDialog):
     def apply(self) -> bool:
         try:
             part = self.cmb_part.currentText().strip()
-            ref = [float(x.strip()) for x in self.edt_ref.text().split(",") if x.strip()]
+            ref = _vec(self.edt_ref.text()) or [1.0, 0.0, 0.0]
             plies = []
             for r in range(self.tbl.rowCount()):
                 mat = (self.tbl.item(r, 0).text() if self.tbl.item(r, 0) else "").strip()
-                th = float((self.tbl.item(r, 1).text() if self.tbl.item(r, 1) else "0").strip())
-                ang = float((self.tbl.item(r, 2).text() if self.tbl.item(r, 2) else "0").strip())
+                th = number(self.tbl.item(r, 1).text() if self.tbl.item(r, 1) else "0")
+                ang = number(self.tbl.item(r, 2).text() if self.tbl.item(r, 2) else "0")
                 plies.append({"material": mat, "thickness": th, "angle": ang})
             self.session.run("set_shell_layup", part=part, plies=plies, reference=ref)
         except (CommandError, SchemaError, ValueError) as e:
@@ -348,16 +356,26 @@ class FrameEditorDialog(QDialog):
         for s in fr.get("sections", []):
             self._add_sec(s.get("name", ""), s.get("material", ""), s.get("profile", ""),
                           s.get("shape", ""), json.dumps(s.get("dims") or {}))
+            self._mark(self.tbl_sec)
         for m in fr.get("members", []):
             self._add_mem(m.get("name", ""), m.get("start", ""), m.get("end", ""), m.get("section", ""), m.get("kind", "beam"),
                           m.get("through"))
+            self._mark(self.tbl_mem)
         self._extra = {m.get("name", ""): {k: v for k, v in m.items() if k not in ("name", "start", "end", "section", "kind", "through")}
                        for m in fr.get("members", [])}        # the other settings of a member (up, releases...) are kept
+        self._sec_extra = {s.get("name", ""): {k: v for k, v in s.items() if k not in ("name", "material", "profile", "shape", "dims")}
+                           for s in fr.get("sections", [])}   # ... and of a section (given properties, rotation)
+
+    @staticmethod
+    def _mark(tbl: QTableWidget) -> None:
+        """The last row remembers the name it was opened with: its other settings follow it when it is renamed."""
+        it = tbl.item(tbl.rowCount() - 1, 0)
+        it.setData(Qt.ItemDataRole.UserRole, it.text())
 
     def _add_node(self, name: str, x: float, y: float, z: float) -> None:
         r = self.tbl_nodes.rowCount()
         self.tbl_nodes.insertRow(r)
-        for c, v in enumerate((name, f"{x:g}", f"{y:g}", f"{z:g}")):
+        for c, v in enumerate((name, fmt(x), fmt(y), fmt(z))):
             self.tbl_nodes.setItem(r, c, _cell(v))
 
     def _add_sec(self, name: str, mat: str, prof: str, shape: str, dims: str) -> None:
@@ -369,7 +387,7 @@ class FrameEditorDialog(QDialog):
     def _add_mem(self, name: str, st: str, en: str, sec: str, kind: str, through=None) -> None:
         r = self.tbl_mem.rowCount()
         self.tbl_mem.insertRow(r)
-        thr = ", ".join(f"{v:g}" for v in through) if through else ""
+        thr = ", ".join(fmt(v) for v in through) if through else ""
         for c, v in enumerate((name, st, en, sec, kind, thr)):
             self.tbl_mem.setItem(r, c, _cell(v))
 
@@ -377,7 +395,7 @@ class FrameEditorDialog(QDialog):
         out = {}
         for r in range(self.tbl_nodes.rowCount()):
             try:
-                out[self.tbl_nodes.item(r, 0).text().strip()] = [float(self.tbl_nodes.item(r, c).text()) for c in (1, 2, 3)]
+                out[self.tbl_nodes.item(r, 0).text().strip()] = [number(self.tbl_nodes.item(r, c).text()) for c in (1, 2, 3)]
             except (AttributeError, ValueError):
                 continue
         return out
@@ -432,7 +450,7 @@ class FrameEditorDialog(QDialog):
             nodes = []
             for r in range(self.tbl_nodes.rowCount()):
                 nm = self.tbl_nodes.item(r, 0).text().strip()
-                xyz = [float(self.tbl_nodes.item(r, c).text().strip()) for c in (1, 2, 3)]
+                xyz = [number(self.tbl_nodes.item(r, c).text()) for c in (1, 2, 3)]
                 nodes.append({"name": nm, "xyz": xyz})
             sections = []
             for r in range(self.tbl_sec.rowCount()):
@@ -441,7 +459,7 @@ class FrameEditorDialog(QDialog):
                 prof = self.tbl_sec.item(r, 2).text().strip()
                 shape = self.tbl_sec.item(r, 3).text().strip()
                 dims = json.loads(self.tbl_sec.item(r, 4).text().strip() or "{}")
-                sec = {"name": nm, "material": mat}
+                sec = {**self._sec_extra.get(self.tbl_sec.item(r, 0).data(Qt.ItemDataRole.UserRole), {}), "name": nm, "material": mat}
                 if prof:
                     sec["profile"] = prof
                 else:
@@ -451,7 +469,7 @@ class FrameEditorDialog(QDialog):
             members = []
             for r in range(self.tbl_mem.rowCount()):
                 name = self.tbl_mem.item(r, 0).text().strip()
-                m = {**self._extra.get(name, {}),
+                m = {**self._extra.get(self.tbl_mem.item(r, 0).data(Qt.ItemDataRole.UserRole), {}),
                      "name": name,
                      "start": self.tbl_mem.item(r, 1).text().strip(),
                      "end": self.tbl_mem.item(r, 2).text().strip(),

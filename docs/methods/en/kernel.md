@@ -553,7 +553,8 @@ per area is h (T_slave - T_master).
 ### Method
 For every point x of the rule of a slave face the master point is its projection onto the master faces (nearest point,
 `feab/kernel/surface.py`); with v = [N_s(x), -N_m(y)] on the 12 nodes of the slave face and the hit master face the
-conductance matrix is C = sum h dA v v^T (`feab.kernel.heat.gap_conductance`). C is symmetric positive semi-definite, it
+conductance matrix is C = sum h dA v v^T (`feab.kernel.heat.gap_conductance`). A point whose projection falls on the free
+edge of the master and that lies beside it conducts nothing: only the overlap of the two surfaces counts, whichever is the slave. C is symmetric positive semi-definite, it
 transfers no heat when the two sides have the same temperature (sum N = 1) and it adds the pairs of slave and master
 nodes to the matrix pattern. The heat from the master into the slave faces = - sum h dA v . T.
 
@@ -647,7 +648,8 @@ also radiates to space at a given sink temperature (default -270.15 degC = 3 K).
   3-point rule on each facet, refined into 4^k sub-triangles when the facet is large against its distance d to the other
   patch: k = 1 + ceil(log2(h / d)), at most `MAX_LEVEL` = 4.
 - Shadowing: the unobstructed value times the visible fraction of `rays` (default 16) fixed sample rays between the two patches
-  (low-discrepancy points on their facets; a patch of more than 4 facets: at equal steps of its area, so over the whole patch). A ray is a segment tested against all facets of the enclosure (Moller-Trumbore [4]
+  (low-discrepancy points on their facets; a patch of more than 4 facets: at equal steps of its area in a mixed order
+  and with four times the rays, so over the whole patch). A ray is a segment tested against all facets of the enclosure (Moller-Trumbore [4]
   on a bounding-volume hierarchy); the facets of the two patches do not block. Pairs with both view factors below 1e-5 are not
   ray tested.
 - Pairs that cannot be blocked are not ray tested (exact, the result does not change). Each selection (group) gets its own
@@ -686,6 +688,8 @@ also radiates to space at a given sink temperature (default -270.15 degC = 3 K).
 - Parallel work (numba): the view factor loop runs over all patch pairs; the ray loop runs over pairs of patch rows (row k and
   row np-1-k together), so all threads get the same work. A view factor contribution of a facet a is 0 without a
   computation when the bounding sphere of the other patch is fully behind the plane of a.
+- A patch of more than 4 facets has four times the rays, weighted with their share in the view factor. A patch over a whole wall
+  (a large `patch_size`) still has an error of about 0.05 of the factor in a partial shadow; the default `patch_size` 0 is accurate.
 - The face normals of the mesh point out of the material, i.e. into the cavity.
 - The view factors are computed once per model (also for all steps of a transient analysis).
 - Tangent: d q / d T = Q D (D = 4 sigma T^3 weights) couples all nodes of the enclosure, so it is dense. The factored matrix

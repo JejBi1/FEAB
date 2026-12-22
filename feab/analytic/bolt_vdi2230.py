@@ -23,6 +23,8 @@ from feab.analytic.checks import Row, check_item
 from feab.model.schema import SchemaError, field
 
 EMBEDDING = {"<10": (3.0, 2.5, 1.5), "10-40": (3.0, 3.0, 2.0), "40-160": (3.0, 4.0, 3.0)}  # um: thread, bearing face, interface
+# the same with a transverse load on the joint (the column "tension / compression and bending with shear" of the table)
+EMBEDDING_SHEAR = {"<10": (3.0, 3.0, 2.0), "10-40": (3.0, 4.5, 2.5), "40-160": (3.0, 6.5, 3.5)}
 K_TAU = 0.5                       # reduction of the torsional stress in service (VDI 2230, R8)
 N_D = 2e6                         # cycles at the fatigue limit of the bolt
 METHOD = "VDI 2230 Part 1:2015, concentric clamping and loading"
@@ -118,7 +120,8 @@ class BoltJointInput:
     F_A: float = field(0.0, unit="N", help="axial working load, maximum (> 0 opens the joint)")
     F_A_min: float = field(0.0, unit="N", help="axial working load, minimum (fatigue)")
     F_Q: float = field(0.0, unit="N", help="transverse load")
-    M_b: float = field(0.0, unit="N mm", help="bending moment at the bolt (informative only)")
+    M_b: float = field(0.0, unit="N mm", help="largest bending moment of the bolt, in phase with F_A: counts in the "
+                       "fatigue row; the static bending row is informative")
     F_K_req: float = field(0.0, unit="N", help="required clamp force (sealing etc.)")
     dT: list[tuple[float, float]] = field(default_factory=lambda: [(0.0, 0.0)], unit="K",
                                           help="temperature changes from assembly [(bolt, clamped parts)] per case")
@@ -228,7 +231,7 @@ def load_introduction(j: BoltJointInput, l_K: float) -> tuple[float, dict, list[
                      "VDI 2230 can be outside its limits (section 5.2.2.2)")
     if j.M_b:
         warns.append("load introduction: n and Phi_n are for concentric clamping and loading; they are not applied to M_b "
-                     "(eccentric loading is not implemented)")
+                     "(eccentric loading is not implemented); M_b counts in the fatigue row only")
     return n, src, warns
 
 
@@ -331,10 +334,11 @@ def cone_closed_form(dW: float, dh: float, lK: float, E: float, w: float, t: flo
 
 
 def embedding(j: BoltJointInput) -> float:
-    """f_Z [mm]: given, or the VDI table by roughness (thread + bearing faces + inner interfaces)."""
+    """f_Z [mm]: given, or the VDI table by roughness (thread + bearing faces + inner interfaces); a transverse load F_Q
+    takes the larger values of the table."""
     if j.f_Z is not None:
         return j.f_Z
-    thr, bear, itf = EMBEDDING[j.roughness]
+    thr, bear, itf = (EMBEDDING_SHEAR if j.F_Q else EMBEDDING)[j.roughness]
     tapped = j.connection == "tapped"
     return (thr + (1 if tapped else 2) * bear + (len(j.layers) - 1 + (1 if tapped else 0)) * itf) * 1e-3
 
@@ -448,6 +452,13 @@ def reduced_stress(b: dict, F_Smax: float) -> tuple[float, float, float]:
     return sig_z, tau, math.hypot(sig_z, math.sqrt(3) * K_TAU * tau)
 
 
+def bending_amplitude(M_b: float, A_s: float) -> float:
+    """sigma_b,a of a bending moment that goes from zero to M_b (its range): M_b / (2 W_s), W_s = pi d_s^3 / 32 of the
+    stress area, d_s = sqrt(4 A_s / pi)."""
+    d_s = math.sqrt(4 * A_s / math.pi)
+    return abs(M_b) / (2 * math.pi * d_s ** 3 / 32)
+
+
 def vdi2230(j: BoltJointInput) -> dict:
     """Assessment for the given loads: results, rows, warnings, validity, self_check."""
     b = joint_basics(j)
@@ -463,18 +474,22 @@ def vdi2230(j: BoltJointInput) -> dict:
     F_KR = b["F_Mmin"] - F_PA - b["F_Z"] - loss
     F_Smax = b["F_Mmax"] + F_SA + gain
     sig_z, tau, sig_red = reduced_stress(b, F_Smax)
-    sig_a = phi_n * (j.F_A - j.F_A_min) / (2 * th.As)
+    # the bending moment follows the axial load: its range is M_b (1 - F_A,min / F_A); without F_A it goes from zero to M_b
+    dM_b = j.M_b * (1 - j.F_A_min / j.F_A) if j.F_A else j.M_b
+    sig_ab = bending_amplitude(dM_b, th.As)
+    sig_a = phi_n * abs(j.F_A - j.F_A_min) / (2 * th.As) + sig_ab
     F_Vmax = b["F_Mmax"] - b["F_Z"]
     sAS = fatigue_limit_AS(j.d, j.rolled, F_Vmax + phi_n * (j.F_A + j.F_A_min) / 2, th.As, mat.Rp02)
     p_B = F_Smax / b["A_p"]
     rows = [Row("assembly_preload", "F_M,max <= F_M,zul (R7)", b["F_Mmax"], b["F_Mzul"], "N", counts=j.preload != "F_Mzul"),
-            Row("clamp_force", "F_M,min,req = F_Kerf + F_PA + F_Z + dF_Vth <= F_M,min (R1, R12)", F_Mmin_req, b["F_Mmin"], "N"),
+            Row("clamp_force", "F_M,min,req = F_Kerf + F_PA + F_Z + dF_Vth <= F_M,min (R1, R12)", max(F_Mmin_req, 0.0), b["F_Mmin"], "N"),
             Row("working_stress", "sigma_red,B <= Rp0.2 (R8)", sig_red, mat.Rp02, "MPa")]
     if j.F_Q:
         rows.append(Row("slip", f"S_G F_Q <= F_KR,min q_F mu_T (R12, S_G = {j.S_G_min:g})", j.S_G_min * j.F_Q,
                         max(F_KR, 0.0) * j.q_F * j.mu_T, "N"))
-    if j.F_A != j.F_A_min:
-        rows.append(Row("fatigue", f"S_D sigma_a <= sigma_AS (R9, S_D = {j.S_D_min:g})", j.S_D_min * sig_a, sAS, "MPa",
+    if sig_a > 0:
+        rows.append(Row("fatigue", f"S_D sigma_a <= sigma_AS (R9, S_D = {j.S_D_min:g})"
+                        + (", sigma_a with the bending of M_b" if sig_ab else ""), j.S_D_min * sig_a, sAS, "MPa",
                         counts=mat.is_class and not mat.stainless,
                         note="" if mat.is_class and not mat.stainless else "sigma_AS is for steel bolts of ISO 898-1"))
     if j.p_G is not None:
@@ -493,7 +508,7 @@ def vdi2230(j: BoltJointInput) -> dict:
            "F_Mmax": b["F_Mmax"], "F_Mmin": b["F_Mmin"], "M_A": b["M_A"], "M_A_Nm": b["M_A"] / 1000, "dF_Vth": dTh,
            "F_SA": F_SA, "F_PA": F_PA, "F_Kerf": F_Kerf, "F_Mmin_req": F_Mmin_req, "F_Mmax_req": j.alpha_A * F_Mmin_req,
            "F_KR_min": F_KR, "F_Vmin": b["F_Mmin"] - b["F_Z"], "F_Vmax": F_Vmax, "F_Smax": F_Smax, "sigma_z": sig_z,
-           "tau": tau, "sigma_red": sig_red, "S_F": mat.Rp02 / sig_red, "sigma_a": sig_a, "sigma_AS": sAS,
+           "tau": tau, "sigma_red": sig_red, "S_F": mat.Rp02 / sig_red, "sigma_a": sig_a, "sigma_ab": sig_ab, "sigma_AS": sAS,
            "S_D": sAS / sig_a if sig_a > 0 else math.inf, "p_B": p_B, "stripping": strip}
     if j.preload != "F_Mzul" and b["F_Mmax"] > b["F_Mzul"]:
         warns.append("the given preload exceeds F_M,zul: the bolt yields in tightening")

@@ -94,6 +94,7 @@ RESULT_TITLES: dict[str, str] = {
     "sigma_red": "Equivalent stress σ_red,B",
     "S_F": "Safety margin against yielding S_F",
     "sigma_a": "Stress amplitude σ_a",
+    "sigma_ab": "Bending part of the stress amplitude σ_ab",
     "sigma_AS": "Endurance limit of the bolt σ_AS",
     "S_D": "Safety margin against fatigue S_D",
     "p_B": "Surface pressure p_B",

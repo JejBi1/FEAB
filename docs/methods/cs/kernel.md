@@ -548,7 +548,8 @@ na plochu je h (T_slave - T_master).
 ### Metoda
 Pro každý bod x pravidla podřízené plochy je bod hlavní strany jeho průmět na hlavní plochy (nejbližší bod,
 `feab/kernel/surface.py`); s v = [N_s(x), -N_m(y)] na 12 uzlech podřízené plochy a zasažené hlavní plochy je matice
-vodivosti C = součet h dA v v^T (`feab.kernel.heat.gap_conductance`). C je symetrická pozitivně semidefinitní, při stejné
+vodivosti C = součet h dA v v^T (`feab.kernel.heat.gap_conductance`). Bod, jehož průmět padne na volný okraj hlavní strany
+a leží vedle ní, nevede nic: přenáší jen překryv obou ploch, ať je podřízená kterákoli. C je symetrická pozitivně semidefinitní, při stejné
 teplotě obou stran nepřenáší teplo (součet N = 1) a přidá do vzoru matice dvojice podřízených a hlavních uzlů. Teplo
 z hlavních do podřízených ploch = - součet h dA v . T.
 
@@ -644,7 +645,8 @@ o dané teplotě jímky (výchozí -270,15 °C = 3 K).
   pravidlo na každé fazetě, zjemněné na 4^k dílčích trojúhelníků, když je fazeta velká proti své vzdálenosti d k druhé plošce:
   k = 1 + ceil(log2(h / d)), nejvýše `MAX_LEVEL` = 4.
 - Stínění: nezastíněná hodnota krát viditelný podíl `rays` (výchozí 16) pevných vzorkových paprsků mezi oběma ploškami (body
-  s nízkou diskrepancí na jejich fazetách; ploška s více než 4 fazetami: po stejných dílech její plochy, tedy po celé plošce). Paprsek je úsečka testovaná proti všem fazetám dutiny (Möllerův-Trumboreův test
+  s nízkou diskrepancí na jejich fazetách; ploška s více než 4 fazetami: po stejných dílech její plochy v promíchaném pořadí a se
+  čtyřnásobkem paprsků, tedy po celé plošce). Paprsek je úsečka testovaná proti všem fazetám dutiny (Möllerův-Trumboreův test
   [4] na hierarchii obalových těles); fazety obou plošek nestíní. Dvojice, jejichž oba činitele jsou pod 1e-5, se paprsky
   netestují.
 - Dvojice, které nelze zastínit, se paprsky netestují (přesně, výsledek se nemění). Každý výběr (skupina) má vlastní
@@ -682,6 +684,8 @@ o dané teplotě jímky (výchozí -270,15 °C = 3 K).
 - Paralelní výpočet (numba): smyčka činitelů osálání běží přes všechny dvojice plošek; smyčka paprsků běží přes dvojice řádků
   plošek (řádek k a řádek np-1-k spolu), takže všechna vlákna mají stejnou práci. Příspěvek fazety a k činiteli je 0 bez
   výpočtu, když obalová koule druhé plošky leží celá za rovinou fazety a.
+- Ploška z více než 4 fazet má čtyřnásobek paprsků s váhou podle jejich podílu na činiteli osálání. Ploška přes celou stěnu
+  (velký `patch_size`) má i tak v částečném stínu chybu činitele asi 0,05; výchozí `patch_size` 0 je přesný.
 - Normály ploch sítě míří ven z materiálu, tj. do dutiny.
 - Činitele osálání se spočtou jednou na model (také pro všechny kroky přechodové analýzy).
 - Tečná matice: d q / d T = Q D (D = váhy 4 sigma T^3) spojuje všechny uzly dutiny, takže je plná. Faktorizovaná matice

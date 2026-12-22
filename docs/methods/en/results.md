@@ -146,7 +146,7 @@ tension, (zeta P_m + P_b / 3 + sqrt((zeta P_m + P_b / 3)^2 + (1 - zeta)^2 P_m^2)
 f(L_r) = (1 + L_r^2 / 2)^-0.5 (0.3 + 0.7 exp(-mu L_r^6)) for L_r <= 1, f(1) L_r^((N - 1) / (2 N)) above, 0 beyond
 L_r,max = (Re + Rm) / (2 Re); mu = min(0.001 E / Re, 0.6), N = 0.3 (1 - Re / Rm), E = 210 000 MPa (steel). Load factor = the factor on all stresses that puts the point on the line
 (bisection). Growth: da/dN = C dK_A^m at the deepest point and dc/dN = C dK_C^m at the surface point (no growth below
-dK_th), the stress range = `case` - `case_min` or `range_factor` x `case`.
+dK_th; one of the two points above it is enough, the integration then follows that point), the stress range = `case` - `case_min` or `range_factor` x `case`.
 
 The tabulated solutions of [13] give K = sqrt(pi a) sum sigma_i f_i for the wall stress sigma(u) = sum sigma_i (u/t)^i
 from the cracked surface; the linearized stress is sigma_0 = sigma_m + sigma_b, sigma_1 = -2 sigma_b, so Y_m = f_0 and

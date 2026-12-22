@@ -113,16 +113,20 @@ def _clip(ld: Distributed, x0: float, x1: float, L_full: float) -> Distributed |
 def _terms(loads, L):
     """Loads -> Macaulay terms (a, m, k): contribution m <x - a>^k / k! to M(x)."""
     t = []
+    eps = 1e-9 * L
     for ld in loads:
+        if isinstance(ld, (Force, Moment)) and not -eps <= ld.a <= L + eps:
+            raise ValueError(f"a load at x = {ld.a:g} mm lies outside the beam (0 ... {L:g} mm)")
         if isinstance(ld, Force):
             t.append((ld.a, -ld.P, 1))
         elif isinstance(ld, Moment):
             t.append((ld.a, ld.C, 0))
         elif isinstance(ld, Distributed):
             c = _clip(ld, 0.0, L, L)
-            if c is not None:
-                s = (c.q2 - c.q1) / (c.b - c.a)
-                t += [(c.a, -c.q1, 2), (c.a, -s, 3), (c.b, c.q2, 2), (c.b, s, 3)]
+            if c is None:
+                raise ValueError(f"the distributed load from x = {ld.a:g} mm lies outside the beam (0 ... {L:g} mm)")
+            s = (c.q2 - c.q1) / (c.b - c.a)                    # a part beyond the ends is cut
+            t += [(c.a, -c.q1, 2), (c.a, -s, 3), (c.b, c.q2, 2), (c.b, s, 3)]
         else:
             raise TypeError(f"unknown load {ld!r}")
     return t
@@ -163,9 +167,15 @@ class Span:
         sc = np.linalg.norm(A, axis=0)                 # the columns have different units -> scale
         sc[sc == 0] = 1.0
         As = A / sc
+        sr = np.linalg.norm(As, axis=1)                # and the rows (deflection against force)
+        sr[sr == 0] = 1.0
+        As = As / sr[:, None]
+        sc2 = np.linalg.norm(As, axis=0)
+        sc2[sc2 == 0] = 1.0
+        As, sc = As / sc2, sc * sc2
         if len(rows) != n or np.linalg.matrix_rank(As, tol=1e-10 * np.abs(As).max()) < n:
             raise ValueError("the beam is a mechanism or its supports are unsuitable (singular boundary conditions)")
-        self.u = np.linalg.solve(As, np.array(rhs)) / sc
+        self.u = np.linalg.solve(As, np.array(rhs) / sr) / sc
 
     def _part(self, x, incl):
         return _contrib(x, incl, self.terms, self.EI, self.cs)

@@ -108,6 +108,9 @@ def calculate(self: Session, kind: str, **fields) -> dict:
         return registry.calculate(kind, fields)
     except (SchemaError, ValueError) as e:
         raise CommandError(f"calculate {kind}: {e}") from None
+    except (ZeroDivisionError, OverflowError):
+        raise CommandError(f"calculate {kind}: an input is zero (or far too large) where the formula divides by it; check the "
+                           "dimensions, the forces and the coefficients") from None
 
 
 @command(readonly=True)

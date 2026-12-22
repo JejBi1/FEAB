@@ -82,10 +82,16 @@ def write_png(image: np.ndarray, path: str | Path) -> Path:
 
 
 def write_png_frames(frames, folder: str | Path, stem: str = "frame") -> list[Path]:
-    """Numbered PNG files `stem_0001.png` ... in `folder` (made when missing); returns their paths."""
+    """Numbered PNG files `stem_0001.png` ... in `folder` (made when missing); returns their paths. Frames of an earlier,
+    longer animation of the same name are removed: they would play on after the new ones."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    return [write_png(f, folder / f"{stem}_{i:04d}.png") for i, f in enumerate(_frames(frames), 1)]
+    out = [write_png(f, folder / f"{stem}_{i:04d}.png") for i, f in enumerate(_frames(frames), 1)]
+    for old in folder.iterdir():
+        n = old.name[len(stem) + 1:-4]
+        if old.name == f"{stem}_{n}.png" and len(n) >= 4 and n.isdecimal() and int(n) > len(out):
+            old.unlink()
+    return out
 
 
 def write_animation(frames, path: str | Path, fps: float = 12.0) -> Path:

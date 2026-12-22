@@ -728,16 +728,16 @@ class MainWindow(QMainWindow):
             self._active_analysis, self._active_mesh = "", DEFAULT_MESH
             self._preview = None
             self._rebuild_recent_menu()
-        else:
+        else:                                         # the open project stays as it is, with its undo and its open form
             self.recent.remove(path)
             self._rebuild_recent_menu()
+            return False
         self._clear_picks()
         self._clear_inspector()
-        loaded = self._load_results_beside() if ok else False
+        loaded = self._load_results_beside()
         self.refresh_all(reset_view=True, forget=True, show_result=loaded)
-        if ok:
-            self.set_phase("results" if loaded else "model")
-        return ok
+        self.set_phase("results" if loaded else "model")
+        return True
 
     # ---------------------------------------------------------------- solving on another computer (feab.app.results_file)
     def _beside_project(self, suffix: str) -> Path | None:
@@ -934,8 +934,9 @@ class MainWindow(QMainWindow):
                                            "" if self._in_workdir() else str(self.session.path or ""), "FEAB (*.feab.json)")
         if not p:
             return False
-        if not p.lower().endswith(".json"):
-            p += ".feab.json"
+        p = self._with_suffix(p, ".feab.json", (".json",))
+        if not p:
+            return False
         return self._saved(self._run_cmd(lambda: self.session.run("save", path=p), i18n.tr("Saved {path}", path=p)))
 
     def _saved(self, ok: bool) -> bool:
@@ -1548,9 +1549,8 @@ class MainWindow(QMainWindow):
 
     def _on_tree_modified(self, action: str, kind: str, key: Any) -> None:
         if action in ("delete", "rename"):
-            cur = self.inspector.current
-            if cur is not None and cur[0] == kind:
-                self._clear_inspector()
+            new = self.tree.renamed_to if action == "rename" else None
+            self.inspector.item_gone(kind, key, new, self._last_snapshot, json.loads(self.session.project_data().to_json()))
         self._after_edit(action, kind, key)
 
     def _after_edit(self, action: str, kind: str, key: Any) -> None:

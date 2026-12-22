@@ -228,6 +228,7 @@ def remove_selection(self: Session, name: str, force: bool = False) -> dict:
                            f"(selections: {', '.join(x.name for x in self.project.selections) or 'none'})")
     dropped = _use_refs("remove_selection", "selection", name, _selection_refs(self.project, name), force)
     self.project.selections = [x for x in self.project.selections if x is not s]
+    self.project.faces_keys.pop(name, None)
     return {"removed": name, "removed_users": dropped}
 
 
@@ -371,6 +372,9 @@ def rename(self: Session, kind: str, name: str, new_name: str, analysis: str = "
         raise CommandError(f"rename: cannot rewrite: {'; '.join(stuck)}")
     for r in refs:
         r.rename(new)
+    owner = {"selection": "", "mesh": "mesh:"}.get(kind)
+    if owner is not None and owner + name in p.faces_keys:
+        p.faces_keys[owner + new] = p.faces_keys.pop(owner + name)
     if kind == "mesh":
         p.meshes = {(new if k == name else k): v for k, v in p.meshes.items()}
         if name in self._meshes:
