@@ -36,8 +36,10 @@ def kill_tree(proc: subprocess.Popen) -> None:
 def cancel(self: Session) -> dict:
     """Stop the running mesh or solve: the mesher and the compute worker (with its child processes) are killed; the
     command that was running ends with an error and the session starts a new worker at the next solve (the matrix cache of the
-    old one is lost). What runs inside this process (building the model, a frame or 2D-section analysis) cannot be killed and
-    ends by itself. Safe to call from another thread while a command runs; returns what was stopped."""
+    old one is lost). What runs inside this process (building the model, a frame or 2D-section analysis) cannot be killed: the
+    command ends when that step is done. Safe to call from another thread while a command runs; returns what was stopped."""
+    if self._stoppable:
+        self._stop.set()                       # ends the command between its steps too (`Session.check_stop`)
     meshes = cancel_meshing(self.workdir)
     w = self._worker
     worker = w is not None and w.poll() is None

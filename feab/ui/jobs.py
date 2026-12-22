@@ -138,7 +138,8 @@ class Job(QObject):
     # ------------------------------------------------------------------------------------ run
     @property
     def running(self) -> bool:
-        return self._thread is not None and self._thread.isRunning()
+        # after `_finished` the thread object belongs to Qt and may be deleted already (`deleteLater`)
+        return self.result is None and self._thread is not None and self._thread.isRunning()
 
     def start(self) -> None:
         if self._thread is not None:

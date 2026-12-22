@@ -165,6 +165,8 @@ Průřez je celý obrys (všechny obrysy, otvory se počítají): znaménková �
 hrany orientovaných obrysů.
 
 ### Proč tato volba
+- Průřez s tenkými přírubami nebo stěnami (I, U, T, L, trubka) a R / h < 20: varování. Radiální síla ohýbá příruby napříč prutu
+  (Bleich), což Winkler-Bach nemá; skutečné napětí může být několikrát větší.
 - Winkler-Bach je standardní výsledek pro silně zakřivené pruty; vzorec přímého prutu podhodnocuje napětí na vnitřní straně.
 - Šířka ze všech obrysů opravuje chybu C1 starého kódu FEA Studia (trubka brána jako plný kruh: vnitřní vlákno +7 %, vnější vlákno -6 %).
 
@@ -408,6 +410,8 @@ VDI 2230 část 1:2015 [1], centrické sevření a zatížení:
   Phi_n = n Phi_K; F_SA = Phi_n F_A, F_PA = (1 - Phi_n) F_A.
 - Montážní předpětí F_M,zul = A_0 nu R_p0.2 / sqrt(1 + 3 [3/2 d_2/d_0 (P / (pi d_2) + 1,155 mu_G)]^2);
   moment M_A = F_M (0,16 P + 0,58 d_2 mu_G + mu_K D_Km / 2), D_Km = (d_W + d_h) / 2.
+- f_Z z tabulky podle drsnosti: závit + dosedací plochy + vnitřní styky; s příčným zatížením F_Q platí větší hodnoty
+  tabulky (drsnost 10 až 40 um: 3 + 2 x 4,5 + 2,5 um místo 3 + 2 x 3 + 2). (hodnoty zpaměti, neověřeno proti normě)
 - Sedání F_Z = f_Z / (delta_S + delta_P). Teplotní změna předpětí pro každý teplotní stav:
   dF_Vth = (alpha_S dT_S l_K - suma alpha_i t_i dT_P) / (delta_S + delta_P), kladná = ztráta.
 - Zbytková svěrná síla F_KR,min = F_M,max / alpha_A - F_PA - F_Z - dF_Vth (největší ztráta); F_S,max = F_M,max + F_SA + největší nárůst.
@@ -429,7 +433,8 @@ VDI 2230 část 1:2015 [1], centrické sevření a zatížení:
   u nich řádky počítají také.
 - Volba EN 1993-1-8 [3], tabulka 3.4: střih alpha_v f_ub A / gamma_M2 (alpha_v 0,6 pro 4.6, 5.6, 8.8 nebo dřík, jinak 0,5),
   tah k2 f_ub A_s / gamma_M2 (k2 0,9, zápustná hlava 0,63), kombinace F_v / F_v,Rd + F_t / (1,4 F_t,Rd) <= 1,
-  protlačení 0,6 pi d_m t_p f_u / gamma_M2, otlačení k1 alpha_b f_u d t / gamma_M2; prokluz 3.9 s F_p,C = 0,7 f_ub A_s; gamma_M2 = gamma_M3 = 1,25.
+  protlačení 0,6 pi d_m t_p f_u / gamma_M2, otlačení k1 alpha_b f_u d t / gamma_M2 (deska mezi dvěma střižnými rovinami nese
+  sílu obou, 2 F_v,Ed); prokluz 3.9 s F_p,C = 0,7 f_ub A_s; gamma_M2 = gamma_M3 = 1,25.
 
 #### Součinitel zavedení síly n
 - Co je n. Provozní síla F_A nevstupuje do sevřených dílů u hlavy a u matice. Vstupuje v bodě uvnitř sevřených dílů.
@@ -478,6 +483,9 @@ VDI 2230 část 1:2015 [1], centrické sevření a zatížení:
 - Varování: n <= 0,2 (spoj se může otevřít; zjednodušená metoda VDI 2230 může být mimo své meze, 5.2.2.2);
   vrstvy s různým E při použití tabulky (tabulka je pro homogenní blok); ohybový moment M_b (n a Phi_n platí jen pro
   centrické sevření a zatížení).
+- Ohybový moment šroubu M_b jde se silou F_A, jeho rozkmit je M_b (1 - F_A,min / F_A). Řádek únavy ho počítá:
+  sigma_a = |F_SA rozkmit| / (2 A_s) + M_b rozkmit / (2 W_s), W_s = pi d_s^3 / 32, d_s = sqrt(4 A_s / pi). Statický řádek ohybu
+  je informativní.
 
 ### Proč tato volba
 - VDI 2230 je zavedená metoda pro vysoce namáhané šroubové spoje; dává řetězec předpětí (montáž, sedání,

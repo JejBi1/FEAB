@@ -695,7 +695,11 @@ Průběhy plynou analyticky z koncových sil (N, V kvadratické, M kubický, pos
 - Nastavení: `samples` 21 na prut (méně pro rámy nad 150 nebo 600 prutů: 11 nebo 7).
 - Smykové plochy: [analytika: shear_areas](analytic.md#shear_areas). Střed smyku = těžiště, bez deplanace.
 - Oblouky: tětivy nejvýše `arc_angle` (výchozí 2 stupně), nejméně 8 úseků (chyba O(h^2)).
-- Pruty bez krutu (příhradové, uvolněný krut) mají J = 0; jejich vnitřní uzly dostanou pružinu ve směru osy prutu
+- Osa z průřezu bez zadaného `up` je globální Z; prut do 18 stupňů od svislice (|x_z| >= 0,95) bere globální X, průřez se
+  tedy při překročení této meze otočí. U skloněných sloupů proto zadejte `up`.
+- Uvolněný krut na konci oblouku se kondenzuje v krajním prvku jako kloub (krut se podél oblouku mění s ohybem). Krajní prvek je
+  tětiva, chyba proto klesá s délkou úseku: čtvrtkruh po 2 stupních má největší krut o 8 % jiný, po 0,5 stupně o 2 %.
+- Přímé pruty bez krutu (příhradové, uvolněný krut) mají J = 0; jejich vnitřní uzly dostanou pružinu ve směru osy prutu
   s největší rotační tuhostí, takže otáčení kolem osy má tuhost (`_spin_penalty`). Řešení se nezmění.
 - Teplota: osově alpha dT a křivost alpha dT_g / h (h = výška obrysu průřezu).
 - Jeden rozklad rslab ve float64 pro všechny stavy, zpřesnění do 1e-14 (nejvýše 5 kroků).
@@ -939,6 +943,10 @@ Průběh zatížení (zdroj `static`):
 - Napětí v uzlu: sigma(t) = sum_i f_i(t) S_i (superpozice lineárních statických napětí). Několik kanálů na jednom stavu se sčítá.
 - Ekvivalentní napětí se znaménkem (nastavení `equivalent`): `signed_von_mises` = von Mises se znaménkem hlavního
   napětí s největší absolutní hodnotou, nebo `max_principal` = toto hlavní napětí. Hlavní napětí: uzavřený vzorec Smithe [12].
+- Styk materiálů: každý materiál se posoudí svým vlastním napětím v uzlu (`part_stress`), ne průměrem obou dílů.
+- Neproporcionální průběh: ekvivalent se znaménkem může ztratit obrat smyku. Porovná se poloviční rozkmit ekvivalentu
+  s ekvivalentem největšího rozdílu napětí mezi dvěma časy (`feab.kernel.rainflow.range_loss`); když je menší, přijde varování
+  a doporučí `critical_plane`.
 - Počítání cyklů rainflow: tříbodová metoda ASTM E1049-85 [1] na bodech obratu. Zbytek se počítá jako půlcykly,
   takže průběh ze 2 bodů dá jeden půlcyklus. Opakovaný blok (`closed_blocks` 1) se nejprve pootočí tak, aby začínal
   a končil v největší absolutní hodnotě; potom je každý cyklus opakování uzavřený.
@@ -1851,6 +1859,7 @@ uchovává každý časový krok.
   analýza.
 - HHT s malým záporným alfa: přesnost druhého řádu, bezpodmínečná stabilita pro lineární úlohy a útlum
   vysokofrekvenčního šumu zavírajícího se kontaktu, který lichoběžníkové pravidlo ponechá.
+- Reakce podpory = RF - zatížení, které působí přímo na držené uzly.
 - Energie a reakce pocházejí z CalculiX (`ELSE`, `ELKE`, `RF`), práce zatížení a hybnost z FEAB: jejich bilance je
   nezávislá kontrola každého výpočtu.
 
@@ -1947,6 +1956,7 @@ stavy analýzy (návrh konzoly, žebrování, odlehčení dílu), zobrazené jak
 - `feab/analyses/topology.py`: K sestavená paralelně funkcí `assemble_values` na jednou vytvořeném vzoru se zmenšenou
   pružností každého prvku (jeden řádek tabulky na prvek; žádné uložené matice prvků), stejné podpory a uzlová zatížení jako `static`; jen mechanická zatížení (žádná změna teploty, žádné vazbové
   rovnice: typ analýzy nemá schopnost vazeb).
+- Zatížení hmotou (zrychlení, otáčení) se odmítne: tíha by působila na plné těleso, ne na navržené uspořádání.
 - Výsledky `TopologyResults` = `StaticResults` konečného návrhu (po poslední aktualizaci znovu spočteného) + `density`
   v uzlech (průměr jeho prvků, pole prohlížeče 'density [-]'), `element_density`, historie `compliance`.
 

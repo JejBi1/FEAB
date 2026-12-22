@@ -24,6 +24,7 @@ import json
 import shutil
 import time
 import zipfile
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -113,9 +114,23 @@ def pack_project(self: Session, path: str = "") -> dict:
             "size_mb": round(out.stat().st_size / 2 ** 20, 2)}
 
 
+def _other_files(z: zipfile.ZipFile, dest: Path) -> list[str]:
+    """The entries of a ZIP that exist in the folder `dest` with another content."""
+    out = []
+    for e in z.infolist():
+        t = dest / e.filename
+        if e.is_dir() or not t.exists():
+            continue
+        if not t.is_file() or t.stat().st_size != e.file_size or zlib.crc32(t.read_bytes()) != e.CRC:
+            out.append(e.filename)
+    return out
+
+
 def unpack_project(zip_path: str | Path, folder: str | Path | None = None) -> Path:
     """Unpack a project ZIP (`pack_project`) into `folder` (default: beside the ZIP, named after it) and return the path of
-    its project file. An entry that would land outside the folder (an absolute path, a parent step) is refused."""
+    its project file. An entry that would land outside the folder (an absolute path, a parent step) is refused. Files there
+    are never written over with others: the default folder gets a number (`name_2`) when it holds another version of a
+    file of the ZIP, a given `folder` is refused."""
     zp = Path(zip_path).resolve()
     dest = Path(folder).resolve() if folder else zp.with_name(project_stem(zp))
     try:
@@ -126,6 +141,13 @@ def unpack_project(zip_path: str | Path, folder: str | Path | None = None) -> Pa
         tops = [n for n in z.namelist() if "/" not in n and n.endswith(".feab.json")]
         if len(tops) != 1:
             raise CommandError(f"{zp}: a project ZIP has one .feab.json at the top (found {len(tops)})")
+        if folder is None:
+            first, i = dest, 2
+            while _other_files(z, dest):
+                dest, i = first.with_name(f"{first.name}_{i}"), i + 1
+        elif _other_files(z, dest):
+            raise CommandError(f"{zp}: {dest} holds other versions of its files ({', '.join(_other_files(z, dest)[:3])}); "
+                               "give another folder")
         for n in z.namelist():
             t = (dest / n).resolve()
             if t != dest and dest not in t.parents:
@@ -133,6 +155,17 @@ def unpack_project(zip_path: str | Path, folder: str | Path | None = None) -> Pa
         dest.mkdir(parents=True, exist_ok=True)
         z.extractall(dest)
     return dest / tops[0]
+
+
+def stored_analyses(path: Path) -> set[str] | None:
+    """The analyses in a results file: an empty set without the file, None when it cannot be read."""
+    if not path.is_file():
+        return set()
+    try:
+        with zipfile.ZipFile(path) as z:
+            return set(_manifest(z, path)["results"])
+    except (zipfile.BadZipFile, OSError, ValueError, CommandError):
+        return None
 
 
 @command

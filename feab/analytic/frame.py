@@ -317,7 +317,9 @@ class FrameMesh:
 def _releases(m: FrameMember):
     ra = [c in m.release_start for c in END_FORCES]
     rb = [c in m.release_end for c in END_FORCES]
-    no_torsion = m.kind == "truss" or ra[3] or rb[3]      # T is then 0 along the member: J = 0, the release is dropped
+    if m.through is not None and m.kind != "truss":        # an arc: T changes along the axis with the bending moment, so the
+        return ra, rb, False                               # released end torque is condensed in the end element like a hinge
+    no_torsion = m.kind == "truss" or ra[3] or rb[3]      # straight: T = 0 along the member: J = 0, the release is dropped
     if m.kind == "truss":
         ra[4] = ra[5] = rb[4] = rb[5] = True
     ra[3] = rb[3] = False

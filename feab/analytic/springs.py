@@ -145,6 +145,9 @@ class HelicalSpringCalc(NeedsFields):
                 sc = self.L0 - Lc
                 tau_c = 8 * R * sc * D / (math.pi * d ** 3)
                 res.update({"s_c": sc, "F_c": R * sc, "tau_c": tau_c, "tau_kc": kB * tau_c})
+                if sv is not None and sv > sc > 0:
+                    warns.append(f"s = {sv:.4g} mm is beyond the solid length (s_c = {sc:.4g} mm): the coils touch, the spring "
+                                 "cannot take this deflection and the force and stress are not valid")
                 if sc <= 0:
                     warns.append("L0 <= solid length")
                 sk = buckling_sk(self.L0, D, self.seating, G, self.E)
@@ -192,6 +195,8 @@ class HelicalSpringCalc(NeedsFields):
         self._need("De", "Di", "t", "h0")
         if not self.De > self.Di > 0:
             raise SchemaError("disc: need De > Di > 0")
+        if not (self.h0 > 0 and self.t > 0):
+            raise SchemaError("disc: need h0 > 0 and t > 0 (a flat disc has no characteristic of a disc spring)")
         De, t, h0, E, mu = self.De, self.t, self.h0, self.E, self.mu
         dl, K1, K2, K3 = disc_constants(De, self.Di)
         Fc = disc_force(h0, t, h0, De, K1, E, mu)
@@ -239,7 +244,10 @@ class HelicalSpringCalc(NeedsFields):
             hs = 1e-6 * h0
             dF = (disc_force(sv + hs, t, h0, De, K1, E, mu) - disc_force(sv - hs, t, h0, De, K1, E, mu)) / (2 * hs)
             items.append(check_item("stiffness: analytic / central difference - 1", res["R"] / dF - 1, 1e-6))
-            if sv > 0.75 * h0:
+            if sv > h0 * (1 + 1e-9):
+                warns.append(f"s = {sv:g} mm is beyond the flat position (h0 = {h0:g} mm): the disc cannot be deflected so far, "
+                             "the force and the stresses are not valid")
+            elif sv > 0.75 * h0:
                 warns.append("s > 0.75 h0: the Almen-Laszlo force is less accurate near the flat position (EN 16983)")
         if h0 / t > math.sqrt(2):
             warns.append("h0 / t > sqrt(2): the characteristic has a falling part (snap-through possible)")

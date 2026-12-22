@@ -235,7 +235,8 @@ The mesh gives the joint geometry. The FE results give the loads of each case.
 - Information line per case: Phi_FE, Phi_K (n = 1), n_FE and, with a given n, Phi_n = n Phi_K.
 - Fatigue: without `pairs` the fatigue row of each case uses the range case - zero (the row `fatigue` of the
   calculator, or `fe_fatigue`). With `pairs` = [[case_a, case_b, cycles]] (case_b "" = zero): sigma_a = |F_SA(a) -
-  F_SA(b)| / (2 A_s) per pair, and the Miner sum D = sum n / N(S_D sigma_a) on the S-N curve of the bolt: sigma_ASV =
+  F_SA(b)| / (2 A_s) + |M_b(a) - M_b(b)| / (2 W_s) (the larger of the two ends, difference of the vectors `M_ends`; the preload
+  case has no moment) per pair, and the Miner sum D = sum n / N(S_D sigma_a) on the S-N curve of the bolt: sigma_ASV =
   0.85 (150 / d + 45) at N_D = 2e6, slope k = 3 above sigma_ASV and k2 = 5 below (VDI 2230 R9 [1], Haibach). Row
   `fatigue_pairs`: D <= 1.
 
@@ -297,9 +298,8 @@ The mesh gives the joint geometry. The FE results give the loads of each case.
   assessed, without case_a, or with cycles <= 0: error.
 - Warnings: the sum of the layers differs from the FE grip by more than 1 %; a gap along the axis; no FE preload;
   `preload` / `preload_value` given as overrides (the FE preload is then not used for F_M).
-- The pair fatigue row counts only for steel bolts of ISO 898-1 (sigma_ASV). It uses the limit sigma_ASV of a thread
-  rolled before the heat treatment also for `rolled` "after", and the axial force only (no bending, as the VDI fatigue
-  row).
+- The pair fatigue row counts only for steel bolts of ISO 898-1 (sigma_ASV). A thread rolled after the heat treatment
+  (`rolled` "after") has the limit of the mean force of each pair.
 
 ### Validation
 - `tests/test_bolt_assessment.py`: two bonded steel plates 40 x 40 x 10, M10 8.8, F_V = 10 kN, F_A = 4 kN, F_Q = 500 N
@@ -522,6 +522,12 @@ check.
   A double fillet weld is two lines (one on each side).
 - Butt weld (full penetration, a = the thickness of the joint): sigma_perp = f_n / a, tau_perp = f_o / a,
   tau_par = f_l / a.
+- The force of a node is spread over the segments by the length that the contact faces around it take on the line.
+- Bending of the throat: the nodal forces of a cell have a moment about its centre line m = sum ((x - c) x F) . e / L_s,
+  sigma_bend = 6 |m| / a^2. It counts for a butt weld and for a joint with one open fillet line (nothing else carries the moment;
+  EN 1993-1-8 4.12 asks to avoid it): the checks take |sigma_perp| + sigma_bend, a range |d sigma_perp| + |d sigma_bend|. Several
+  lines carry the moment as a couple of their f_n; the rest in a strip is only listed (`m_N_mm_mm`).
+- beta_w belongs to the grade of the steel: it follows the yield strength at 20 degC, also when f_u is the hot one.
 - Checks per segment: fillet weld: sqrt(sigma_perp^2 + 3 (tau_perp^2 + tau_par^2)) <= f_u / (beta_w gamma_M2) and
   sigma_perp <= 0.9 f_u / gamma_M2 (EN 1993-1-8 4.5.3.2 [1], beta_w of table 4.1). Butt weld: the same equivalent
   stress <= f_y / gamma_M0 (4.7.1: the resistance of the weaker part). f_u and f_y: the fields `fu` and `fy`, else the

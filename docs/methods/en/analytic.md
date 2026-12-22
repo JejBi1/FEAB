@@ -165,6 +165,8 @@ The section is the whole outline (all rings, holes count): the signed width b(s)
 the edges of the oriented rings.
 
 ### Why this option
+- A section with thin flanges or walls (I, U, T, L, tube) and R / h < 20: warning. The radial force bends the flanges across the
+  bar (Bleich), which Winkler-Bach does not have; the real stress can be several times higher.
 - Winkler-Bach is the standard result for thick curved bars; the straight-bar formula underestimates the inner stress.
 - The width from all rings fixes the error C1 of the old FEA Studio code (a tube treated as a solid circle: inner fibre +7 %, outer fibre -6 %).
 
@@ -408,6 +410,8 @@ VDI 2230 Part 1:2015 [1], concentric clamping and loading:
   Phi_n = n Phi_K; F_SA = Phi_n F_A, F_PA = (1 - Phi_n) F_A.
 - Assembly preload F_M,zul = A_0 nu R_p0.2 / sqrt(1 + 3 [3/2 d_2/d_0 (P / (pi d_2) + 1.155 mu_G)]^2);
   torque M_A = F_M (0.16 P + 0.58 d_2 mu_G + mu_K D_Km / 2), D_Km = (d_W + d_h) / 2.
+- f_Z of the table by roughness: thread + bearing faces + inner interfaces; with a transverse load F_Q the larger values of
+  the table (roughness 10 to 40 um: 3 + 2 x 4.5 + 2.5 um instead of 3 + 2 x 3 + 2). (values from memory, not verified in the standard)
 - Embedding F_Z = f_Z / (delta_S + delta_P). Thermal preload change for every temperature case:
   dF_Vth = (alpha_S dT_S l_K - sum alpha_i t_i dT_P) / (delta_S + delta_P), positive = loss.
 - Residual clamp force F_KR,min = F_M,max / alpha_A - F_PA - F_Z - dF_Vth (largest loss); F_S,max = F_M,max + F_SA + largest gain.
@@ -429,7 +433,8 @@ VDI 2230 Part 1:2015 [1], concentric clamping and loading:
   the rows count for them too.
 - EN 1993-1-8 option [3], table 3.4: shear alpha_v f_ub A / gamma_M2 (alpha_v 0.6 for 4.6, 5.6, 8.8 or the shank, else 0.5),
   tension k2 f_ub A_s / gamma_M2 (k2 0.9, countersunk 0.63), combined F_v / F_v,Rd + F_t / (1.4 F_t,Rd) <= 1,
-  punching 0.6 pi d_m t_p f_u / gamma_M2, bearing k1 alpha_b f_u d t / gamma_M2; slip 3.9 with F_p,C = 0.7 f_ub A_s; gamma_M2 = gamma_M3 = 1.25.
+  punching 0.6 pi d_m t_p f_u / gamma_M2, bearing k1 alpha_b f_u d t / gamma_M2 (a plate between two shear planes takes the
+  force of both, 2 F_v,Ed); slip 3.9 with F_p,C = 0.7 f_ub A_s; gamma_M2 = gamma_M3 = 1.25.
 
 #### Load introduction factor n
 - What n is. The working load F_A does not enter the clamped parts at the head and at the nut. It enters at a point
@@ -480,6 +485,9 @@ VDI 2230 Part 1:2015 [1], concentric clamping and loading:
 - Warnings: n <= 0.2 (the joint can open; the simplified method of VDI 2230 can be outside its limits, 5.2.2.2);
   layers of different E with the table (the table is for a homogeneous block); a bending moment M_b (n and Phi_n are for
   concentric clamping and loading only).
+- The bending moment M_b of the bolt goes with F_A, its range is M_b (1 - F_A,min / F_A). The fatigue row has it:
+  sigma_a = |range of F_SA| / (2 A_s) + range of M_b / (2 W_s), W_s = pi d_s^3 / 32, d_s = sqrt(4 A_s / pi). The static bending
+  row is informative.
 
 ### Why this option
 - VDI 2230 is the established method for highly stressed bolted joints; it gives the preload chain (assembly, embedding,

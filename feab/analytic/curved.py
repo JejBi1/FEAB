@@ -156,6 +156,9 @@ def _q_and_i(p: Profile, shift: float, yg: float):
     return Q, Ig
 
 
+FLANGED = ("i", "channel", "sheet_channel", "tee", "rhs", "tube", "angle")
+
+
 def curved_beam(section=None, *, rings=None, radial: str = "+z", M: float = 0.0, N: float = 0.0,
                 r_inner: float | None = None, R: float | None = None) -> CurvedBeamResult:
     """Winkler-Bach stress of a curved bar under the moment M and the axial force N (at the centroid).
@@ -182,6 +185,10 @@ def curved_beam(section=None, *, rings=None, radial: str = "+z", M: float = 0.0,
     if Rg / p.height > 10:
         res.warnings.append(f"R/h = {Rg / p.height:.3g} > 10: the curvature effect is small (K_i = {res.K_i:.4f}), "
                             "the straight-bar formula is sufficient")
+    if getattr(section, "shape", "") in FLANGED and res.R / p.height < 20:
+        res.warnings.append("section with thin flanges or walls: the radial force bends the flanges across the bar (Bleich), "
+                            "Winkler-Bach does not have it. The stresses can be several times higher at a small radius (NOT "
+                            "conservative): check by a finite element model")
     res.check = _self_check(res, p, shift)
     return res
 

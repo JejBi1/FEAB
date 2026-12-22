@@ -10,6 +10,9 @@ The pattern of K and the symbolic factor are made once; every iteration assemble
 elasticities E(x_e) C_e (`assemble_values`), factors them again (`Factorization.refactor`) and takes u_e^T K0_e u_e from
 `element_energies` (no stored element matrices: with their scatter map they took 6 kB per element).
 
+Loads by the mass (acceleration, rotation) are refused: the loads are those of the solid body, the design would carry the
+weight of the material that is not there.
+
 Results (`TopologyResults` = `StaticResults` of the final design + `density` per node (mean of its elements) and per
 element, the compliance history): the viewer shows the field 'density [-]'; a threshold (e.g. 0.5) gives the layout.
 """
@@ -28,6 +31,7 @@ from feab.kernel.solver import Factorization, add_warnings
 from feab.post import StaticResults, reactions_and_balance
 
 PHYSICS = "structural"
+VARYING_MASS = True             # the design changes the mass: loads by the mass (gravity, rotation) are refused
 SETTINGS: dict[str, float | None] = {"volume_fraction": 0.4, "penalty": 3.0, "filter_radius": 0.0, "iterations": 60.0,
                                      "move": 0.2, "tolerance": 0.01, "x_min": 1e-3, "keep_boundary": 1.0}
 

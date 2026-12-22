@@ -372,7 +372,8 @@ Nastavení:
   dostane bližší); čísla ploch ve výběrech a otiscích se přečíslují, plochy bez páru se odeberou a ohlásí. Čísla
   křivek a bodů se nepřečíslují. Výběr, kterému nezbyla žádná plocha, dostane číslo 0, které geometrie nemá: nevybírá nic,
   zatímco prázdný seznam by znamenal všechny vnější plochy a zatížení by šlo na celý díl.
-- Soubor přepsaný na místě: projekt si pamatuje obsah souboru, ke kterému čísla ploch patří (`Project.faces_key`).
+- Soubor přepsaný na místě: projekt si pamatuje obsah souboru, ke kterému čísla ploch patří (`Project.faces_key`;
+  výběry a otisky, jejichž plochy byly zvoleny na jiné geometrii, mají vlastní otisk v `Project.faces_keys`).
   `replace_geometry` s tímtéž souborem se porovná s náhledem původního obsahu, dokud je v pracovní složce; bez něj ohlásí,
   že čísla nelze ověřit. Do té doby hlásí kontrola nastavení `geometry_changed`.
 ### Kontroly

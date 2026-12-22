@@ -232,7 +232,7 @@ Síť dává geometrii spoje. Výsledky MKP dávají zatížení každého stavu
 - Informační řádek každého stavu: Phi_FE, Phi_K (n = 1), n_FE a se zadaným n také Phi_n = n Phi_K.
 - Únava: bez `pairs` řádek únavy každého stavu použije rozkmit stav - nula (řádek `fatigue` kalkulátoru nebo
   `fe_fatigue`). S `pairs` = [[case_a, case_b, cycles]] (case_b "" = nula): sigma_a = |F_SA(a) - F_SA(b)| / (2 A_s)
-  pro každou dvojici a Minerův součet D = sum n / N(S_D sigma_a) na Wöhlerově křivce šroubu: sigma_ASV =
+  + |M_b(a) - M_b(b)| / (2 W_s) (větší z obou konců, rozdíl vektorů `M_ends`; stav předpětí má moment 0) pro každou dvojici a Minerův součet D = sum n / N(S_D sigma_a) na Wöhlerově křivce šroubu: sigma_ASV =
   0,85 (150 / d + 45) při N_D = 2e6, sklon k = 3 nad sigma_ASV a k2 = 5 pod ní (VDI 2230 R9 [1], Haibach). Řádek
   `fatigue_pairs`: D <= 1.
 
@@ -293,8 +293,8 @@ Síť dává geometrii spoje. Výsledky MKP dávají zatížení každého stavu
   neposuzuje, bez case_a nebo s počtem cyklů <= 0: chyba.
 - Varování: součet vrstev se liší od svěrné délky MKP o více než 1 %; mezera podél osy; šroub MKP bez předpětí;
   `preload` / `preload_value` zadané jako přepsání (předpětí MKP se pak pro F_M nepoužije).
-- Řádek únavy dvojic se počítá jen pro ocelové šrouby ISO 898-1 (sigma_ASV). Používá mez sigma_ASV závitu válcovaného
-  před tepelným zpracováním také pro `rolled` "after" a jen osovou sílu (bez ohybu, jako řádek únavy VDI).
+- Řádek únavy dvojic se počítá jen pro ocelové šrouby ISO 898-1 (sigma_ASV). Závit válcovaný po tepelném zpracování
+  (`rolled` "after") má mez podle střední síly každé dvojice.
 
 ### Ověření
 - `tests/test_bolt_assessment.py`: dvě slepené ocelové desky 40 x 40 x 10, M10 8.8, F_V = 10 kN, F_A = 4 kN,
@@ -505,6 +505,12 @@ a nemá vlastní síť. Příkaz relace `assess_welds(analysis, cases, pairs)` p
   (f_n - f_o) / (sqrt 2 a), tau_par = f_l / a. Je to `feab.analytic.welds.throat` s x = n a svarem na straně o.
   Oboustranný koutový svar jsou dvě čáry (na každé straně jedna).
 - Tupý svar (plný průvar, a = tloušťka spoje): sigma_perp = f_n / a, tau_perp = f_o / a, tau_par = f_l / a.
+- Síla uzlu se rozdělí mezi úseky podle délky, kterou sousední plochy styku zabírají na čáře.
+- Ohyb účinného průřezu: uzlové síly buňky mají moment kolem její osy m = součet ((x - c) x F) . e / L_s, sigma_bend = 6 |m| / a^2.
+  Počítá se u tupého svaru a u spoje s jednou otevřenou čarou koutového svaru (nic jiného moment nepřenese; EN 1993-1-8 4.12 takový
+  spoj nedoporučuje): kontroly berou |sigma_perp| + sigma_bend, rozkmit |d sigma_perp| + |d sigma_bend|. Více čar nese moment dvojicí
+  sil f_n; zbytek v pásu je jen ve výpisu (`m_N_mm_mm`).
+- beta_w patří ke třídě oceli: bere se podle meze kluzu při 20 °C, také když je f_u za tepla.
 - Kontroly v úseku: koutový svar: sqrt(sigma_perp^2 + 3 (tau_perp^2 + tau_par^2)) <= f_u / (beta_w gamma_M2) a
   sigma_perp <= 0,9 f_u / gamma_M2 (EN 1993-1-8 4.5.3.2 [1], beta_w z tabulky 4.1). Tupý svar: totéž srovnávací napětí
   <= f_y / gamma_M0 (4.7.1: únosnost slabšího dílu). f_u a f_y: pole `fu` a `fy`, jinak nižší Rm a Re obou dílů.

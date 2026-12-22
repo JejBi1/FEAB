@@ -278,7 +278,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     for k, (name, r) in enumerate(zip(dm.case_names, runs)):
         energy[name] = _energy(dm, k, r, nf, s["end_time"], mass)
         momentum[name] = [[float(x) for x in mass @ V[:, :, j, k]] for j in range(nf)]
-        reactions[name] = _reactions(dm, r, times, n)
+        reactions[name] = _reactions(dm, r, times, n, case_loads(dm, k, s["end_time"]))
         if r["plan"] is not None and r["plan"].axial:
             bolts[name] = _bolts(dm, r, times)
         if r["stopped_at"] is not None:
@@ -357,14 +357,18 @@ def _list(a) -> list:
     return [None if not np.isfinite(x) else float(x) for x in a]
 
 
-def _reactions(dm: DiscreteModel, r: dict, times: np.ndarray, n: int) -> dict:
-    """{support: [[Fx, Fy, Fz] per frame]} from RF of the supported nodes (frame 0: no print, zero)."""
+def _reactions(dm: DiscreteModel, r: dict, times: np.ndarray, n: int, loads: list) -> dict:
+    """{support: [[Fx, Fy, Fz] per frame]} from RF of the supported nodes (frame 0: no print, zero). The RF of CalculiX is
+    the force of the elements; the loads that act on the held DOFs themselves (`loads` = `case_loads`) go into the support
+    too: reaction = RF - F(t)."""
     from feab.backends.calculix import frd
     out = {lab: [[0.0, 0.0, 0.0] for _ in times] for lab in dm.support_dofs}
     for j, blk in enumerate(r["RF"][:len(times)]):
         if blk is None:
             continue
         R = frd.nodal(blk, n, 3).ravel()
+        for F, table in loads:
+            R = R - F[:3 * n] * (1.0 if table is None else np.interp(times[j], table[:, 0], table[:, 1]))
         for lab, dofs in dm.support_dofs.items():
             v = np.zeros(3)
             np.add.at(v, dofs % 3, R[dofs])

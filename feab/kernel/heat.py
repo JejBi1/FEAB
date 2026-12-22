@@ -168,13 +168,24 @@ def sub_rule(n: int) -> tuple[np.ndarray, np.ndarray]:
     return np.concatenate(pts), np.concatenate(wts)
 
 
+def _on_free_edge(tris: np.ndarray, face: np.ndarray, N: np.ndarray) -> np.ndarray:
+    """(p,) the point N (p, 6) (shape functions) of the tri6 `face` (p,) lies on an edge or a corner of the boundary of the
+    surface `tris` (an edge that one face uses)."""
+    edge = np.sort(tris[:, [[1, 2], [2, 0], [0, 1]]], axis=2)                       # opposite to the corner 0, 1, 2
+    _, inv, cnt = np.unique(edge.reshape(-1, 2), axis=0, return_inverse=True, return_counts=True)
+    free = cnt[inv.ravel()].reshape(-1, 3) == 1                                      # (k, 3)
+    corner = np.isin(tris[:, :3], np.unique(edge[free]))                             # (k, 3) a corner of the boundary
+    at = N[:, :3] + 0.5 * (N[:, [3, 4, 5]] + N[:, [5, 3, 4]])                          # area coordinates of the point
+    return ((at <= 1e-6) & free[face]).any(axis=1) | ((at >= 1 - 1e-6) & corner[face]).any(axis=1)
+
+
 def gap_conductance(nodes: np.ndarray, slave: np.ndarray, master: np.ndarray, h: float, divisions: int = GAP_DIVISIONS):
     """Contact conductance h (T_s - T_m) between the tri6 faces `slave` (k, 6) and `master` (m, 6): every point of the
     rule of a slave face (`sub_rule`: the master faces cut a slave face, so N_m is only piecewise smooth on it) is
     projected onto the master faces (nearest point, `feab.kernel.surface.project`); per point v = [N_s, -N_m] on its 12
     nodes (the slave face, the master face it hits) and w = h dA. The block of a point is w v v^T
     (`conductance_blocks`). A point with no master face over it (its nearest point lies beside the normal of the slave
-    face, on the edge of the master) conducts nothing. Returns (conn (pk, 12), v (pk, 12), w (pk,), (coupled area, slave
+    face, on the free edge of the master) conducts nothing. Returns (conn (pk, 12), v (pk, 12), w (pk,), (coupled area, slave
     area))."""
     from feab.kernel.surface import project
     rs, wq = sub_rule(divisions)
@@ -189,7 +200,10 @@ def gap_conductance(nodes: np.ndarray, slave: np.ndarray, master: np.ndarray, h:
     d = np.einsum("pi,pic->pc", Nm, nodes[master[face]]) - x.reshape(-1, 3)
     n = nrm.reshape(-1, 3) / np.linalg.norm(nrm.reshape(-1, 3), axis=1, keepdims=True)
     gap = np.einsum("pc,pc->p", d, n)
-    over = np.linalg.norm(d - gap[:, None] * n, axis=1) <= GAP_BESIDE * size + 0.5 * np.abs(gap)
+    # the nearest point inside the master surface: over it (the slack is for curved faces, whose normals differ); on the free
+    # edge of the master: the point can lie beside it, so only the round-off of the edge is allowed
+    slack = np.where(_on_free_edge(master, face, Nm), 0.01, 0.5)
+    over = np.linalg.norm(d - gap[:, None] * n, axis=1) <= GAP_BESIDE * size + slack * np.abs(gap)
     v = np.concatenate([np.tile(N, (len(slave), 1)), -Nm], axis=1)
     conn = np.concatenate([np.repeat(slave, len(N), axis=0), master[face]], axis=1)
     w = da.ravel()

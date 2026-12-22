@@ -37,7 +37,7 @@ from feab.model.project import material_data
 # fields of the project in the result key of a mesh analysis (`_result_key`); every field not named here is in it as well
 KEYED_FIELDS = frozenset({"geometry", "mesh", "meshes", "ignored_parts",                              # through the mesh key
                           "materials", "assignment", "default_material", "selections", "analyses"})  # by themselves
-VIEW_ONLY_FIELDS = frozenset({"version", "hidden_parts", "faces_key"})
+VIEW_ONLY_FIELDS = frozenset({"version", "hidden_parts", "faces_key", "faces_keys"})
 
 
 class CommandError(RuntimeError):
@@ -154,6 +154,10 @@ def _hash(obj: Any) -> str:
 CAD_FORMATS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp")
 MESH_FORMATS = (".stl", ".msh", ".bdf", ".nas", ".unv", ".vtk", ".inp")     # = feab.mesh.from_mesh.FORMATS
 
+# commands that `cancel` ends between their steps (`Session.check_stop`)
+STOPPABLE = frozenset({"mesh", "solve", "convergence", "parametric_study", "adapt_mesh", "verification", "cross_check"})
+
+
 class Session:
     def __init__(self, project: Project | None = None, path: str | Path | None = None, workdir: str | Path | None = None,
                  in_process: bool = False):
@@ -173,6 +177,8 @@ class Session:
         self._results: dict[str, tuple[str, Any]] = {}      # analysis -> (key, results)
         self._failed: dict[str, tuple[str, str]] = {}       # analysis -> (key, message)
         self._dm_cache: tuple[tuple, Any] | None = None     # (key of its inputs, the last discrete model built): `_built`
+        self._stop = threading.Event()                       # `cancel` during a STOPPABLE command: `check_stop` ends it
+        self._stoppable = 0                                  # how many of them run (nested)
         self.job_info = None            # a callable -> the background job of a host (`feab.mcp.server.Host`), shown by status
 
     def stop_worker(self, timeout: float = 5.0) -> None:
@@ -292,7 +298,21 @@ class Session:
             sig.bind(self, **args)
         except TypeError as e:
             raise CommandError(f"{name}: {e}") from None
-        return fn(self, **args)
+        if name not in STOPPABLE:
+            return fn(self, **args)
+        if self._stoppable == 0:
+            self._stop.clear()
+        self._stoppable += 1
+        try:
+            return fn(self, **args)
+        finally:
+            self._stoppable -= 1
+
+    def check_stop(self) -> None:
+        """End the running command when `cancel` was called: between the steps that run in this process, where there is no
+        child process to kill (the model is built, the next design point, the next mesh, the next benchmark)."""
+        if self._stoppable and self._stop.is_set():
+            raise CommandError("cancelled")
 
     @property
     def base(self) -> Path:
@@ -377,12 +397,16 @@ class Session:
         return self.status()
 
 
-    def _put_mesh(self, name: str, ms: MeshSettings) -> None:
+    def _put_mesh(self, name: str, ms: MeshSettings, chosen: bool = True) -> None:
+        """Set a mesh; `chosen` False = its imprints are not chosen anew (other sizes only: `_note_faces`)."""
+        p = self.project
+        old = p.mesh_settings(name) if name in p.mesh_names() else None
+        kept = not chosen or old is not None and dump(old.imprints) == dump(ms.imprints) and dump(old) != dump(ms)
         if name == DEFAULT_MESH:
-            self.project.mesh = ms
+            p.mesh = ms
         else:
-            self.project.meshes[name] = ms
-        self._note_faces()
+            p.meshes[name] = ms
+        self._note_faces("" if kept else f"mesh:{name}")
 
     @command
     def add_material(self, name: str, **props) -> dict:
@@ -464,22 +488,33 @@ class Session:
         """Add or replace a selection: faces, or geometry curves (edges) and points (points); the rules parts, plane {point,
         normal, tol} and box {lo, hi} filter them."""
         s = load(Selection, {"name": name, **rules}, f"selection {name}")
+        old = next((x for x in self.project.selections if x.name == name), None)
+        kept = old is not None and old.faces == s.faces and dump(old) != dump(s)     # another rule changed, not the faces
         self.project.selections = [x for x in self.project.selections if x.name != name] + [s]
-        self._note_faces()
+        self._note_faces("" if kept else name)
         return dump(s)
 
-    def _note_faces(self) -> None:
-        """Remember the geometry that the face numbers of the selections and imprints belong to (`Project.faces_key`), when
-        the first of them is made; a later change of the file in place is then seen (`replace_geometry`, the setup check)."""
+    def _note_faces(self, chosen: str = "") -> None:
+        """Remember the geometry that the face numbers of the selections and imprints belong to; a later change of the file
+        in place is then seen (`replace_geometry`, the setup check). `chosen` = the selection or `mesh:<name>` whose faces
+        were chosen just now, on the present geometry: the numbers of the others can still belong to a former one
+        (`Project.faces_key` holds for all but the exceptions in `Project.faces_keys`)."""
         from feab.mesh.preview import faces_key
         p = self.project
-        if not any(s.faces for s in p.selections) and not any(ms.imprints for ms in (p.mesh, *p.meshes.values())):
-            p.faces_key = ""
-        elif not p.faces_key:
+        keys = p.face_owners()
+        if chosen in keys or not p.faces_key:
             try:
-                p.faces_key = faces_key(dump(p.geometry), self.base)
+                now = faces_key(dump(p.geometry), self.base) if keys else ""
             except (SchemaError, OSError):
-                pass                                          # no geometry yet
+                now = ""                                      # no geometry yet
+            keys = {o: now if o == chosen or not k else k for o, k in keys.items()}
+        self._store_face_keys(keys)
+
+    def _store_face_keys(self, keys: dict[str, str]) -> None:
+        p = self.project
+        if p.faces_key not in keys.values():
+            p.faces_key = next(iter(keys.values()), "")
+        p.faces_keys = {o: k for o, k in keys.items() if k != p.faces_key}
 
     @command
     def add_coordinate_system(self, name: str, kind: str = "rectangular", origin=(0.0, 0.0, 0.0), z=(0.0, 0.0, 1.0),
@@ -824,6 +859,8 @@ class Session:
             # out: the keys of older files stay); KEYED = in the key above and below, VIEW_ONLY = does not touch a result
             rest = {f.name: v for f in dataclasses.fields(p) if f.name not in KEYED_FIELDS and f.name not in VIEW_ONLY_FIELDS
                     and (v := dump(getattr(p, f.name)))}
+            if not a.type.startswith("shell"):                # only the shell models take the members of the frame (beams)
+                rest.pop("frame", None)
             if p.mesh_settings(a.mesh).hex_full_integration:              # not in the mesh key: the element of the deck
                 rest["hex_full_integration"] = True
             what = {"mesh": mk, "materials": [material_data(m) for m in p.materials], "assignment": p.assignment,
@@ -897,6 +934,7 @@ class Session:
         key = self._result_key(a)
         if analysis in self._results and self._results[analysis][0] == key:
             return
+        self.check_stop()
         mod = TYPES.get(a.type)
         if mod is None:
             raise CommandError(f"analysis {analysis!r}: unknown type {a.type!r}")
@@ -972,6 +1010,7 @@ class Session:
                                "shell_static, shell_modal or a response analysis on a shell_modal basis (twod_static or twod_modal for a planar 2D section). Solids "
                                "and shells are not mixed in one analysis")
         dm = self._built(a, mod, inputs, settings, for_worker=not self.in_process)   # the linked inputs (roles) attached
+        self.check_stop()                                  # cancelled while the model was built: no worker was there to kill
         moved = {k: v.info["mesh_transfer"] for k, v in inputs.items()
                  if self.project.analysis(k).mesh != a.mesh and "mesh_transfer" in (getattr(v, "info", None) or {})}
         if moved:                                          # the result info says which inputs were interpolated

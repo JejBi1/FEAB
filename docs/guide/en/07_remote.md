@@ -30,7 +30,7 @@ factorization needs ... GB").
    python -m feab run project.feabpack.zip --save-results
    ```
 
-   The ZIP is unpacked into the folder `project/` beside it and every analysis is solved (`--analysis Name` picks one).
+   The ZIP is unpacked into the folder `project/` beside it (another version of the project there stays, `project_2/` is used) and every analysis is solved (`--analysis Name` picks one).
    It writes `project/project.feabres`, a ZIP with the meshes and the results. When one analysis fails, the others are
    still solved and stored; the exit code is then 1 and the error is in the JSON output. `--memory-gb 40` caps the
    memory of the solver (on a cluster: to the memory the job was given).

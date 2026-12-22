@@ -480,6 +480,15 @@ class Project:
 
     faces_key: str = field("", help="Hash of the geometry whose face numbers the selections and imprints use ('' = none); a "
                                     "STEP file changed in place is recognized by it")
+    faces_keys: dict[str, str] = field(default_factory=dict,
+                                       help="Selections (by name) and meshes with imprints ('mesh:<name>') whose face numbers "
+                                            "belong to another geometry than faces_key -> its hash")
+
+    def face_owners(self) -> dict[str, str]:
+        """The selections and the meshes ('mesh:<name>') that hold face numbers -> the hash of the geometry these belong to."""
+        owners = [s.name for s in self.selections if s.faces]
+        owners += [f"mesh:{n}" for n in self.mesh_names() if self.mesh_settings(n).imprints]
+        return {o: self.faces_keys.get(o, self.faces_key) for o in owners}
 
     def __post_init__(self):
         self.notes: list[str] = []          # what `from_json` changed in an older file (not saved)

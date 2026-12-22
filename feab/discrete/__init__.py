@@ -31,6 +31,8 @@ class DiscretizationError(ValueError):
     pass
 
 
+MASS_LOAD_TEXT = ("analysis {name!r} ({type}), case {case!r}: the load {kind!r} follows the mass, and the design changes the mass: "
+                  "the force of the full solid would be wrong. Give the loads that the layout carries as forces")
 CAPABILITIES: dict[str, frozenset[str]] = {}     # analysis type -> its capabilities; `feab.analyses` fills it when it is imported
 
 
@@ -816,6 +818,8 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
         ctx.case = i
         for ld in case.loads:
             _check_physics(ld, physics, analysis)
+            if getattr(ld, "MASS_LOAD", False) and "varying_mass" in caps:
+                raise DiscretizationError(MASS_LOAD_TEXT.format(name=analysis.name, type=analysis.type, case=case.name, kind=ld.KIND))
             ld.discretize(ctx)
     for pr in getattr(analysis, "probes", []):          # probes of the response / time-integration analyses
         _check_physics(pr, physics, analysis)

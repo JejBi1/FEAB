@@ -32,6 +32,38 @@ GROUP_HINT = {"materials": "material", "selections": "selection", "coordinate_sy
 ERRORS = (CommandError, SchemaError, ValueError, KeyError, IndexError)
 
 
+def _features(project: dict, kind: str, key: tuple) -> list:
+    """The list of features (as data) that holds the feature with this key; empty when its analysis or case is gone."""
+    a = next((a for a in project.get("analyses") or [] if a["name"] == key[0]), {})
+    if kind == "load":
+        a = next((c for c in a.get("cases") or [] if c["name"] == key[1]), {})
+    return a.get(kind + "s") or []
+
+
+def _moved_key(kind: str, key: Any, adding: bool, gone_kind: str, gone: Any, new_name: str | None, before: dict,
+               after: dict) -> tuple[str, Any] | None:
+    """(kind, key) of an item after the item (gone_kind, gone) was deleted or renamed; None = it is that item or went with it."""
+    if not adding and (kind, key) == (gone_kind, gone):
+        return None
+    if not isinstance(key, tuple) or not key:
+        return kind, key
+    if new_name is not None:
+        if gone_kind == "analysis" and key[0] == gone:                    # the features of an analysis
+            return kind, (new_name, *key[1:])
+        if gone_kind == "case" and kind == "load" and key[:2] == gone:     # the loads of a load case
+            return kind, (key[0], new_name, *key[2:])
+        return kind, key
+    if kind not in FEATURE_KINDS:
+        return kind, key
+    j, left = 0, _features(after, kind, key)                              # what is left is the old list without the deleted ones
+    for i, f in enumerate(_features(before, kind, key)):
+        same = j < len(left) and left[j] == f
+        if i == key[-1]:
+            return (kind, (*key[:-1], j)) if same else None
+        j += same
+    return None
+
+
 class Inspector(QWidget):
     modified = Signal(str, str, object)       # action (add | update), kind, key
     status = Signal(str)
@@ -69,7 +101,7 @@ class Inspector(QWidget):
         self.row_kind.hide()
         self._new_context: tuple[str, str, dict | None] = ("", "", None)
         self._start: dict = {}                           # the values of the form when it was opened or applied
-        self._drafts: dict[tuple, tuple[str, dict]] = {}       # (kind, key, new) -> (title, values) left without Apply
+        self._drafts: dict[tuple, tuple[str, dict]] = {}       # (kind, key, adding) -> (title, values) left without Apply
         self.cmb_kind.currentIndexChanged.connect(lambda _i: self._kind_changed())
         lay.addWidget(self.row_kind)
         self.scroll = QScrollArea(self)
@@ -150,12 +182,12 @@ class Inspector(QWidget):
         if self.current is None or self.adding and self.current[0] in FEATURE_KINDS:
             return
         if self.is_dirty():
-            self._drafts[(*map(repr, self.current), self.adding)] = (self.lbl_title.text(), self.form.quiet_values())
+            self._drafts[(*self.current, self.adding)] = (self.lbl_title.text(), self.form.quiet_values())
             self.status.emit(i18n.tr("{item}: the changes are not applied, they wait in the form", item=self.lbl_title.text()))
 
     def _restore(self) -> None:
         self._start = {} if self.form is None else self.form.quiet_values()
-        draft = self._drafts.pop((*map(repr, self.current), self.adding), None) if self.current is not None else None
+        draft = self._drafts.pop((*self.current, self.adding), None) if self.current is not None else None
         if draft is not None and self.form is not None:
             self.form.set_values(draft[1])
             self._message("These changes are not applied yet.", ok=False)
@@ -163,6 +195,28 @@ class Inspector(QWidget):
     def unapplied(self) -> list[str]:
         """The titles of the items with changes that were not applied."""
         return [t for t, _v in self._drafts.values()] + ([self.lbl_title.text()] if self.is_dirty() else [])
+
+    def item_gone(self, kind: str, key: Any, new_name: str | None, before: dict, after: dict) -> None:
+        """An item was deleted, or renamed to `new_name`: close its page and drop its changes that were not applied. Those of
+        the other items stay, under their new keys (a deleted item moves the later features up, also when it took features
+        with it; a renamed analysis or load case renames theirs). `before`, `after` = the project as data."""
+        def moved(k: str, at: Any, adding: bool) -> tuple[str, Any] | None:
+            return _moved_key(k, at, adding, kind, key, new_name, before, after)
+        self._remember()
+        was_open = None if self.current is None or self.adding else (*self.current, False)
+        self._drafts = {(*to, adding): v for (k, at, adding), v in self._drafts.items()
+                        if (to := moved(k, at, adding)) is not None}
+        if was_open is None:
+            return
+        at = moved(*was_open)
+        if at is None:
+            self.current = None
+            self.clear()
+        elif at != self.current:                          # the open page has its item's old key: open it again
+            self.current = None
+            self.show_item(*at)
+        else:
+            self._drafts.pop((*at, False), None)          # the page stays open with its changes
 
     def forget(self) -> None:
         """Close the page and drop every edit that was not applied (another project, an undo, a deleted item)."""

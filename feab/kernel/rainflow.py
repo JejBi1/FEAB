@@ -286,6 +286,34 @@ def equivalent_history(F, S, j, eq_method):
 
 
 @nb.njit(parallel=True, cache=True)
+def range_loss(F, S, eq_method, own, full):
+    """Non-proportional histories: own[j] = half the range of the signed equivalent stress of node j, full[j] = half the
+    equivalent of the largest stress DIFFERENCE between two times (two sweeps from the largest state: a lower bound of the
+    largest one). The two agree when the principal directions stay; own < full = the sign of the equivalent does not follow
+    the load (a shear reversal), the amplitude is too low."""
+    T = F.shape[0]
+    for j in nb.prange(S.shape[0]):
+        H = np.empty((T, 6))
+        history(F, S, j, H)
+        lo, hi, at, big = math.inf, -math.inf, 0, -1.0
+        for t in range(T):
+            v = equivalent(H[t, 0], H[t, 1], H[t, 2], H[t, 3], H[t, 4], H[t, 5], eq_method)
+            lo, hi = min(lo, v), max(hi, v)
+            if abs(v) > big:
+                big, at = abs(v), t
+        top = 0.0
+        for _ in range(2):
+            far, best = at, -1.0
+            for t in range(T):
+                d = abs(equivalent(H[t, 0] - H[at, 0], H[t, 1] - H[at, 1], H[t, 2] - H[at, 2], H[t, 3] - H[at, 3],
+                                   H[t, 4] - H[at, 4], H[t, 5] - H[at, 5], eq_method))
+                if d > best:
+                    best, far = d, t
+            top, at = max(top, best), far
+        own[j], full[j] = 0.5 * (hi - lo), 0.5 * top
+
+
+@nb.njit(parallel=True, cache=True)
 def history_nodes(F, S, node, eq_method, mean_method, SD, ND, k, k2, Rm, blocks, closed, out_D, out_sf, out_amp):
     """Non-proportional loading. F (T, K) factors of the K source cases, S (n, 6, K) their nodal stresses; one entry per
     (node, material) pair: node[p] and the S-N data of the pair."""

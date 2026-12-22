@@ -101,13 +101,37 @@ def _count(x, closed, rng, mean, cnt, wk):
 
 
 @nb.njit(cache=True)
+def _noise(rng, nc, snmax):
+    """Shear range below which a cycle is the rounding of the stresses: Findley gives every cycle the whole k sigma_n,max, so
+    such cycles would count as real ones."""
+    top = abs(snmax)
+    for i in range(nc):
+        top = max(top, rng[i])
+    return 1e-9 * top
+
+
+@nb.njit(cache=True)
+def _inverse_safety(rng, mean, nc, SD, Rm, mean_method):
+    """Largest 1 / (load factor to S_D) of the cycles of a normal stress history, with the mean stress correction."""
+    top = 0.0
+    for i in range(nc):
+        if rng[i] <= 0.0:
+            continue
+        p = 0.5 * rng[i] / SD
+        q = mean[i] / Rm if mean_method != rf.MEAN_NONE and mean[i] > 0.0 and Rm > 0.0 else 0.0
+        top = max(top, 0.5 * (p + math.sqrt(p * p + 4.0 * q * q)) if mean_method == rf.MEAN_GERBER else p + q)
+    return top
+
+
+@nb.njit(cache=True)
 def _findley_damage(rng, cnt, nc, snmax, kf, lamf, SD, ND, k, k2):
     """(damage, largest equivalent amplitude) of the shear cycles with f / lambda."""
     D = 0.0
     amax = 0.0
+    tol = _noise(rng, nc, snmax)
     for i in range(nc):
         s = (0.5 * rng[i] + kf * snmax) / lamf
-        if s <= 0.0:
+        if s <= 0.0 or rng[i] <= tol:
             continue
         amax = max(amax, s)
         N = rf.cycles_to_failure(s, SD, ND, k, k2)
@@ -141,7 +165,7 @@ def plane_score(H, n0, n1, n2, crit, kf, lamf, mean_method, SD, ND, k, k2, Rm, c
         amax = 0.0
         for i in range(nc):
             amax = max(amax, 0.5 * rng[i])
-        return _score(D, amax), D, amax, 0.0
+        return _score(D, _inverse_safety(rng, mean, nc, SD, Rm, mean_method)), D, amax, 0.0
     snmax = sn[0]
     for t in range(1, sn.shape[0]):
         snmax = max(snmax, sn[t])
@@ -316,8 +340,9 @@ def node_plane(H, planes, ncand, spacing, crit, kf, lamf, mean_method, SD, ND, k
         snmax = max(snmax, sn[t])
     _direction(t1, t2, th, x)
     nc = _count(x, closed, rng, mean, cnt, wk)
+    tol = _noise(rng, nc, snmax)
     for i in range(nc):                                   # equivalent amplitudes as ranges of zero-mean cycles
-        rng[i] = 2.0 * max((0.5 * rng[i] + kf * snmax) / lamf, 0.0)
+        rng[i] = 2.0 * max((0.5 * rng[i] + kf * snmax) / lamf, 0.0) if rng[i] > tol else 0.0
         mean[i] = 0.0
     nc = rf.merge(rng, mean, cnt, nc)
     D, sf, amp = rf.node_result(rng, mean, cnt, nc, 1.0, SD, ND, k, k2, Rm, rf.MEAN_NONE, blocks)

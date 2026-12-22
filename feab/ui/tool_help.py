@@ -923,12 +923,23 @@ def fields_markdown(cmd: str, lang: str = "en") -> str:
     return "\n".join(rows)
 
 
+# commands of the optional modules -> the package that brings them
+MODULES = {"margins": "feab-space", "bolt_margins": "feab-space"}
+
+
+def _module_note(cmd: str, lang: str) -> str:
+    pkg = MODULES.get(cmd)
+    if not pkg:
+        return ""
+    return f" (jen s volitelným modulem `{pkg}`)" if lang == "cs" else f" (only with the optional module `{pkg}`)"
+
+
 def help_markdown(cmd: str, lang: str = "en", level: int = 2) -> str:
     """The whole help of a tool: title, summary, body and the table of the fields."""
     lang = lang if lang in LANGS else "en"
     h = HELP.get(cmd, {}).get(lang) or HELP.get(cmd, {}).get("en")
     head = "#" * level
-    out = [f"{head} {_title(cmd, lang)}", "", f"{_HEAD[lang]['command']}: `{cmd}`", ""]
+    out = [f"{head} {_title(cmd, lang)}", "", f"{_HEAD[lang]['command']}: `{cmd}`{_module_note(cmd, lang)}", ""]
     if h:
         body = h[1]
         if level != 2:                                       # the sections of the body are ### (level 2 + 1)

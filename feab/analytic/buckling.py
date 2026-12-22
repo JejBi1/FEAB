@@ -23,6 +23,8 @@ def chi_buckling(lam: float, alpha: float) -> float:
     phi = 0.5 * (1.0 + alpha * (lam - 0.2) + lam * lam)
     return min(1.0, 1.0 / (phi + math.sqrt(max(phi * phi - lam * lam, 0.0))))
 
+OPEN_SHAPES = ("angle", "tee", "channel", "sheet_channel")     # sections whose flexural-torsional buckling can govern
+
 
 @dataclass
 class BucklingResult:
@@ -76,6 +78,10 @@ def euler_buckling(L: float, *, E: float, I: float | None = None, section=None, 
         if curve:
             r.chi = chi_buckling(r.rel_slenderness, ALPHA[curve])
             r.N_b_Rd = r.chi * A * fy / gamma_M1
+            if section is not None and section.shape in OPEN_SHAPES:
+                r.warnings.append(f"open section ({section.shape}): torsional and torsional-flexural buckling (EN 1993-1-1, "
+                                  "6.3.1.4) are not checked; for a short column they can govern, N_b,Rd is then too high (NOT "
+                                  "conservative)")
             r.validity["chi"] = f"EN 1993-1-1:2005, 6.3.1.2, curve {curve} (alpha = {ALPHA[curve]}): steel members only"
     return r
 

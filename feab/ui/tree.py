@@ -82,6 +82,7 @@ class ModelTree(QWidget):
         super().__init__(parent)
         self.session = session
         self.act_directly = act_directly
+        self.renamed_to = ""                            # the new name of the last rename (signal modified)
         # the questions are attributes so a test (or another front end) can answer them without a dialog
         self.ask_text: Callable[[str, str, str], str | None] = self._ask_text
         self.ask_yes: Callable[[str, str], bool] = self._ask_yes
@@ -440,6 +441,7 @@ class ModelTree(QWidget):
             self._fail(str(e))
             return False
         self.refresh()
+        self.renamed_to = new
         self.modified.emit("rename", kind, key)
         return True
 

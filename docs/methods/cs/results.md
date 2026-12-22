@@ -147,7 +147,7 @@ L_r = sigma_ref / Re, f(L_r) = (1 + L_r^2 / 2)^-0,5 (0,3 + 0,7 exp(-mu L_r^6)) p
 L_r^((N - 1) / (2 N)), 0 za L_r,max = (Re + Rm) / (2 Re); mu = min(0,001 E / Re; 0,6), N = 0,3 (1 - Re / Rm),
 E = 210 000 MPa (ocel). Součinitel zatížení = násobek všech napětí, který posune
 bod na čáru (bisekce). Růst: da/dN = C dK_A^m v nejhlubším bodě a dc/dN = C dK_C^m v povrchovém bodě (pod dK_th trhlina
-neroste), rozkmit napětí = `case` - `case_min` nebo `range_factor` x `case`.
+neroste; stačí, když je nad prahem jeden z obou bodů, integruje se podle něj), rozkmit napětí = `case` - `case_min` nebo `range_factor` x `case`.
 
 Tabelovaná řešení z [13] dávají K = sqrt(pi a) sum sigma_i f_i pro napětí ve stěně sigma(u) = sum sigma_i (u/t)^i od
 povrchu s trhlinou; linearizované napětí je sigma_0 = sigma_m + sigma_b, sigma_1 = -2 sigma_b, takže Y_m = f_0 a

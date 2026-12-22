@@ -4,7 +4,8 @@
 Solving on another computer (docs/guide/en/07_remote.md): `pack` writes the project with its geometry files into one
 ZIP; `run` takes that ZIP too (unpacked beside it into a folder of its name). `run` solves the analyses one after another;
 a failed analysis does not stop the others (its error is in the output, the exit code is 1). The output is JSON:
-{"analyses": {name: summary or {"error": ...}}, "results_file": ...}. `--save-results` writes what
+{"analyses": {name: summary or {"error": ...}}, "results_file": ...} (an infinite number is null); a project that
+cannot be opened gives a message and the exit code 2. `--save-results` writes what
 was solved into a results file (`<project>.feabres`, command `save_results`), also when an analysis failed; the window
 or the command `load_results` opens it at home. `--memory-gb` caps the memory of the solver (a cluster job gets less
 than the free memory of its node). `version` prints the version and the code digest that a results file must match."""
@@ -12,7 +13,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
+
+
+def _finite(v):
+    """`v` for JSON: an infinite or undefined number (a load factor without a load, for example) becomes null."""
+    if isinstance(v, dict):
+        return {k: _finite(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_finite(x) for x in v]
+    return None if isinstance(v, float) and not math.isfinite(v) else v
+
+
+def _dumps(v) -> str:
+    return json.dumps(_finite(v), indent=1, allow_nan=False)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -50,6 +65,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"version": __version__, "code_digest": code_digest(), "python": sys.version.split()[0]}))
         return 0
     from feab.app import CommandError, Session
+    from feab.model import SchemaError
     if a.cmd == "commands":
         print(json.dumps(Session.commands(), indent=1))
         return 0
@@ -59,8 +75,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if a.cmd == "pack":
         with Session() as s:
-            s.run("open", path=a.project)
-            print(json.dumps(s.run("pack_project", path=a.output), indent=1))
+            try:
+                s.run("open", path=a.project)
+                print(_dumps(s.run("pack_project", path=a.output)))
+            except (CommandError, SchemaError, ValueError, OSError) as e:
+                print(f"feab pack: {e}", file=sys.stderr)
+                return 2
         return 0
     project = a.project
     if project.lower().endswith(".zip"):
@@ -71,9 +91,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"feab run: {e}", file=sys.stderr)
             return 2
     with Session(in_process=a.in_process) as s:                 # closed at the end: the worker ends, the temporary folder goes
-        s.run("open", path=project)
-        if a.memory_gb is not None:
-            s.run("set_memory_budget", gb=a.memory_gb)
+        try:
+            s.run("open", path=project)
+            if a.memory_gb is not None:
+                s.run("set_memory_budget", gb=a.memory_gb)
+        except (CommandError, SchemaError, ValueError, OSError) as e:
+            print(f"feab run: {e}", file=sys.stderr)
+            return 2
         solved, failed = {}, False
         out = {"analyses": solved}
         for an in a.analysis or [x.name for x in s.project.analyses]:
@@ -88,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
             except Exception as e:                      # noqa: BLE001
                 out["results_file"] = {"error": f"{type(e).__name__}: {e}"}
                 failed = True
-        print(json.dumps(out, indent=1))
+        print(_dumps(out))
     return 1 if failed else 0
 
 

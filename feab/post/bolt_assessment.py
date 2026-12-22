@@ -27,11 +27,12 @@ alpha_A F_M,min (VDI 2230 chain R1 / R2). "assembly_max": F_M,max = F_V, F_M,min
 (F_M,max + F_M,min) / 2, F_M,max = 2 alpha_A F_V / (1 + alpha_A). Overrides `preload` / `preload_value` replace this.
 
 Fatigue from pairs of cases (`pairs` = [(case_a, case_b, cycles)], case_b "" = zero): the bolt force range is
-F_SA(a) - F_SA(b), sigma_a = |range| / (2 A_s), Miner sum on the VDI 2230 S-N curve of the bolt (sigma_ASV at N_D = 2e6,
+F_SA(a) - F_SA(b), sigma_a = |range| / (2 A_s) + the bending amplitude of the moment range (the vectors at both ends of
+the bolt), Miner sum on the VDI 2230 S-N curve of the bolt (sigma_ASV at N_D = 2e6,
 k = 3 above, k2 = 5 below, `bolt_vdi2230.fatigue_damage`) with the stress amplitude multiplied by S_D. For a thread rolled
 after heat treatment (`rolled`) sigma_ASV is replaced by sigma_AS = (2 - sigma_Sm / Rp0.2) sigma_ASV of the mean bolt force
 of each pair / case (`bolt_vdi2230.fatigue_limit_AS`). Without pairs the fatigue row of every case is the range
-case - zero (the default).
+case - zero (the default), its bending moment included; the moment of the preload case does not alternate.
 """
 from __future__ import annotations
 
@@ -41,8 +42,8 @@ import math
 import numpy as np
 
 from feab.analytic import fasteners as fs
-from feab.analytic.bolt_vdi2230 import (N_D, fatigue_damage, fatigue_limit, fatigue_limit_AS, joint_basics, reduced_stress,
-                                        slip_clamp)
+from feab.analytic.bolt_vdi2230 import (N_D, bending_amplitude, embedding, fatigue_damage, fatigue_limit, fatigue_limit_AS,
+                                        joint_basics, reduced_stress, slip_clamp)
 from feab.analytic.checks import Row, check_item
 from feab.analytic.joint_calculators import BoltJointCalc
 from feab.analytic.registry import jsonable
@@ -58,6 +59,7 @@ FE_KEYS = ("F_A", "F_Q", "M_b")                   # come from the FE results, no
 N_KEYS = ("n", "load_introduction_table", "load_introduction")
 SMALL = 1e-6                                       # |F_A| <= SMALL * scale = no axial working load
 SIGNIFICANT = 1e-4                                 # |F_SA| > SIGNIFICANT * scale with F_A = 0: the FE rows count
+ACROSS = 0.01                                      # F_Q above ACROSS * the largest bolt force: the embedding with shear
 PROBES = 4                                         # lines parallel to the axis that find the clamped layers
 SAMPLES = 200                                      # samples per line before the boundaries are bisected
 HOLE_RATIO = 0.4                                   # a face is an annulus when no node is nearer to the axis than 0.4 d
@@ -103,19 +105,32 @@ def check_pairs(pairs, cases: list[str], what: str) -> list[tuple[str, str, floa
     return out
 
 
+def moment_range(Ma, Mb) -> float:
+    """Largest range of the bending moment of the two bolt ends between two cases: the moments (4,) = (M_y, M_z) of both
+    ends; a number instead (results without the ends) = |M| of unknown direction: the sum, the largest possible range."""
+    if np.ndim(Ma) or np.ndim(Mb):
+        a, b = (np.broadcast_to(np.asarray(M, float), 4).reshape(2, 2) for M in (Ma, Mb))
+        return float(np.linalg.norm(a - b, axis=1).max())
+    return abs(Ma) + abs(Mb)
+
+
 def pair_fatigue(pairs, F_SA: dict[str, float], A_s: float, d: float, S_D: float, counts: bool, rolled: str = "before",
-                 F_Vmax: float = 0.0, Rp02: float = math.inf) -> dict:
-    """Miner sum of the bolt over the case pairs; sigma_a = |F_SA(a) - F_SA(b)| / (2 A_s). A thread rolled after heat
+                 F_Vmax: float = 0.0, Rp02: float = math.inf, M_b: dict | None = None) -> dict:
+    """Miner sum of the bolt over the case pairs; sigma_a = |F_SA(a) - F_SA(b)| / (2 A_s) + the bending amplitude of the
+    moment range (`M_b` = case -> the moments, `moment_range`). A thread rolled after heat
     treatment has sigma_AS of the mean bolt force F_Vmax + (F_SA(a) + F_SA(b)) / 2 of each pair."""
     rows, D = [], 0.0
     for a, b, n in pairs:
         Fa, Fb = F_SA[a], (F_SA[b] if b else 0.0)
         dF = Fa - Fb
-        s = S_D * abs(dF) / (2 * A_s)
+        dM = moment_range(M_b[a], M_b[b] if b else 0.0) if M_b else 0.0
+        sab = bending_amplitude(dM, A_s)
+        sa = abs(dF) / (2 * A_s) + sab
+        s = S_D * sa
         sAS = fatigue_limit_AS(d, rolled, F_Vmax + (Fa + Fb) / 2, A_s, Rp02)
         Di = fatigue_damage([s], [n], d, sASV=sAS)
         N = n / Di if Di > 0 else math.inf
-        rows.append({"case_a": a, "case_b": b or None, "cycles": n, "delta_F_SA": dF, "sigma_a": abs(dF) / (2 * A_s),
+        rows.append({"case_a": a, "case_b": b or None, "cycles": n, "delta_F_SA": dF, "delta_M_b": dM, "sigma_a": sa, "sigma_ab": sab,
                      "S_D_sigma_a": s, "sigma_AS": sAS, "N": N, "damage": Di})
         D += Di
     lim = f"sigma_ASV = {fatigue_limit(d):.4g} MPa"
@@ -348,21 +363,21 @@ def match_beams(features: list, beams: list[dict]) -> list[tuple]:
     return out
 
 
-def _fe_rows(j, b: dict, F_SA: float, F_PA: float | None, F_Q: float) -> list[Row]:
+def _fe_rows(j, b: dict, F_SA: float, F_PA: float | None, F_Q: float, M_b: float) -> list[Row]:
     """Rows from the FE values directly: working stress with F_S,max = F_M,max + F_SA(FE), fatigue amplitude of on / off
-    cycles F_SA / (2 A_s), and with F_PA the clamp force F_Kerf + F_PA + F_Z <= F_M,min."""
+    cycles F_SA / (2 A_s) + the bending of M_b, and with F_PA the clamp force F_Kerf + F_PA + F_Z <= F_M,min."""
     th, mat = b["th"], b["mat"]
     sig = reduced_stress(b, b["F_Mmax"] + F_SA)[2]
     rows = [Row("fe_working_stress", "sigma_red,B with F_S,max = F_M,max + F_SA(FE) <= Rp0.2", sig, mat.Rp02, "MPa")]
-    if F_SA:
+    if F_SA or M_b:
         steel = mat.is_class and not mat.stainless
         sAS = fatigue_limit_AS(j.d, j.rolled, b["F_Mmax"] - b["F_Z"] + F_SA / 2, th.As, mat.Rp02)
-        rows.append(Row("fe_fatigue", f"S_D |F_SA(FE)| / (2 A_s) <= sigma_AS (on / off cycles, S_D = {j.S_D_min:g})",
-                        j.S_D_min * abs(F_SA) / (2 * th.As), sAS, "MPa", counts=steel,
+        rows.append(Row("fe_fatigue", f"S_D (|F_SA(FE)| / (2 A_s) + sigma_b,a(M_b)) <= sigma_AS (on / off cycles, S_D = "
+                        f"{j.S_D_min:g})", j.S_D_min * (abs(F_SA) / (2 * th.As) + bending_amplitude(M_b, th.As)), sAS, "MPa", counts=steel,
                         note="" if steel else "sigma_AS is for steel bolts of ISO 898-1"))
     if F_PA is not None:
         F_Kerf = max(j.F_K_req, slip_clamp(F_Q, j.q_F, j.mu_T))
-        rows.append(Row("fe_clamp_force", "F_Kerf + F_PA(FE) + F_Z <= F_M,min", F_Kerf + F_PA + b["F_Z"], b["F_Mmin"], "N"))
+        rows.append(Row("fe_clamp_force", "F_Kerf + F_PA(FE) + F_Z <= F_M,min", max(F_Kerf + F_PA + b["F_Z"], 0.0), b["F_Mmin"], "N"))
     return rows
 
 
@@ -463,9 +478,10 @@ def _base_fields(project, g: dict, F_V: float, preload_meaning: str, bwarn: list
     return base, origin
 
 
-def _joint_input(project, g: dict, preload_meaning: str) -> dict:
+def _joint_input(project, g: dict, preload_meaning: str, shear: bool = False) -> dict:
     """The calculator input of one bolt: fields and their origin, the calculator without load (j0) and its load-independent
-    values (b), the preload rule, the warnings and whether the VDI load introduction n is given."""
+    values (b), the preload rule, the warnings and whether the VDI load introduction n is given. `shear` = a case loads the
+    joint across: the embedding takes those values of the VDI table, one embedding for all the cases."""
     f, name, ov = g["f"], g["name"], g["ov"]
     F_V = float(f.preload or 0.0)
     bwarn: list[str] = []
@@ -480,6 +496,10 @@ def _joint_input(project, g: dict, preload_meaning: str) -> dict:
     preload_info = {"meaning": preload_meaning if own_preload else "override" if F_V > 0 else "F_Mzul", "F_V": F_V}
     try:
         j0 = load(BoltJointCalc, fields, f"bolt_joint {name}")
+        if j0.f_Z is None:
+            fields["f_Z"] = embedding(dc.replace(j0, F_Q=1.0 if shear else 0.0))
+            origin["f_Z"] = f"VDI 2230 table by the roughness{', with a transverse load' if shear else ''}"
+            j0 = load(BoltJointCalc, fields, f"bolt_joint {name}")
         b = joint_basics(j0)
         if own_preload:                     # F_Z does not depend on the preload: the second load uses it
             F_max, F_min = assembly_preload(preload_meaning, F_V, b["F_Z"], j0.alpha_A)
@@ -558,7 +578,10 @@ def _case_assessment(g: dict, ji: dict, mesh, Fh: np.ndarray, i: int, cn: str, f
         r = jsonable(jc.run())
     except (SchemaError, fs.FastenerError) as ex:
         raise BoltAssessmentError(f"{name}, case {cn}: {ex}") from None
-    fe_rows = _fe_rows(jc, b, F_SA, None if F_A is None else (F_A - F_SA), F_Q)
+    if is_pre:                                       # the moment of the tightening does not alternate
+        r["checks"] = [c for c in r["checks"] if c["key"] != "fatigue"]
+        r["results"].update(sigma_a=0.0, sigma_ab=0.0, S_D=None)
+    fe_rows = _fe_rows(jc, b, F_SA, None if F_A is None else (F_A - F_SA), F_Q, 0.0 if is_pre else fe["M_b"])
     fe_dicts = [x.to_dict() for x in fe_rows]
     if F_A is None:
         for c in r["checks"]:
@@ -596,7 +619,7 @@ def _case_assessment(g: dict, ji: dict, mesh, Fh: np.ndarray, i: int, cn: str, f
     return entry, row, (res["F_SA"] if (vdi_n and F_A is not None and not no_FA) else F_SA)
 
 
-def _pairs_assessment(load_pairs: list, F_SA_used: dict, ji: dict, name: str) -> tuple[dict, dict]:
+def _pairs_assessment(load_pairs: list, F_SA_used: dict, M_used: dict, ji: dict, name: str) -> tuple[dict, dict]:
     """(Miner fatigue of the bolt over the case pairs, its row of the table)."""
     missing = sorted({c for a, bb, _ in load_pairs for c in (a, bb) if c and c not in F_SA_used})
     if missing:
@@ -604,7 +627,7 @@ def _pairs_assessment(load_pairs: list, F_SA_used: dict, ji: dict, name: str) ->
     b, j0, vdi_n = ji["b"], ji["j0"], ji["vdi_n"]
     steel = b["mat"].is_class and not b["mat"].stainless
     fp = pair_fatigue(load_pairs, F_SA_used, b["th"].As, j0.d, j0.S_D_min, steel, rolled=j0.rolled,
-                      F_Vmax=b["F_Mmax"] - b["F_Z"], Rp02=b["mat"].Rp02)
+                      F_Vmax=b["F_Mmax"] - b["F_Z"], Rp02=b["mat"].Rp02, M_b=M_used)
     fp["F_SA_source"] = ("calculator F_SA = n Phi_K F_A (input n)" if vdi_n else "F_SA of the FE bolt")
     row = {"bolt": name, "case": "fatigue pairs", "utilization": fp["utilization"], "governing": "fatigue_pairs", "F_A": None,
            "F_SA": None, "F_S_max": None, "F_KR_min": None, "Phi_FE": None}
@@ -655,21 +678,26 @@ def assess(project, mesh, analysis, dm, results, cases: list[str] | None = None,
     out_bolts, table, warnings = {}, [], []
     for g in geo:
         name = g["name"]
-        ji = _joint_input(project, g, preload_meaning)
         forces = info_b["forces"].get(name, {})
         Fh = st.forces_at(g["head_nodes"]) - Fext[g["head_nodes"]]        # (nodes, 3, nc) force of the bolt on the head face
+        across = max((max((q["F_Q"] for q in _plane_forces(g, mesh, Fh, i)[1]), default=forces[cn]["F_shear"])
+                      for i, cn in enumerate(sel) if cn in forces and cn != pcase), default=0.0)
+        largest = max([float(g["f"].preload or 0.0), *(abs(z["F_axial"]) for z in forces.values())])
+        ji = _joint_input(project, g, preload_meaning, shear=across > ACROSS * max(largest, 1.0))
         per_case: dict = {}
         F_SA_used: dict[str, float] = {}
+        M_used: dict = {}                                                   # case -> the bending moments of the two ends
         for i, cn in enumerate(sel):
             fz = forces.get(cn)
             if fz is None:
                 continue
             per_case[cn], row, F_SA_used[cn] = _case_assessment(g, ji, mesh, Fh, i, cn, fz, cn == pcase)
+            M_used[cn] = 0.0 if cn == pcase else fz.get("M_ends", fz["M_bending"])
             table.append(row)
         worst = worst_case(per_case)
         fp = None
         if load_pairs:
-            fp, row = _pairs_assessment(load_pairs, F_SA_used, ji, name)
+            fp, row = _pairs_assessment(load_pairs, F_SA_used, M_used, ji, name)
             if fp["utilization"] > worst[1]:
                 worst = ("fatigue pairs", fp["utilization"])
             table.append(row)

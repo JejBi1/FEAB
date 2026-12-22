@@ -95,7 +95,13 @@ def attach(dm: DiscreteModel, inputs: dict) -> None:
         empty = [c for c, es in hist.items() if not es]
         if empty:
             raise FatigueError(f"fatigue case(s) {', '.join(map(repr, empty))} have no load_history channel")
-        dm.arrays["src_S"] = np.ascontiguousarray(res.S[:, :, [res.case_names.index(c) for c in used]], float)
+        cols = [res.case_names.index(c) for c in used]
+        S = res.S[:, :, cols]
+        if getattr(res, "side_S", None) is not None:      # nodes shared by parts: the stress of each part on its own below
+            S = np.concatenate([S, res.side_S[:, :, cols]])
+            dm.arrays["src_side_node"] = np.asarray(res.side_node, np.int64)
+            dm.arrays["src_side_part"] = np.asarray(res.side_part, np.int64)
+        dm.arrays["src_S"] = np.ascontiguousarray(S, float)
         dm.info["fatigue"] = {"mode": "history", "source_cases": used}
         from feab.kernel.temperature import result_temperatures
         T = result_temperatures(res.info, getattr(res, "dT", None), n, len(res.case_names))
@@ -148,6 +154,43 @@ def block_factors(channels: list[dict], cases: list[str], refine: int = 1) -> tu
 
 
 # ------------------------------------------------------------------------------------------------ S-N per node
+
+def _split_sides(dm: DiscreteModel, node: np.ndarray, mat: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(pair, row): the (node, material) pairs with one entry per part at a node shared by several parts, and the row of
+    `src_S` each reads: the average stress of the node, or that of the part alone (the average mixes the two sides of a
+    material step and hides the higher one)."""
+    sn_, sp = dm.arrays.get("src_side_node"), dm.arrays.get("src_side_part")
+    parts = dm.arrays.get("elem_part")
+    if sn_ is None or not len(sn_) or parts is None:
+        return np.arange(len(node)), node
+    nn = len(dm.nodes)
+    mat_of_part = np.full(int(max(parts.max(), sp.max())) + 1, -1, np.int64)
+    mat_of_part[parts] = dm.mat_of
+    skey = sn_ + nn * mat_of_part[sp]
+    key = node + nn * mat                                          # sorted (np.unique in `_pairs`)
+    at = np.searchsorted(key, skey)
+    ok = (at < len(key)) & (key[np.minimum(at, len(key) - 1)] == skey)
+    alone = np.ones(len(node), bool)
+    alone[at[ok]] = False
+    pair = np.concatenate([np.flatnonzero(alone), at[ok]])
+    row = np.concatenate([node[alone], nn + np.flatnonzero(ok)])
+    order = np.argsort(pair, kind="stable")
+    return pair[order], row[order]
+
+
+def _sign_warning(F, S, eq, cname: str) -> str | None:
+    """A combined history whose signed equivalent stress loses a part of its range (a shear reversal under several cases)."""
+    from feab.kernel import rainflow as rf
+    own, full = np.zeros(len(S)), np.zeros(len(S))
+    rf.range_loss(F, S, eq, own, full)
+    bad = (own < 0.9 * full) & (full > 0.2 * full.max(initial=0.0))
+    if not bad.any():
+        return None
+    i = int(np.argmax(np.where(bad, full - own, -1.0)))
+    return (f"case {cname!r}: at {int(bad.sum())} node(s) the signed equivalent stress does not follow a shear reversal of the "
+            f"combined load cases: amplitude {own[i]:.4g} MPa in place of {full[i]:.4g} MPa. The damage there is too low (NOT "
+            "conservative): use equivalent critical_plane (findley)")
+
 
 def _pairs(dm: DiscreteModel, marin: float, need_sn: bool = True):
     """(node, material) pairs of the element nodes and the S-N curve of every material (None without need_sn)."""
@@ -215,7 +258,8 @@ def _reduce(nn: int, node: np.ndarray, D: np.ndarray, sf: np.ndarray, values: di
 
 def _worst(dm, fields, pick, mat, names, k: int, key: str = "damage") -> list[dict]:
     d = np.nan_to_num(fields[key], nan=-1.0)
-    idx = np.argsort(-d, kind="stable")[:k]
+    safety = np.nan_to_num(fields.get("safety", np.zeros(len(d))), nan=np.inf)
+    idx = np.lexsort((safety, -d))[:k]                        # no damage anywhere: the smallest safety first
     return [{"node": int(i), "x_mm": [float(x) for x in dm.nodes[i]], "material": names[mat[pick[i]]],
              **{f: float(v[i]) for f, v in fields.items()}} for i in idx if pick[i] >= 0]
 
@@ -238,6 +282,9 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         raise FatigueError("the critical plane method is a stress-life option of the load history mode "
                            "(static source, life_model stress_life)")
     node, mat, sn, curves = _pairs(dm, float(s["marin"]), need_sn=not strain)
+    if mode == "history":                                      # one entry per part at the nodes between parts
+        pair, row = _split_sides(dm, node, mat)
+        node, mat, sn = node[pair], mat[pair], {k: v[pair] for k, v in sn.items()}
     names = dm.info["materials"]
     hot = _at_temperature(dm, node, mat, sn, curves, float(s["marin"]), not strain)
     info = {"mode": mode, "sn_curves": None if strain else {nm: c.as_dict() for nm, c in zip(names, curves)}, "warnings": [],
@@ -254,14 +301,14 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     info["warnings"] += hot
     t0 = time.perf_counter()
     if mode == "history":
-        out = _history(dm, s, node, mat, sn, names, info)
+        out = _history(dm, s, node, row, mat, sn, names, info)
     else:
         out = _spectral(dm, s, node, mat, sn, names, info)
     info["times_s"] = {"fatigue": round(time.perf_counter() - t0, 3)}
     return out
 
 
-def _history(dm, s, node, mat, sn, names, info) -> FatigueResults:
+def _history(dm, s, node, row, mat, sn, names, info) -> FatigueResults:
     from feab.kernel import rainflow as rf
     blocks, closed = float(s["blocks"]), bool(float(s["closed_blocks"]))
     refine = int(float(s["refine"]))
@@ -299,19 +346,21 @@ def _history(dm, s, node, mat, sn, names, info) -> FatigueResults:
         D, sf, amp = np.zeros(npair), np.zeros(npair), np.zeros(npair)
         more = {}
         if cp and strain:
-            nrm = _ecp_run(np.ascontiguousarray(F), Sc, node, extra, blocks, closed, D, sf, amp)
+            nrm = _ecp_run(np.ascontiguousarray(F), Sc, row, extra, blocks, closed, D, sf, amp)
             more = {"plane_nx": nrm[:, 0], "plane_ny": nrm[:, 1], "plane_nz": nrm[:, 2]}
         elif cp:
-            nrm = _cp_run(np.ascontiguousarray(F), Sc, node, extra, mean, sn, blocks, closed, D, sf, amp)
+            nrm = _cp_run(np.ascontiguousarray(F), Sc, row, extra, mean, sn, blocks, closed, D, sf, amp)
             more = {"plane_nx": nrm[:, 0], "plane_ny": nrm[:, 1], "plane_nz": nrm[:, 2]}
         elif strain:
-            _en_run(np.ascontiguousarray(F), Sc, node, eq, extra, blocks, closed, D, sf, amp)
+            _en_run(np.ascontiguousarray(F), Sc, row, eq, extra, blocks, closed, D, sf, amp)
         else:
-            args = (node, eq, mean, sn["SD"], sn["ND"], sn["k"], sn["k2"], sn["Rm"], blocks, closed, D, sf, amp)
+            args = (row, eq, mean, sn["SD"], sn["ND"], sn["k"], sn["k2"], sn["Rm"], blocks, closed, D, sf, amp)
             if len(cases) == 1:
                 rf.proportional_nodes(np.ascontiguousarray(F[:, 0]), np.ascontiguousarray(Sc[:, :, 0]), *args)
             else:
                 rf.history_nodes(np.ascontiguousarray(F), Sc, *args)
+        if not cp and len(cases) > 1 and (w := _sign_warning(np.ascontiguousarray(F), Sc, eq, cname)):
+            info["warnings"].append(w)
         with np.errstate(divide="ignore"):
             life = np.where(D > 0, 1.0 / np.where(D > 0, D, 1.0), np.inf)
         vals, pick = _reduce(nn, node, D, sf, {"damage": D, "total_damage": D * blocks, "life_blocks": life,

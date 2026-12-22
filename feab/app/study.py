@@ -120,6 +120,7 @@ def parametric_study(self: Session, watch: list[str], parameters: dict | None = 
     rows = []
     try:
         for i, p in enumerate(pts):
+            self.check_stop()
             row: dict[str, Any] = {"point": i + 1, **p}
             try:
                 data = json.loads(base_json)

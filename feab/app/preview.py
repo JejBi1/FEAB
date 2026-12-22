@@ -52,44 +52,59 @@ def replace_geometry(self: Session, kind: str = "step", path: str = "", boxes: l
     faces without a match (their selections lose them: check them) and the changed selections. A selection that loses every
     face gets the face number 0 (it selects nothing, the check and the solver report it). A STEP file changed in place is
     compared with its former content. Curve and point numbers are not remapped."""
-    before, noted = dump(self.project.geometry), self.project.faces_key
-    try:
-        former = changed_in_place(noted, before, self.base)
-    except OSError:
-        former = bool(noted)                                  # the old file is gone: its preview may still be in the cache
-    old = preview_by_key(noted.partition(":")[2], self.workdir) if former else preview_of(self)
+    before, owners = dump(self.project.geometry), self.project.face_owners()
+    olds: dict[str, Preview | None] = {}                      # key of the face numbers -> the faces they belong to
+    for key in list(dict.fromkeys(owners.values())) or [""]:
+        try:
+            former = changed_in_place(key, before, self.base)
+        except OSError:
+            former = bool(key)                                # the old file is gone: its preview may still be in the cache
+        olds[key] = preview_by_key(key.partition(":")[2], self.workdir) if former else preview_of(self)
     self.set_geometry(kind=kind, path=path, boxes=boxes)
     try:
         new = preview_of(self)
     except CommandError:
         self.project.geometry = load(Geometry, before, "geometry")
         raise
-    self.project.faces_key = faces_key(dump(self.project.geometry), self.base) if noted else ""
-    if old is None:
-        used = [s.name for s in self.project.selections if s.faces]
-        return {"mapping": {}, "unmatched_faces": [], "changed_selections": [], "selections_without_faces": [], "faces_old": None,
-                "faces_new": len(new.faces),
-                "warning": "the geometry file was changed in place and its former faces are not known any more: the face numbers "
-                           "were kept as they are and can now mean other faces; check the selections " + ", ".join(map(repr, used))}
+    now = faces_key(dump(self.project.geometry), self.base)
+    self._store_face_keys({o: now for o in owners})
     lo, hi = (np.array(b) for b in new.bbox())
-    mapping, lost = match_faces(old.faces, new.faces, float(np.linalg.norm(hi - lo)) or 1.0)
+    size = float(np.linalg.norm(hi - lo)) or 1.0
+    maps = {k: match_faces(old.faces, new.faces, size) for k, old in olds.items() if old is not None}
+    unknown = [o for o, k in owners.items() if k not in maps]            # their numbers stay as they are
+    unknown_note = ("the geometry file was changed in place and its former faces are not known any more: the face numbers "
+                    "were kept as they are and can now mean other faces; check the selections "
+                    + ", ".join(repr(o) for o in unknown if not o.startswith("mesh:")))
+    if not maps:
+        return {"mapping": {}, "unmatched_faces": [], "changed_selections": [], "selections_without_faces": [], "faces_old": None,
+                "faces_new": len(new.faces), "warning": unknown_note}
     changed, emptied = [], []
     for sel in self.project.selections:
-        if sel.faces:
+        if sel.faces and sel.name not in unknown:
+            mapping = maps[owners[sel.name]][0]
             faces = [mapping[f] for f in sel.faces if f in mapping] or [LOST_FACE]
             if faces != sel.faces:
                 changed.append(sel.name)
             if faces == [LOST_FACE]:
                 emptied.append(sel.name)
             sel.faces = faces
-    for ms in [self.project.mesh, *self.project.meshes.values()]:
+    for name in self.project.mesh_names():
+        ms = self.project.mesh_settings(name)
+        if not ms.imprints or f"mesh:{name}" in unknown:
+            continue
+        mapping = maps[owners[f"mesh:{name}"]][0]
         ms.imprints = [im for im in ms.imprints if im.face in mapping]
         for im in ms.imprints:
             im.face = mapping[im.face]
+    main = next(iter(maps))                                   # the table of the answer: of the first selection
+    (mapping, lost), old = maps[main], olds[main]
     out = {"mapping": {str(k): v for k, v in sorted(mapping.items())}, "unmatched_faces": lost,
            "changed_selections": changed, "selections_without_faces": emptied, "faces_old": len(old.faces),
            "faces_new": len(new.faces)}
-    notes = []
+    notes = [unknown_note] if unknown else []
+    if len(maps) > 1:
+        notes.append("the selections were chosen on different versions of the geometry: each was mapped from its own version, "
+                     f"the table is of the selection {next(o for o, k in owners.items() if k == main)!r}")
     if lost:
         notes.append(f"{len(lost)} face(s) of the old geometry have no counterpart: they are removed from the selections; "
                      "check the selections " + ", ".join(repr(n) for n in changed))

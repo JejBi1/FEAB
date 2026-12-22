@@ -202,21 +202,27 @@ def test_preload_given_as_override_is_not_changed(session):
 
 
 def test_fatigue_from_pairs_of_cases_by_hand(session, result):
-    """Miner sum of two pairs on the VDI 2230 S-N curve: sigma_a = |dF_SA| / (2 A_s), N = N_D (sigma_ASV / S_D sigma_a)^k."""
-    F_SA = result["bolts"]["M10"]["cases"]["Tension"]["fe"]["F_SA"]
+    """Miner sum of two pairs on the VDI 2230 S-N curve: sigma_a = |dF_SA| / (2 A_s) + the bending M_b / (2 W_s) of the
+    bolt, N = N_D (sigma_ASV / S_D sigma_a)^k. Both pairs go between the load and the preloaded state."""
+    from feab.analytic.bolt_vdi2230 import bending_amplitude
+    fe = result["bolts"]["M10"]["cases"]["Tension"]["fe"]
+    F_SA = fe["F_SA"]
     pairs = [["Tension", "", 1e5], ["Tension", "Bolt preload", 3e6]]
     r = session.run("assess_bolts", analysis="S", pairs=pairs, S_D_min=40.0)
     fp = r["bolts"]["M10"]["fatigue_pairs"]
     th = fs.thread(10.0)
     sASV = 0.85 * (150 / 10 + 45)
-    s = 40.0 * abs(F_SA) / (2 * th.As)
+    sab = bending_amplitude(fe["M_b"], th.As)
+    assert sab > 0
+    sa = abs(F_SA) / (2 * th.As) + sab
+    s = 40.0 * sa
 
     def N(x):
         return 2e6 * (sASV / x) ** (3 if x >= sASV else 5)
 
     D = 1e5 / N(s) + 3e6 / N(s)
     assert fp["D"] == pytest.approx(D, rel=1e-12) and fp["check"]["key"] == "fatigue_pairs"
-    assert [p["sigma_a"] for p in fp["pairs"]] == pytest.approx([abs(F_SA) / (2 * th.As)] * 2, rel=1e-12)
+    assert [p["sigma_a"] for p in fp["pairs"]] == pytest.approx([sa] * 2, rel=1e-12)
     assert fp["utilization"] == pytest.approx(D, rel=1e-12) and r["pairs"] == [list(p[:2]) + [p[2]] for p in pairs]
     assert any(t["case"] == "fatigue pairs" for t in r["table"])
     assert r["bolts"]["M10"]["utilization"] >= fp["utilization"]
@@ -239,7 +245,7 @@ def test_fatigue_limit_of_a_thread_rolled_after_heat_treatment(session, result):
 
     # the row fe_fatigue (added when the FE has no joint plane or F_A = 0): on / off cycle, mean = F_Vmax + F_SA / 2
     def fe_limit(j, F_SA):
-        return next(x for x in _fe_rows(j, joint_basics(j), F_SA, None, 0.0) if x.key == "fe_fatigue").limit
+        return next(x for x in _fe_rows(j, joint_basics(j), F_SA, None, 0.0, 0.0) if x.key == "fe_fatigue").limit
 
     j_after = joint(rolled="after")
     bj = joint_basics(j_after)
@@ -258,7 +264,7 @@ def test_fatigue_limit_of_a_thread_rolled_after_heat_treatment(session, result):
     for (a, b, n), p in zip(pairs, after["fatigue_pairs"]["pairs"]):
         Fb = F_SA[b] if b else 0.0
         lim = sAS(res["F_Mmax"] - res["F_Z"] + (F_SA[a] + Fb) / 2, Rp02)
-        s = 40.0 * abs(F_SA[a] - Fb) / (2 * th.As)
+        s = 40.0 * (abs(F_SA[a] - Fb) / (2 * th.As) + p["sigma_ab"])
         D += n / (2e6 * (lim / s) ** (3 if s >= lim else 5))
         assert p["sigma_AS"] == pytest.approx(lim, rel=1e-12) and lim > sASV
     assert after["fatigue_pairs"]["D"] == pytest.approx(D, rel=1e-12)

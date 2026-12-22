@@ -5,10 +5,11 @@ paragraphs, notes (bold level word), tables with a bold header row and a caption
 """
 from __future__ import annotations
 
+import re
 import struct
 import zipfile
 from pathlib import Path
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape as _escape
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -52,6 +53,15 @@ STYLES = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xml
                     for s in ("top", "left", "bottom", "right", "insideH", "insideV"))
           + '</w:tblBorders><w:tblCellMar><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar>'
           '</w:tblPr></w:style></w:styles>')
+
+
+_ILLEGAL = re.compile("[^\t\n\r\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
+
+
+def escape(text: str) -> str:
+    """Text of an XML element or attribute; characters that XML forbids (control characters of an imported name) are left
+    out: with one of them Word does not open the file."""
+    return _escape(_ILLEGAL.sub("", text), {'"': "&quot;"})
 
 
 def _run(text: str, bold: bool = False, size: int = 0) -> str:

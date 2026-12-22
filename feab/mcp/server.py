@@ -16,7 +16,8 @@ the summary when the solve ends in time, else {"status": "running", "job": ...} 
 never runs into the time limit of the client. The job keeps the lock (one changing command at a time); feab_status shows
 it with its progress (the stage of the compute worker, the CalculiX step, increment and total time), and its outcome
 when it has ended; feab_cancel stops it. A job that ran longer than AUTOSAVE_AFTER s and whose project has a file saves
-the up-to-date results to `<project>.feabres` (load_results brings them back after a restart of the server).
+the up-to-date results to `<project>.feabres` (to `<project>.autosave.feabres` when that file holds results of analyses
+that this session has not solved; load_results brings them back after a restart of the server).
 """
 from __future__ import annotations
 
@@ -54,9 +55,10 @@ feab_solve, feab_convergence, feab_parametric_study, feab_adapt_mesh, feab_cross
 
 
 MUTATES_PROJECT = frozenset({"convergence", "parametric_study"})     # commands that change the project while they run (restored at the end)
-BACKGROUND = frozenset({"solve", "convergence", "parametric_study", "adapt_mesh", "cross_check", "verification"})              # commands that run as a background job (`Host._background`)
+BACKGROUND = frozenset({"solve", "convergence", "parametric_study", "adapt_mesh", "cross_check", "verification",
+                        "compare_op2", "compare_ansys", "compare_abaqus"})              # commands that run as a background job (`Host._background`)
 SOLVE_WAIT = float(os.environ.get("FEAB_MCP_SOLVE_WAIT", "20"))      # s a background command is waited for
-AUTOSAVE_AFTER = 60.0                          # s: a longer job saves the results beside the project file
+AUTOSAVE_AFTER = 60.0                          # s: a longer job saves the results beside the project file (`_autosave_path`)
 
 
 class Host:
@@ -212,11 +214,21 @@ class Host:
             return
         try:
             with self._stdout_to_stderr():
-                job["saved_results"] = s.run("save_results").get("path")
+                job["saved_results"] = s.run("save_results", path=str(self._autosave_path(s))).get("path")
         except Exception as e:  # noqa: BLE001
             job["save_error"] = str(e)
         finally:
             self.lock.release()
+
+    @staticmethod
+    def _autosave_path(s) -> Path:
+        """`<project>.feabres`; when that file holds results that this session does not have (solved on another computer, an
+        earlier state of the project), `<project>.autosave.feabres` instead: an automatic save destroys nothing."""
+        from feab.app.results_file import SUFFIX, default_path, stored_analyses
+        out = default_path(s)
+        held = stored_analyses(out)
+        have = {a.name for a in s.project.analyses if s.state(a.name) == "up_to_date"}
+        return out if held is not None and held <= have else default_path(s, ".autosave" + SUFFIX)
 
     @contextlib.contextmanager
     def _stdout_to_stderr(self):

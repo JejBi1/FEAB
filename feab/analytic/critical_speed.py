@@ -110,16 +110,21 @@ class CriticalSpeedCalc(NeedsFields):
             method.append("omega = sqrt(k / m), bearing in series: 1 / k_eff = 1 / k + 1 / k_bearing")
         else:
             gov = self._shaft(res, warns, checks, method)
+            method.append("resonance: against every critical speed of the beam model, not only the first")
         res["f_cr"], res["n_cr"] = speeds(gov)
         rows = []
         if self.n is not None:
             q = self.n / res["n_cr"]
             res["speed_ratio"] = q
+            order, near = min(enumerate((self.n / speeds(w)[1] for w in getattr(self, "_modes", [gov])), 1),
+                              key=lambda p: abs(p[1] - 1))
             rows.append(Row("resonance", f"margin <= |n / n_cr - 1| (keep n / n_cr below {1 - self.margin:.2g} or above "
-                                         f"{1 + self.margin:.2g})", self.margin, abs(q - 1), "-"))
-            if abs(q - 1) < self.margin:
-                warns.append(f"n / n_cr = {q:.3g}: the operating speed is near the critical speed")
-            elif q > 1:
+                                         f"{1 + self.margin:.2g}, for every critical speed)", self.margin, abs(near - 1), "-",
+                            note=f"nearest: critical speed {order}" if order > 1 else ""))
+            if abs(near - 1) < self.margin:
+                warns.append(f"n / n_cr{order if order > 1 else ''} = {near:.3g}: the operating speed is near the critical speed"
+                             + (f" of the mode {order}" if order > 1 else ""))
+            if q > 1 + self.margin:
                 warns.append("supercritical operation: the shaft passes the critical speed when starting and stopping")
         units = {k: ("Hz" if k.startswith("f_") else "1/min" if k.startswith("n_") else "-") for k in res}
         units.update({"k_eff": "N/mm", "EI": "N mm^2", "mass_per_length": "t/mm", "static_deflection_max": "mm"})
@@ -150,9 +155,11 @@ class CriticalSpeedCalc(NeedsFields):
         EI = self.E * I
         res.update({"EI": EI, "mass_per_length": mu})
         K, Ms, Md, f, dd, wm = beam_model(L, EI, mu, self.support, self.L, self.k_bearing, self.discs)
-        w_fe = lowest(Ms + Md, K, 2)
+        w_fe = [w for w in lowest(Ms + Md, K, len(K)) if math.isfinite(w)]
+        top = 0.0 if self.n is None else 2 * self.n * math.pi / 30              # the modes that the speed can meet
+        self._modes = [w for i, w in enumerate(w_fe) if i == 0 or w <= top]
         res["f_cr_beam_model"], res["n_cr_beam_model"] = speeds(w_fe[0])
-        if mu or len(self.discs) > 1:                                # a massless shaft with one disc has one mode
+        if len(w_fe) > 1 and (mu or len(self.discs) > 1):                                # a massless shaft with one disc has one mode
             res["f_cr2"], res["n_cr2"] = speeds(w_fe[1])
         from scipy.linalg import solve
         y = solve(K, f, assume_a="pos")
