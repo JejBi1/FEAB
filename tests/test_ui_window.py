@@ -432,7 +432,7 @@ def test_legend_controls_reach_the_view(quick):
     assert sc.legend_opts["bands"] == 6 and sc.legend_opts["minmax"] is True and sc.undef_actor.GetVisibility()
     w.set_phase("results")                                                   # the ribbon offers what a static result takes
     rb = w.ribbon.buttons
-    assert rb["margins"].isEnabled() and rb["hotspots"].isEnabled() and rb["animation"].isEnabled()
+    assert rb["assess_welds"].isEnabled() and rb["hotspots"].isEnabled() and rb["animation"].isEnabled()
     assert not rb["steel_check"].isEnabled() and "frame" in rb["steel_check"].toolTip()
     assert not rb["sine_assessment"].isEnabled()
     w.cmb_cmap.setCurrentIndex(w.cmb_cmap.findData("viridis"))

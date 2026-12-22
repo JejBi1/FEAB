@@ -76,7 +76,7 @@ def test_mainwindow_phases_docks_and_theme_persistence(tmp_path):
         w.set_phase(phase)
         btns = list(w.ribbon.buttons.values())
         assert len(btns) >= 3 and all(not b.icon().isNull() for b in btns)
-    assert not w.ribbon.buttons["margins"].isEnabled() and "Solve" in w.ribbon.buttons["margins"].toolTip()
+    assert not w.ribbon.buttons["assess_welds"].isEnabled() and "Solve" in w.ribbon.buttons["assess_welds"].toolTip()
     assert w.ribbon.buttons["report"].isEnabled()
 
     # Section clipping plane toggle & slider

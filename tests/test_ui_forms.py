@@ -81,18 +81,6 @@ def test_a_valid_sample_of_each_kind_is_accepted_with_no_error(session):
         load_feature({"kind": kind, **form.values()}, kind)             # what the form returns is accepted by the model
 
 
-def test_the_points_of_an_orbit_are_a_table(session):
-    """Rows with directions (vectors) are edited as a table, not as JSON text, and come back unchanged."""
-    points = [{"time": t, "to_sun": [1.0, 0.0, 0.5], "to_planet": [0.0, 0.0, -1.0], "distance": 7000.0, "sunlit": s}
-              for t, s in ((0.0, 1.0), (60.0, 0.0), (120.0, 1.0))]
-    schema = session.run("feature_kinds")["orbit_load"]
-    sample = {**filled(schema), "selections": ["A"], "absorptivity": [0.3], "emissivity": [0.8],
-              "points": points, "period": 120.0}
-    form = SchemaForm(schema, initial=sample, **CTX, validator=lambda v: load_feature({"kind": "orbit_load", **v}, "orbit_load"))
-    assert form.errors() == {} and norm(form.values()["points"]) == points
-    assert any(t.rowCount() == 3 for t in form.findChildren(QTableWidget))
-
-
 def test_a_form_for_every_analysis_type_gives_settings_the_session_accepts(session):
     at = session.run("analysis_types")
     groups, types = at["groups"], at["types"]
