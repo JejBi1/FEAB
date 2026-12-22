@@ -375,7 +375,7 @@ pruty) vstoupí s nastavením `beams` 1 do `shell_static` a `shell_modal` jako p
   knotem (prut by přenášel momenty). Změřeno na uzlu skořepiny: protažení F / k na 1e-7.
 - Uvolnění jako vazba posuvů: CalculiX nebere *EQUATION na natočení rozvinutého nosníku ani skořepiny (změřeno: vazba
   rx nepřenesla žádný krut), takže částečné uvolnění (jen My, nebo My a Mz se zachovaným T) nejde.
-- Sdílené uzly jsou praxe Nastranu (CBAR / CBEAM na uzlech desek), se kterým diplomová práce srovnává.
+- Sdílené uzly jsou praxe Nastranu (CBAR / CBEAM na uzlech desek), se kterým se FEAB porovnává.
 
 ### Vnitřní postup
 - Knot a Poisson: v uzlu sdíleném se skořepinou CalculiX tuze spojí průřez rozvinutého nosníku. Nosník s nu > 0 je pak

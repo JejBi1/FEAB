@@ -173,14 +173,14 @@ váhy mřížky FEAB, vektorový součet složek) a porovná RMS (1 sigma) relat
    síť, OP2 ze vstupu, který zapsal FEAB: číslo prvku = prvek FEAB + 1): síla a moment, kterými záporná strana působí na
    kladnou, z vnitřních sil prvků FEAB a ze sil v uzlech Nastranu od stejných prvků ve stejných uzlech řezu. Verdikt
    `sections` 1e-4 (síla / měřítko stavu, moment / měřítko x velikost modelu). Rozhraní mezi díly (parts bez normály)
-   je síla v rozhraní pro diplomovou práci.
+   je síla v rozhraní dílů.
 
 Výchozí meze (mění je `tol`): posuvy 1e-4, reakce 1e-4, frekvence 1e-3, MAC 0,99; jiná síť (jiná diskretizace):
 `U_mapped` 0,05, `frequency_mapped` 0,05, `mac_mapped` 0,9. Ověření:
 `tests/test_nastran.py::test_another_mesh_compares_mapped_displacements_and_mac` (dvě sítě konzoly: posuvy < 2 %,
 MAC > 0,99, frekvence < 2 %).
 
-## Postup pro diplomovou práci (konstrukce spočtená v NX)
+## Postup porovnání (konstrukce spočtená v NX)
 
 Postup A - stejná síť (doporučený pro ověření řešičů):
 

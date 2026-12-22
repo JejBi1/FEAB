@@ -5,7 +5,7 @@ Two cases:
   OP2 by GRID id (checked by the coordinates) or by the coordinates alone (`op2.node_map`), so the fields are compared
   node by node: displacements, the reaction of every FEAB support (SPC forces on its DOFs), the corner stresses, the
   mode shapes (MAC matrix, pairing by the largest MAC);
-- another mesh (the own NX model of the thesis): the FEAB fields are interpolated to the Nastran grids that lie in the
+- another mesh (a separate NX model): the FEAB fields are interpolated to the Nastran grids that lie in the
   FEAB mesh (tet10 shape functions, `feab.mesh.transfer.Locator`; a grid farther than MAPPED_FAR x the element size
   outside is left out): the displacements at those grids (tolerance `U_mapped`), the mode shapes paired by the MAC at
   those grids (tolerances `frequency_mapped`, `mac_mapped`: two meshes discretize differently), and the reaction

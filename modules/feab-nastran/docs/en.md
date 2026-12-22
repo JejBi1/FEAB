@@ -175,14 +175,14 @@ components) and compares the 1-sigma RMS of the relative displacement and of the
    OP2 of the deck that FEAB exported: element id = FEAB element + 1): the force and moment that the negative side
    exerts on the positive one, from the FEAB element forces and from the Nastran grid point forces of the same elements
    at the same cut grids. Verdict `sections` 1e-4 (force / the case scale, moment / scale x model size). An interface
-   between parts (parts, no normal) is the interface force of the thesis.
+   between parts (parts, no normal) is the interface force of the parts.
 
 Default limits (`tol` changes them): displacements 1e-4, reactions 1e-4, frequencies 1e-3, MAC 0.99; another mesh
 (the discretization differs): `U_mapped` 0.05, `frequency_mapped` 0.05, `mac_mapped` 0.9. Validation:
 `tests/test_nastran.py::test_another_mesh_compares_mapped_displacements_and_mac` (two meshes of a cantilever:
 displacements < 2 %, MAC > 0.99, frequencies < 2 %).
 
-## Workflow for the thesis (structure computed in NX)
+## Workflow of the comparison (structure computed in NX)
 
 Method A - the same mesh (recommended for the verification of the solvers):
 

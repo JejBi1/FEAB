@@ -382,7 +382,7 @@ elements beside the shells and the solids (without it the frame stays out: it ma
 - RECT strands with offsets (an I or T as flanges and web on the same B32R nodes): bending right (T 60 x 4 + 56 x 4,
   cantilever: +1.7 % / +0.8 % with the shear), torsion about 100 x too stiff (measured: the strands stay tied at every
   node). No open profile in CalculiX for that reason.
-- Shared nodes are the Nastran practice (CBAR / CBEAM on the grids of the plates), the comparison of the thesis.
+- Shared nodes are the Nastran practice (CBAR / CBEAM on the grids of the plates), with which FEAB is compared.
 - Truss = SPRINGA, not a T3D2: the truss elements of CalculiX are expanded like beams and a shared node would become a
   knot (the bar would carry moments). Measured on a shell node: the elongation F / k to 1e-7.
 - A release as a tie of the translations: CalculiX takes no *EQUATION on a rotation of an expanded beam or shell
