@@ -8,8 +8,11 @@ Time integration exists in both forms: implicit (one factorization, any step: `t
 `explicit_dynamics`).
 
 Frame types (`frame_static`, `frame_modal`, `frame_buckling`) need no mesh: they declare SOLVES_PROJECT = True and
-`solve_project(project, analysis, settings, inputs, budget_gb=)`, run in the main process on the frame model."""
-from feab import discrete
+`solve_project(project, analysis, settings, inputs, budget_gb=)`, run in the main process on the frame model.
+
+An optional module (`feab.modules`) brings types of its own with the same interface; its GROUP = (key, title) names the group
+of the picker, NO_LOADS = True says that the type needs no load."""
+from feab import discrete, modules
 from feab.analyses import (explicit_dynamics, frame_buckling, frame_modal, frame_static, harmonic, heat, modal, random_vibration,
                            response_spectrum, static, transient, transient_heat)
 from feab.analyses import buckling
@@ -30,6 +33,8 @@ TYPES = {"static": static, "heat": heat, "transient_heat": transient_heat, "tran
          "nonlinear_static": nonlinear_static, "nonlinear_dynamic": nonlinear_dynamic, "shell_static": shell_static, "shell_modal": shell_modal,
          "twod_static": twod_static, "twod_modal": twod_modal, "topology": topology,
          "arc_length": arc_length}
+_ADDED = {k: m for k, m in modules.analysis_modules().items() if k not in TYPES}        # a module cannot replace an own type
+TYPES.update(_ADDED)
 
 
 def temperature_coverage(project, a) -> str | None:
@@ -65,6 +70,9 @@ GROUPS = {"statics_heat": ("Statics and heat", ("static", "heat", "transient_hea
           "twod": ("2D sections", ("twod_static", "twod_modal")),
           "checks": ("Model checks", ("model_check",)),
           "fatigue": ("Fatigue", ("fatigue",))}
+for _kind, _mod in _ADDED.items():
+    _key, _title = getattr(_mod, "GROUP", ("other", "Other"))
+    GROUPS[_key] = (GROUPS.get(_key, (_title, ()))[0], (*GROUPS.get(_key, (_title, ()))[1], _kind))
 
 
 def excitations_of(kind: str) -> frozenset[str]:

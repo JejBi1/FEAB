@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from feab import modules
 from feab.app.results_api import extrema
 from feab.model import selection_names
 
@@ -234,7 +235,6 @@ STYLES: dict[str, tuple[str, tuple[float, float, float]]] = {
     "radiation": ("Radiation", (0.80, 0.35, 0.65)),
     "cavity_radiation": ("Cavity radiation", (0.80, 0.35, 0.65)),
     "solar_load": ("Sunlight", (0.98, 0.75, 0.10)),
-    "orbit_load": ("Orbital heating", (0.98, 0.75, 0.10)),
     "force": ("Force", (0.92, 0.22, 0.20)),
     "shell_force": ("Force", (0.92, 0.22, 0.20)),
     "twod_force": ("Force", (0.92, 0.22, 0.20)),
@@ -349,7 +349,7 @@ class _Marks:
 
 
 def _marker(f, role: str) -> dict:
-    label, color = STYLES.get(f.KIND, (getattr(f, "TITLE", "") or f.KIND, GREY))
+    label, color = STYLES.get(f.KIND) or modules.styles().get(f.KIND, (getattr(f, "TITLE", "") or f.KIND, GREY))
     return {"kind": f.KIND, "role": role, "label": label, "color": color, "selection": "",
             "triangles": np.zeros((0, 3), np.int64), "arrows": [], "points": np.zeros((0, 3)), "lines": []}
 

@@ -20,6 +20,8 @@ import json
 import os
 from pathlib import Path
 
+from feab import modules
+
 LANGUAGES = {"en": "English", "cs": "Čeština"}
 
 CS = {
@@ -153,9 +155,9 @@ CS = {
     "Plasticity (Neuber / Glinka)": "Plasticita (Neuber / Glinka)",
     "Load Combinations (EN 1990)": "Kombinace zatížení (EN 1990)",
     "Envelope": "Obálka",
-    "ECSS Margins of Safety": "Rezervy bezpečnosti ECSS",
+    
     "Bolt Assessment (VDI 2230)": "Posouzení šroubů (VDI 2230)",
-    "Bolt Margins (ECSS)": "Rezervy šroubů (ECSS)",
+    
     "Weld Assessment (EN 1993)": "Posouzení svarů (EN 1993)",
     "Steel Check (EN 1993-1-1)": "Posouzení prutů (EN 1993-1-1)",
     "Sine Assessment": "Sinusové vyhodnocení",
@@ -230,9 +232,9 @@ CS = {
     "Hot Spots": "Horká místa",
     "Reproducibility Info": "Reprodukovatelnost a verze",
     "Solver Memory Budget...": "Paměťový limit řešiče...",
-    "Export Nastran BDF...": "Exportovat Nastran BDF...",
-    "Compare Nastran OP2...": "Porovnat Nastran OP2...",
-    "Stress Intensity (J, K) of a Meshed Crack": "Součinitel intenzity napětí (J, K) trhliny v síti",
+    
+    
+    
     "&Edit": "&Úpravy",
     "&Undo": "&Zpět",
     "&Redo": "&Znovu",
@@ -377,8 +379,8 @@ CS = {
     "Iterations": "Iterace", "Cutbacks": "Zkrácení kroku", "maximum": "maximum", "minimum": "minimum",
     # the ribbon (labels, group captions, why a tool is greyed)
     "Tools": "Nástroje", "Hot spots": "Horká místa", "Path": "Dráha", "Section force": "Řezová síla", "Refine": "Zjemnit",
-    "Error": "Chyba", "Convergence": "Konvergence", "Assess": "Posudky", "Margins": "Rezervy", "Plasticity": "Plasticita",
-    "EN 1990": "EN 1990", "Bolts": "Šrouby", "Welds": "Svary", "Steel": "Ocel", "Bolt margins": "Rezervy šroubů", "Cross-section": "Průřez", "Sine": "Sinus", "Output": "Výstup",
+    "Error": "Chyba", "Convergence": "Konvergence", "Assess": "Posudky", "Plasticity": "Plasticita",
+    "EN 1990": "EN 1990", "Bolts": "Šrouby", "Welds": "Svary", "Steel": "Ocel", "Cross-section": "Průřez", "Sine": "Sinus", "Output": "Výstup",
     "Animation": "Animace", "CSV": "CSV", "VTU": "VTU", "PNG": "PNG",
     "Needs a {kinds} result (this one: {kind})": "Potřebuje výsledek {kinds} (tento: {kind})",
     "Wait for the running job": "Počkejte na dokončení běžící úlohy",
@@ -409,6 +411,13 @@ CS = {
     "Not calculated": "Nespočítáno", "Self-check failed": "Samokontrola selhala", "Calculated": "Spočítáno",
     "Calculated, but the self-check failed": "Spočítáno, ale samokontrola selhala",
     "highest utilization {u} %": "nejvyšší využití {u} %", "no": "ne", "Position": "Poloha", "Adaptive": "Adaptivně", "Crack": "Trhlina",
+    # the optional modules (feab/ui/modules_dialog.py)
+    "&Optional modules...": "&Volitelné moduly...", "Optional modules": "Volitelné moduly",
+    "Modules add tools, loads, analyses and calculators. A change applies from the next start of FEAB.":
+        "Moduly přidávají nástroje, zatížení, analýzy a kalkulačky. Změna platí od příštího spuštění FEAB.",
+    "No optional module is installed.": "Žádný volitelný modul není nainstalovaný.",
+    "The choice is given by the environment variable {name}.": "Volbu určuje proměnná prostředí {name}.",
+    "The choice cannot be saved: {error}": "Volbu nelze uložit: {error}",
     # the start page
     "Finite elements: one model, linked analyses": "Metoda konečných prvků: jeden model, propojené analýzy", "Open project...": "Otevřít projekt...", "Import STEP...": "Importovat STEP...", "Recent": "Naposledy otevřené", "Examples: open one, it is solved at once": "Ukázky: otevřete jednu, hned se vyřeší", "Start page": "Úvodní stránka",
     # section picker (feab/ui/section_picker.py) and the column titles of the small tables of the forms
@@ -464,11 +473,11 @@ def choose(setting: str | None = None) -> str:
 
 @functools.lru_cache(maxsize=None)
 def help_catalog(lang: str) -> dict[str, str]:
-    """The translated help texts of the forms ({} for English or without the file)."""
+    """The translated help texts of the forms and the texts of the optional modules ({} for English or without the file)."""
     path = Path(__file__).parent / "data" / f"{lang}.json"
     if lang == "en" or not path.is_file():
         return {}
-    return json.loads(path.read_text(encoding="utf-8"))
+    return {**modules.catalog(lang), **json.loads(path.read_text(encoding="utf-8"))}
 
 
 def field_title(name: str) -> str:
@@ -478,7 +487,7 @@ def field_title(name: str) -> str:
 
 def enum_title(value) -> str:
     """The label of an enum value: 'Statika (static)' in Czech for the known ones, the value itself otherwise."""
-    t = ENUMS_CS.get(value) if _lang == "cs" and isinstance(value, str) else None
+    t = (ENUMS_CS.get(value) or modules.enums("cs").get(value)) if _lang == "cs" and isinstance(value, str) else None
     return f"{t} ({value})" if t else str(value)
 
 

@@ -10,8 +10,9 @@ import dataclasses as dc
 import json
 from pathlib import Path
 
+from feab import modules
 from feab.model.frame import Frame
-from feab.model.schema import Feature, SchemaError, Vec3, dump, field, load
+from feab.model.schema import Feature, InactiveFeature, SchemaError, Vec3, dump, field, keep_unknown_features, load
 
 FILE_VERSION = 2          # 2: Analysis.connections (bolts moved out of supports)
 MATERIAL_MODELS = ("isotropic", "orthotropic")
@@ -483,6 +484,9 @@ class Project:
     faces_keys: dict[str, str] = field(default_factory=dict,
                                        help="Selections (by name) and meshes with imprints ('mesh:<name>') whose face numbers "
                                             "belong to another geometry than faces_key -> its hash")
+    modules: dict[str, str] = field(default_factory=dict,
+                                    help="Feature kinds and analysis types of optional modules that the project uses -> the module "
+                                         "(written when saving)")
 
     def face_owners(self) -> dict[str, str]:
         """The selections and the meshes ('mesh:<name>') that hold face numbers -> the hash of the geometry these belong to."""
@@ -551,14 +555,33 @@ class Project:
             self.default_material = m.name
 
     # -------------------------------------------------------------------- files
+    def used_modules(self) -> dict[str, str]:
+        """The feature kinds and analysis types that belong to optional modules -> the module. What is inactive here keeps the
+        module that the file names."""
+        out = {}
+        for a in self.analyses:
+            out[a.type] = modules.analysis_owner(a.type) or self.modules.get(a.type, "")
+            for _, _, _, f in a.feature_slots():
+                out[f.KIND] = self.modules.get(f.KIND, "") if isinstance(f, InactiveFeature) else modules.owner(type(f).__module__)
+        return {k: out[k] for k in sorted(out) if out[k]}
+
+    def inactive(self, a: Analysis) -> list[str]:
+        """Why an analysis cannot be solved here: its features whose kind is not registered (their optional module is missing
+        or switched off), one text per kind; [] = all are active."""
+        kinds = dict.fromkeys(f.KIND for _, _, _, f in a.feature_slots() if isinstance(f, InactiveFeature))
+        return [modules.missing_text(f"the feature {k!r}", self.modules.get(k, "")) for k in kinds]
+
     def to_json(self) -> str:
-        return json.dumps(compact(dump(self)), indent=1, ensure_ascii=False)
+        return json.dumps(compact({**dump(self), "modules": self.used_modules()}), indent=1, ensure_ascii=False)
 
     @classmethod
     def from_json(cls, text: str) -> "Project":
         data = json.loads(text)
         notes = migrate(data)
-        p = load(cls, data)
+        with keep_unknown_features():                      # a part of a missing optional module stays in the project, inactive
+            p = load(cls, data)
+        for a in p.analyses:
+            notes += [f"analysis {a.name!r}: inactive - {why}" for why in p.inactive(a)]
         if p.version < FILE_VERSION:                      # an older file: saved again in the current layout
             notes.append(f"file version {p.version} read; it is saved as version {FILE_VERSION}")
             p.version = FILE_VERSION
@@ -587,7 +610,8 @@ def _named(items: list, name: str, what: str):
 def compact(data: dict) -> dict:
     """The saved layout: keys of the named meshes and of the local refinement only when they are used, so a project
     that does not use them is written exactly as before (and an older program reads it)."""
-    for k in ("meshes", "hidden_parts", "ignored_parts", "shell_thickness", "shell_layups", "shell_offset", "coordinate_systems"):
+    for k in ("meshes", "hidden_parts", "ignored_parts", "shell_thickness", "shell_layups", "shell_offset", "coordinate_systems",
+              "modules"):
         if not data.get(k):
             data.pop(k, None)
     for m in data.get("materials") or []:

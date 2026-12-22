@@ -7,10 +7,13 @@ requires-python = ">=3.11"
 dependencies = ["feab", "numpy"]
 
 [project.entry-points."feab.modules"]
-fracture = "feab_fracture.commands"
+fracture = "feab_fracture:MODULE"
 
 [tool.setuptools.packages.find]
 include = ["feab_fracture*"]
+
+[tool.setuptools.package-data]
+feab_fracture = ["*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -274,6 +274,6 @@ def test_the_setup_check_knows_every_kind_that_acts_on_faces():
     not_concerned = {"convection", "contact_conductance", "radiation", "cavity_radiation", "cyclic_symmetry", "submodel_boundary",
                      "initial_velocity", "remote_displacement", "case_displacement"}
     known = {*checks.SUPPORT_HOLDS, *checks.LOAD_ON_FACES, *not_concerned}
-    found = {k for k, c in REGISTRY.items() if c.DOMAIN in ("support", "load")
+    found = {k for k, c in REGISTRY.items() if c.DOMAIN in ("support", "load") and not c.ON_FACES
              and {f.name for f in dataclasses.fields(c)} & {"selection", "selections"}}
     assert not found - known, f"kinds that feab/app/checks.py does not know: {sorted(found - known)}"

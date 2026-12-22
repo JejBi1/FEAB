@@ -28,9 +28,10 @@ _TYPES_MEMO: dict = {}
 
 def _types_cache_file() -> Path | None:
     """The cache file of `analysis_types` for these sources: the key hashes the path, size and time of every module of the feab
-    package (about 50 ms), so any change of the code makes a new file. None when no cache folder can be made."""
+    package (about 50 ms) and the code of the active optional modules, so any change of the code makes a new file. None when no
+    cache folder can be made."""
     import feab
-    from feab.kernel import cache_root
+    from feab import modules
     pkg = Path(feab.__file__).resolve().parent
     h = hashlib.sha256(f"{sys.version_info[:2]}|{pkg}".encode())
     for p in sorted(pkg.rglob("*.py")):
@@ -39,7 +40,9 @@ def _types_cache_file() -> Path | None:
         except OSError:
             continue
         h.update(f"{p.relative_to(pkg).as_posix()}|{st.st_size}|{st.st_mtime_ns};".encode())
-    folder = cache_root() / "FEAB" / "catalog"
+    for m in modules.active():
+        h.update(f"{m.name}|{modules.digest(m.name)};".encode())
+    folder = modules.cache_root() / "FEAB" / "catalog"
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError:

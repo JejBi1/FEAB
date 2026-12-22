@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from feab import modules
 from feab.app.checks import worst_level
 from feab.app.preview import cached_preview_of
 from feab.app.results_api import describe, with_csys
@@ -586,11 +587,12 @@ class MainWindow(QMainWindow):
                         ("Refine", [tool("error_estimate", "Error", "estimate"), tool("refine_hot_spots", "Refine", "refine"),
                                     tool("adapt_mesh", "Adaptive", "refine"),
                                     tool("convergence", "Convergence", "convergence")]),
-                        ("Assess", [tool("margins", "Margins", "margin"), tool("plasticity_assessment", "Plasticity", "plasticity"),
+                        ("Assess", [tool("plasticity_assessment", "Plasticity", "plasticity"),
                                     tool("en1990_combinations", "EN 1990", "combine"), tool("envelope", "Envelope", "envelope"),
                                     tool("assess_bolts", "Bolts", "bolt"), tool("assess_welds", "Welds", "weld"),
-                                    tool("bolt_margins", "Bolt margins", "bolt"), tool("steel_check", "Members", "steel"),
-                                    tool("crack_assessment", "Crack", "crack"), tool("sine_assessment", "Sine", "sine")]),
+                                    tool("steel_check", "Members", "steel"),
+                                    tool("crack_assessment", "Crack", "crack"), tool("sine_assessment", "Sine", "sine"),
+                                    *(tool(t.command, *t.ribbon) for t in modules.tools().values() if t.ribbon)]),
                         ("Output", [Item("report", "Report", "report", self.run_report),
                                     Item("screenshot", "PNG", "camera", lambda: self.export_screenshot(), "Screenshot (PNG)..."),
                                     Item("animation", "Animation", "film", lambda: self.export_animation()),
@@ -603,8 +605,8 @@ class MainWindow(QMainWindow):
             self._update_ribbon()
 
     def _ribbon_tool(self, cmd: str, label: str, icon: str) -> Item | None:
-        """A ribbon button that opens the dialog of a session command (its help is the tool tip); None for a command of an
-        optional module that is not installed (`margins` of feab-space)."""
+        """A ribbon button that opens the dialog of a session command (its help is the tool tip); None for a command that
+        does not exist here."""
         if cmd not in self._commands_meta:
             return None
         return Item(cmd, label, icon, lambda: self.open_tool_dialog(cmd), self._tool_title(cmd))
@@ -1083,35 +1085,32 @@ class MainWindow(QMainWindow):
         t = self.menuBar().addMenu("&Tools")
         t.addAction("&Calculators...", self.open_calculator_form)
         t.addSeparator()
-        mod_m = t.addMenu("&Model Setup")
-        avail = self.session.commands()                 # the optional modules bring commands of their own
-        gmat = tuple(c for c in ("gmat_orbit", "import_gmat") if c in avail)
-        for cmd in ("set_frame", "set_shell_layup", "set_case_category", "add_combination", "remove_combination", "set_memory_budget", *gmat):
-            mod_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
-        post_m = t.addMenu("&Post-processing")
-        for cmd in ("path_results", "section_force", "hotspots", "error_estimate", "plasticity_assessment", "en1990_combinations", "envelope"):
-            post_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
-        ass_m = t.addMenu("&Assessments")
-        fracture = ("stress_intensity",) if "stress_intensity" in avail else ()
-        for cmd in ("margins", "assess_bolts", "bolt_margins", "assess_welds", "steel_check", "crack_assessment", *fracture,
-                    "sine_assessment"):
-            if cmd not in avail:                        # margins, bolt_margins: the optional module feab-space
-                continue
-            ass_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
-        ver_m = t.addMenu("&Verification && Study")
-        ver_cmds = ["cross_check", "verification", "reproducibility", "convergence", "refine_hot_spots", "adapt_mesh",
-                    "parametric_study", "export_calculix", "import_calculix"]
-        for cmd in ("export_bdf", "compare_op2", "export_ansys", "compare_ansys"):
-            if cmd in avail:
-                ver_cmds.append(cmd)
-        for cmd in ver_cmds:
-            ver_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
-        self._busy_menus += [mod_m, post_m, ass_m, ver_m]
+        self._busy_menus += [self._tools_menu(t, title) for title in modules.MENUS]
+        t.addSeparator()
+        t.addAction("&Optional modules...", lambda: self.open_modules())
         hm = self.menuBar().addMenu("&Help")
         hm.addAction("&Tools...", lambda: self.open_tool_help())
         hm.addAction("&User guide", lambda: self.open_user_guide())
         hm.addAction("&Material library (ČSN, EN ...)", lambda: self.open_user_guide("04_calculators_materials.md"))
         hm.addAction("&Methods and theory", lambda: self.open_user_guide("", methods=True))
+
+    def _tools_menu(self, tools: QMenu, title: str) -> QMenu:
+        """One group of the menu Tools: the own commands, then those of the optional modules."""
+        own = {"Model Setup": ("set_frame", "set_shell_layup", "set_case_category", "add_combination", "remove_combination", "set_memory_budget"),
+               "Post-processing": ("path_results", "section_force", "hotspots", "error_estimate", "plasticity_assessment",
+                                   "en1990_combinations", "envelope"),
+               "Assessments": ("assess_bolts", "assess_welds", "steel_check", "crack_assessment", "sine_assessment"),
+               "Verification & Study": ("cross_check", "verification", "reproducibility", "convergence", "refine_hot_spots", "adapt_mesh",
+                                        "parametric_study", "export_calculix", "import_calculix")}[title]
+        menu = tools.addMenu("&" + title.replace("&", "&&"))
+        for cmd in (*own, *(x.command for x in modules.tools().values() if x.menu == title)):
+            menu.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
+        return menu
+
+    def open_modules(self) -> None:
+        """The list of the optional modules with their switches (menu Tools > Optional modules)."""
+        from feab.ui.modules_dialog import ModulesDialog
+        ModulesDialog(self).exec()
 
     def open_tool_help(self, cmd: str = "") -> None:
         """The help window of the tools (menu Help > Tools...)."""
@@ -2154,8 +2153,8 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _tool_title(cmd: str) -> str:
-        from feab.ui.tools_dialog import TOOL_TITLES
-        return TOOL_TITLES.get(cmd, cmd)
+        from feab.ui.tools_dialog import tool_title
+        return tool_title(cmd)
 
     def undo(self) -> bool:
         if self._job is not None or not self._undo_stack:

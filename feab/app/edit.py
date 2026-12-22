@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from feab.app.session import CommandError, Session, command
 from feab.model import DEFAULT_MESH, Analysis, Project, SchemaError, dump, field_role, load_feature
+from feab.model.schema import InactiveFeature
 
 
 # ------------------------------------------------------------------------------------------------ references
@@ -71,7 +72,7 @@ def _where(a: Analysis, domain: str, case: str, f) -> str:
 
 
 def _selection_refs(project: Project, name: str) -> list[_Ref]:
-    refs = []
+    refs = _inactive_refs(project, name)
     for a in project.analyses:
         for domain, case, lst, f in a.feature_slots():
             for fld in dataclasses.fields(f):
@@ -118,7 +119,7 @@ def _material_refs(project: Project, name: str) -> list[_Ref]:
 
 
 def _csys_refs(project: Project, name: str) -> list[_Ref]:
-    refs = []
+    refs = _inactive_refs(project, name)
     for m in project.materials:
         if m.orientation == name:
             refs.append(_Ref(f"material {m.name!r}: orientation", lambda new, m=m: setattr(m, "orientation", new),
@@ -133,7 +134,7 @@ def _csys_refs(project: Project, name: str) -> list[_Ref]:
 
 
 def _analysis_refs(project: Project, name: str) -> list[_Ref]:
-    refs = []
+    refs = _inactive_refs(project, name)
     for a in project.analyses:
         if a.name == name:
             continue
@@ -154,7 +155,7 @@ def _analysis_refs(project: Project, name: str) -> list[_Ref]:
 def _case_refs(project: Project, analysis: str, case: str) -> list[_Ref]:
     """Where a load case of an analysis is named: the preload case of its bolts, the load_case / case fields of the features
     of analyses that take their results, the setting base_case, the step sequence of a nonlinear analysis."""
-    refs = []
+    refs = _inactive_refs(project, case)
     a = project.analysis(analysis)
     for b in project.analyses:
         for domain, c, lst, f in b.feature_slots():
@@ -180,6 +181,15 @@ def _case_refs(project: Project, analysis: str, case: str) -> list[_Ref]:
             a.settings["sequence"] = ", ".join(out)
         refs.append(_Ref(f"analysis {a.name!r}: setting sequence", _seq, lambda: _seq(None)))
     return refs
+
+
+def _inactive_refs(project: Project, name: str) -> list[_Ref]:
+    """The inactive features (of a missing optional module) whose data hold the text `name`: what the field means is not known
+    here, so it cannot be rewritten; the feature can be removed."""
+    def holds(v) -> bool:
+        return v == name or (isinstance(v, dict) and any(map(holds, v.values()))) or (isinstance(v, list) and any(map(holds, v)))
+    return [_Ref(f"{_where(a, domain, case, f)} (inactive: its optional module is missing)", None, lambda lst=lst, f=f: _drop_from(lst, f))
+            for a in project.analyses for domain, case, lst, f in a.feature_slots() if isinstance(f, InactiveFeature) and holds(f.data)]
 
 
 def _use_refs(cmd: str, what: str, name: str, refs: list[_Ref], force: bool) -> list[str]:

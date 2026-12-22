@@ -19,6 +19,7 @@ from typing import Any, Callable
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
+from feab import modules
 from feab.app.session import CommandError, Session
 from feab.model import (DEFAULT_MESH, CoordinateSystem, Geometry, MeshSettings, SchemaError, Selection, describe, dump, load,
                         load_feature)
@@ -456,7 +457,10 @@ class Inspector(QWidget):
 
     def _edit_analysis(self, kind: str, key: Any) -> None:
         a = self.session.project_data().analysis(key)
-        meta = self.analysis_types()["types"][a.type]
+        meta = self.analysis_types()["types"].get(a.type)
+        if meta is None:                                     # the type of a missing optional module
+            self._inactive_page(i18n.tr("Analysis {name} ({type})", name=key, type=a.type), a.type)
+            return
 
         def build():
             p = self.session.project_data()
@@ -491,6 +495,10 @@ class Inspector(QWidget):
             return "add", "analysis", v["name"]
         self._set_page(build(), "New analysis", "The settings come after it is added.", apply)
 
+    def _inactive_page(self, title: str, kind: str) -> None:
+        """A part of the project whose optional module is missing: shown with the reason, not editable (it can be removed)."""
+        self._set_page(None, title, modules.missing_text(repr(kind), self.session.project_data().modules.get(kind, "")), None)
+
     # -- features
     def _feature_state(self, kind: str, key: Any) -> tuple[str, str, int, Any]:
         """(analysis, case, index, feature) of a support / load / connection / probe item."""
@@ -502,6 +510,9 @@ class Inspector(QWidget):
     def _edit_feature(self, kind: str, key: Any) -> None:
         analysis, case, index, f = self._feature_state(kind, key)
         domain = "probe" if kind == "probe" else kind
+        if f.KIND not in self._fschemas:                     # a feature of a missing optional module
+            self._inactive_page(f"{f.KIND} ({i18n.tr(kind)})", f.KIND)
+            return
 
         def build():
             cur = self._feature_state(kind, key)[3]
@@ -521,7 +532,9 @@ class Inspector(QWidget):
         p = self.session.project_data()
         a = p.analysis(analysis)
         atypes = self.analysis_types()["types"]
-        meta = atypes[a.type]
+        meta = atypes.get(a.type)
+        if meta is None:
+            return []
         src = a.links.get(meta.get("shell_basis", ""))             # a response on a shell_modal basis takes shell features
         on_shell = any(x.name == src and x.type == "shell_modal" for x in p.analyses)
         physics = "shell" if on_shell else meta["physics"]         # as feab.analyses.physics_of, without loading the solver

@@ -88,6 +88,9 @@ pip install -e modules/feab-space     # spacecraft: orbital heating, the orbit f
 pip install -e modules/feab-fracture   # J and K_I, K_II, K_III of a meshed crack
 ```
 
+The menu **Tools > Optional modules** lists the installed modules and switches them off. A project that uses a missing module
+still opens; what belongs to the module stays in the file, inactive.
+
 ## Usage
 
 ### Command Line
@@ -176,6 +179,7 @@ Automated tests (`tests/test_layers.py`, `tests/test_architecture.py`) enforce t
 - **No upward imports in `app`:** Commands that require higher layers (such as `report`) register through `feab/app/extensions.py`.
 - **Public session API only:** `feab/ui` and `feab/report` access the session only through `Session.run(...)` and documented read methods.
 - **No cross-package private imports:** Modules never import `_private` names from other packages.
+- **Optional modules:** a package in `modules/` describes itself by one `MODULE` object (`feab/modules.py`). The core names no module, a module imports only the names listed in `tests/test_module_interface.py` and never another module.
 - **Single source of result summaries:** UI panels, MCP tools, and reports read extremes, reactions, safety factors, and modes from `result_overview`.
 - **No duplicate commands or dead code:** Duplicate `@command` names fail on import, and `vulture` checks for unused code.
 

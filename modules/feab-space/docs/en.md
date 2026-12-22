@@ -10,9 +10,10 @@ Optional FEAB module with what a spacecraft structure needs and the usual calcul
 | Bolt margins by ECSS-E-HB-32-23 | `bolt_margins` | Results > Assess > Bolt margins; Tools > Assessments |
 
 Install into the environment of FEAB: `pip install -e modules/feab-space` (ZIP: `"Install FEAB.bat" --modules space`). The
-`.exe` and `.run` setups contain the module. FEAB finds it through the entry point groups `feab.modules` (the commands) and
-`feab.features` (the load `orbit_load`). Without the module these commands are not in the window, MCP or the command line. A
-project with an `orbit_load` does not open without the module; the message names the missing module.
+`.exe` and `.run` setups contain the module. FEAB finds it through the entry point `feab.modules`; the window switches
+it off (Tools > Optional modules). Without the module these commands are not in the window, MCP or the command line. A project
+with an `orbit_load` still opens: the load stays in it, inactive, and its analysis is not solved. Help of the tools:
+[tools_en.md](tools_en.md).
 
 Code: `modules/feab-space/feab_space/` (`orbit_load.py` the load, `orbit_heat.py` its numerics, `margins.py`,
 `bolt_margins.py`, `gmat_reader.py` the report reader, `gmat_orbit.py` the orbit, `commands.py` the commands). Tests:

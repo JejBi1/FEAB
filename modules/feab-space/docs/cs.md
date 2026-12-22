@@ -10,9 +10,10 @@ Volitelný modul FEABu s tím, co potřebuje kosmická konstrukce a co běžný 
 | Rezervy šroubů podle ECSS-E-HB-32-23 | `bolt_margins` | Výsledky > Posoudit > Rezervy šroubů; Tools > Assessments |
 
 Instalace do prostředí FEABu: `pip install -e modules/feab-space` (ZIP: `"Install FEAB.bat" --modules space`). Instalátory
-`.exe` a `.run` modul obsahují. FEAB ho najde podle skupin vstupních bodů `feab.modules` (příkazy) a `feab.features`
-(zatížení `orbit_load`). Bez modulu tyto příkazy v okně, MCP ani příkazové řádce nejsou. Projekt se zatížením
-`orbit_load` se bez modulu neotevře; hláška řekne, který modul chybí.
+`.exe` a `.run` modul obsahují. FEAB ho najde podle vstupního bodu `feab.modules`; vypnout ho jde v okně
+(Nástroje > Volitelné moduly). Bez modulu tyto příkazy v okně, MCP ani příkazové řádce nejsou. Projekt se zatížením
+`orbit_load` se otevře i bez modulu: zatížení v něm zůstane, ale je neaktivní a jeho analýza se nespočítá. Nápověda
+k nástrojům: [tools_cs.md](tools_cs.md).
 
 Kód: `modules/feab-space/feab_space/` (`orbit_load.py` zatížení, `orbit_heat.py` jeho numerika, `margins.py`,
 `bolt_margins.py`, `gmat_reader.py` čtení reportu, `gmat_orbit.py` dráha, `commands.py` příkazy). Testy:

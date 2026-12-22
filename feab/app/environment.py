@@ -36,8 +36,9 @@ def _git_commit() -> str | None:
 
 
 def environment() -> dict:
-    """{'feab', 'feab_commit', 'python', 'platform', 'packages': {name: version | None}, 'calculix': {...} | None}."""
+    """{'feab', 'feab_commit', 'modules': {optional module: hash of its code}, 'python', 'platform', 'packages': {name: version | None}, 'calculix': {...} | None}."""
     import feab
+    from feab import modules
     pk = {}
     for name in PACKAGES:
         try:
@@ -50,7 +51,8 @@ def environment() -> dict:
         ccx = version_info(exe) if exe is not None else None
     except Exception:                                          # noqa: BLE001 - a missing or broken ccx is just "none"
         ccx = None
-    return {"feab": feab.__version__, "feab_commit": _git_commit(), "python": sys.version.split()[0],
+    return {"feab": feab.__version__, "feab_commit": _git_commit(),
+            "modules": {m.name: modules.digest(m.name) for m in modules.active()}, "python": sys.version.split()[0],
             "platform": platform.platform(), "packages": pk,
             "calculix": {"version": ccx["version"], "exe": ccx["exe"]} if ccx else None}
 

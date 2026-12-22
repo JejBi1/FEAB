@@ -15,6 +15,8 @@ Package map (imports only go downwards in this list; `tests/test_layers.py` chec
     feab.report     calculation report (HTML / PDF); draws with the scene of the window; its `report` command is loaded by feab.app
     feab.cli        command line
 
+Beside the list: feab.plugins loads the features of `feab_plugins`, feab.modules the optional modules (`modules/`).
+
 Units everywhere: mm, N, t, s, MPa.
 """
 __version__ = "0.1.0.dev0"
