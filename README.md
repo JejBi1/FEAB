@@ -4,10 +4,26 @@
 
 FEAB is a finite element analysis program in Python. One project model connects geometry, meshes, materials, linked analyses, and engineering checks. You can run FEAB from the desktop window, the command line, or the Model Context Protocol (MCP) server.
 
+![FEAB window: a mode shape of an L-bracket](docs/images/window_results.png)
+
+*The third natural vibration mode of the example L-bracket. The deformation is scaled.*
+
+**Contents:** [Screenshots](#screenshots) · [Workflow](#workflow) · [Analysis types](#analysis-types) · [Installation](#installation) · [Usage](#usage) · [Architecture](#architecture) · [Tests](#tests-and-verification) · [Plugin example](#plugin-example)
+
 - Step-by-step user guide (English and Czech): [docs/guide/README.md](docs/guide/README.md)
 - Method reference (English and Czech): [docs/methods/README.md](docs/methods/README.md)
 - Benchmark verification: [docs/verification/en.md](docs/verification/en.md)
 - MCP server guide: [docs/mcp/en.md](docs/mcp/en.md)
+
+## Screenshots
+
+| Analysis Schematic: linked analyses on one model | Setup: supports and loads on the mesh |
+|---|---|
+| [![Analysis Schematic](docs/images/window_schematic.png)](docs/images/window_schematic.png) | [![Setup](docs/images/window_setup.png)](docs/images/window_setup.png) |
+| The temperatures of the transient heat analysis A load the static analysis B. | Each support and load has its colour and symbol in the view. |
+| **Results in the dark theme** | **Calculators with a live schematic** |
+| [![Results in the dark theme](docs/images/window_results_dark.png)](docs/images/window_results_dark.png) | [![Shaft calculator](docs/images/window_calculator.png)](docs/images/window_calculator.png) |
+| Extremes, reactions and safety factors are in the table below the view. | Shaft strength and fatigue after DIN 743: the drawing follows the input. |
 
 ## Workflow
 
@@ -63,11 +79,8 @@ FEAB requires Python 3.11 or newer, `numpy`, `scipy`, `numba`, and `gmsh`. Insta
 
 ### Windows
 
-1. Double-click `Install FEAB.bat` (no administrator rights required).
-   The script finds Python 3.11+, creates `.venv`, installs FEAB with the `ui`, `mcp`, and `direct` extras, and creates desktop and Start menu shortcuts.
-2. To build a portable source archive, run `python installer/package.py`.
-3. To build an offline Windows setup executable (Inno Setup 6), run `python installer/build_exe.py`.
-4. To remove the virtual environment and shortcuts, run `Uninstall FEAB.bat`.
+- **Offline setup:** run `FEAB-Setup-<version>-<commit>.exe` from [Releases](https://github.com/JejBi1/FEAB/releases). It holds its own Python and all libraries, and needs no internet and no administrator rights.
+- **From the source:** double-click `Install FEAB.bat`. The script finds Python 3.11+, creates `.venv`, installs FEAB with the `ui`, `mcp`, and `direct` extras, and creates desktop and Start menu shortcuts. `Uninstall FEAB.bat` removes them.
 
 ### Linux
 
@@ -76,19 +89,29 @@ bash installer/install_linux.sh
 ```
 
 The installer creates `.venv`, installs launchers (`feab-cli`, `feab-ui`, `feab-mcp`), and checks system libraries for Gmsh and CalculiX.
+An offline setup for Linux (`sh FEAB-Setup-<version>-<commit>-linux-x86_64.run`, glibc 2.34 or newer) can be built from the source.
+
+### Build the Setups
+
+```bash
+python installer/build_exe.py      # Windows .exe (needs Inno Setup 6)
+python installer/build_linux.py    # Linux .run (on Windows through WSL)
+python installer/package.py        # ZIP with the source
+```
 
 ### Optional Modules
 
-Install the optional modules (solver cross-checks, spacecraft, fracture mechanics, fatigue, machine parts) into the environment when needed:
+| Module | Adds | Installed by default |
+|---|---|---|
+| `feab-fracture` | J and K along a meshed crack, crack assessment (BS 7910, Paris) | yes |
+| `feab-fatigue` | Fatigue of an FE result, calculator of the fatigue life | yes |
+| `feab-machine` | Calculators of machine parts: shaft, bearing, key, spring, flange and others | yes |
+| `feab-space` | Spacecraft: orbital heating, the orbit from GMAT, ECSS margins of safety | yes |
+| `feab-nastran` | Cross-check with Nastran: bulk data export, OP2 comparison | no |
+| `feab-ansys` | Cross-check with Ansys: Mechanical APDL input, comparison of the results | no |
 
-```bash
-pip install -e modules/feab-nastran
-pip install -e modules/feab-ansys     # input for Ansys Mechanical APDL and the comparison of its results
-pip install -e modules/feab-space     # spacecraft: orbital heating, the orbit from GMAT, ECSS margins of safety
-pip install -e modules/feab-fracture   # J and K of a meshed crack, crack assessment (BS 7910, Paris)
-pip install -e modules/feab-fatigue    # fatigue of an FE result and the calculator of the fatigue life
-pip install -e modules/feab-machine    # calculators of machine parts: shaft, bearing, key, spring, flange ...
-```
+The setups and install scripts install the default modules; `--modules nastran,ansys` of the scripts adds others. With `pip`, install a module from
+its folder, for example `pip install -e modules/feab-nastran`.
 
 The menu **Tools > Optional modules** lists the installed modules and switches them off. A project that uses a missing module
 still opens; what belongs to the module stays in the file, inactive.
@@ -113,7 +136,7 @@ You can also pack a project with its CAD files into one ZIP archive (`feab pack`
 Run `python -m feab ui` (requires `feab[ui]`). Every UI action calls the public session commands.
 
 - **Start page and schematic:** Open recent files, launch solved gallery examples, or manage geometry, meshes, and linked analyses on the Analysis Schematic.
-- **Model tree and inspector:** Add and edit materials (68-grade international library), coordinate systems, face/edge/point selections, meshes, supports, loads, connections, and probes.
+- **Model tree and inspector:** Add and edit materials (library of 314 entries: 80 international ones and 157 Czech steel grades in their heat treatment states), coordinate systems, face/edge/point selections, meshes, supports, loads, connections, and probes.
 - **3D viewer and results:** Inspect deformed shapes, principal stresses, coordinate-system components, section planes, 12-band adjustable legends, value filters, side-by-side comparisons, time or load-path animations, and curve plots.
 - **Calculators and editors:** Use visual editors for 3D frames (including curved members and EN section sketches) and composite layups, or open the calculator window (`Tools > Calculators`).
 - **Reports and export:** Generate self-contained HTML, PDF, or Word (`DOCX`) calculation reports, and export PNG, animated GIF, CSV, or ParaView `VTU` files.
@@ -138,7 +161,71 @@ Standard I/O client configuration:
 
 For HTTP transport, run `python -m feab.mcp --transport streamable-http --port 8767`. Non-loopback hosts require `--token` or `FEAB_MCP_TOKEN`.
 
-## Package Layout
+## Architecture
+
+### Overview
+
+The desktop window, the MCP server, the command line and Python scripts are four ways to one `Session`. It holds the project,
+knows what is out of date, and runs the same commands for all of them.
+
+```mermaid
+flowchart TB
+    UI["Desktop window<br/>feab.ui"] --> SES
+    MCP["MCP server<br/>feab.mcp"] --> SES
+    CLI["Command line<br/>feab.cli"] --> SES
+    PY["Python scripts"] --> SES
+    MOD["Optional modules<br/>modules/feab-*"] -.->|extend| SES
+    SES["<b>Session</b>: commands, cache, states<br/>feab.app"]
+    SES --> PRJ["Project and plugins<br/>feab.model, feab_plugins"]
+    SES --> CAL["Calculators<br/>feab.analytic"]
+    SES --> MSH["Mesh worker: Gmsh<br/>feab.mesh"]
+    SES --> WRK["Compute worker<br/>feab.analyses, feab.kernel"]
+    SES --> REP["Reports<br/>feab.report"]
+    WRK --> CCX["CalculiX<br/>feab.backends"]
+    classDef process fill:#fff3e0,stroke:#d97706,color:#1f2937
+    classDef core fill:#dbeafe,stroke:#2b6cb0,color:#1f2937
+    class MSH,WRK,CCX process
+    class SES core
+```
+
+The orange boxes run in their own processes. When one of them fails, runs out of memory or is cancelled, the
+window and the open project stay.
+
+### From the Project to the Results
+
+```mermaid
+flowchart TB
+    CAD["Geometry<br/>STEP, IGES, BREP"] --> MESH["Mesh<br/>tet10, tri6, hex20"]
+    MESH --> DM["Discrete model"]
+    SET["Materials, supports,<br/>loads, connections"] --> DM
+    DM -->|"linear, thermal, dynamic"| INT["Built-in kernel<br/>Numba, rslab"]
+    DM -->|"plasticity, contact, hex20"| CCX["CalculiX"]
+    INT --> RES["Results<br/>stress, reactions, equilibrium"]
+    CCX --> RES
+    RES -.->|"linked analysis:<br/>temperatures, modes, stresses"| DM
+    RES --> CHECK["Checks<br/>bolts, welds, steel, fatigue, cracks"]
+    RES --> OUT["Window, report, export"]
+    CHECK --> OUT
+```
+
+Every analysis starts from the same discrete model. The cache keeps meshes and results under a hash of their input, so a change
+marks only the affected analyses as out of date. Frame analyses need no mesh and go from the project straight to their solver.
+
+### Layers
+
+A package imports only from its own layer or from a layer below it. `tests/test_layers.py` checks this.
+
+```mermaid
+flowchart TB
+    A["<b>Access</b><br/>cli → report → ui → mcp"] --> B["<b>Session</b><br/>app"]
+    B --> C["<b>Analyses</b><br/>analyses → backends"]
+    C --> D["<b>Results</b><br/>post"]
+    P["<b>Plugins</b><br/>feab_plugins"] --> D
+    D --> E["<b>Numerics</b><br/>discrete → kernel → mesh"]
+    E --> F["<b>Data and formulas</b><br/>analytic → model"]
+```
+
+### Package Layout
 
 | Package | Purpose |
 |---|---|
@@ -157,6 +244,18 @@ For HTTP transport, run `python -m feab.mcp --transport streamable-http --port 8
 | `feab_plugins/` | Built-in load, support, mass, contact, bolt, weld, probe, and submodel feature plugins. |
 | `modules/` | Optional plugin packages (`feab-nastran`, `feab-ansys`, `feab-space`, `feab-fracture`, `feab-fatigue`, `feab-machine`). |
 
+### Architecture Rules
+
+Automated tests (`tests/test_layers.py`, `tests/test_architecture.py`) enforce these rules:
+
+- **Strict layer order:** `model` -> `analytic` -> `mesh` -> `kernel` -> `discrete` -> `post` -> `backends` -> `analyses` -> `app` -> `mcp` -> `ui` -> `report` -> `cli`. A module can only import from its own layer or a lower layer. `feab_plugins` sits above `post` and below `analyses`.
+- **No upward imports in `app`:** Commands that require higher layers (such as `report`) register through `feab/app/extensions.py`.
+- **Public session API only:** `feab/ui` and `feab/report` access the session only through `Session.run(...)` and documented read methods.
+- **No cross-package private imports:** Modules never import `_private` names from other packages.
+- **Optional modules:** a package in `modules/` describes itself by one `MODULE` object (`feab/modules.py`). The core names no module, a module imports only the names listed in `tests/test_module_interface.py` and never another module.
+- **Single source of result summaries:** UI panels, MCP tools, and reports read extremes, reactions, safety factors, and modes from `result_overview`.
+- **No duplicate commands or dead code:** Duplicate `@command` names fail on import, and `vulture` checks for unused code.
+
 ## Tests and Verification
 
 ```bash
@@ -172,18 +271,6 @@ python -c "from feab.app import Session; print(Session(in_process=True).run('ver
 
 The mesh studies and the comparison with public verification manuals of commercial solvers are in
 [`docs/verification/en.md`](docs/verification/en.md) (Czech: [`docs/verification/cs.md`](docs/verification/cs.md)).
-
-## Architecture Rules
-
-Automated tests (`tests/test_layers.py`, `tests/test_architecture.py`) enforce these rules:
-
-- **Strict layer order:** `model` -> `analytic` -> `mesh` -> `kernel` -> `discrete` -> `post` -> `backends` -> `analyses` -> `app` -> `mcp` -> `ui` -> `report` -> `cli`. A module can only import from its own layer or a lower layer. `feab_plugins` sits above `post` and below `analyses`.
-- **No upward imports in `app`:** Commands that require higher layers (such as `report`) register through `feab/app/extensions.py`.
-- **Public session API only:** `feab/ui` and `feab/report` access the session only through `Session.run(...)` and documented read methods.
-- **No cross-package private imports:** Modules never import `_private` names from other packages.
-- **Optional modules:** a package in `modules/` describes itself by one `MODULE` object (`feab/modules.py`). The core names no module, a module imports only the names listed in `tests/test_module_interface.py` and never another module.
-- **Single source of result summaries:** UI panels, MCP tools, and reports read extremes, reactions, safety factors, and modes from `result_overview`.
-- **No duplicate commands or dead code:** Duplicate `@command` names fail on import, and `vulture` checks for unused code.
 
 ## Plugin Example
 
