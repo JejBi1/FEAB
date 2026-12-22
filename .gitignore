@@ -31,3 +31,8 @@ modules/feab-abaqus/
 
 # Internal tutorial video (not published)
 docs/guide/video/
+
+# Private calculations (not published)
+/vypocty/
+/revize/
+*.feabres
