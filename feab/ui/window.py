@@ -24,7 +24,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMenu,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -49,7 +48,7 @@ from feab.model import DEFAULT_MESH, SchemaError, dump
 from feab.ui.animation import AnimationBar, ResultAnimation
 from feab.ui.checks_dialog import CheckDialog
 from feab.ui.compare import CompareView, common_range
-from feab.ui.dialogs import modal
+from feab.ui.dialogs import QMessageBox, modal          # plain text: names and errors come from project files
 from feab.ui.display_panel import ResultDisplay
 from feab.ui.inspector import FEATURE_KINDS, Inspector
 from feab.ui.jobs import Job, JobBar, JobResult
@@ -60,6 +59,7 @@ from feab.ui.projectfile import RecentFiles, project_signature
 from feab.ui.report_dialog import ReportDialog
 from feab.ui.results_panel import ResultsPanel
 from feab.ui.ribbon import Item, Ribbon, availability
+from feab.ui.richtext import literal
 from feab.ui import i18n, theme
 from feab.ui.calc_window import CalculatorDialog
 from feab.ui.scene import frame_lines, probe_text, selection_faces, setup_markers, surface_triangles
@@ -275,6 +275,7 @@ class MainWindow(QMainWindow):
         self.btn_pick_sel.setEnabled(False)
         self.btn_pick_sel.clicked.connect(self._selection_from_picked)
         self.lbl_pick = QLabel("Click a face to pick (Shift adds)")
+        self.lbl_pick.setTextFormat(Qt.TextFormat.PlainText)            # part names come from the STEP file
         self.cmb_pick = QComboBox()
         for mode, text in (("face", "Faces"), ("edge", "Edges"), ("point", "Points")):
             self.cmb_pick.addItem(i18n.tr(text), mode)
@@ -1151,7 +1152,7 @@ class MainWindow(QMainWindow):
         paths = self.recent.paths()
         for i, p in enumerate(paths):
             act = QAction(f"&{i + 1}  {Path(p).name}", self)
-            act.setToolTip(p)
+            act.setToolTip(literal(p))
             act.setStatusTip(p)
             act.triggered.connect(lambda _=False, q=p: self.open_recent(q))
             self.menu_recent.addAction(act)
@@ -1619,7 +1620,8 @@ class MainWindow(QMainWindow):
         """"Mesh" works on the active mesh (named on the button), "Mesh all" on every named mesh."""
         name = self._active_mesh or DEFAULT_MESH
         self.btn_mesh.setText(i18n.tr("Mesh '{name}'", name=name))
-        self.btn_mesh.setToolTip(i18n.tr("Mesh the active mesh {name!r} (select another mesh or analysis in the tree to change it)", name=name))
+        self.btn_mesh.setToolTip(literal(i18n.tr("Mesh the active mesh {name!r} (select another mesh or analysis in the tree to change it)",
+                                                 name=name)))
         n = len(self._project().mesh_names())
         self.btn_mesh_all.setText(i18n.tr("Mesh all ({n})", n=n))
         self.btn_mesh_all.setToolTip(i18n.tr("Mesh every named mesh of the project, one after the other"))
@@ -2143,6 +2145,7 @@ class MainWindow(QMainWindow):
         if not path:
             path, _ = QFileDialog.getSaveFileName(self, i18n.tr("Export results ({fmt})", fmt=fmt.upper()), self._default_path(f".{fmt}"),
                                                   f"{fmt.upper()} (*.{fmt})")
+            path = self._with_suffix(path, f".{fmt}", (f".{fmt}",)) if path else ""     # the command takes .csv / .vtu only
             if not path:
                 return None
         out: dict = {}

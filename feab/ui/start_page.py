@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QListWi
 
 from feab import modules
 from feab.ui import i18n
+from feab.ui.richtext import literal
 
 GALLERY = Path(__file__).resolve().parents[2] / "examples" / "gallery"
 CARD = QSize(260, 162)                    # picture size of a card (the pictures are 400 x 250)
@@ -159,7 +160,7 @@ class StartPage(QWidget):
         self.recent.clear()
         for p in paths:
             it = QListWidgetItem(Path(p).name.removesuffix(".json").removesuffix(".feab"), self.recent)
-            it.setToolTip(p)
+            it.setToolTip(literal(p))
             it.setData(Qt.ItemDataRole.UserRole, p)
         if not paths:
             it = QListWidgetItem(i18n.tr("(none)"), self.recent)

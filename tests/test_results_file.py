@@ -205,6 +205,31 @@ def test_a_damaged_results_file_is_a_command_error(tmp_path):
     s.close()
 
 
+def test_the_arrays_of_all_members_count_together(tmp_path, monkeypatch):
+    s = project(tmp_path)
+    s.run("solve", analysis="Static")
+    f = s.run("save_results")["path"]
+    sizes = []
+    real = rf._check_npz
+    monkeypatch.setattr(rf, "_check_npz", lambda *a: sizes.append(real(*a)) or sizes[-1])
+    s.run("load_results")                                  # as saved: fine
+    assert len(sizes) == 2                                 # the mesh and the result
+    monkeypatch.setattr(rf, "_check_members", lambda *a: None)
+    monkeypatch.setattr(rf, "MAX_RATIO", 0)
+    monkeypatch.setattr(rf, "BIG", max(sizes))             # each member within, together over
+    with pytest.raises(CommandError, match="GB of arrays"):
+        s.run("load_results", path=f)
+    monkeypatch.undo()
+    from feab.mesh import Mesh
+
+    def broken(path):
+        raise MemoryError
+    monkeypatch.setattr(Mesh, "load", broken)
+    with pytest.raises(CommandError, match="not a readable results file .MemoryError"):
+        s.run("load_results")
+    s.close()
+
+
 def test_unpacking_refuses_entries_outside_the_folder(tmp_path):
     bad = tmp_path / "bad.feabpack.zip"
     with zipfile.ZipFile(bad, "w") as z:

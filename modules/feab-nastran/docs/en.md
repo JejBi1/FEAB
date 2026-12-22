@@ -8,11 +8,13 @@ Code: the optional module `feab-nastran` (`modules/feab-nastran/feab_nastran/`: 
 ## What you need
 
 - To write a bulk data file (BDF): nothing more than FEAB.
-- To read an OP2 file: the package pyNastran (BSD-3 licence, compatible with GPL-3.0-or-later). Install it with
-  `pip install pyNastran` or `pip install feab[nastran]`. FEAB imports it only when it reads an OP2 file. If it is
-  not installed, the command stops with a message that gives the install command.
+- To read an OP2 file: the package pyNastran (BSD-3 licence, compatible with GPL-3.0-or-later). The installation of this
+  module brings it (`"Install FEAB.bat" --modules nastran`, or `pip install -e modules/feab-nastran` in the FEAB
+  environment); alone: `pip install pyNastran` in the FEAB environment. FEAB imports it only when it reads an OP2 file.
+  If it is not installed, the command stops with a message that gives the install command.
 - To solve the BDF without NX: MYSTRAN (MIT licence). FEAB does not ship it. FEAB finds it from the environment
-  variable `FEAB_MYSTRAN`, then `tools/mystran/mystran[.exe]` (in the FEAB folder or its parent folder), then `PATH`.
+  variable `FEAB_MYSTRAN`, then `tools/mystran/mystran[.exe]` (in the FEAB folder), then `PATH` (folders given by a full
+  path only, never the working folder).
 
 ## Session commands
 

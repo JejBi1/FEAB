@@ -13,6 +13,7 @@ ends of the wedges padded with -1) instead of tets and tris (`hex_mesh`).
 from __future__ import annotations
 
 import json
+import os
 import sys
 
 import numpy as np
@@ -453,6 +454,9 @@ def import_geometry(gmsh, g: dict) -> None:
         from feab.mesh.from_mesh import solid_from_mesh
         return solid_from_mesh(gmsh, g["path"], float(g.get("feature_angle", 40.0)))
     if g["kind"] == "step":
+        from feab.model.project import CAD_FORMATS
+        if os.path.splitext(g["path"])[1].lower() not in CAD_FORMATS:     # OCC readers only, never a Gmsh script
+            raise ValueError(f"{g['path']}: a CAD file must be {', '.join(CAD_FORMATS)}")
         occ.importShapes(g["path"], highestDimOnly=False)
     else:
         for b in g["boxes"]:
@@ -515,7 +519,8 @@ def main(job_path: str) -> int:
 
     job = json.loads(open(job_path, encoding="utf-8").read())
     g, s = job["geometry"], job["settings"]
-    gmsh.initialize(["-noenv"], readConfigFiles=False)
+    from feab.mesh import GMSH_ARGV
+    gmsh.initialize(GMSH_ARGV, readConfigFiles=False)
     try:
         gmsh.option.setNumber("General.Terminal", 1)
         gmsh.option.setNumber("General.NumThreads", max(1, int(s.get("threads", 1))))

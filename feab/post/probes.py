@@ -226,7 +226,16 @@ def save_arrays(items: dict, prefix: str = "pr") -> tuple[dict, list]:
 
 
 def load_arrays(z, meta: list | None, prefix: str = "pr") -> dict:
-    return {nm: {k: z[f"{prefix}{i}__{k}"] for k in keys} for i, (nm, keys) in enumerate(meta or [])}
+    """{name: {key: array}} of `save_arrays`. The meta list must name each array of the file at most once (ValueError):
+    a list from a damaged or crafted file could otherwise make it read one array again and again."""
+    files, out = set(z.files), {}
+    for i, entry in enumerate(meta or []):
+        if not (isinstance(entry, list) and len(entry) == 2 and isinstance(entry[0], str) and isinstance(entry[1], list)
+                and all(isinstance(k, str) for k in entry[1]) and len(set(entry[1])) == len(entry[1])
+                and {f"{prefix}{i}__{k}" for k in entry[1]} <= files):
+            raise ValueError(f"the list of the arrays {prefix} does not fit the file")
+        out[entry[0]] = {k: z[f"{prefix}{i}__{k}"] for k in entry[1]}
+    return out
 
 
 def _r(x) -> float | None:

@@ -35,7 +35,7 @@ def export_ansys(self: Session, analysis: str, path: str, modes: int = 0) -> dic
     setting, plus 6 for a free body. Returns what was written."""
     from feab_ansys import apdl
     a, dm, _ = _model(self, analysis, "export_ansys", solve=False)
-    p = _path(self, path)
+    p = self.output_path(path, (".inp", ".dat"), "export_ansys")   # not .ans or .mac: Ansys runs start.ans by itself
     p.parent.mkdir(parents=True, exist_ok=True)
     try:
         if KINDS[a.type] == "static":

@@ -21,20 +21,26 @@
 3. Uninstall: **Settings > Apps > FEAB**. Your projects outside the install folder stay.
 
 `python installer\build_exe.py` (needs Inno Setup 6) builds the setup into `dist\FEAB-Setup-<version>-<commit>.exe`.
-The libraries have the versions of the development `.venv`. Of the optional modules (`modules/`) the setup
+It holds the FEAB files that git tracks (`--include-untracked` adds new files). The libraries have the versions of the
+development `.venv`. Of the optional modules (`modules/`) the setup
 installs `feab-fracture` (cracks), `feab-space` (spacecraft: orbital heating, GMAT, ECSS margins), `feab-fatigue` (fatigue) and
 `feab-machine` (calculators of machine parts), not the Nastran and Ansys cross-checks; `--modules` chooses others.
 **Tools > Optional modules** switches a module off (from the next start).
 
 ## Install from the ZIP
 
-1. Unpack FEAB into the folder where it stays (for example `C:\FEAB`). The installation puts everything into this folder.
+1. Unpack FEAB into the folder where it stays, in your user folder (for example `%LOCALAPPDATA%\Programs\FEAB`). The
+   installation puts everything into this folder. Do not use a new folder in the root of a drive: other users of the
+   computer can change the files there, and their code then runs as you. The installer warns about a folder outside
+   your user folder.
 2. Double-click `Install FEAB.bat`.
 3. Wait until the script writes `FEAB is installed`. The script:
    - finds Python (the `py` launcher, `python` on PATH, or the usual user folders),
    - makes the virtual environment `.venv` in the FEAB folder,
    - installs FEAB with the window and the MCP server, then the direct solver rslab (`--extras ui,mcp,direct`; when
      rslab cannot be installed FEAB solves with SciPy and the installer says so),
+   - installs the tested versions of the libraries (`.github/constraints.txt`); a Python that has no package of such
+     a version (a newer Python) gets the newest versions, with a warning,
    - writes the launchers `FEAB.bat` (window), `FEAB MCP.bat` (MCP server), `FEAB shell.bat` (a console in the environment)
      and shortcuts in the Start menu and on the desktop,
    - checks that Gmsh starts and prints the solver and which CalculiX and MYSTRAN it found.
@@ -63,8 +69,9 @@ Uninstall: `Uninstall FEAB.bat` removes `.venv`, the launchers and the shortcuts
 2. Run `bash FEAB/installer/install_linux.sh`. The script:
    - finds Python 3.11 or newer (`python3.13` ... `python3`, or `FEAB_PYTHON=/path/python`),
    - makes `.venv` in the FEAB folder; a Python without `ensurepip` (Debian and Ubuntu without `python3-venv`) gets pip
-     from bootstrap.pypa.io, so no administrator is needed,
-   - installs FEAB with the window only where a display is (a server or a cluster gets `--extras mcp,direct`),
+     from bootstrap.pypa.io (one pip release, checked by its SHA-256), so no administrator is needed,
+   - installs FEAB with the window only where a display is (a server or a cluster gets `--extras mcp,direct`), in the
+     tested versions of the libraries as on Windows,
    - writes the launchers `feab-cli` (command line), `feab-ui` (window), `feab-mcp` (MCP server) and, with the window,
      a menu entry,
    - checks that Gmsh starts. Gmsh needs a few X and OpenGL libraries (`libGLU`, `libXcursor`, `libXft`,
@@ -80,9 +87,9 @@ calculix`, the package `calculix-ccx`, or `FEAB_CCX`.
 Search order (`feab/backends/calculix/run.py`):
 
 1. the environment variable `FEAB_CCX` = the full path to a `ccx` (any build),
-2. `tools/calculix/**/ccx_spooles.exe` (also `ccx_pastix`, `ccx_2.23`) in the FEAB folder, in its parent folder
-   and in an installed FEA Studio (`%LOCALAPPDATA%\Programs\FEA Studio`),
-3. `ccx_2.23` or `ccx` on PATH.
+2. `tools/calculix/**/ccx_spooles.exe` (also `ccx_pastix`, `ccx_2.23`) in the FEAB folder and in an installed
+   FEA Studio (`%LOCALAPPDATA%\Programs\FEA Studio`),
+3. `ccx_2.23` or `ccx` on PATH: only folders given by a full path, never the working folder; on Windows only `.exe` (and `.com`).
 
 The FEAB package does not contain CalculiX (GPL). On Windows, the installer (`FEAB-Setup.exe` and `Install FEAB.bat` / `--calculix`) can optionally download it from `dhondt.de` into `tools\calculix`; offline or with another build, set `FEAB_CCX` or copy `ccx` into `tools\calculix`.
 

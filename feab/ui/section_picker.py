@@ -132,6 +132,7 @@ class SectionEditor(QWidget):
         self.lbl_props = QLabel(self)
         self.lbl_props.setStyleSheet("color: gray;")
         self.lbl_props.setWordWrap(True)
+        self.lbl_props.setTextFormat(Qt.TextFormat.PlainText)        # or the error, which quotes the values of the section
         self.lbl_type = QLabel(self)
         self.lbl_type.setStyleSheet("font-weight: 600;")
         top = QFormLayout()
@@ -309,6 +310,7 @@ class SectionDialog(QDialog):
         box.rejected.connect(self.reject)
         self.lbl_err = QLabel(self)
         self.lbl_err.setStyleSheet("color: #d9534f;")
+        self.lbl_err.setTextFormat(Qt.TextFormat.PlainText)
         lay = QVBoxLayout(self)
         lay.addWidget(self.editor)
         lay.addWidget(self.lbl_err)

@@ -23,6 +23,8 @@ import itertools
 
 import numpy as np
 
+from feab.model.schema import MAX_NAME
+
 # EN 1990 Table A1.1 (buildings): psi0, psi1, psi2
 PSI = {"A": (0.7, 0.5, 0.3), "B": (0.7, 0.5, 0.3), "C": (0.7, 0.7, 0.6), "D": (0.7, 0.7, 0.6), "E": (1.0, 0.9, 0.8),
        "F": (0.7, 0.7, 0.6), "G": (0.7, 0.5, 0.3), "H": (0.0, 0.0, 0.0), "snow": (0.5, 0.2, 0.0), "snow_high": (0.7, 0.5, 0.2),
@@ -89,8 +91,10 @@ def en1990(cases: list, sets=("uls", "characteristic", "frequent", "quasi_perman
         if not f or key in seen:
             return
         seen.add(key)
-        out.append({"name": f"{KINDS[kind]} {len([o for o in out if o['kind'] == KINDS[kind]]) + 1}: {label}",
-                    "factors": f, "kind": KINDS[kind]})
+        name = f"{KINDS[kind]} {len([o for o in out if o['kind'] == KINDS[kind]]) + 1}: {label}"
+        if len(name) > MAX_NAME:                        # many cases: the label is cut, the number keeps the name unique
+            name = name[:MAX_NAME - 3].rstrip() + "..."
+        out.append({"name": name, "factors": f, "kind": KINDS[kind]})
         if len(out) > MAX_COMBINATIONS:
             raise CombinationError(f"more than {MAX_COMBINATIONS} combinations: group the cases or use exclusive groups")
 

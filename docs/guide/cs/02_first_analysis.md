@@ -12,6 +12,8 @@ Tepelné veličiny: °C, W, W/m², W/(m K), J/(kg K).
 1. **Soubor > Importovat STEP...** (nebo tlačítko **Importovat STEP...** na úvodní stránce, nebo **STEP** v pásu
    fáze **Model**).
 2. Vyberte soubor. Formáty CAD: STEP, IGES, BREP. Formáty sítě: STL, MSH, BDF, UNV, VTK, INP (z hranice sítě se udělá těleso).
+   Soubor MSH musí být síť Gmsh (první řádek `$MeshFormat`, nebo `$NOD` formátu MSH 1): skripty Gmsh FEAB nespouští. Síťovou cestu
+   (`\\server\sdílení`) FEAB nečte: použijte připojenou jednotku (písmeno disku).
 3. FEAB zobrazí plochy dílu hned po importu, ještě bez sítě. Plochy můžete vybírat.
 
 Kontrola: ve stromu **Model > Geometrie** a **Díly** jsou všechny díly sestavy.

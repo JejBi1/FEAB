@@ -762,6 +762,25 @@ def export_columns(view: ResultView, case, step: int) -> tuple[list[str], list[n
     return names, cols
 
 
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def csv_text(s: str) -> str:
+    """A name as one quoted CSV field on one line: quotes doubled, line breaks and other control characters made blanks, and
+    a leading = + - @ made text (a spreadsheet would take the cell for a formula)."""
+    s = _CONTROL.sub(" ", str(s)).replace('"', '""')
+    return '"' + ("'" + s if s[:1] in ("=", "+", "-", "@") else s) + '"'
+
+
+def csv_cell(v: object) -> object:
+    """A cell for the csv module (which quotes): a text with its control characters made blanks and a leading = + - @
+    made text, as in `csv_text`; a number as it is."""
+    if not isinstance(v, str):
+        return v
+    s = _CONTROL.sub(" ", v)
+    return "'" + s if s[:1] in ("=", "+", "-", "@") else s
+
+
 @command(results=NODAL_RESULTS)
 def export_results(self, analysis: str, path: str, format: str = "", case: str = "", step: int = -1) -> dict:
     """Write the nodal values of a solved analysis to a file: format csv (node, x, y, z and one column per field and
@@ -778,11 +797,11 @@ def export_results(self, analysis: str, path: str, format: str = "", case: str =
     n = len(cols[0])
     xyz = mesh.nodes[:n]
     k = case_index(view, case)
-    p = Path(path)
+    p = self.output_path(path, (f".{fmt}",), "export_results")
     p.parent.mkdir(parents=True, exist_ok=True)
     if fmt == "csv":
         table = np.column_stack([np.arange(n), xyz, *cols])
-        header = ",".join(["node", "x", "y", "z", *(f'"{c}"' for c in names)])
+        header = ",".join(["node", "x", "y", "z", *map(csv_text, names)])
         np.savetxt(p, table, delimiter=",", header=header, comments="", fmt=["%d"] + ["%.9g"] * (3 + len(cols)))
     else:
         data = dict(zip(names, cols))

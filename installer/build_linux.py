@@ -1,12 +1,14 @@
 """Build the offline Linux installer dist/FEAB-Setup-<version>-<commit>-linux-x86_64.run (standard library only).
 
-    python installer/build_linux.py [--out dist] [--stage .scratch/linux] [--keep]
+    python installer/build_linux.py [--out dist] [--stage .scratch/linux] [--keep] [--include-untracked]
 
 The .run file is the shell script `installer/linux_setup.sh` followed by a tar.xz archive: `sh FEAB-Setup-....run` installs
 for the current user without internet, Python or admin rights. The archive holds the same as the Windows setup
 (`build_exe.py`): a relocatable CPython (python-build-standalone, `PYTHON_VERSION`, checked by `PYTHON_SHA256`), the
 libraries of FEAB with the extras ui, mcp and direct in the versions of the local `.venv`, the modules of `MODULES` and the
-FEAB files of the package. The libraries are Linux builds, so the second step runs on Linux; on Windows it is started in
+FEAB files of the package (tracked by git; `--include-untracked` adds new files). The launchers start Python with -I, the
+.pyc carry `FEAB/...` paths and requirements-installed.txt is `name==version`, as in the Windows setup. The libraries are
+Linux builds, so the second step runs on Linux; on Windows it is started in
 WSL (the default distribution, Python 3.11 or newer; about 1.5 hours, the Windows disk is slow from there). The needed glibc is read from the tags of the installed wheels.
 """
 from __future__ import annotations
@@ -35,17 +37,19 @@ LIB = "lib/python3.11"
 TRIM = tuple(p.replace("Lib/", LIB + "/", 1) for p in bx.TRIM) + (
     "include/*", f"{LIB}/lib-dynload/_tkinter*", "lib/libtcl*", "lib/libtk*", "lib/tcl*", "lib/tk*", "lib/itcl*", "lib/thread*")
 TRIM_DIRS = tuple(p.replace("Lib/", LIB + "/", 1) for p in bx.TRIM_DIRS if p != "Scripts") + ("include", "share")
-LAUNCHERS = {"feab-cli": "-m feab", "feab-ui": "-m feab.ui", "feab-mcp": "-m feab.mcp"}
+LAUNCHERS = {"feab-cli": "-m feab", "feab-ui": "-m feab.ui", "feab-mcp": "-m feab.mcp"}     # with -I: feab.pth finds FEAB
 HEAD = ('#!/bin/sh\n# FEAB launcher (written by installer/build_linux.py)\nunset PYTHONHOME PYTHONPATH\n'
         'HERE="$(dirname "$(readlink -f "$0")")"\n')
 
 
-def stage_sources(stage: Path) -> None:
+def stage_sources(stage: Path, untracked: bool = False) -> None:
     """Step 1 (any system with git and the development .venv): the FEAB files, the versions of the libraries, the stamp."""
+    names = source_files(ROOT, untracked)
+    bx.check_modules(names, bx.MODULES)
     app = stage / "FEAB"
     if app.exists():
         shutil.rmtree(app)
-    for n in source_files(ROOT):
+    for n in names:
         if n.endswith(".bat"):
             continue
         dst = app / n
@@ -140,9 +144,9 @@ def prepare(stage: Path) -> None:
         bx.run([*pip, "--no-deps", str(src)], env=env)
         for d in (src / "build", *src.glob("*.egg-info")):
             shutil.rmtree(d, ignore_errors=True)
-    (app / "requirements-installed.txt").write_text(subprocess.run(
-        [str(py), "-s", "-m", "pip", "freeze"], capture_output=True, text=True, env=env, check=True).stdout, encoding="utf-8")
+    (app / "requirements-installed.txt").write_text(bx.installed_versions(py, env, "-s"), encoding="utf-8")
     site = pydir / LIB / "site-packages"
+    bx.drop_local_urls(site)
     n, size = bx.trim(pydir, TRIM, TRIM_DIRS)
     bx.log(f"trimmed {n} files, {size / 2**20:.0f} MB")
     for f in (pydir / "bin").iterdir():                   # scripts with the absolute path of this Python (pip, f2py ...)
@@ -150,7 +154,7 @@ def prepare(stage: Path) -> None:
             f.unlink()
     (site / "feab.pth").write_text("../../../..\n", encoding="ascii")
     for name, args in LAUNCHERS.items():
-        (app / name).write_text(HEAD + f'exec "$HERE/python/bin/python3" -E -s {args} "$@"\n', encoding="ascii", newline="")
+        (app / name).write_text(HEAD + f'exec "$HERE/python/bin/python3" -I {args} "$@"\n', encoding="ascii", newline="")
 
 
 def finish(out: Path, stage: Path, keep: bool) -> dict:
@@ -162,8 +166,7 @@ def finish(out: Path, stage: Path, keep: bool) -> dict:
     glibc = glibc_of(app / "python" / LIB / "site-packages")
     info = bx.smoke_test(py, app)
     bx.log(f"smoke test: {info}")
-    subprocess.run([str(py), "-E", "-s", "-m", "compileall", "-q", "-j", "0", "--invalidation-mode", "checked-hash", str(app)],
-                   env=env, stdout=subprocess.DEVNULL)
+    subprocess.run(bx.compile_cmd(py, app, "-I"), env=env, stdout=subprocess.DEVNULL)
     raw = sum(p.stat().st_size for p in app.rglob("*") if p.is_file() and not p.is_symlink())
     bx.log(f"packing {raw / 2**20:.0f} MB")
     archive = stage / "payload.tar.xz"
@@ -193,10 +196,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep", action="store_true", help="keep the staged FEAB folder in the work folder")
     ap.add_argument("--staged", action="store_true", help=argparse.SUPPRESS)      # steps 2 and 3 only (started in WSL)
     ap.add_argument("--finish", action="store_true", help="only pack the folder that an interrupted build has staged (step 3)")
+    ap.add_argument("--include-untracked", action="store_true",
+                    help="also pack the files git does not track yet, e.g. a new module (default: tracked files only)")
     a = ap.parse_args(argv)
     stage = ROOT / a.stage
     if not a.staged and not a.finish:
-        stage_sources(stage)
+        stage_sources(stage, a.include_untracked)
     if os.name == "nt":
         cmd = ["wsl.exe", "--cd", str(ROOT), "--", "python3", "installer/build_linux.py", "--staged", "--out", a.out,
                "--stage", a.stage, *(["--keep"] if a.keep else []),

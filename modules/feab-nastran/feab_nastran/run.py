@@ -3,7 +3,7 @@ Nastran-compatible solver that runs the exported bulk data file without NX, so t
 checked end to end. FEAB does not ship MYSTRAN.
 
 Search order (`find_mystran`): the environment variable FEAB_MYSTRAN; `tools/mystran/mystran[.exe]` under the FEAB
-folder and under its parent folder (the FEA Studio tree); `mystran` in PATH.
+folder; `mystran` in PATH (never the working folder, `feab.backends.find_tool`).
 """
 from __future__ import annotations
 

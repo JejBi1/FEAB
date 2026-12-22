@@ -45,6 +45,7 @@ class ModulesDialog(QDialog):
                 box.setEnabled(False)
         self.message = QLabel(self)
         self.message.setWordWrap(True)
+        self.message.setTextFormat(Qt.TextFormat.PlainText)           # an error with a path
         self.message.hide()
         lay.addWidget(self.message)
         lay.addStretch(1)

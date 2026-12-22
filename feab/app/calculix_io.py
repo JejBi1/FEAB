@@ -77,6 +77,7 @@ def export_calculix(self: Session, analysis: str, path: str) -> dict:
     out = Path(path)
     if out.suffix.lower() != ".inp":
         out = out.with_suffix(".inp")
+    out = self.output_path(out, (".inp",), "export_calculix")
     out.parent.mkdir(parents=True, exist_ok=True)
     try:
         info = ccxnl.write_nonlinear_deck(pl["deck_dm"], out, pl["seq"], pl["tables"], title=f"FEAB {a.name}", **pl["opts"])
@@ -142,7 +143,8 @@ def _frames(frd_path: Path, dat_path: Path | None, n: int):
 @command(tet10=True)
 @on_snapshot
 def import_calculix(self: Session, analysis: str, path: str, check_nodes: bool = True) -> dict:
-    """Read the result of a CalculiX run (an .frd and the .dat beside it) as the result of a nonlinear_static (or static)
+    """Read the result of a CalculiX run (an .frd and the .dat beside it; a relative path counts from the folder of the
+    project file) as the result of a nonlinear_static (or static)
     analysis: one result 'case' per time of a stress block of the .frd (the end of a step, the *TIME POINTS or every
     increment), U and RF from the .dat (*NODE PRINT, 7 digits) or else the .frd (DISP, FORC), S and PEEQ from the .frd.
     The mesh must be the one FEAB exported (export_calculix: node i of FEAB = ccx node i + 1); `check_nodes` compares the
@@ -157,7 +159,7 @@ def import_calculix(self: Session, analysis: str, path: str, check_nodes: bool =
     a = self.project.analysis(analysis)
     if a.type not in EXPORTS:
         raise CommandError(f"import_calculix: {analysis!r} is a {a.type} analysis; results are read for {', '.join(EXPORTS)}")
-    p = Path(path)
+    p = self.base / path                                    # relative: from the folder of the project file, as the writers
     if p.suffix.lower() != ".frd":
         p = p.with_suffix(".frd")
     if not p.is_file():

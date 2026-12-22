@@ -11,7 +11,8 @@ Heat: °C, W, W/m², W/(m K), J/(kg K).
 
 1. **File > Import STEP...** (or **Import STEP...** on the start page, or **STEP** in the ribbon of the **Model** phase).
 2. Choose the file. CAD formats: STEP, IGES, BREP. Mesh formats: STL, MSH, BDF, UNV, VTK, INP (the boundary of the mesh
-   becomes the solid).
+   becomes the solid). An MSH file must be a Gmsh mesh (first line `$MeshFormat`, or `$NOD` of MSH 1): FEAB does not run Gmsh scripts.
+   A network path (`\\server\share`) is not read: use a mapped drive letter.
 3. FEAB shows the faces right after the import, before meshing. You can pick faces now.
 
 Check: the tree **Model > Geometry** and **Parts** show every part of the assembly.

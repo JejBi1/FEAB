@@ -66,6 +66,7 @@ from pathlib import Path
 import numpy as np
 
 from feab.discrete import DiscreteModel
+from feab.mesh import NpzArrays
 from feab.kernel.recovery import von_mises
 from feab.kernel.solver import add_warnings
 from feab.post import EquilibriumError, StaticResults, reactions_and_balance
@@ -163,7 +164,7 @@ class NonlinearResults(StaticResults):
 
     @classmethod
     def load(cls, path: str | Path) -> "NonlinearResults":
-        with np.load(path, allow_pickle=False) as z:
+        with NpzArrays(path) as z:
             m = json.loads(str(z["meta"]))
             return cls(m["cases"], z["U"], z["S"], z["vm"], m["reactions"], m["equilibrium"], m["info"],
                        z["dT"] if "dT" in z.files else None, z["peeq"] if "peeq" in z.files else None,

@@ -321,6 +321,7 @@ class PlotsWidget(QWidget):
         self.cmb_source, self.cmb_item, self.cmb_qty, self.cmb_case = QComboBox(), QComboBox(), QComboBox(), QComboBox()
         self.chk_phase, self.chk_logx = QCheckBox("phase"), QCheckBox("log f")
         self.lbl = QLabel("")
+        self.lbl.setTextFormat(Qt.TextFormat.PlainText)              # errors name the items of the project
         self.plot = CurvePlot()
         row = QHBoxLayout()
         for w in (QLabel("Plot"), self.cmb_source, self.cmb_item, self.cmb_qty, self.cmb_case, self.chk_phase, self.chk_logx):

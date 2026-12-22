@@ -3,6 +3,7 @@ project in the session differs from the file."""
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 
 from PySide6.QtCore import QSettings
@@ -18,6 +19,11 @@ def project_signature(project) -> str:
 
 def default_settings() -> QSettings:
     return QSettings("FEAB", "FEAB")
+
+
+def _same(a: str | Path, b: str | Path) -> bool:
+    """Whether two paths name the same entry of the list (absolute, case as the system compares it)."""
+    return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
 
 class RecentFiles:
@@ -39,13 +45,15 @@ class RecentFiles:
         return [p for p in out if Path(p).is_file()] if existing else out
 
     def add(self, path: str | Path) -> None:
-        p = str(Path(path).resolve())
-        rest = [x for x in self._read() if Path(x) != Path(p)]
+        """Put `path` first, absolute but not resolved: resolve() would turn a mapped drive into the network path of its
+        share, which a project saved elsewhere cannot name (`Session._rebase`)."""
+        p = os.path.abspath(path)
+        rest = [x for x in self._read() if not _same(x, p)]
         self.settings.setValue(RECENT_KEY, [p, *rest][: self.limit])
         self.settings.sync()
 
     def remove(self, path: str | Path) -> None:
-        self.settings.setValue(RECENT_KEY, [x for x in self._read() if Path(x) != Path(path).resolve()])
+        self.settings.setValue(RECENT_KEY, [x for x in self._read() if not _same(x, path)])
         self.settings.sync()
 
     def clear(self) -> None:

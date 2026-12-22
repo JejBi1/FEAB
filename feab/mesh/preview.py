@@ -157,7 +157,7 @@ def make_preview(geometry: dict, base: Path, workdir: Path, cancel=None) -> Prev
     pv = cached_preview(geometry, base, workdir)
     if pv is None:
         key = preview_key(geometry, base)
-        folder = workdir / f"preview_{key}"
+        folder = Path(workdir).resolve() / f"preview_{key}"  # the child works there (`run_child`): its paths are absolute
         g = resolved_geometry(geometry, base)
         folder.mkdir(parents=True, exist_ok=True)
         out = folder / "preview.npz"
@@ -274,7 +274,8 @@ def _tessellate(gmsh, g: dict, out: str, faces_path: str) -> int:
 def main(job_path: str) -> int:
     import gmsh
     job = json.loads(open(job_path, encoding="utf-8").read())
-    gmsh.initialize(["-noenv"], readConfigFiles=False)
+    from feab.mesh import GMSH_ARGV
+    gmsh.initialize(GMSH_ARGV, readConfigFiles=False)
     try:
         gmsh.option.setNumber("General.Terminal", 1)
         gmsh.option.setNumber("General.NumThreads", 1)

@@ -64,6 +64,10 @@ class Expression:
         if isinstance(node, ast.Constant):
             if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
                 raise ExpressionError(f"only numbers are allowed, not {node.value!r}")
+            try:
+                float(node.value)
+            except OverflowError:                         # an integer of more than ~308 digits
+                raise ExpressionError("a number in the expression is too large (more than about 1e308)") from None
         elif isinstance(node, ast.Name):
             if node.id not in self.variables and node.id not in CONSTANTS:
                 raise ExpressionError(f"unknown name {node.id!r} (variables: {', '.join(self.variables)}; constants: "

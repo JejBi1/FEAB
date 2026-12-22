@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QToolBut
 
 from feab.ui import theme
 from feab.ui.i18n import tr
+from feab.ui.richtext import literal
 
 SEP_WIDTH = 3                   # px of a group separator
 LABEL_PAD = 26                  # px around the label of a button (padding, border, the style's margins)
@@ -113,4 +114,4 @@ class Ribbon(QWidget):
         b = self.buttons.get(key)
         if b is not None:
             b.setEnabled(not reason)
-            b.setToolTip(reason or self._tips.get(key, ""))
+            b.setToolTip(literal(reason) if reason else self._tips.get(key, ""))      # a reason may quote a result kind

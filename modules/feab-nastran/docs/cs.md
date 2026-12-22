@@ -8,11 +8,13 @@ Kód: volitelný modul `feab-nastran` (`modules/feab-nastran/feab_nastran/`: `bd
 ## Co je potřeba
 
 - Pro zápis souboru bulk data (BDF): nic navíc k FEAB.
-- Pro čtení souboru OP2: balíček pyNastran (licence BSD-3, slučitelná s GPL-3.0-or-later). Instalace:
-  `pip install pyNastran` nebo `pip install feab[nastran]`. FEAB ho načte, až když čte soubor OP2. Když chybí,
+- Pro čtení souboru OP2: balíček pyNastran (licence BSD-3, slučitelná s GPL-3.0-or-later). Nainstaluje se s tímto
+  modulem (`"Install FEAB.bat" --modules nastran`, nebo `pip install -e modules/feab-nastran` v prostředí FEAB);
+  samotný: `pip install pyNastran` v prostředí FEAB. FEAB ho načte, až když čte soubor OP2. Když chybí,
   příkaz skončí zprávou s instalačním příkazem.
 - Pro výpočet BDF bez NX: MYSTRAN (licence MIT). FEAB ho nedodává. FEAB ho hledá v proměnné prostředí `FEAB_MYSTRAN`,
-  potom v `tools/mystran/mystran[.exe]` (ve složce FEAB nebo v nadřazené složce), potom v `PATH`.
+  potom v `tools/mystran/mystran[.exe]` (ve složce FEAB), potom v `PATH` (jen složky zadané plnou cestou, nikdy
+  pracovní složka).
 
 ## Příkazy relace
 

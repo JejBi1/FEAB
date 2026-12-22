@@ -4,9 +4,16 @@ from __future__ import annotations
 
 import os
 import subprocess
+from pathlib import Path
 
 from feab.app.session import Session, command
 from feab.mesh import cancel_meshing
+
+
+def taskkill() -> str:
+    """The full path of taskkill.exe: a bare name would be looked up in the working folder first."""
+    root = os.environ.get("SystemRoot", "")
+    return os.path.join(root if root and Path(root).is_absolute() else r"C:\Windows", "System32", "taskkill.exe")
 
 
 def kill_tree(proc: subprocess.Popen) -> None:
@@ -15,7 +22,7 @@ def kill_tree(proc: subprocess.Popen) -> None:
         return
     try:
         if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=10,
+            subprocess.run([taskkill(), "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=10,
                            creationflags=0x08000000)
         else:
             try:

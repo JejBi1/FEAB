@@ -21,20 +21,26 @@
 3. Odinstalace: **Nastavení > Aplikace > FEAB**. Vaše projekty mimo složku instalace zůstanou.
 
 Instalátor sestaví `python installer\build_exe.py` (potřebuje Inno Setup 6) do `dist\FEAB-Setup-<verze>-<commit>.exe`.
-Knihovny mají stejné verze jako vývojové `.venv`. Z volitelných modulů (`modules/`) instalátor nainstaluje
+Obsahuje soubory FEAB, které sleduje git (`--include-untracked` přidá nové soubory). Knihovny mají stejné verze jako
+vývojové `.venv`. Z volitelných modulů (`modules/`) instalátor nainstaluje
 `feab-fracture` (trhliny), `feab-space` (družice: ohřev na dráze, GMAT, rezervy ECSS), `feab-fatigue` (únava) a `feab-machine`
 (kalkulátory strojních součástí); moduly pro křížovou kontrolu s Nastranem a Ansysem ne. Jiný výběr určí `--modules`.
 Modul vypnete v okně **Nástroje > Volitelné moduly** (platí od příštího spuštění).
 
 ## Instalace ze ZIPu
 
-1. Rozbalte FEAB do složky, kde má zůstat (například `C:\FEAB`). Instalace vše uloží do této složky.
+1. Rozbalte FEAB do složky, kde má zůstat, ve vaší uživatelské složce (například `%LOCALAPPDATA%\Programs\FEAB`).
+   Instalace vše uloží do této složky. Nepoužívejte novou složku v kořeni disku: soubory v ní mohou měnit i ostatní
+   uživatelé počítače a jejich kód pak běží pod vaším účtem. Na složku mimo vaši uživatelskou složku instalátor
+   upozorní.
 2. Dvakrát klikněte na `Install FEAB.bat`.
 3. Počkejte, až skript vypíše `FEAB is installed`. Skript:
    - najde Python (spouštěč `py`, `python` na PATH nebo obvyklé uživatelské složky),
    - vytvoří virtuální prostředí `.venv` ve složce FEAB,
    - nainstaluje FEAB s oknem a serverem MCP, potom přímý řešič rslab (`--extras ui,mcp,direct`; když rslab nejde
      nainstalovat, FEAB počítá se SciPy a instalátor to vypíše),
+   - nainstaluje vyzkoušené verze knihoven (`.github/constraints.txt`); Python, pro který taková verze balíček nemá
+     (novější Python), dostane nejnovější verze a instalátor na to upozorní,
    - vytvoří spouštěče `FEAB.bat` (okno), `FEAB MCP.bat` (server MCP), `FEAB shell.bat` (konzole v prostředí)
      a zástupce v nabídce Start a na ploše,
    - ověří, že se spustí Gmsh, a vypíše řešič a který CalculiX a MYSTRAN našel.
@@ -62,8 +68,9 @@ Instalátor sestaví `python installer/build_linux.py` (na Windows přes WSL) do
 2. Spusťte `bash FEAB/installer/install_linux.sh`. Skript:
    - najde Python 3.11 nebo novější (`python3.13` ... `python3`, nebo `FEAB_PYTHON=/cesta/python`),
    - vytvoří `.venv` ve složce FEAB; Python bez `ensurepip` (Debian a Ubuntu bez `python3-venv`) dostane pip
-     z bootstrap.pypa.io, takže správce není potřeba,
-   - nainstaluje FEAB s oknem jen tam, kde je displej (server nebo cluster dostane `--extras mcp,direct`),
+     z bootstrap.pypa.io (jedno vydání pipu, ověřené podle SHA-256), takže správce není potřeba,
+   - nainstaluje FEAB s oknem jen tam, kde je displej (server nebo cluster dostane `--extras mcp,direct`), ve
+     vyzkoušených verzích knihoven jako na Windows,
    - vytvoří spouštěče `feab-cli` (příkazová řádka), `feab-ui` (okno), `feab-mcp` (server MCP) a s oknem i položku
      v nabídce aplikací,
    - ověří, že se spustí Gmsh. Gmsh potřebuje několik knihoven X a OpenGL (`libGLU`, `libXcursor`, `libXft`,
@@ -79,9 +86,9 @@ calculix`, balík `calculix-ccx`, nebo `FEAB_CCX`.
 Pořadí hledání (`feab/backends/calculix/run.py`):
 
 1. proměnná prostředí `FEAB_CCX` = plná cesta k `ccx` (libovolné sestavení),
-2. `tools/calculix/**/ccx_spooles.exe` (také `ccx_pastix`, `ccx_2.23`) ve složce FEAB, v nadřazené složce
-   a v nainstalovaném FEA Studiu (`%LOCALAPPDATA%\Programs\FEA Studio`),
-3. `ccx_2.23` nebo `ccx` na PATH.
+2. `tools/calculix/**/ccx_spooles.exe` (také `ccx_pastix`, `ccx_2.23`) ve složce FEAB a v nainstalovaném
+   FEA Studiu (`%LOCALAPPDATA%\Programs\FEA Studio`),
+3. `ccx_2.23` nebo `ccx` na PATH: jen složky zadané plnou cestou, nikdy pracovní složka; na Windows jen `.exe` (a `.com`).
 
 Balík FEAB CalculiX neobsahuje (licence GPL). Na Windows ho instalátor (`FEAB-Setup.exe` i `Install FEAB.bat` / `--calculix`) umí volitelně stáhnout z `dhondt.de` do `tools\calculix`; bez internetu nebo s jiným buildem nastavte `FEAB_CCX` nebo zkopírujte `ccx` do `tools\calculix`.
 

@@ -80,7 +80,7 @@ FEAB requires Python 3.11 or newer, `numpy`, `scipy`, `numba`, and `gmsh`. Insta
 ### Windows
 
 - **Offline setup:** run `FEAB-Setup-<version>-<commit>.exe` from [Releases](https://github.com/JejBi1/FEAB/releases). It holds its own Python and all libraries, and needs no internet and no administrator rights.
-- **From the source:** double-click `Install FEAB.bat`. The script finds Python 3.11+, creates `.venv`, installs FEAB with the `ui`, `mcp`, and `direct` extras, and creates desktop and Start menu shortcuts. `Uninstall FEAB.bat` removes them.
+- **From the source:** keep the FEAB folder in your user folder (for example `%LOCALAPPDATA%\Programs\FEAB`; other users can change a new folder in the root of a drive) and double-click `Install FEAB.bat`. The script finds Python 3.11+, creates `.venv`, installs FEAB with the `ui`, `mcp`, and `direct` extras in the tested versions (`.github/constraints.txt`), and creates desktop and Start menu shortcuts. `Uninstall FEAB.bat` removes them.
 
 ### Linux
 
@@ -98,6 +98,8 @@ python installer/build_exe.py      # Windows .exe (needs Inno Setup 6)
 python installer/build_linux.py    # Linux .run (on Windows through WSL)
 python installer/package.py        # ZIP with the source
 ```
+
+All three pack only the files git tracks; `--include-untracked` adds new files that git does not ignore (for example a module before its commit).
 
 ### Optional Modules
 
@@ -133,7 +135,7 @@ You can also pack a project with its CAD files into one ZIP archive (`feab pack`
 
 ### Desktop Window
 
-Run `python -m feab ui` (requires `feab[ui]`). Every UI action calls the public session commands.
+Run `python -m feab ui` (requires the `ui` extra). Every UI action calls the public session commands.
 
 - **Start page and schematic:** Open recent files, launch solved gallery examples, or manage geometry, meshes, and linked analyses on the Analysis Schematic.
 - **Model tree and inspector:** Add and edit materials (library of 314 entries: 80 international ones and 157 Czech steel grades in their heat treatment states), coordinate systems, face/edge/point selections, meshes, supports, loads, connections, and probes.
@@ -146,20 +148,22 @@ Run `python -m feab ui` (requires `feab[ui]`). Every UI action calls the public 
 
 Every session command is exposed as an MCP tool `feab_<command>`.
 
-Standard I/O client configuration:
+Standard I/O client configuration. The launcher `FEAB MCP.bat` (Windows) or `feab-mcp` (Linux) in the FEAB folder is the preferred command. With the Python itself keep `-I` (isolated): the client starts the server in its own working folder, and without `-I` a `json.py` or `feab/` there would be imported first.
 
 ```json
 {
   "mcpServers": {
     "feab": {
       "command": "<path-to-venv-python>",
-      "args": ["-m", "feab.mcp"]
+      "args": ["-I", "-m", "feab.mcp"]
     }
   }
 }
 ```
 
-For HTTP transport, run `python -m feab.mcp --transport streamable-http --port 8767`. Non-loopback hosts require `--token` or `FEAB_MCP_TOKEN`.
+For HTTP transport, run `python -m feab.mcp --transport streamable-http --port 8767`. HTTP always requires a token (`FEAB_MCP_TOKEN` or the token file); non-loopback hosts also require TLS (`--ssl-certfile`, `--ssl-keyfile`, or `--insecure-http` behind a TLS reverse proxy).
+
+The tools write files only into the project folder, the work folder, the folder the server was started in (not when it is the root of a drive, the home folder or a folder of the system), and folders given by `--allow-dir` or `FEAB_MCP_ALLOW_DIRS`; each command writes only its own file types, and network (UNC) paths are refused. See [docs/mcp/en.md](docs/mcp/en.md#security).
 
 ## Architecture
 

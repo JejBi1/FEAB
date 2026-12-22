@@ -7,7 +7,6 @@ here). FEAB imports no code of these programs (licence separation, see docs/meth
 from __future__ import annotations
 
 import os
-import shutil
 from pathlib import Path
 
 import numpy as np
@@ -15,30 +14,75 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]                 # the FEAB folder
 EXE = ".exe" if os.name == "nt" else ""
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0           # CREATE_NO_WINDOW
+WIN_PROGRAMS = (".exe", ".com")
+WIN_SCRIPTS = (".bat", ".cmd")
+
+
+def _is_file(p: Path) -> bool:
+    try:
+        return p.is_file()
+    except OSError:                                        # no permission to look
+        return False
+
+
+def which(name: str, scripts: bool = False) -> Path | None:
+    """The program `name` in PATH as an absolute path (its folder resolved), or None. Unlike `shutil.which` (on Windows it
+    looks in the working folder first and takes every PATHEXT extension) only absolute PATH entries count and never the
+    working folder, so a program planted in a project folder is not run. On Windows only .exe and .com are taken, .bat and
+    .cmd too with `scripts`; elsewhere the file must be executable."""
+    if not name or os.path.basename(name) != name:
+        return None
+    try:
+        cwd = Path.cwd().resolve()
+    except OSError:
+        cwd = None
+    if os.name == "nt":
+        exts = WIN_PROGRAMS + (WIN_SCRIPTS if scripts else ())
+        names = [name] if name.lower().endswith(exts) else [name + e for e in exts]
+    else:
+        names = [name]
+    for entry in os.environ.get("PATH", "").split(os.pathsep):
+        d = Path(entry.strip().strip('"')) if entry.strip() else None
+        if d is None or not d.is_absolute():               # '', '.', relative entries: the working folder
+            continue
+        try:
+            d = d.resolve()
+        except OSError:
+            continue
+        if d == cwd:
+            continue
+        for n in names:
+            p = d / n
+            if _is_file(p) and (os.name == "nt" or os.access(p, os.X_OK)):
+                return p
+    return None
 
 
 def find_tool(env: str, folder: str, patterns: list[str], path_names: tuple[str, ...]) -> Path | None:
-    """An external program: the file named by the environment variable `env` (None when it is not a file), else the first
-    match of the glob `patterns` (in order) in `tools/<folder>` under the FEAB folder, under its parent folder (the FEA
-    Studio tree) and in the installed FEA Studio (`%LOCALAPPDATA%/Programs/FEA Studio`), else the first of `path_names`
-    in PATH."""
+    """An external program as an absolute path: the file named by the environment variable `env` (None when it is not a
+    file), else the first match of the glob `patterns` (in order) in `tools/<folder>` under the FEAB folder and in the
+    installed FEA Studio (`%LOCALAPPDATA%/Programs/FEA Studio`), else the first of `path_names` in PATH (`which`; never
+    the working folder; a batch file only when `patterns` name one, as abaqus.bat). The folder above FEAB is not searched:
+    on a drive root (C:\\FEAB) any user can create C:\\tools."""
     v = os.environ.get(env, "").strip()
     if v:
-        p = Path(v)
-        return p if p.is_file() else None
+        p = Path(os.path.abspath(v))
+        return p if _is_file(p) else None
     local = os.environ.get("LOCALAPPDATA", "")
-    for base in (ROOT, ROOT.parent, *((Path(local) / "Programs" / "FEA Studio",) if local else ())):
+    bases = [ROOT, *((Path(local) / "Programs" / "FEA Studio",) if local and Path(local).is_absolute() else ())]
+    for base in bases:
         d = base / "tools" / folder
         if not d.is_dir():
             continue
         for pattern in patterns:
-            hits = sorted(p for p in d.glob(pattern) if p.is_file())
+            hits = sorted(p for p in d.glob(pattern) if _is_file(p))
             if hits:
                 return hits[0]
+    scripts = any(p.lower().endswith(WIN_SCRIPTS) for p in patterns)
     for name in path_names:
-        w = shutil.which(name)
+        w = which(name, scripts)
         if w:
-            return Path(w)
+            return w
     return None
 
 

@@ -133,15 +133,16 @@ a { color: var(--accent-2); }
 <li>Start FEAB with the <strong>FEAB</strong> shortcut on the desktop or in the Start menu (the setup can leave out the desktop one). The install folder has the launchers <code>FEAB.bat</code> (window), <code>FEAB MCP.bat</code> (MCP server), <code>FEAB CLI.bat</code> (command line, for example <code>&quot;FEAB CLI.bat&quot; run project.feab.json</code>) and <code>FEAB shell.bat</code>.</li>
 <li>Uninstall: <strong>Settings &gt; Apps &gt; FEAB</strong>. Your projects outside the install folder stay.</li>
 </ol>
-<p><code>python installer\build_exe.py</code> (needs Inno Setup 6) builds the setup into <code>dist\FEAB-Setup-&lt;version&gt;-&lt;commit&gt;.exe</code>. The libraries have the versions of the development <code>.venv</code>. Of the optional modules (<code>modules/</code>) the setup installs <code>feab-fracture</code> (cracks), <code>feab-space</code> (spacecraft: orbital heating, GMAT, ECSS margins), <code>feab-fatigue</code> (fatigue) and <code>feab-machine</code> (calculators of machine parts), not the Nastran and Ansys cross-checks; <code>--modules</code> chooses others. <strong>Tools &gt; Optional modules</strong> switches a module off (from the next start).</p>
+<p><code>python installer\build_exe.py</code> (needs Inno Setup 6) builds the setup into <code>dist\FEAB-Setup-&lt;version&gt;-&lt;commit&gt;.exe</code>. It holds the FEAB files that git tracks (<code>--include-untracked</code> adds new files). The libraries have the versions of the development <code>.venv</code>. Of the optional modules (<code>modules/</code>) the setup installs <code>feab-fracture</code> (cracks), <code>feab-space</code> (spacecraft: orbital heating, GMAT, ECSS margins), <code>feab-fatigue</code> (fatigue) and <code>feab-machine</code> (calculators of machine parts), not the Nastran and Ansys cross-checks; <code>--modules</code> chooses others. <strong>Tools &gt; Optional modules</strong> switches a module off (from the next start).</p>
 <h2 id="ch1-install-from-the-zip">Install from the ZIP</h2>
 <ol>
-<li>Unpack FEAB into the folder where it stays (for example <code>C:\FEAB</code>). The installation puts everything into this folder.</li>
+<li>Unpack FEAB into the folder where it stays, in your user folder (for example <code>%LOCALAPPDATA%\Programs\FEAB</code>). The installation puts everything into this folder. Do not use a new folder in the root of a drive: other users of the computer can change the files there, and their code then runs as you. The installer warns about a folder outside your user folder.</li>
 <li>Double-click <code>Install FEAB.bat</code>.</li>
 <li>Wait until the script writes <code>FEAB is installed</code>. The script:</li>
 <li>finds Python (the <code>py</code> launcher, <code>python</code> on PATH, or the usual user folders),</li>
 <li>makes the virtual environment <code>.venv</code> in the FEAB folder,</li>
 <li>installs FEAB with the window and the MCP server, then the direct solver rslab (<code>--extras ui,mcp,direct</code>; when rslab cannot be installed FEAB solves with SciPy and the installer says so),</li>
+<li>installs the tested versions of the libraries (<code>.github/constraints.txt</code>); a Python that has no package of such a version (a newer Python) gets the newest versions, with a warning,</li>
 <li>writes the launchers <code>FEAB.bat</code> (window), <code>FEAB MCP.bat</code> (MCP server), <code>FEAB shell.bat</code> (a console in the environment) and shortcuts in the Start menu and on the desktop,</li>
 <li>checks that Gmsh starts and prints the solver and which CalculiX and MYSTRAN it found.</li>
 <li>The optional modules <code>feab-fracture</code>, <code>feab-space</code>, <code>feab-fatigue</code> and <code>feab-machine</code> are installed too. More of them (the Nastran and Ansys cross-checks): <code>&quot;Install FEAB.bat&quot; --modules nastran,ansys</code>. Without the default ones: <code>--modules none</code>; one alone: <code>--modules none,fatigue</code>.</li>
@@ -160,8 +161,8 @@ a { color: var(--accent-2); }
 <li>Unpack the package ZIP (<code>unzip FEAB-&lt;version&gt;.zip</code>), for example in your home folder.</li>
 <li>Run <code>bash FEAB/installer/install_linux.sh</code>. The script:</li>
 <li>finds Python 3.11 or newer (<code>python3.13</code> ... <code>python3</code>, or <code>FEAB_PYTHON=/path/python</code>),</li>
-<li>makes <code>.venv</code> in the FEAB folder; a Python without <code>ensurepip</code> (Debian and Ubuntu without <code>python3-venv</code>) gets pip from bootstrap.pypa.io, so no administrator is needed,</li>
-<li>installs FEAB with the window only where a display is (a server or a cluster gets <code>--extras mcp,direct</code>),</li>
+<li>makes <code>.venv</code> in the FEAB folder; a Python without <code>ensurepip</code> (Debian and Ubuntu without <code>python3-venv</code>) gets pip from bootstrap.pypa.io (one pip release, checked by its SHA-256), so no administrator is needed,</li>
+<li>installs FEAB with the window only where a display is (a server or a cluster gets <code>--extras mcp,direct</code>), in the tested versions of the libraries as on Windows,</li>
 <li>writes the launchers <code>feab-cli</code> (command line), <code>feab-ui</code> (window), <code>feab-mcp</code> (MCP server) and, with the window, a menu entry,</li>
 <li>checks that Gmsh starts. Gmsh needs a few X and OpenGL libraries (<code>libGLU</code>, <code>libXcursor</code>, <code>libXft</code>, <code>libXinerama</code>); when they are missing the script says so (exit code 2). Ask the administrator for them (<code>apt install libglu1-mesa libxcursor1 libxft2 libxinerama1</code>) or use a conda Python with conda-forge <code>gmsh</code>.</li>
 <li>Test: <code>FEAB/feab-cli version</code>. Solving on a server: 7. Solving on another computer.</li>
@@ -171,8 +172,8 @@ a { color: var(--accent-2); }
 <p>Search order (<code>feab/backends/calculix/run.py</code>):</p>
 <ol>
 <li>the environment variable <code>FEAB_CCX</code> = the full path to a <code>ccx</code> (any build),</li>
-<li><code>tools/calculix/**/ccx_spooles.exe</code> (also <code>ccx_pastix</code>, <code>ccx_2.23</code>) in the FEAB folder, in its parent folder and in an installed FEA Studio (<code>%LOCALAPPDATA%\Programs\FEA Studio</code>),</li>
-<li><code>ccx_2.23</code> or <code>ccx</code> on PATH.</li>
+<li><code>tools/calculix/**/ccx_spooles.exe</code> (also <code>ccx_pastix</code>, <code>ccx_2.23</code>) in the FEAB folder and in an installed FEA Studio (<code>%LOCALAPPDATA%\Programs\FEA Studio</code>),</li>
+<li><code>ccx_2.23</code> or <code>ccx</code> on PATH: only folders given by a full path, never the working folder; on Windows only <code>.exe</code> (and <code>.com</code>).</li>
 </ol>
 <p>The FEAB package does not contain CalculiX (GPL). On Windows, the installer (<code>FEAB-Setup.exe</code> and <code>Install FEAB.bat</code> / <code>--calculix</code>) can optionally download it from <code>dhondt.de</code> into <code>tools\calculix</code>; offline or with another build, set <code>FEAB_CCX</code> or copy <code>ccx</code> into <code>tools\calculix</code>.</p>
 <h2 id="ch1-first-start">First start</h2>
@@ -204,7 +205,7 @@ a { color: var(--accent-2); }
 <h2 id="ch2-step-1-import-the-geometry">Step 1: Import the geometry</h2>
 <ol>
 <li><strong>File &gt; Import STEP...</strong> (or <strong>Import STEP...</strong> on the start page, or <strong>STEP</strong> in the ribbon of the <strong>Model</strong> phase).</li>
-<li>Choose the file. CAD formats: STEP, IGES, BREP. Mesh formats: STL, MSH, BDF, UNV, VTK, INP (the boundary of the mesh becomes the solid).</li>
+<li>Choose the file. CAD formats: STEP, IGES, BREP. Mesh formats: STL, MSH, BDF, UNV, VTK, INP (the boundary of the mesh becomes the solid). An MSH file must be a Gmsh mesh (first line <code>$MeshFormat</code>, or <code>$NOD</code> of MSH 1): FEAB does not run Gmsh scripts. A network path (<code>\\server\share</code>) is not read: use a mapped drive letter.</li>
 <li>FEAB shows the faces right after the import, before meshing. You can pick faces now.</li>
 </ol>
 <div class="callout callout-tip">Check: the tree <strong>Model &gt; Geometry</strong> and <strong>Parts</strong> show every part of the assembly. To leave a part out, right-click it: <strong>Ignore (do not mesh or solve)</strong>. <strong>Hide</strong> only stops drawing it; it is still solved.</div>
@@ -644,12 +645,12 @@ python -m feab run project.feabpack.zip --save-results   # on the server: writes
 <h2 id="ch6-mcp-server">MCP server</h2>
 <p>The MCP server gives every session command as a tool <code>feab_&lt;command&gt;</code> (for example <code>feab_solve</code>, <code>feab_check_setup</code>). An AI assistant (Claude, Codex ...) can so build a model, solve it and read the results.</p>
 <ol>
-<li>Launcher: <code>FEAB MCP.bat</code> (stdio).</li>
-<li>Client configuration (<code>mcpServers</code> format):</li>
+<li>Launcher: <code>FEAB MCP.bat</code> (stdio; Linux <code>feab-mcp</code>). Prefer it: it starts Python isolated (<code>-I</code>), so a <code>json.py</code> or a <code>feab/</code> folder in the working folder of the client does not run.</li>
+<li>Client configuration (<code>mcpServers</code> format) with the Python of the FEAB folder (ZIP: <code>.venv\Scripts\python.exe</code>, setup: <code>python\python.exe</code>). Keep <code>-I</code>:</li>
 </ol>
-<pre><code>   {&quot;mcpServers&quot;: {&quot;feab&quot;: {&quot;command&quot;: &quot;C:\\FEAB\\.venv\\Scripts\\python.exe&quot;, &quot;args&quot;: [&quot;-m&quot;, &quot;feab.mcp&quot;]}}}</code></pre>
+<pre><code>   {&quot;mcpServers&quot;: {&quot;feab&quot;: {&quot;command&quot;: &quot;C:\\Users\\&lt;name&gt;\\AppData\\Local\\Programs\\FEAB\\.venv\\Scripts\\python.exe&quot;, &quot;args&quot;: [&quot;-I&quot;, &quot;-m&quot;, &quot;feab.mcp&quot;]}}}</code></pre>
 <ol>
-<li>HTTP: <code>python -m feab.mcp --transport streamable-http --port 8767</code>. A host that is not loopback needs <code>--token</code> or <code>FEAB_MCP_TOKEN</code>.</li>
+<li>HTTP: <code>python -m feab.mcp --transport streamable-http --port 8767</code>. HTTP always needs a token (<code>FEAB_MCP_TOKEN</code> or the token file). A host that is not loopback also needs TLS: <code>--ssl-certfile</code> and <code>--ssl-keyfile</code> (or <code>--insecure-http</code> behind a reverse proxy that terminates TLS).</li><li>The tools write files only into the folder of the project, the work folder, the folder the server was started in (not when it is the root of a drive, the home folder or a folder of the system) and the folders of <code>--allow-dir &lt;folder&gt;</code> (or the variable <code>FEAB_MCP_ALLOW_DIRS</code>). Network paths (<code>\\server\share</code>) are refused.</li>
 </ol>
 <p>Details, security and the recommended workflow: docs/mcp/en.md.</p>
 <h2 id="ch6-typical-mistakes">Typical mistakes</h2>
@@ -693,7 +694,7 @@ python -m feab run project.feabpack.zip --save-results   # on the server: writes
 <li><code>feab_pbs.sh</code> (PBS, MetaCentrum): <code>qsub -v PACK=/storage/.../project.feabpack.zip feab_pbs.sh</code></li>
 <li><code>feab_slurm.sh</code> (SLURM): <code>sbatch --export=ALL,PACK=$HOME/feab/project.feabpack.zip feab_slurm.sh</code></li>
 </ul>
-<p>The script copies the ZIP to the local scratch of the node, solves it with 85 % of the memory of the job and copies <code>project.feabres</code> and the output <code>feab_run.json</code> beside the ZIP. Set the resources (cores, memory, time) in the header of the script. The variable <code>FEAB</code> is the FEAB folder (default <code>~/FEAB</code>).</p>
+<p>The script copies the ZIP into a new private folder (<code>mktemp -d</code>, only you can open it) on the local scratch of the node, solves it with 85 % of the memory of the job and copies <code>project.feabres</code> (named after the ZIP) and the output <code>feab_run.json</code> beside the ZIP. Python runs isolated (<code>-I</code>), so files of other users on the node take no part. Set the resources (cores, memory, time) in the header of the script. The variable <code>FEAB</code> is the FEAB folder (default <code>~/FEAB</code>; the ZIP installation with <code>.venv</code> or the folder of the Linux setup).</p>
 <h2 id="ch7-typical-mistakes">Typical mistakes</h2>
 <ul>
 <li>&quot;another version&quot; when loading: the server has another FEAB version. Install the package of the same commit there.</li>
@@ -1250,18 +1251,18 @@ python -m feab run project.feabpack.zip --save-results   # on the server: writes
 <li>A print of the program goes to stderr. It never reaches the stdio channel of the protocol.</li>
 </ul>
 <h2 id="ch10-use">Use</h2>
-<p>Install the optional dependency: <code>pip install &quot;feab[mcp]&quot;</code> (packages <code>mcp</code>, <code>uvicorn</code>). Without it, <code>python -m feab.mcp</code> stops with exit code 3 and tells what to install.</p>
+<p>The installers (<code>Install FEAB.bat</code>, <code>install_linux.sh</code>, the setups) install the optional dependency (the extra <code>mcp</code>: packages <code>mcp</code>, <code>uvicorn</code>). In another environment install it from the FEAB folder by its path: <code>pip install -e &quot;&lt;FEAB folder&gt;[mcp]&quot;</code>. Not by the name <code>feab</code>: FEAB is not on PyPI, and a package of that name there is not FEAB. Without the dependency, <code>python -m feab.mcp</code> stops with exit code 3 and tells what to install.</p>
 <p>Start:</p>
 <pre><code>python -m feab.mcp                                              # stdio (default)
 feab mcp                                                        # the same through the command line
 python -m feab.mcp --transport streamable-http --port 8767      # HTTP on this computer
 python -m feab.mcp --workdir D                                  # folder for the mesh and solver files</code></pre>
-<p>Client configuration (stdio), for clients that use the <code>mcpServers</code> format:</p>
+<p>Client configuration (stdio), for clients that use the <code>mcpServers</code> format. A client starts the server in its own working folder (for example the project an agent works in). The launcher <code>FEAB MCP.bat</code> (Windows) or <code>feab-mcp</code> (Linux) in the FEAB folder is the preferred command (no <code>args</code>) where the client can start it. With the Python itself keep <code>-I</code> (isolated): a <code>json.py</code> or a <code>feab/</code> folder in the working folder is then not imported in place of the real one.</p>
 <pre><code>{
   &quot;mcpServers&quot;: {
     &quot;feab&quot;: {
       &quot;command&quot;: &quot;&lt;path to the Python of the FEAB environment&gt;&quot;,
-      &quot;args&quot;: [&quot;-m&quot;, &quot;feab.mcp&quot;]
+      &quot;args&quot;: [&quot;-I&quot;, &quot;-m&quot;, &quot;feab.mcp&quot;]
     }
   }
 }</code></pre>

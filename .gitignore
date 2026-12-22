@@ -36,3 +36,14 @@ docs/guide/video/
 /vypocty/
 /revize/
 *.feabres
+
+# Internal material: Abaqus results, comparison reports (not published)
+/internal/
+
+# Private documents (thesis assignment, notes); installer/package.py leaves them out too
+*.docx
+*.odt
+
+# Local secrets and client configuration
+.env
+.mcp.json

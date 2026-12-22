@@ -16,6 +16,7 @@ import dataclasses as dc
 import hashlib
 import json
 import os
+import stat
 import subprocess
 import sys
 import threading
@@ -110,7 +111,7 @@ class Mesh:
 
     @classmethod
     def load(cls, path: str | Path) -> "Mesh":
-        with np.load(path, allow_pickle=False) as z:
+        with NpzArrays(path) as z:
             meta = json.loads(str(z["meta"]))
             m = cls(nodes=z["nodes"].astype(np.float64), tets=z["tets"].astype(np.int64), tet_part=z["tet_part"].astype(np.int32),
                     part_names=list(meta["parts"]), tris=z["tris"].astype(np.int64), tri_face=z["tri_face"].astype(np.int32),
@@ -191,12 +192,19 @@ _STEP_DIGESTS: dict[str, tuple[int, int, bytes]] = {}      # path -> (mtime_ns, 
 
 
 def _step_digest(path: Path) -> bytes:
-    """SHA-256 of a STEP file, read again only when its modification time or size changed."""
+    """SHA-256 of a STEP file, read again only when its modification time or size changed. Only a regular file is read
+    (OSError else: a device such as /dev/zero would never end), in blocks."""
     st = path.stat()
+    if not stat.S_ISREG(st.st_mode):
+        raise OSError(f"{path} is not a regular file")
     hit = _STEP_DIGESTS.get(str(path))
     if hit is not None and hit[:2] == (st.st_mtime_ns, st.st_size):
         return hit[2]
-    d = hashlib.sha256(path.read_bytes()).digest()
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    d = h.digest()
     _STEP_DIGESTS[str(path)] = (st.st_mtime_ns, st.st_size, d)
     return d
 
@@ -221,6 +229,14 @@ def mesh_key(geometry: dict, settings: dict, base: Path) -> str:
     return h.hexdigest()[:20]
 
 
+# The argv of gmsh.initialize in the children. GmshInitialize looks for "-noenv" in every entry, argv[0] too: without it
+# Gmsh rewrites PATH (cut to about 256 characters) and PYTHONPATH of the process. Its option parser starts at argv[1] and
+# would only warn about "-noenv" there, so it stays first. PETSc, which Gmsh starts, skips argv[0] and takes
+# "-skip_petscrc" after it: it reads no option file (./petscrc, ./.petscrc, ~/.petscrc), which could name any file
+# (-options_file) or write files (-info). Gmsh logs one warning for the option it does not know (SKIP_LOG).
+GMSH_ARGV = ["-noenv", "-skip_petscrc"]
+SKIP_LOG = "unknown option '-skip_petscrc'"
+
 _RUNNING: dict[subprocess.Popen, Path] = {}             # mesher children now running -> their work folder
 _RUNNING_LOCK = threading.Lock()
 _KILLED: set[int] = set()                               # pids of children that `cancel_meshing` ended
@@ -241,19 +257,80 @@ def cancel_meshing(under: str | Path | None = None) -> int:
     return len(hit)
 
 
+def child_env(**extra: str) -> dict[str, str]:
+    """The environment of a Python child of the program (`python -P ...`; -P: the current folder is not put on its path):
+    the folder of the package first on its path, then only the absolute entries of PYTHONPATH (an empty or relative entry
+    such as '.' means the current folder, where a file of a project could lie and be imported in place of a module). A
+    parent that ignores the PYTHON* variables (-E, -I) gives none of them to the child, and one without the user
+    site-packages (-s, -I) starts the child without them as well (PYTHONNOUSERSITE)."""
+    root = str(Path(__file__).resolve().parents[2])
+    env = dict(os.environ)
+    inherited = env.get("PYTHONPATH", "")
+    if sys.flags.ignore_environment:
+        env = {k: v for k, v in env.items() if not k.upper().startswith("PYTHON")}
+        inherited = ""
+    env["PYTHONPATH"] = os.pathsep.join([root, *(x for x in inherited.split(os.pathsep) if x.strip() and os.path.isabs(x))])
+    if sys.flags.no_user_site:
+        env["PYTHONNOUSERSITE"] = "1"
+    for k in PATH_VARIABLES:                            # the child works in another folder: relative paths as meant here
+        if env.get(k, "").strip() and not os.path.isabs(env[k].strip()):
+            env[k] = os.path.abspath(env[k].strip())
+    env.update(extra)
+    return env
+
+
+# variables that name a file or folder: made absolute for a child (`child_env`), which works in the work folder
+PATH_VARIABLES = ("FEAB_CCX", "FEAB_ABAQUS", "FEAB_MYSTRAN", "FEAB_CCX_WORKDIR", "NUMBA_CACHE_DIR")
+
+
+class NpzArrays:
+    """The arrays of an .npz file by name, read when asked (as np.load, without pickles). numpy 1.x looks every name up
+    in lists, so a file of many arrays takes a time that grows with their square; here a dict."""
+
+    def __init__(self, path: str | Path):
+        import zipfile
+        self._zip = zipfile.ZipFile(path)
+        self._names: dict[str, str] = {}
+        for n in self._zip.namelist():
+            self._names.setdefault(n[:-4] if n.endswith(".npy") else n, n)
+        self.files = list(self._names)
+
+    def __contains__(self, key: object) -> bool:
+        return key in self._names
+
+    def __getitem__(self, key: str) -> np.ndarray:
+        with self._zip.open(self._names[key]) as fh:
+            return np.lib.format.read_array(fh, allow_pickle=False)
+
+    def __iter__(self):
+        return iter(self.files)
+
+    def close(self) -> None:
+        self._zip.close()
+
+    def __enter__(self) -> "NpzArrays":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+
 def run_child(module: str, job: Path, workdir: Path, log: Path, cancel=None, cancelled: str = "meshing cancelled") -> int:
     """Run `python -m module job` with its output in `log` and return the exit code. A `cancel` callable that returns True,
-    or `cancel_meshing` from another thread, ends it with MeshError(`cancelled`)."""
+    or `cancel_meshing` from another thread, ends it with MeshError(`cancelled`). The child works in `workdir`, a folder of
+    the program: Gmsh starts PETSc, and PETSc reads the option files `petscrc` and `.petscrc` of the current folder
+    (`-options_file` could name any file, `-info` writes files), so the child must not start in the folder of a project
+    or in the folder of a downloaded file (and it tells PETSc to skip them, GMSH_ARGV). The paths in the job are
+    absolute."""
     if cancel is not None and cancel():                     # cancelled before the start: a fast child would finish before
         raise MeshError(cancelled)                          # the first check of the loop (0.2 s)
-    root = str(Path(__file__).resolve().parents[2])
-    env = dict(os.environ, PYTHONPATH=root + os.pathsep + os.environ.get("PYTHONPATH", ""))
     flags = 0x08000000 if os.name == "nt" else 0            # CREATE_NO_WINDOW
     with open(log, "w", encoding="utf-8") as lf:
-        p = subprocess.Popen([sys.executable, "-m", module, str(job)], stdout=lf, stderr=subprocess.STDOUT, env=env,
-                             creationflags=flags)
+        wd = workdir.resolve()
+        p = subprocess.Popen([sys.executable, "-P", "-m", module, str(Path(job).resolve())], stdout=lf,
+                             stderr=subprocess.STDOUT, env=child_env(), cwd=wd, creationflags=flags)
         with _RUNNING_LOCK:
-            _RUNNING[p] = workdir.resolve()
+            _RUNNING[p] = wd
         try:
             while True:
                 try:
@@ -278,6 +355,9 @@ def resolved_geometry(geometry: dict, base: Path) -> dict:
     """A copy of the geometry with the STEP path made absolute (MeshError when the file is missing)."""
     g = dict(geometry)
     if g.get("kind") in ("step", "mesh"):
+        from feab.model.project import remote_path
+        if remote_path(g["path"]):
+            raise MeshError(f"a network (UNC) or device path is not read: {g['path']}")
         p = (base / g["path"]).resolve()
         if not p.is_file():
             raise MeshError(f"{'STEP' if g['kind'] == 'step' else 'mesh'} file not found: {p}")
@@ -287,13 +367,15 @@ def resolved_geometry(geometry: dict, base: Path) -> dict:
 
 def child_failed(log: Path, rc: int, what: str) -> MeshError:
     """The error of a failed child: the last lines of its log."""
-    tail = log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-5:] if log.is_file() else []
+    lines = log.read_text(encoding="utf-8", errors="replace").strip().splitlines() if log.is_file() else []
+    tail = [x for x in lines if SKIP_LOG not in x][-5:]
     return MeshError(f"{what} failed: " + (" | ".join(tail) or f"exit code {rc}"))
 
 
 def generate(geometry: dict, settings: dict, base: Path, workdir: Path, cancel=None) -> Mesh:
     """Mesh in a child process; `base` = folder of the project file (relative STEP paths). `cancel` = a callable that
     returns True to stop; `cancel_meshing` stops it from another thread."""
+    workdir = Path(workdir).resolve()                       # the child works there (`run_child`): its paths are absolute
     workdir.mkdir(parents=True, exist_ok=True)
     g = resolved_geometry(geometry, base)
     job = workdir / "mesh_job.json"

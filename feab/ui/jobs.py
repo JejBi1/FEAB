@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import QObject, QThread, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QWidget
 
 from feab.app.session import Session
@@ -35,7 +35,7 @@ def parse_mesh_log(text: str) -> tuple[float, str]:
     frac, last = 0.0, ""
     for line in text.splitlines():
         line = line.strip()
-        if not line:
+        if not line or "unknown option '-skip_petscrc'" in line:   # the first line of every log (feab.mesh.GMSH_ARGV)
             continue
         last = line.removeprefix("Info").lstrip(" :").strip() or last
         for key, f in _MESH_STAGES:
@@ -248,6 +248,7 @@ class JobBar(QWidget):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(4, 0, 4, 0)
         self.label = QLabel("")
+        self.label.setTextFormat(Qt.TextFormat.PlainText)            # "Solving '<name>'": names come from the project file
         self.bar = QProgressBar()
         self.bar.setRange(0, 0)
         self.bar.setFixedWidth(160)

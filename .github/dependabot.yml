@@ -1,0 +1,8 @@
+# Pull requests that move the pinned commits of the GitHub Actions (tests.yml) to new releases: the pins stay commit SHAs,
+# Dependabot updates them and the tag in the comment. The Python libraries are pinned in constraints.txt and checked by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

@@ -21,9 +21,11 @@ from pathlib import Path
 
 import numpy as np
 
+from feab.modules import pip_install
+
 OP2_TO_FEAB_S = [0, 1, 2, 3, 5, 4]           # pyNastran oxx oyy ozz txy tyz txz -> FEAB xx yy zz xy xz yz
-INSTALL_HINT = ("the Nastran cross-check needs the optional package pyNastran (BSD-3): "
-                "pip install pyNastran  (or pip install feab[nastran])")
+INSTALL_HINT = ("the Nastran cross-check needs the optional package pyNastran (BSD-3); install it into the Python of "
+                f"FEAB: {pip_install('pyNastran')}")
 
 
 class Op2Error(RuntimeError):

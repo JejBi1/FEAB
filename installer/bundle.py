@@ -2,9 +2,14 @@
 
     python installer/bundle.py [--out dist] [--dry-run]
 
-Includes FEAB source files (via `installer/package.py`) and the local `.venv` runtime without development/test
-packages, static `.lib` files (`gmsh.dll.lib` = 40 MB), C/Julia/Fortran headers, `.pyi` stubs, `__pycache__`, or
-unused VTK modules.
+Includes FEAB source files (via `installer/package.py`: tracked by git) and the local `.venv` runtime without
+development/test packages, static `.lib` files (`gmsh.dll.lib` = 40 MB), C/Julia/Fortran headers, `.pyi` stubs,
+`__pycache__`, unused VTK modules, the `direct_url.json` of local installs (a path of this machine) or the local
+module feab-abaqus.
+
+The files of the environment itself (pyvenv.cfg, the Scripts launchers, the finders of the editable installs) still name
+the folders of this machine: the bundle runs only where FEAB lies in the same place. It is not for publishing; the
+releases are the ZIP of `package.py` and the setups (`build_exe.py`, `build_linux.py`).
 """
 from __future__ import annotations
 
@@ -45,6 +50,8 @@ VENV_EXCLUDE = (
     "Lib/site-packages/vtkmodules/vtkViews*",
     "Lib/site-packages/vtkmodules/vtkWeb*",
     "Lib/site-packages/vtkmodules/vtkIOExportPDF*",
+    "Lib/site-packages/*.dist-info/direct_url.json",    # file:/// URL of the source folder (the path of this machine)
+    "Lib/site-packages/*feab_abaqus*",                  # a local module that is not published
 )
 
 

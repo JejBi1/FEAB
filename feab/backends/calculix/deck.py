@@ -31,15 +31,18 @@ from feab.backends import elastic_constants as _elastic_constants, groups, is_is
 from feab.discrete import DiscreteModel
 
 _CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
+_LEAD = re.compile(r"^[\s*]+")             # blanks and stars at the start of a user text
 
 
 class DeckError(ValueError):
     """The model has something the CalculiX deck cannot express (yet)."""
 
 
-def text(s) -> str:
-    """User text in the deck: ASCII only, on ONE line, no leading '*' (a newline in a name would start a new card)."""
-    return _CTRL.sub(" ", str(s)).encode("ascii", "replace").decode("ascii").lstrip("*").strip()
+def text(s, limit: int = 120) -> str:
+    """User text in the deck: ASCII only, on ONE line of at most `limit` characters, beginning with no '*' even after
+    blanks (' *INCLUDE' or '* *INCLUDE' on a line of its own would be a card; a newline in a name would start a new line,
+    and ccx reads a line longer than 1319 characters in pieces, each piece a line of its own)."""
+    return _LEAD.sub("", _CTRL.sub(" ", str(s)).encode("ascii", "replace").decode("ascii")).strip()[:limit].rstrip()
 
 
 def _f(x: float) -> str:

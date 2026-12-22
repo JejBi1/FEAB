@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -25,7 +24,7 @@ from PySide6.QtWidgets import (
 from feab.app.session import CommandError, Session
 from feab.model import SchemaError, dump
 from feab.ui import i18n
-from feab.ui.dialogs import modal
+from feab.ui.dialogs import QMessageBox, modal          # plain text: names and errors come from project files
 from feab.ui.forms import SciSpin
 from feab.ui.numbers import fmt, number, numbers
 
@@ -99,6 +98,7 @@ class ArcDialog(QDialog):
         self.lbl = QLabel(self)
         self.lbl.setStyleSheet("color: gray;")
         self.lbl.setWordWrap(True)
+        self.lbl.setTextFormat(Qt.TextFormat.PlainText)              # errors name the nodes of the project
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
         box.accepted.connect(self._ok)
         box.rejected.connect(self.reject)

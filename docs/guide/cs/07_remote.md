@@ -74,9 +74,11 @@ Skripty pro frontu jsou v `examples/remote/`:
 - `feab_pbs.sh` (PBS, MetaCentrum): `qsub -v PACK=/storage/.../projekt.feabpack.zip feab_pbs.sh`
 - `feab_slurm.sh` (SLURM): `sbatch --export=ALL,PACK=$HOME/feab/projekt.feabpack.zip feab_slurm.sh`
 
-Skript zkopíruje ZIP do lokálního scratch uzlu, spočítá ho s 85 % paměti úlohy a zkopíruje `projekt.feabres`
-a výpis `feab_run.json` vedle ZIPu. Prostředky (jádra, paměť, čas) upravte v hlavičce skriptu. Proměnná `FEAB` určuje
-složku FEAB (výchozí `~/FEAB`).
+Skript zkopíruje ZIP do nové soukromé složky (`mktemp -d`, otevřít ji můžete jen vy) v lokálním scratch uzlu, spočítá
+ho s 85 % paměti úlohy a zkopíruje `projekt.feabres` (pojmenovaný podle ZIPu) a výpis `feab_run.json` vedle ZIPu.
+Python běží izolovaně (`-I`), takže soubory jiných uživatelů na uzlu se výpočtu neúčastní. Prostředky (jádra, paměť,
+čas) upravte v hlavičce skriptu. Proměnná `FEAB` určuje složku FEAB (výchozí `~/FEAB`; instalace ze ZIPu s `.venv`
+nebo složka linuxového instalátoru).
 
 ## Typické chyby
 

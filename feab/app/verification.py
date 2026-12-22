@@ -23,7 +23,9 @@ import tempfile
 from pathlib import Path
 from typing import Callable
 
+from feab.app.results_api import csv_cell
 from feab.app.session import CommandError, Session, command
+from feab.mesh import child_env
 
 E, NU, RHO, ALPHA, K = 210000.0, 0.3, 7.85e-9, 1.2e-5, 50.0
 CASES: dict[str, tuple[str, Callable]] = {}
@@ -167,7 +169,7 @@ def _slab(wd: Path) -> list[dict]:
 # ------------------------------------------------------------------------------------------------ NAFEMS
 LE10_SCRIPT = """
 import sys, gmsh
-gmsh.initialize(["-noenv"], readConfigFiles=False)
+gmsh.initialize(["-noenv", "-skip_petscrc"], readConfigFiles=False)  # feab.mesh.GMSH_ARGV
 gmsh.option.setNumber("General.Terminal", 0)
 occ = gmsh.model.occ
 a = occ.addDisk(0, 0, 0, 3250, 2750)
@@ -187,10 +189,19 @@ gmsh.finalize()
 """
 
 
+def _gmsh_child(script: str, path: Path, *args: str) -> None:
+    """Run a Gmsh `script` that writes `path` in a child process, in the folder of `path` (a folder of the program: Gmsh
+    starts PETSc, which reads the option files `petscrc` and `.petscrc` of the current folder; the scripts also tell
+    PETSc to skip them, `feab.mesh.GMSH_ARGV`)."""
+    path = path.resolve()
+    subprocess.run([sys.executable, "-P", "-c", script, str(path), *args], check=True, capture_output=True, env=child_env(),
+                   cwd=path.parent)
+
+
 def _ellipse_quarter(wd: Path, z0: float, t: float) -> Path:
     path = wd / "geometry.step"
     wd.mkdir(parents=True, exist_ok=True)
-    subprocess.run([sys.executable, "-c", LE10_SCRIPT, str(path), repr(z0), repr(t)], check=True, capture_output=True)
+    _gmsh_child(LE10_SCRIPT, path, repr(z0), repr(t))
     return path
 
 
@@ -305,7 +316,7 @@ def le11_model(wd: Path, size: float = 100.0, element: str = "tet10", ccx: bool 
     Laplacian is 1 / r), so a `temperature_field` of a heat analysis could not give it."""
     wd.mkdir(parents=True, exist_ok=True)
     path = wd / "geometry.step"
-    subprocess.run([sys.executable, "-c", PLANAR_SCRIPT, str(path), LE11_GEOMETRY], check=True, capture_output=True)
+    _gmsh_child(PLANAR_SCRIPT, path, LE11_GEOMETRY)
     s = Session(workdir=wd, in_process=True)
     s.run("set_geometry", kind="step", path=str(path))
     s.run("set_mesh", size=size, element=element)
@@ -385,7 +396,7 @@ def _le1(wd: Path) -> list[dict]:
 
 PLANAR_SCRIPT = """
 import sys, gmsh
-gmsh.initialize(["-noenv"], readConfigFiles=False)
+gmsh.initialize(["-noenv", "-skip_petscrc"], readConfigFiles=False)  # feab.mesh.GMSH_ARGV
 gmsh.option.setNumber("General.Terminal", 0)
 occ = gmsh.model.occ
 exec(sys.argv[2])
@@ -399,7 +410,7 @@ def _planar(wd: Path, code: str) -> Session:
     """A session of planar faces in the x-y plane written as STEP by Gmsh (`code` uses `occ`)."""
     wd.mkdir(parents=True, exist_ok=True)
     path = wd / "geometry.step"
-    subprocess.run([sys.executable, "-c", PLANAR_SCRIPT, str(path), code], check=True, capture_output=True)
+    _gmsh_child(PLANAR_SCRIPT, path, code)
     s = Session(workdir=wd, in_process=True)
     s.run("set_geometry", kind="step", path=str(path))
     return s
@@ -597,7 +608,7 @@ def nl2_model(wd: Path, size: float = 10.0, t: float = 10.0, save=None) -> dict:
     path = wd / "geometry.step"
     code = (f"import math; o = occ.addCylinder(0, 0, 0, 0, 0, {t}, 200, angle=math.pi / 2); "
             f"i = occ.addCylinder(0, 0, 0, 0, 0, {t}, 100, angle=math.pi / 2); occ.cut([(3, o)], [(3, i)])")
-    subprocess.run([sys.executable, "-c", PLANAR_SCRIPT, str(path), code], check=True, capture_output=True)
+    _gmsh_child(PLANAR_SCRIPT, path, code)
     s = Session(workdir=wd, in_process=True)
     s.run("set_geometry", kind="step", path=str(path))
     s.run("set_mesh", size=size)
@@ -739,6 +750,7 @@ def verification(self: Session, cases: list[str] | None = None, csv_path: str = 
     unknown = [n for n in names if n not in CASES]
     if unknown:
         raise CommandError(f"verification: unknown case(s) {unknown} (cases: {', '.join(CASES)})")
+    p = self.output_path(csv_path, (".csv",), "verification") if csv_path else None   # before the benchmarks run
     rows = []
     base = Path(tempfile.mkdtemp(prefix="verify_", dir=self.workdir))
     for n in names:
@@ -751,14 +763,12 @@ def verification(self: Session, cases: list[str] | None = None, csv_path: str = 
             rows.append({"case": n, "title": title, "quantity": "", "passed": False, "error": f"{type(e).__name__}: {e}"})
     out = {"cases": len(names), "rows": rows, "passed": sum(bool(r["passed"]) for r in rows), "total": len(rows),
            "all_passed": all(r["passed"] for r in rows)}
-    if csv_path:
-        p = Path(csv_path)
-        p = p if p.is_absolute() else self.base / p
+    if p is not None:
         p.parent.mkdir(parents=True, exist_ok=True)
         cols = ["case", "quantity", "unit", "reference", "feab", "deviation", "tolerance", "passed", "source", "error"]
         with p.open("w", newline="", encoding="utf-8") as fh:
             w = csv.DictWriter(fh, cols, extrasaction="ignore")
             w.writeheader()
-            w.writerows(rows)
+            w.writerows({k: csv_cell(v) for k, v in r.items()} for r in rows)
         out["csv"] = str(p)
     return out

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 
 
@@ -55,9 +56,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("commands", help="list the session commands")
     sub.add_parser("features", help="list the feature schemas")
     sub.add_parser("mcp", help="start the MCP server (options: python -m feab.mcp --help)")
-    u = sub.add_parser("ui", help="open the project window (needs feab[ui])")
+    u = sub.add_parser("ui", help="open the project window (needs the ui extra: PySide6, vtk; the installers bring it)")
     u.add_argument("project", nargs="?")
     a = ap.parse_args(args)
+    for k in ("output", "save_results"):          # a path typed on the command line counts from the working folder (the
+        if getattr(a, k, None):                    # session counts a relative path from the folder of the project)
+            setattr(a, k, os.path.abspath(getattr(a, k)))
 
     if a.cmd == "version":
         from feab import __version__

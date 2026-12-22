@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import sys
 from pathlib import Path
@@ -42,7 +41,10 @@ def _types_cache_file() -> Path | None:
         h.update(f"{p.relative_to(pkg).as_posix()}|{st.st_size}|{st.st_mtime_ns};".encode())
     for m in modules.active():
         h.update(f"{m.name}|{modules.digest(m.name)};".encode())
-    folder = modules.cache_root() / "FEAB" / "catalog"
+    root = modules.cache_root()                           # the user's own cache folder, never a shared one
+    if root is None:
+        return None
+    folder = root / "FEAB" / "catalog"
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -66,12 +68,11 @@ def cached_analysis_types() -> dict:
     if not isinstance(value, dict) or "types" not in value:
         value = json.loads(json.dumps(_analysis_types_now()))
         if path is not None:
-            tmp = path.with_suffix(f".{os.getpid()}.tmp")
+            from feab import modules
             try:
-                tmp.write_text(json.dumps(value), encoding="utf-8")
-                os.replace(tmp, path)
+                modules.write_atomic(path, json.dumps(value))     # a random temporary name: no planted link is followed
             except OSError:
-                tmp.unlink(missing_ok=True)
+                pass
     _TYPES_MEMO["value"] = value
     return json.loads(json.dumps(value))
 

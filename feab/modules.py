@@ -35,6 +35,9 @@ import hashlib
 import importlib
 import json
 import os
+import re
+import stat
+import sys
 import tempfile
 import warnings
 from collections.abc import Callable, Iterable, Mapping
@@ -47,6 +50,8 @@ API = 1                                        # version of this interface; a mo
 GROUP = "feab.modules"
 DISABLED_ENV = "FEAB_DISABLED_MODULES"
 MENUS = ("Model Setup", "Post-processing", "Assessments", "Verification & Study")
+MODULE_NAME = re.compile(r"feab-[a-z0-9-]+")                     # the name of a module package
+MODULES_FOLDER = Path(__file__).resolve().parents[1] / "modules"   # the modules that come with FEAB
 
 
 @dataclass(frozen=True)
@@ -136,26 +141,134 @@ def vector(default: list[float], title: str, description: str, unit: str = "mm")
 
 # ------------------------------------------------------------------------------------------------ which modules there are
 
-def cache_root() -> Path:
-    """LOCALAPPDATA on Windows, else XDG_CACHE_HOME or ~/.cache (kept between the jobs of a cluster user), else the
-    temporary folder."""
-    if os.environ.get("LOCALAPPDATA"):
-        return Path(os.environ["LOCALAPPDATA"])
-    if os.name != "nt":
+def _home() -> Path | None:
+    try:                                                  # no HOME and no passwd entry (a container, a batch job)
+        home = Path.home()
+        return home if home.is_absolute() and home.is_dir() else None
+    except (RuntimeError, KeyError, OSError):
+        return None
+
+
+def cache_root() -> Path | None:
+    """The cache folder of this user: LOCALAPPDATA on Windows (else ~/AppData/Local), elsewhere XDG_CACHE_HOME or
+    ~/.cache (kept between the jobs of a cluster user); without them `private_temp()`. Never a folder of a fixed name in
+    the shared temporary folder, where another user could plant files (the Numba cache holds pickles). None when there is
+    no private place at all. On POSIX a folder that another user can write (HOME or XDG_CACHE_HOME in the shared temporary
+    folder) is not taken (`_nobody_else_writes`)."""
+    local = os.environ.get("LOCALAPPDATA", "")
+    if local and Path(local).is_absolute() and _nobody_else_writes(Path(local)):
+        return Path(local)
+    home = _home()
+    if os.name == "nt":
+        if home is not None and (home / "AppData" / "Local").is_dir():
+            return home / "AppData" / "Local"
+    else:
         xdg = os.environ.get("XDG_CACHE_HOME", "")
-        if not xdg:
-            try:                                          # no HOME and no passwd entry (a container, a batch job)
-                home = Path.home()
-                xdg = str(home / ".cache") if home.is_dir() else ""
-            except (RuntimeError, KeyError, OSError):
-                xdg = ""
-        if xdg:
+        if xdg and Path(xdg).is_absolute() and _nobody_else_writes(Path(xdg)):   # a relative XDG path is ignored (XDG spec)
             return Path(xdg)
-    return Path(tempfile.gettempdir())
+        if home is not None and _nobody_else_writes(home / ".cache"):
+            return home / ".cache"
+    return private_temp()
 
 
-def _settings_file() -> Path:
-    return cache_root() / "FEAB" / "modules.json"
+def _nobody_else_writes(path: Path) -> bool:
+    """POSIX: `path` - or, while it does not exist, the nearest folder above it, where it would be made - is a folder of
+    this user (or of root) that neither the group nor the others can write, so nobody else can put a file or a folder
+    into it (a planted Numba cache, modules.json). The group may write when it is the private group of the user (umask
+    002 of the distributions that give each user a group of their own, `_private_group`). Windows: True (the per-user
+    folders are protected by their access lists)."""
+    if os.name == "nt":
+        return True
+    p = path
+    while True:
+        try:
+            st = os.stat(p)
+            break
+        except FileNotFoundError:
+            if p.parent == p:
+                return False
+            p = p.parent
+        except OSError:
+            return False
+    return (stat.S_ISDIR(st.st_mode) and st.st_uid in (os.getuid(), 0) and not st.st_mode & 0o002
+            and (not st.st_mode & 0o020 or (_private_group(st.st_gid) and not _has_acl(p))))
+
+
+def _private_group(gid: int) -> bool:
+    """POSIX: whether `gid` is the private group of this user: the primary group of the user, of the name of the user,
+    with no other member than the user."""
+    try:
+        import grp
+        import pwd
+        g = grp.getgrgid(gid)
+        name = pwd.getpwuid(os.getuid()).pw_name
+        return gid == os.getgid() and set(g.gr_mem) <= {name} and g.gr_name == name
+    except (ImportError, KeyError):
+        return False
+
+
+def _has_acl(path: Path) -> bool:
+    """Linux: whether `path` has an access list (POSIX ACL): then the group bits of its mode are the mask of the list, and
+    other users or groups may write. True when it cannot be told; False where the system has no extended attributes."""
+    if not hasattr(os, "listxattr"):
+        return False
+    import errno
+    try:
+        return "system.posix_acl_access" in os.listxattr(path)
+    except OSError as e:
+        return e.errno not in (errno.ENOTSUP, errno.ENODATA, getattr(errno, "EOPNOTSUPP", errno.ENOTSUP))
+
+
+def is_private(path: Path) -> bool:
+    """Whether a folder belongs to this user alone: on POSIX (by `os.lstat`) a real folder, not a link, owned by this user,
+    without permissions for the group and the others. On Windows only that it is a folder and not a link (the per-user
+    folders are protected by their access lists)."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    if not stat.S_ISDIR(st.st_mode):                      # a link or a file
+        return False
+    return os.name == "nt" or (st.st_uid == os.getuid() and not st.st_mode & 0o077)
+
+
+@functools.cache
+def private_temp() -> Path | None:
+    """A folder for this user in the temporary folder: on POSIX `<tmp>/feab-<uid>` (made with the mode 0700, used only when
+    `is_private`), else - on Windows, or when another user made that folder first - a new folder of this process
+    (`tempfile.mkdtemp`, mode 0700). None when the temporary folder cannot be written."""
+    try:
+        tmp = Path(tempfile.gettempdir())
+        if os.name != "nt":
+            d = tmp / f"feab-{os.getuid()}"
+            try:
+                d.mkdir(mode=0o700)
+                os.chmod(d, 0o700)                        # the umask may have taken the owner's bits
+            except FileExistsError:
+                pass
+            if is_private(d):
+                return d
+        return Path(tempfile.mkdtemp(prefix="feab-", dir=tmp))
+    except OSError:
+        return None
+
+
+def write_atomic(path: Path, text: str) -> None:
+    """Replace a text file at once: a new file with a random name beside it (made exclusively and not through a link,
+    `tempfile.mkstemp`), then `os.replace`. A planted `<name>.tmp` link cannot redirect the write."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def _settings_file() -> Path | None:
+    root = cache_root()
+    return root / "FEAB" / "modules.json" if root is not None else None
 
 
 def disabled() -> frozenset[str]:
@@ -163,8 +276,9 @@ def disabled() -> frozenset[str]:
     env = os.environ.get(DISABLED_ENV)
     if env is not None:
         return frozenset(x.strip() for x in env.split(",") if x.strip())
+    p = _settings_file()
     try:
-        names = json.loads(_settings_file().read_text(encoding="utf-8"))["disabled"]
+        names = json.loads(p.read_text(encoding="utf-8"))["disabled"] if p is not None else []
         return frozenset(x for x in names if isinstance(x, str))
     except (OSError, ValueError, KeyError, TypeError):
         return frozenset()
@@ -173,10 +287,11 @@ def disabled() -> frozenset[str]:
 def set_disabled(names: Iterable[str]) -> None:
     """Save which modules are switched off; it holds from the next start of a program."""
     p = _settings_file()
+    if p is None:
+        raise OSError("no private folder of this user for the settings (set LOCALAPPDATA, XDG_CACHE_HOME or HOME; "
+                      f"or switch modules off with the environment variable {DISABLED_ENV})")
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps({"disabled": sorted(set(names))}), encoding="utf-8")
-    tmp.replace(p)
+    write_atomic(p, json.dumps({"disabled": sorted(set(names))}))
 
 
 @functools.cache
@@ -313,12 +428,36 @@ def digest(name: str) -> str:
     return h.hexdigest()[:20]
 
 
+def pip_install(*args: str) -> str:
+    """The pip command that installs into the Python running FEAB, with full paths: a bare `pip install feab...` can take
+    another Python, or a foreign package of that name from PyPI (FEAB is not published there)."""
+    exe = Path(sys.executable)
+    console = exe.with_name("python" + exe.suffix)
+    if exe.stem.lower() == "pythonw" and console.is_file():   # the window runs pythonw, which prints nothing
+        exe = console
+    return " ".join((f'"{exe}" -m pip install', *args))
+
+
+def shipped(package: str) -> Path | None:
+    """The folder of a module that comes with this FEAB (`modules/feab-*` with a pyproject.toml), else None. `package`
+    may come from a project file: only a plain module name (MODULE_NAME) is looked up."""
+    if not MODULE_NAME.fullmatch(package or ""):
+        return None
+    folder = MODULES_FOLDER / package
+    return folder if (folder / "pyproject.toml").is_file() else None
+
+
 def missing_text(what: str, package: str = "") -> str:
-    """Why a part of a project is inactive: its module is not installed or switched off."""
+    """Why a part of a project is inactive: its module is not installed or switched off. `package` comes from the project
+    file (its map `modules`), so an install command is given only for a module that comes with this FEAB."""
     if not package:
         return f"{what} is unknown here: it can belong to an optional module that is not installed"
     if any(m.name == package for m in installed()):
         return (f"{what} belongs to the optional module {package}, which is switched off or did not load "
                 "(menu Tools > Optional modules)")
-    return (f"{what} belongs to the optional module {package}, which is not installed here (pip install -e "
-            f"modules/{package}, or the installer with that module)")
+    folder = shipped(package)
+    if folder is None:
+        return (f"{what} belongs to the module {package!r}, which is not installed and is none of the modules that come "
+                "with this FEAB (no install command is given for it)")
+    return (f"{what} belongs to the optional module {package}, which is not installed here ("
+            + pip_install("--no-deps", "-e", f'"{folder}"') + ", or the installer with that module)")

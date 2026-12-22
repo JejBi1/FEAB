@@ -25,14 +25,16 @@ from typing import Any, Callable
 from PySide6.QtCore import QPoint, Qt, Signal
 from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QHeaderView, QInputDialog, QMenu, QMessageBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QHeaderView, QInputDialog, QMenu, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from feab import modules
 from feab.app.session import CommandError, Session
 from feab.model import DEFAULT_MESH, SchemaError, dump, field_role
 from feab.model.schema import InactiveFeature
+from feab.ui.dialogs import QMessageBox                    # plain text: names come from project files
 from feab.ui.i18n import tr
+from feab.ui.richtext import literal
 
 ROLE = Qt.ItemDataRole.UserRole
 STATE_TEXT = {"up_to_date": "solved", "needs_update": "stale", "failed": "error", "input_missing": "incomplete"}
@@ -240,7 +242,7 @@ class ModelTree(QWidget):
     def _add(self, parent, kind: str, key: Any, text: str, kindtext: str, state: str, detail: str = "") -> QTreeWidgetItem:
         it = QTreeWidgetItem(parent, [text, kindtext, tr(state)])        # the colour goes by the English state
         it.setData(0, ROLE, (kind, key))
-        tip = f"{text}" + (f"\n{detail}" if detail else "")
+        tip = literal(f"{text}" + (f"\n{detail}" if detail else ""))        # a name that looks like HTML is not HTML
         for c in range(3):
             it.setToolTip(c, tip)
         col = STATE_COLOR.get(state, "")
@@ -492,7 +494,7 @@ class ModelTree(QWidget):
         QMessageBox.warning(self, "FEAB", msg)
 
     def _ask_text(self, title: str, label: str, text: str) -> str | None:
-        v, ok = QInputDialog.getText(self, title, label, text=text)
+        v, ok = QInputDialog.getText(self, title, literal(label), text=text)
         return v.strip() if ok else None
 
     def _ask_yes(self, title: str, text: str) -> bool:

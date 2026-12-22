@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 from typing import Any, Callable
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from feab import modules
@@ -111,6 +111,8 @@ class Inspector(QWidget):
         self.lbl_message = QLabel(self)
         self.lbl_message.setWordWrap(True)
         lay.addWidget(self.lbl_message)
+        for lbl in (self.lbl_title, self.lbl_info, self.lbl_message):     # names and errors come from project files
+            lbl.setTextFormat(Qt.TextFormat.PlainText)
         row = QHBoxLayout()
         self.btn_apply = QPushButton("Apply", self)
         self.btn_revert = QPushButton("Revert", self)

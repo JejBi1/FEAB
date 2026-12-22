@@ -14,6 +14,7 @@ import copy
 import dataclasses as dc
 import functools
 import math
+import re
 import types
 import typing
 from typing import Any, Union, get_args, get_origin
@@ -196,6 +197,20 @@ def _check_range(cls, f: dc.Field, value: Any, path: str) -> None:
         raise SchemaError(f"{path}: {value!r} is not one of {', '.join(map(str, md['choices']))}")
 
 
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+MAX_NAME = 256                                     # characters of a name
+
+
+def check_name(name: str, path: str) -> None:
+    """SchemaError for a name with a line break, a tab or another control character, or longer than MAX_NAME: names go
+    into CSV headers, solver decks, reports and window labels, where such a character starts a new line or a new field
+    (and a solver reads a long line in pieces, each one a line of its own)."""
+    if _CONTROL.search(name):
+        raise SchemaError(f"{path}: a name must not hold a line break, tab or other control character, got {name!r}")
+    if len(name) > MAX_NAME:
+        raise SchemaError(f"{path}: a name has at most {MAX_NAME} characters, got {len(name)}")
+
+
 def load(cls, data: Any, path: str = "") -> Any:
     """Make an object of the dataclass `cls` from JSON data; unknown keys are an error."""
     if not isinstance(data, dict):
@@ -215,6 +230,8 @@ def load(cls, data: Any, path: str = "") -> Any:
             kw[name] = v
         elif f.default is dc.MISSING and f.default_factory is dc.MISSING:
             raise SchemaError(f"{p}: a value is required")
+    if isinstance(kw.get("name"), str):
+        check_name(kw["name"], f"{path}.name" if path else f"{cls.__name__}.name")
     obj = cls(**kw)
     check = getattr(obj, "validate", None)
     if check is not None:

@@ -275,14 +275,17 @@ def test_start_is_fast_and_imports_no_solver():
 
 def test_without_the_sdk_the_server_says_what_to_install():
     r = _py("import sys\nsys.modules['mcp'] = None\nfrom feab.mcp.__main__ import main\nsys.exit(main([]))\n")
-    assert r.returncode == 3 and "not installed" in r.stderr and "feab[mcp]" in r.stderr
+    assert r.returncode == 3 and "not installed" in r.stderr and "-m pip install" in r.stderr and "[mcp]" in r.stderr
+    assert 'pip install "feab[mcp]"' not in r.stderr          # FEAB is not on PyPI: the command names this FEAB folder
 
 
-def test_http_outside_loopback_refuses_no_token(monkeypatch):
+def test_http_outside_loopback_refuses_no_token(monkeypatch, capsys):
     from feab.mcp import __main__ as m
     monkeypatch.delenv("FEAB_MCP_TOKEN", raising=False)
     pytest.importorskip("mcp")
-    assert m.main(["--transport", "streamable-http", "--host", "0.0.0.0", "--no-token"]) == 2
+    assert m.main(["--transport", "streamable-http", "--host", "0.0.0.0", "--insecure-http", "--no-token"]) == 2
+    assert "--no-token is refused" in capsys.readouterr().err
+    assert m.main(["--transport", "streamable-http", "--host", "0.0.0.0", "--no-token"]) == 2       # no TLS either
     assert m.is_loopback("127.0.0.1") and m.is_loopback("::1") and m.is_loopback("localhost")
     assert not m.is_loopback("0.0.0.0") and not m.is_loopback("192.168.1.10")
 
@@ -302,11 +305,29 @@ def test_http_token_is_required_also_on_loopback(monkeypatch, tmp_path):
     assert m.http_token("0.0.0.0", None, False)[0] == tok
     monkeypatch.setenv("FEAB_MCP_TOKEN", "from-env")
     assert m.http_token("127.0.0.1", None, False) == ("from-env", "")
-    assert m.http_token("127.0.0.1", "given", False) == ("given", "")
+    given, warn = m.http_token("127.0.0.1", "given", False)            # the command line goes first, with a warning
+    assert given == "given" and "FEAB_MCP_TOKEN" in warn
     none, warn = m.http_token("localhost", None, True)
     assert none is None and "--no-token" in warn
     with pytest.raises(ValueError, match="not this computer"):
         m.http_token("192.168.1.10", None, True)
+
+
+def test_http_outside_loopback_needs_tls_or_insecure_http(tmp_path):
+    from feab.mcp import __main__ as m
+    assert m.http_tls("127.0.0.1", None, None, False) == ({}, "")                   # loopback: plain HTTP as before
+    with pytest.raises(ValueError, match="unencrypted"):
+        m.http_tls("192.168.1.10", None, None, False)
+    tls, warn = m.http_tls("192.168.1.10", None, None, True)
+    assert tls == {} and "reverse proxy" in warn
+    cert = tmp_path / "cert.pem"
+    cert.write_text("x", encoding="ascii")
+    tls = {"ssl_certfile": str(cert), "ssl_keyfile": str(cert)}
+    assert m.http_tls("192.168.1.10", str(cert), str(cert), False) == (tls, "")
+    with pytest.raises(ValueError, match="needs --ssl-certfile"):
+        m.http_tls("192.168.1.10", None, str(cert), False)
+    with pytest.raises(ValueError, match="no such file"):
+        m.http_tls("192.168.1.10", str(tmp_path / "missing.pem"), None, False)
 
 
 def test_bearer_token_is_checked():

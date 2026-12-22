@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 from feab.app.session import CommandError, Session, command
 from feab.model import DEFAULT_MESH, Analysis, Project, SchemaError, dump, field_role, load_feature
-from feab.model.schema import InactiveFeature
+from feab.model.schema import InactiveFeature, check_name
 
 
 # ------------------------------------------------------------------------------------------------ references
@@ -340,6 +340,10 @@ def rename(self: Session, kind: str, name: str, new_name: str, analysis: str = "
     if not isinstance(new_name, str) or not new_name.strip():
         raise CommandError("rename: the new name must not be empty")
     new = new_name.strip()
+    try:
+        check_name(new, "rename")
+    except SchemaError as err:
+        raise CommandError(str(err)) from None
     if new == name:
         raise CommandError(f"rename: {name!r} already has that name")
     p = self.project
@@ -412,6 +416,10 @@ def duplicate_analysis(self: Session, name: str, new_name: str = "") -> dict:
             new = f"{name} copy {n}"
     elif new in taken:
         raise CommandError(f"duplicate_analysis: the analysis name {new!r} is used")
+    try:
+        check_name(new, "duplicate_analysis")
+    except SchemaError as e:
+        raise CommandError(str(e)) from None
     b = copy.deepcopy(a)
     b.name = new
     self.project.analyses.insert(self.project.analyses.index(a) + 1, b)

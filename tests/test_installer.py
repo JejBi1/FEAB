@@ -29,7 +29,7 @@ def test_plan_on_linux_and_the_optional_direct_solver(tmp_path):
     p = inst.plan(tmp_path, ["mcp", "direct"], [], True, posix=True)
     assert p["python"] == str(tmp_path / ".venv" / "bin" / "python")
     assert p["commands"][-1][-2:] == ["-e", f"{ROOT}[mcp]"]                    # the direct solver is not required
-    assert p["optional"] == [[p["python"], "-m", "pip", "install", "rslab"]]
+    assert p["optional"] == [[p["python"], "-m", "pip", "install", "-c", str(inst.CONSTRAINTS), "rslab"]]   # tested version
     assert [Path(x).name for x in p["launchers"]] == ["feab-cli", "feab-ui", "feab-mcp"]
     assert not p["shortcuts"]                                                    # no window: no menu entry
     assert inst.plan(tmp_path, ["ui"], [], True, posix=True)["shortcuts"]
@@ -38,9 +38,10 @@ def test_plan_on_linux_and_the_optional_direct_solver(tmp_path):
 def test_a_python_without_ensurepip_gets_pip_from_pypa(tmp_path, monkeypatch):
     monkeypatch.setattr(inst, "has_ensurepip", lambda: False)                   # Debian / Ubuntu without python3-venv
     p = inst.plan(tmp_path, ["mcp"], [], False, posix=True)
-    get_pip = str(tmp_path / ".venv" / "get-pip.py")
+    pyz = str(tmp_path / ".venv" / "pip.pyz")
     assert p["commands"][0] == [sys.executable, "-m", "venv", "--without-pip", str(tmp_path / ".venv")]
-    assert p["commands"][1] == [p["python"], get_pip] and p["download"] == {inst.GET_PIP_URL: get_pip}
+    assert p["commands"][1] == [p["python"], pyz, "install", "pip"]
+    assert p["download"] == {inst.PIP_ZIPAPP_URL: {"dest": pyz, "sha256": inst.PIP_ZIPAPP_SHA256}}
     monkeypatch.setattr(inst, "has_ensurepip", lambda: True)
     assert inst.plan(tmp_path, ["mcp"], [], False, posix=True)["download"] == {}
 
@@ -98,7 +99,7 @@ def test_linux_launchers_and_menu_entry(tmp_path, monkeypatch):
     for f in inst.write_launchers(tmp_path, posix=True):
         t = Path(f).read_bytes().decode("ascii")
         assert t.startswith("#!/bin/sh\n") and "\r" not in t and "unset PYTHONHOME PYTHONPATH" in t
-        assert t.rstrip().endswith('"$@"') and '"$HERE/.venv/bin/python" -E -m feab' in t
+        assert t.rstrip().endswith('"$@"') and '"$HERE/.venv/bin/python" -I -m feab' in t
     assert "-m feab.ui" in (tmp_path / "feab-ui").read_text() and "-m feab.mcp" in (tmp_path / "feab-mcp").read_text()
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     (entry,) = inst.make_shortcuts(tmp_path, posix=True)
@@ -233,10 +234,10 @@ def test_setup_exe_trim_launchers_and_versions(tmp_path):
     assert not (py / "Scripts").exists() and not (py / "Lib" / "test").exists()
     bx.write_launchers(tmp_path)
     ui = (tmp_path / "FEAB.bat").read_bytes().decode("ascii")
-    assert 'python\\pythonw.exe" -E -m feab.ui' in ui and '%~dp0"\r\n' in ui
+    assert 'python\\pythonw.exe" -I -m feab.ui' in ui and '%~dp0"\r\n' in ui
     assert '%~dp0"\r\n' not in (tmp_path / "FEAB CLI.bat").read_bytes().decode("ascii")   # keeps the caller's folder
     iss = (ROOT / "installer" / "FEAB.iss").read_text(encoding="utf-8")
-    assert "PrivilegesRequired=lowest" in iss and "-E -m feab.ui" in iss
+    assert "PrivilegesRequired=lowest" in iss and "-I -m feab.ui" in iss
     task = next(ln for ln in iss.splitlines() if ln.startswith('Name: "desktopicon"'))
     assert "unchecked" not in task                            # the desktop shortcut is made unless the user unticks it
     ccx_task = next(ln for ln in iss.splitlines() if ln.startswith('Name: "calculix"'))

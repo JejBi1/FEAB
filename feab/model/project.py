@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import dataclasses as dc
 import json
+import re
 from pathlib import Path
 
 from feab import modules
 from feab.model.frame import Frame
-from feab.model.schema import Feature, InactiveFeature, SchemaError, Vec3, dump, field, keep_unknown_features, load
+from feab.model.schema import (Feature, InactiveFeature, SchemaError, Vec3, check_name, dump, field, keep_unknown_features,
+                               load)
 
 FILE_VERSION = 2          # 2: Analysis.connections (bolts moved out of supports)
 MATERIAL_MODELS = ("isotropic", "orthotropic")
@@ -22,6 +24,17 @@ HYPERELASTIC = {"neo_hooke": ("C10", "D1"), "mooney_rivlin": ("C10", "C01", "D1"
 HYPER_KEYS = ("hyperelastic", "hyper_C10", "hyper_C01", "hyper_C20", "hyper_C30", "hyper_mu", "hyper_alpha", "hyper_D1")
 CREEP_KEYS = ("creep_A", "creep_n", "creep_m")      # saved only when used, as ORTHO_KEYS
 ORTHO_KEYS = ("model", "E2", "E3", "nu13", "nu23", "G12", "G13", "G23", "k2", "k3", "orientation")   # saved only when orthotropic
+MODULE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")                # values of Project.modules
+CAD_FORMATS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp")          # geometry kind 'step'
+MESH_FORMATS = (".stl", ".msh", ".bdf", ".nas", ".unv", ".vtk", ".inp")     # geometry kind 'mesh' (= feab.mesh.from_mesh.FORMATS)
+
+
+def remote_path(path: str | Path) -> bool:
+    """A UNC or device path (\\\\host\\share\\x, //host/share/x, \\\\?\\..., \\\\.\\..., and the NT form \\??\\UNC\\host\\...,
+    which Windows passes on unchanged): opening it contacts another computer (on Windows with the user's credentials, a hash
+    an attacker's server can capture) or a device. A path written in a file from elsewhere must not lead there; a mapped
+    drive letter is the way to a share."""
+    return str(path).replace("/", "\\").startswith(("\\\\", "\\??\\"))
 
 
 @dc.dataclass
@@ -235,6 +248,14 @@ class Geometry:
     def validate(self) -> None:
         if self.kind in ("step", "mesh") and not self.path:
             raise SchemaError(f"geometry.path: a {'CAD' if self.kind == 'step' else 'mesh'} file is required")
+        if self.kind in ("step", "mesh"):
+            if remote_path(self.path):
+                raise SchemaError(f"geometry.path {self.path!r}: a network (UNC) or device path is not read; copy the file "
+                                  "beside the project file or use a mapped drive letter")
+            ok = CAD_FORMATS if self.kind == "step" else MESH_FORMATS
+            if Path(self.path).suffix.lower() not in ok:
+                raise SchemaError(f"geometry.path: kind {self.kind!r} takes {', '.join(ok)} files, not "
+                                  f"{Path(self.path).suffix!r}")
         if self.kind == "boxes" and not self.boxes:
             raise SchemaError("geometry.boxes: at least one box is required")
 
@@ -330,7 +351,7 @@ class MeshSettings:
     part_sizes: dict[str, float] = field(default_factory=dict, unit="mm", help="Element size per part")
     algorithm: int = field(10, choices=(1, 4, 10), help="Gmsh 3D algorithm: 1 Delaunay, 4 Frontal, 10 HXT")
     algorithm_2d: int = field(6, choices=(1, 5, 6, 8), help="Gmsh 2D algorithm: 1 MeshAdapt, 5 Delaunay, 6 Frontal, 8 Frontal-Quads")
-    threads: int = field(1, min=1, help="Gmsh threads (1 = deterministic mesh; >1 = faster 3D meshing)")
+    threads: int = field(1, min=1, max=1024, help="Gmsh threads (1 = deterministic mesh; >1 = faster 3D meshing)")
     curvature_elements: int = field(0, min=0, help="Curvature refinement: elements per 2 pi radians (0 = off)")
     high_order_optimize: int = field(0, choices=(0, 1, 2), help="High-order curved node optimizer: 0 off, 1 elastic, 2 fast elastic")
     second_order_linear: bool = field(False, help="Straight mid-side nodes (True) or curved on CAD geometry (False)")
@@ -508,6 +529,11 @@ class Project:
                 raise SchemaError(f"{what} name(s) used twice: {', '.join(sorted(dup))}")
         if DEFAULT_MESH in self.meshes:
             raise SchemaError(f"meshes: the name {DEFAULT_MESH!r} is the mesh `mesh` of the project")
+        for n in self.meshes:
+            check_name(n, f"meshes[{n!r}]")
+        bad = sorted(v for v in self.modules.values() if v and not MODULE_NAME.fullmatch(v))
+        if bad:                                            # the name goes into the advice how to install the module
+            raise SchemaError(f"modules: {bad[0]!r} is not the name of a module")
         for m in self.materials:
             if m.orientation:
                 if self.csys(m.orientation).kind != "rectangular":

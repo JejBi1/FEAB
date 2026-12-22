@@ -1,9 +1,15 @@
-"""Start the FEAB window: `python -m feab ui [project.feab.json]` or `python -m feab.ui [project.feab.json]`."""
+"""Start the FEAB window: `python -m feab ui [project.feab.json]` or `python -m feab.ui [project.feab.json]`.
+
+Without PySide6 or VTK it stops with the pip command for the Python that runs it and the full path of this FEAB folder
+(`install_hint`): FEAB is not on PyPI, so `pip install "feab[ui]"` would fetch a foreign package of that name."""
 from __future__ import annotations
 
 import argparse
 import importlib.util
 import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]               # the FEAB folder
 
 
 def _missing() -> str | None:
@@ -13,11 +19,19 @@ def _missing() -> str | None:
     return None
 
 
+def install_hint() -> str:
+    """How to install the window packages into the Python running FEAB: the pip command for this FEAB folder with the extra
+    `ui` (by its full path), else the FEAB installer."""
+    from feab.modules import pip_install
+    if (ROOT / "pyproject.toml").is_file():
+        return "Install the window packages into this Python with: " + pip_install("-e", f'"{ROOT}[ui]"')
+    return "Run the FEAB installer again: it installs the window packages."
+
+
 def main(argv: list[str] | None = None) -> int:
     missing = _missing()
     if missing is not None:
-        print(f"feab.ui: optional package {missing!r} is not installed; install feab[ui] (pip install \"feab[ui]\")",
-              file=sys.stderr)
+        print(f"feab.ui: optional package {missing!r} is not installed. {install_hint()}", file=sys.stderr)
         return 3
     ap = argparse.ArgumentParser(prog="feab ui", description="Open the FEAB desktop window.")
     ap.add_argument("project", nargs="?", help="Project file (.feab.json) to open")

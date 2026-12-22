@@ -1,21 +1,27 @@
 """Build the offline Windows installer dist/FEAB-Setup-<version>-<commit>.exe (Inno Setup; standard library only).
 
     python installer/build_exe.py [--modules feab-fracture,...] [--out dist] [--stage .scratch/exe] [--iscc PATH] [--no-compile] [--keep]
+                                  [--include-untracked]
 
 The setup holds everything, so it installs without internet and without admin rights:
 - its own Python (the relocatable CPython of the NuGet package `python`, `PYTHON_VERSION`, checked by `PYTHON_SHA256`;
   the same version as the development `.venv`),
 - the libraries of FEAB with the extras ui, mcp and direct (the window, the MCP server, the direct solver rslab), pinned
   to the versions of the local `.venv` (`pip freeze` as constraints) so the setup carries the tested set,
-- the FEAB files of the package (`installer/package.py`: what git tracks, without tests, tools/ and the PDFs).
+- the FEAB files of the package (`installer/package.py`: what git tracks, without tests, tools/ and the PDFs; a module
+  that is not committed yet needs `--include-untracked`).
 - the optional modules of MODULES (they need no other program; `--modules` chooses others). The cross-check modules for Nastran and Ansys
   are not among them (as `Install FEAB.bat` without `--modules`). The user switches a module off in the window, Tools > Optional modules.
 
 FEAB runs from its folder, not as an installed wheel (the code finds `examples/`, `tools/` and its code digest by
 `parents[2]`), so `python/Lib/site-packages/feab.pth` puts the install folder on `sys.path` by a relative line and the
-folder can be anywhere. The Python of the setup is trimmed like `installer/bundle.py` (test and build packages, static
-`.lib` files, headers, unused VTK modules) and compiled to `.pyc` (checked hash, valid whatever the file times), so the
-first start is not slowed down and an installation into Program Files works without writing `__pycache__`.
+folder can be anywhere. The launchers and shortcuts start Python with -I (isolated): the working folder is not on
+`sys.path`, the user site-packages and the PYTHON* variables are ignored, and feab.pth still finds FEAB. The Python of
+the setup is trimmed like `installer/bundle.py` (test and build packages, static `.lib` files, headers, unused VTK
+modules) and compiled to `.pyc` (checked hash, valid whatever the file times), so the first start is not slowed down
+and an installation into Program Files works without writing `__pycache__`. Nothing in
+the setup names the build folder: the .pyc carry `FEAB/...` paths, requirements-installed.txt is `name==version` and the
+`direct_url.json` of the modules installed from the stage is removed.
 
 Steps: download Python (cached in the stage), unpack it, pip install, trim, write `feab.pth` and the launchers, a smoke test
 of the staged tree (imports, `feab version`, Gmsh starts), then `ISCC installer/FEAB.iss`. Inno Setup 6 is found in the
@@ -28,6 +34,7 @@ import fnmatch
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -87,10 +94,11 @@ TRIM_DIRS = ("Scripts",)
 MODULES = ("feab-fracture", "feab-space", "feab-fatigue", "feab-machine")      # optional modules installed in the setup (folders of modules/)
 
 LAUNCHERS = {   # in the install folder, for the MCP configuration of a client and for a console; the window has shortcuts
-    "FEAB.bat": 'start "" "%~dp0python\\pythonw.exe" -E -m feab.ui %*',
-    "FEAB MCP.bat": '"%~dp0python\\python.exe" -E -m feab.mcp %*',
-    "FEAB CLI.bat": '"%~dp0python\\python.exe" -E -m feab %*',
-    "FEAB shell.bat": 'cmd /k "set "PATH=%~dp0python;%PATH%" && echo FEAB: python -m feab --help"',
+    # -I: the caller's folder is not on sys.path (FEAB CLI.bat runs in it), no user site-packages; feab.pth finds FEAB
+    "FEAB.bat": 'start "" "%~dp0python\\pythonw.exe" -I -m feab.ui %*',
+    "FEAB MCP.bat": '"%~dp0python\\python.exe" -I -m feab.mcp %*',
+    "FEAB CLI.bat": '"%~dp0python\\python.exe" -I -m feab %*',
+    "FEAB shell.bat": 'cmd /k "set "PATH=%~dp0python;%PATH%" && echo FEAB: python -I -m feab --help"',
 }
 HEAD = "@echo off\r\nrem FEAB launcher (written by installer/build_exe.py)\r\nset \"PYTHONHOME=\"\r\nset \"PYTHONPATH=\"\r\n"
 HEAD_CD = "cd /d \"%~dp0\"\r\n"
@@ -169,6 +177,41 @@ def constraints(path: Path) -> Path | None:
     return path
 
 
+def installed_versions(py: Path, env: dict, *flags: str) -> str:
+    """requirements-installed.txt: `name==version` of each library of the setup's Python. Not `pip freeze`, which writes
+    `name @ file:///<stage>` for a module installed from the stage folder (the path of the build machine)."""
+    r = subprocess.run([str(py), *flags, "-m", "pip", "list", "--format=freeze"], capture_output=True, text=True, env=env,
+                       check=True)
+    keep = [ln for ln in r.stdout.splitlines() if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*==[^\s@/\\]+", ln)
+            and ln.split("==")[0].lower() not in ("pip", "setuptools", "wheel")]        # pip and setuptools are trimmed
+    return "\n".join(keep) + "\n"
+
+
+def drop_local_urls(site: Path) -> int:
+    """Remove the `direct_url.json` of the packages installed from a folder (the modules): it holds the file:/// URL of
+    the stage. Nothing reads it at run time."""
+    gone = 0
+    for f in site.glob("*.dist-info/direct_url.json"):
+        f.unlink()
+        gone += 1
+    return gone
+
+
+def compile_cmd(py: Path, app: Path, *flags: str) -> list[str]:
+    """compileall of the staged folder: checked-hash .pyc (valid whatever the file times) whose source path is
+    `FEAB/...`, not the stage path of the build machine (Python shows the real path at run time anyway); -f rewrites
+    the .pyc that the smoke test left."""
+    return [str(py), *flags, "-m", "compileall", "-q", "-f", "-j", "0", "--invalidation-mode", "checked-hash",
+            "-s", str(app), "-p", "FEAB", str(app)]
+
+
+def check_modules(names: list[str], modules: tuple) -> None:
+    """Every module of the setup is among the package files (a module git does not track needs --include-untracked)."""
+    if missing := [m for m in modules if f"modules/{m}/pyproject.toml" not in names]:
+        raise SystemExit(f"module(s) {', '.join(missing)} are not among the files git tracks: commit them, or build with "
+                         "--include-untracked")
+
+
 def trim(pydir: Path, patterns: tuple = TRIM, dirs: tuple = TRIM_DIRS) -> tuple[int, int]:
     n = size = 0
     for d in dirs:
@@ -193,8 +236,8 @@ def trim(pydir: Path, patterns: tuple = TRIM, dirs: tuple = TRIM_DIRS) -> tuple[
 def write_launchers(app: Path) -> None:
     for name, line in LAUNCHERS.items():
         head = HEAD if name == "FEAB shell.bat" else HEAD + HEAD_CD
-        if name == "FEAB CLI.bat":       # the command line keeps the caller's folder (projects, ZIPs given relatively)
-            head = HEAD
+        if name in ("FEAB CLI.bat", "FEAB MCP.bat"):   # the caller's folder stays: projects and ZIPs given relatively, and
+            head = HEAD                                 # the MCP server writes into the folder of its client, not into FEAB
         (app / name).write_text(head + line + "\r\n", encoding="ascii", newline="")
 
 
@@ -206,15 +249,15 @@ def smoke_test(py: Path, app: Path) -> dict:
             "import feab.ui.viewer, feab.report.images, feab.mcp, feab.cli;"
             "from vtkmodules.vtkCommonCore import vtkVersion;"
             "from feab.app.results_file import code_digest;"
-            "gmsh.initialize(); gmsh.finalize();"
+            "from feab.mesh import GMSH_ARGV; gmsh.initialize(GMSH_ARGV, readConfigFiles=False); gmsh.finalize();"
             "from feab import modules; found = {m.name for m in modules.installed()};"
             f"assert found == set({sorted(MODULES)!r}), found;"
             "from feab.app import Session; Session.commands();"
             "import json; print(json.dumps({'python': sys.version.split()[0], 'prefix': sys.prefix, 'feab': feab.__file__,"
             " 'version': feab.__version__, 'code_digest': code_digest(), 'numpy': numpy.__version__,"
             " 'vtk': vtkVersion.GetVTKVersion(), 'gmsh': gmsh.__version__}))")
-    r = subprocess.run([str(py), "-E", "-c", code], cwd=str(app.parent / "cache"), capture_output=True, text=True,
-                       env=env)
+    r = subprocess.run([str(py), "-I", "-B", "-c", code], cwd=str(app.parent / "cache"), capture_output=True, text=True,
+                       env=env)    # -I as the launchers: FEAB is found through feab.pth alone; -B: no .pyc with the stage path
     if r.returncode != 0:
         raise SystemExit(f"smoke test failed:\n{r.stdout}\n{r.stderr}")
     info = json.loads(r.stdout.strip().splitlines()[-1])
@@ -244,17 +287,18 @@ def numeric_version(v: str) -> str:
     return ".".join((nums + ["0"] * 4)[:4])
 
 
-def build(out: Path, stage: Path, iscc: str | None, compile_pyc: bool, keep: bool) -> dict:
+def build(out: Path, stage: Path, iscc: str | None, compile_pyc: bool, keep: bool, untracked: bool = False) -> dict:
     t0 = time.time()
     ver, commit = version(), stamp()
     iscc_exe = find_iscc(iscc)
+    names = source_files(ROOT, untracked)
+    check_modules(names, MODULES)
     app = stage / "FEAB"
     if app.exists():
         shutil.rmtree(app)
     app.mkdir(parents=True)
 
     log(f"FEAB {ver} ({commit}): copying the package files")
-    names = source_files(ROOT)
     for n in names:
         dst = app / n
         dst.parent.mkdir(parents=True, exist_ok=True)
@@ -277,8 +321,8 @@ def build(out: Path, stage: Path, iscc: str | None, compile_pyc: bool, keep: boo
         run([str(py), "-E", "-m", "pip", "install", "--no-deps", "--no-warn-script-location", str(src)], env=env)
         for d in (src / "build", *src.glob("*.egg-info")):
             shutil.rmtree(d, ignore_errors=True)
-    freeze = subprocess.run([str(py), "-E", "-m", "pip", "freeze"], capture_output=True, text=True, env=env,
-                            check=True).stdout
+    freeze = installed_versions(py, env, "-E")
+    drop_local_urls(pydir / "Lib" / "site-packages")
 
     n, size = trim(pydir)
     log(f"trimmed {n} files, {size / 2**20:.0f} MB")
@@ -290,8 +334,7 @@ def build(out: Path, stage: Path, iscc: str | None, compile_pyc: bool, keep: boo
     log(f"smoke test: {info}")
     if compile_pyc:
         log("compiling .pyc")
-        subprocess.run([str(py), "-E", "-m", "compileall", "-q", "-j", "0", "--invalidation-mode", "checked-hash",
-                        str(app)], env=env, stdout=subprocess.DEVNULL)   # a few third-party test files fail
+        subprocess.run(compile_cmd(py, app, "-I"), env=env, stdout=subprocess.DEVNULL)   # a few third-party test files fail
 
     files = [p for p in app.rglob("*") if p.is_file()]
     raw = sum(p.stat().st_size for p in files)
@@ -323,13 +366,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-compile", action="store_true", help="do not precompile .pyc (smaller, slower first start)")
     ap.add_argument("--keep", action="store_true", help="keep the staged FEAB folder in the work folder")
     ap.add_argument("--modules", default=",".join(MODULES), help="optional modules in the setup, comma separated (default %(default)s)")
+    ap.add_argument("--include-untracked", action="store_true",
+                    help="also pack the files git does not track yet, e.g. a new module (default: tracked files only)")
     a = ap.parse_args(argv)
     MODULES = tuple(m for m in a.modules.split(",") if m)
     if bad := [m for m in MODULES if not (ROOT / "modules" / m / "pyproject.toml").is_file()]:
         raise SystemExit(f"unknown module(s) {', '.join(bad)} in --modules")
     if os.name != "nt":
         raise SystemExit("the .exe installer is built on Windows")
-    res = build(Path(a.out).resolve(), Path(a.stage).resolve(), a.iscc, not a.no_compile, a.keep)
+    res = build(Path(a.out).resolve(), Path(a.stage).resolve(), a.iscc, not a.no_compile, a.keep, a.include_untracked)
     print(json.dumps(res, indent=1))
     return 0
 

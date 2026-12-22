@@ -21,6 +21,7 @@ SESSION_API = {
     "run", "commands",                                        # the commands
     "project_data",                                           # the project to read (a copy: every change is a command)
     "path", "base", "workdir",                                # where the project file and the working folder are
+    "output_path",                                            # the file a command writes (its file types, the allowed folders)
     "state", "failure", "results", "cached_mesh",             # what is solved / meshed (and why not)
     "solve_order", "solves_project",                          # the plan of a solve; whether an analysis type needs a mesh
     "stored", "clear_failure", "stop_worker", "close",        # progress of a long command, a cancelled run, the end of the window

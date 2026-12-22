@@ -1,5 +1,7 @@
 # Versions of the main libraries that FEAB is tested with (the same as the Windows installer). CI installs these, so a
-# new release of a library does not break the tests without a change here.
+# new release of a library does not break the tests without a change here. installer/install.py (the ZIP installation,
+# "Install FEAB.bat", install_linux.sh) installs them too: the file is packed into the ZIP.
+pip==26.3.1
 numpy==1.26.4
 scipy==1.17.1
 numba==0.68.0

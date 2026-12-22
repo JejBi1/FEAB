@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 
+from feab.mesh import NpzArrays
 from feab.post import probes as _probes
 from feab.post import bolt_dynamics as _bolts
 
@@ -61,7 +62,7 @@ class _Saved:
 
     @classmethod
     def load(cls, path: str | Path):
-        with np.load(path, allow_pickle=False) as z:
+        with NpzArrays(path) as z:
             m = json.loads(str(z["meta"]))
             kw = {f: m[k] for k, f in cls.META.items()} | {k: z[k] for k in cls._plain() if k in z.files}
             kw |= {name: {k[len(pre):]: z[k] for k in z.files if k.startswith(pre)} for name, pre in cls.DICTS.items()}
@@ -363,6 +364,9 @@ FRAME_FORCES = ("N", "Vy", "Vz", "T", "My", "Mz")
 DIAGRAM_KEYS = ("s", *FRAME_FORCES, "x", "u", "sigma")
 
 
+MAX_FRAME_PAIRS = 1_000_000     # members x cases of a frame result read from a file (about 1.5 kB of Python objects each)
+
+
 @dc.dataclass
 class FrameResults(_Cases):
     """Frame statics: displacements of the system nodes, reactions of the held nodes, member end forces and diagrams.
@@ -419,12 +423,18 @@ class FrameResults(_Cases):
 
     @classmethod
     def load(cls, path: str | Path) -> "FrameResults":
-        with np.load(path, allow_pickle=False) as z:
+        with NpzArrays(path) as z:
             m = json.loads(str(z["meta"]))
+            nm, nc = len(m["members"]), len(m["cases"])
+            if z["end_forces"].shape != (nm, 12, nc) or nm * nc > MAX_FRAME_PAIRS:   # the meta of a damaged or crafted file
+                raise ValueError("the members and cases of the meta do not fit the arrays")
             dgs = []
-            for k in range(len(m["cases"])):
+            for k in range(nc):
                 off = z[f"d{k}_off"]
                 cols = {key: z[f"d{k}_{key}"] for key in DIAGRAM_KEYS}
+                if (off.dtype.kind not in "iu" or off.shape != (nm + 1,) or (nm and (off[0] != 0 or np.any(off[1:] < off[:-1])))
+                        or any(len(v) != (off[-1] if nm else 0) for v in cols.values())):
+                    raise ValueError("the diagrams do not fit their offsets")
                 dgs.append({mn: {key: v[off[i]:off[i + 1]] for key, v in cols.items()} for i, mn in enumerate(m["members"])})
             return cls(m["cases"], m["nodes"], m["members"], z["U"], m["reactions"], z["end_forces"], dgs, m["equilibrium"],
                        m["info"])

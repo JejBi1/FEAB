@@ -73,11 +73,11 @@ cd "$TARGET" || exit 1
 PY="$TARGET/python/bin/python3"
 "$TARGET/feab-cli" version || die "FEAB does not start"
 if [ $MENU = 1 ]; then
-    "$PY" -E -s -c 'import sys; sys.path.insert(0, "installer"); import install, pathlib
+    "$PY" -I -c 'import sys; sys.path.insert(0, "installer"); import install, pathlib
 print("menu entry:", *install.make_desktop_entry(pathlib.Path(sys.argv[1])))' "$TARGET"
 fi
 rc=0
-"$PY" -E -s -c 'import sys; sys.path.insert(0, "installer"); import install, pathlib
+"$PY" -I -c 'import sys; sys.path.insert(0, "installer"); import install, pathlib
 d = install.doctor(pathlib.Path(sys.argv[1]))
 print("Gmsh:", d.get("gmsh") or d); print("solver:", d.get("solver"))
 print("CalculiX:", d.get("ccx") or "not found (needed only for nonlinear statics and hex20: package calculix-ccx, conda calculix, or FEAB_CCX)")

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from feab.app.session import CommandError, Session, command
 from feab.model import DEFAULT_MESH, MeshSettings, Project, SchemaError, dump, load
+from feab.model.schema import check_name
 
 
 def _changed_mesh(project: Project, base: str, name: str, settings: dict, cmd: str) -> MeshSettings:
@@ -30,6 +31,10 @@ def add_mesh(self: Session, name: str, copy_from: str = DEFAULT_MESH, **settings
     set_analysis_mesh (or the setting `mesh` of add_analysis)."""
     if not name or name in self.project.mesh_names():
         raise CommandError(f"add_mesh: the mesh name {name!r} is empty or used")
+    try:
+        check_name(name, "add_mesh")
+    except SchemaError as err:
+        raise CommandError(str(err)) from None
     ms = _changed_mesh(self.project, copy_from, name, settings, "add_mesh")
     self.project.meshes[name] = ms
     return dump(ms)

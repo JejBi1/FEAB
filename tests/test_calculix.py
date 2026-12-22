@@ -1,6 +1,6 @@
 """CalculiX backend: deck writer (no ccx needed), readers, and the cross-check own solver vs ccx on the same discrete model.
 
-The ccx tests are skipped when no ccx executable is found (FEAB_CCX, the FEA Studio build next to the repository, PATH).
+The ccx tests are skipped when no ccx executable is found (FEAB_CCX, tools/calculix of FEAB or an installed FEA Studio, PATH).
 Expected agreement: U ~1e-7 (the .dat has 7 significant digits), stresses ~1e-5 (the .frd has 6), reactions ~1e-6,
 the lowest frequencies ~1e-6 (ccx ARPACK; higher modes ~1e-5).
 """

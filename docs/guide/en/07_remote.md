@@ -78,9 +78,11 @@ Queue scripts are in `examples/remote/`:
 - `feab_pbs.sh` (PBS, MetaCentrum): `qsub -v PACK=/storage/.../project.feabpack.zip feab_pbs.sh`
 - `feab_slurm.sh` (SLURM): `sbatch --export=ALL,PACK=$HOME/feab/project.feabpack.zip feab_slurm.sh`
 
-The script copies the ZIP to the local scratch of the node, solves it with 85 % of the memory of the job and copies
-`project.feabres` and the output `feab_run.json` beside the ZIP. Set the resources (cores, memory, time) in the header
-of the script. The variable `FEAB` is the FEAB folder (default `~/FEAB`).
+The script copies the ZIP into a new private folder (`mktemp -d`, only you can open it) on the local scratch of the
+node, solves it with 85 % of the memory of the job and copies `project.feabres` (named after the ZIP) and the output
+`feab_run.json` beside the ZIP. Python runs isolated (`-I`), so files of other users on the node take no part. Set the
+resources (cores, memory, time) in the header of the script. The variable `FEAB` is the FEAB folder (default `~/FEAB`;
+the ZIP installation with `.venv` or the folder of the Linux setup).
 
 ## Typical mistakes
 

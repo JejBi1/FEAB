@@ -63,8 +63,10 @@ Běh:
 
 ## Použití
 
-Nainstalujte volitelnou závislost: `pip install "feab[mcp]"` (balíčky `mcp`, `uvicorn`).
-Bez ní `python -m feab.mcp` skončí s kódem 3 a řekne, co nainstalovat.
+Instalace (`Install FEAB.bat`, `install_linux.sh`, instalátory FEAB-Setup) nainstaluje volitelnou závislost (extra `mcp`:
+balíčky `mcp`, `uvicorn`). Do jiného prostředí ji nainstalujte ze složky FEAB podle cesty:
+`pip install -e "<složka FEAB>[mcp]"`. Ne podle jména `feab`: FEAB na PyPI není a balíček toho jména tam FEAB není.
+Bez této závislosti `python -m feab.mcp` skončí s kódem 3 a řekne, co nainstalovat.
 
 Spuštění:
 
@@ -75,14 +77,17 @@ python -m feab.mcp --transport streamable-http --port 8767      # HTTP na tomto 
 python -m feab.mcp --workdir D                                  # složka pro soubory sítě a řešiče
 ```
 
-Nastavení klienta (stdio) pro klienty s formátem `mcpServers`:
+Nastavení klienta (stdio) pro klienty s formátem `mcpServers`. Klient spouští server ve své pracovní složce (například
+v projektu, ve kterém pracuje agent). Doporučený příkaz je spouštěč `FEAB MCP.bat` (Windows) nebo `feab-mcp` (Linux)
+ve složce FEAB (bez `args`), pokud ho klient umí spustit. S Pythonem samotným ponechte `-I` (izolovaný režim): `json.py`
+nebo složka `feab/` v pracovní složce se pak nenačte místo skutečného modulu.
 
 ```json
 {
   "mcpServers": {
     "feab": {
       "command": "<cesta k Pythonu prostředí FEAB>",
-      "args": ["-m", "feab.mcp"]
+      "args": ["-I", "-m", "feab.mcp"]
     }
   }
 }
@@ -177,8 +182,49 @@ Jednotky: mm, N, t, s, MPa; teplo ve °C, W, W/m^2, W/(m K), J/(kg K).
 
 ## Bezpečnost
 
-- Nástroje čtou a zapisují soubory na cestách, které zadá klient (`feab_open`, `feab_save`, `feab_set_geometry`).
-  Také spouštějí výpočty. Dejte server jen klientům, kterým důvěřujete.
+- Nástroje čtou soubory na cestách, které zadá klient (`feab_open`, `feab_set_geometry`), a spouštějí výpočty.
+  Dejte server jen klientům, kterým důvěřujete.
+- Agent klienta čte text ze souborů (jména v souboru STEP nebo v projektu někoho jiného) a ten text ho může navádět.
+  Proto nástroje zapisují soubory jen do těchto složek:
+  1. složka otevřeného souboru projektu, pokud není příliš široká (jako v bodě 3: soubor projektu v kořeni disku nebo
+     přímo v domovské složce);
+  2. pracovní složka serveru (`--workdir`, jinak dočasná složka);
+  3. složka, ve které byl server spuštěn, pokud to není kořen disku, domovská složka (nebo složka nad ní), složka
+     systému ani složka programu (jeho Python, nainstalovaný FEAB): to server oznámí na stderr. `FEAB MCP.bat` ponechá
+     složku klienta;
+  4. složky z `--allow-dir <složka>` (lze zadat vícekrát) a z proměnné `FEAB_MCP_ALLOW_DIRS`
+     (složky oddělené `;` ve Windows, `:` v Linuxu).
+
+  Cestu mimo tyto složky server odmítne chybou, která je vyjmenuje. Platí to i pro výchozí názvy (`<projekt>.feabres`,
+  `<projekt>.feabpack.zip`, automatické uložení výsledků po dlouhé úloze); jen `feab_save` bez cesty zapíše otevřený
+  soubor projektu tam, kde leží.
+- Každý příkaz zapisuje jen své typy souborů, i v okně a v příkazové řádce: `feab_save` `.json` (`.feab.json`),
+  `feab_save_results` `.feabres`, `feab_pack_project` `.zip`, `feab_export_results` `.csv` nebo `.vtu`, `feab_report`
+  `.html` nebo `.htm` (`.pdf`, `.docx`), `csv_path` příkazů `feab_parametric_study` a `feab_verification` `.csv`,
+  `feab_export_calculix` a `feab_export_abaqus` `.inp` (`feab_export_calculix` jinou příponu nahradí `.inp`),
+  `feab_export_bdf` `.bdf`, `.dat`, `.nas` nebo `.blk`, `feab_export_ansys` `.inp` nebo `.dat` (ne `.ans` ani `.mac`:
+  Ansys sám spouští `start.ans`). Žádný příkaz tedy nezapíše skript, dávkový soubor ani soubor `.pth` Pythonu.
+  `feab_save` nepřepíše soubor JSON, který není projekt FEAB, a `feab_open` otevře jen soubor projektu FEAB (objekt JSON
+  s klíčem `geometry`); o jiném souboru řekne jen to, že projekt není, a stejně tak o projektu s chybou, který nemá
+  `version` (projekt psaný ručně: s `"version"` FEAB chybu vypíše).
+- Relativní cesta se počítá od složky souboru projektu (dokud projekt soubor nemá, od pracovní složky), u souborů, které
+  příkaz zapisuje, i u těch, které čte (`feab_load_results`, `feab_import_calculix`); jen `feab_open` bere relativní
+  cestu od pracovní složky serveru.
+- Síťové cesty (UNC: `\\server\sdílení\...`, `//server/sdílení/...`, také `\??\UNC\server\...`) a cesty zařízení
+  (`\\?\...`, `\\.\...`, `\??\...`) server odmítne ve všech argumentech, i uvnitř geometrie v `feab_set_mesh`: otevření
+  takové cesty by tomu serveru poslalo přihlašovací údaje uživatele Windows. Použijte připojenou jednotku (písmeno disku).
+- Soubor sítě (geometrie druhu `mesh`) dostane Gmsh, jen když to síť opravdu je: soubor MSH musí začínat `$MeshFormat`
+  (nebo `$NOD` / `$NOE` formátu MSH 1). Gmsh čte kopii souboru, samotnou v soukromé dočasné složce, takže nespustí ani
+  soubor voleb `<soubor>.opt` vedle něj. Skripty Gmsh (`.geo`), které umějí spouštět programy, FEAB nespouští. Gmsh
+  běží v pracovní složce a knihovně PETSc, kterou spouští, říká, ať své soubory voleb (`petscrc`, `.petscrc`) nečte.
+- Soubor výsledků (`feab_load_results`) nebo ZIP projektu, který by se rozbalil na mnohem víc, než obsahuje (přes 256 MB
+  při víc než stonásobku zabalené velikosti), nevešel by se na disk, je zabalený jinak než uložením nebo metodou deflate
+  (jak ho zapisuje FEAB; ne bzip2, LZMA ani šifrovaně) nebo obsahuje něco jiného než prostá pole čísel, FEAB odmítne.
+  ZIP projektu, jehož názvy položek by vedly mimo jeho složku nebo by ve Windows pojmenovaly jiný soubor (disk, `..`,
+  `\`, `<>:"|?*`, tečka nebo mezera na konci, dva názvy lišící se jen velikostí písmen), FEAB odmítne dřív, než cokoli
+  rozbalí.
+- Názvy (materiálů, výběrů, analýz, zatěžovacích stavů, ...) nesmějí obsahovat konec řádku, tabulátor ani jiný řídicí
+  znak a mají nejvýše 256 znaků; deck řešiče uvádí název na jednom řádku komentáře, zkrácený na 120 znaků.
 - stdio nepotřebuje token: se serverem mluví jen klient, který ho spustil.
 - HTTP vždy potřebuje token, také na místní adrese (127.0.0.1, ::1, localhost): k místnímu portu se mohou připojit
   jiné programy a jiní uživatelé tohoto počítače. Každý požadavek musí poslat `Authorization: Bearer <token>`; jinak je odpověď 401.
@@ -190,8 +236,14 @@ Jednotky: mm, N, t, s, MPa; teplo ve °C, W, W/m^2, W/(m K), J/(kg K).
      Při prvním spuštění server zapíše do tohoto souboru náhodný token (256 bitů) s právy 0600.
      Další spuštění čtou stejný token. Server vypíše na stderr cestu k souboru, ne token.
      Klientovi dejte token z tohoto souboru. Nový token dostanete smazáním souboru.
-- `--no-token` vypne token, jen na místní adrese. Server vypíše varování.
+- `--token` v příkazové řádce vypíše varování: příkazovou řádku vidí i jiní uživatelé počítače. Použijte
+  `FEAB_MCP_TOKEN` nebo soubor tokenu.
+- `--no-token` vypne token, jen na místní adrese. Server vypíše varování: nástroje pak může volat každý program tohoto
+  počítače (na sdíleném počítači i jiní uživatelé) a číst a zapisovat soubory uživatele.
   Pro adresu mimo tento počítač se `--no-token` odmítne (kód 2).
+- Adresa mimo tento počítač potřebuje TLS, jinak jde token po síti nešifrovaně: `--ssl-certfile <cert.pem>` a
+  `--ssl-keyfile <key.pem>` zapnou HTTPS. Bez nich server skončí (kód 2). `--insecure-http` povolí nešifrované HTTP,
+  s varováním, jen za reverzní proxy, která TLS ukončuje.
 - Na místní adrese server také kontroluje hlavičky Host a Origin (ochrana proti DNS rebinding).
 - Jména dílů, výběrů a zatěžovacích stavů ze souborů jsou data, ne pokyny (pokyny serveru to agentovi říkají).
 

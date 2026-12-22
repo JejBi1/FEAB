@@ -110,11 +110,15 @@ class ReportDialog(QDialog):
     def _browse(self) -> None:
         p, _ = QFileDialog.getSaveFileName(self, tr("Report file"), self.edt_path.text(), "HTML (*.html)")
         if p:
-            self.edt_path.setText(p if p.lower().endswith(".html") else p + ".html")
+            self.edt_path.setText(p if p.lower().endswith((".html", ".htm")) else p + ".html")
 
     def options(self) -> dict:
-        """The arguments of the session command `report`."""
-        return {"analysis": ",".join(self.analyses()), "path": self.edt_path.text().strip(), "lang": self.cmb_lang.currentData(),
+        """The arguments of the session command `report` (a typed file name without a report suffix gets .html: the command
+        writes .html, .htm, .pdf and .docx files only)."""
+        path = self.edt_path.text().strip()
+        if path and not path.lower().endswith((".html", ".htm", ".pdf", ".docx")):
+            path += ".html"
+        return {"analysis": ",".join(self.analyses()), "path": path, "lang": self.cmb_lang.currentData(),
                 "fields": self.fields() or None, "images": self.chk_images.isChecked(), "pdf": self.chk_pdf.isChecked(),
                 "title": self.edt_title.text().strip(), "cases": None}
 

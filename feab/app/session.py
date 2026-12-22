@@ -11,6 +11,7 @@ from the keys.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import copy
 import dataclasses
 import functools
@@ -29,10 +30,11 @@ from pathlib import Path
 from typing import Any, Callable
 
 from feab import modules, plugins
-from feab.mesh import Mesh, MeshError, generate, mesh_key
+from feab.mesh import Mesh, MeshError, child_env, generate, mesh_key
 from feab.model import (DEFAULT_MESH, Analysis, Frame, Geometry, LoadCase, Material, MeshSettings, Project, SchemaError, Selection,
                         dump, load, load_feature)
-from feab.model.project import material_data
+from feab.model.project import CAD_FORMATS, MESH_FORMATS, material_data, remote_path
+from feab.model.schema import check_name
 
 # fields of the project in the result key of a mesh analysis (`_result_key`); every field not named here is in it as well
 KEYED_FIELDS = frozenset({"geometry", "mesh", "meshes", "ignored_parts",                              # through the mesh key
@@ -151,8 +153,255 @@ def _hash(obj: Any) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()[:20]
 
 
-CAD_FORMATS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp")
-MESH_FORMATS = (".stl", ".msh", ".bdf", ".nas", ".unv", ".vtk", ".inp")     # = feab.mesh.from_mesh.FORMATS
+# the folders a command may write into while a front end confines the commands (`confined`: the MCP server, whose agent can
+# be led by text it reads in files); None = anywhere (the window, the command line, scripts)
+_WRITE_ROOTS: contextvars.ContextVar[tuple[Path, ...] | None] = contextvars.ContextVar("feab_write_roots", default=None)
+
+
+@contextlib.contextmanager
+def confined(roots=()):
+    """Commands run inside write only into `roots`, the folder of the project file and the work folder of the session, and
+    never to a network (UNC) or device path (`Session.output_path`)."""
+    token = _WRITE_ROOTS.set(tuple(Path(r).resolve() for r in roots))
+    try:
+        yield
+    finally:
+        _WRITE_ROOTS.reset(token)
+
+
+def is_confined() -> bool:
+    return _WRITE_ROOTS.get() is not None
+
+
+def inside(path: Path, root: Path) -> bool:
+    """`path` is `root` or lies in it (both resolved; the case of the letters ignored on Windows)."""
+    a, b = os.path.normcase(str(path)), os.path.normcase(str(root)).rstrip("\\/")
+    return a == b or a.startswith(b + os.sep)
+
+
+def too_wide(folder: Path) -> str:
+    """Why `folder` is too wide to be a write folder that nobody chose ('' = it is not): the root of a drive or file system,
+    the home folder or a folder above it, a folder of the system, the Python of the program or an installed FEAB. A client
+    may start the MCP server in such a folder, or open a project file that lies there (`Session.write_roots`)."""
+    p = plain_path(folder.resolve())
+    same = _identity()                                  # one folder under several names (case, 8.3, \\?\, C$ ...)
+
+    def within(a: Path, b: Path) -> bool:
+        return any(same(x, b) for x in (a, *a.parents))
+
+    windows = [Path(d) for d in _windows_drives()]      # Windows drives: the letters, or their mounts in WSL (/mnt/c)
+    if p == Path(p.anchor) or any(same(p, d) for d in windows) or _removable_root(p, same):
+        return "the root of a drive"
+    parents = {*_home_parents(), *(d / "Users" for d in windows)}       # the homes of all users, and each one of them
+    net = _network_home()                               # by its name only: a stat would ask its server each time
+    if (any(within(h, p) for h in _homes() if h != net) or (net is not None and p in (net, *net.parents))
+            or any(same(p, x) or same(p.parent, x) for x in parents)):
+        return "the home folder or a folder above it"
+    system = [os.environ.get(v, "") for v in ("SystemRoot", "windir", "ProgramFiles", "ProgramW6432", "ProgramFiles(x86)",
+                                              "ProgramData")] if os.name == "nt" else []
+    system += [str(d / n) for d in windows for n in ("Windows", "Program Files", "Program Files (x86)", "ProgramData")]
+    if os.name != "nt":                                 # of /var only its system folders: a home or a job folder may lie there
+        system += ["/usr", "/etc", "/bin", "/sbin", "/lib", "/boot", "/dev", "/proc", "/sys", "/System", "/Library",
+                   "/Applications", "/run", *(f"/var/{n}" for n in ("lib", "log", "cache", "spool", "db", "mail", "empty", "opt"))]
+    media = os.name != "nt" and within(p, Path("/run/media"))      # disks of the user (/run/media/<user>/<disk>/...)
+    if any(within(p, Path(s).resolve()) for s in system if s) and not media:
+        return "a folder of the system"
+    root = Path(__file__).resolve().parents[2]
+    program = [sys.prefix, sys.base_prefix, *([root] if not (root / ".git").exists() else [])]   # not a source checkout
+    if any(within(p, Path(s).resolve()) for s in program):
+        return "a folder of the program"
+    return ""
+
+
+def plain_path(p: Path) -> Path:
+    r"""Windows: a verbatim path (\\?\C:\x, \\?\UNC\server\share) in its plain form (C:\x, \\server\share): a client
+    may start the server in a folder of that form (Rust's canonicalize gives it), and resolve() keeps it."""
+    s = str(p)
+    if os.name != "nt" or not s.startswith("\\\\?\\"):
+        return p
+    if s[4:8].upper() == "UNC\\":
+        return Path("\\\\" + s[8:])
+    return Path(s[4:]) if s[5:6] == ":" else p
+
+
+def _identity() -> Callable[[Path, Path], bool]:
+    r"""A comparison of folders: equal paths, or one folder by its identity (device and file number; one stat for each
+    folder, kept for the comparisons of one call). A disk that ignores the case of the letters (the Windows drives in
+    WSL, macOS) or takes short 8.3 names (/mnt/c/PROGRA~1), a verbatim path, an administrative share (\\localhost\C$)
+    or a volume name give one folder many names."""
+    seen: dict = {}
+
+    def ident(x: Path):
+        if x not in seen:
+            try:
+                st = os.stat(x)
+                seen[x] = (st.st_dev, st.st_ino) if st.st_ino else None
+            except (OSError, ValueError):
+                seen[x] = None
+        return seen[x]
+
+    def same(a: Path, b: Path) -> bool:
+        return a == b or (ident(a) is not None and ident(a) == ident(b))
+    return same
+
+
+def _windows_drives() -> list[str]:
+    """The roots of the Windows drives: on Windows the system drive (a client may give the server few variables); in WSL
+    the mounts of the Windows drives (drvfs, usually /mnt/c), where the profile of the user and the system lie too."""
+    if os.name == "nt":
+        return [(os.environ.get("SystemDrive") or "C:") + "\\"]
+    out = []
+    try:
+        with open("/proc/self/mounts", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                f = line.split()
+                if len(f) >= 4 and (f[2] == "drvfs" or (f[2] == "9p" and "aname=drvfs" in f[3])):
+                    out.append(f[1].replace("\\040", " "))
+    except OSError:
+        pass
+    return out
+
+
+def _removable_root(p: Path, same: Callable[[Path, Path], bool] | None = None) -> bool:
+    """POSIX: whether `p` is the root of a mounted drive (/mnt/<disk>, /media/<user>/<disk>, /run/media/<user>/<disk>,
+    /Volumes/<disk>) or a folder that holds them."""
+    if os.name == "nt":
+        return False
+    same = same or _identity()
+    holders = [Path(x) for x in ("/mnt", "/media", "/run/media", "/Volumes")]
+    if any(same(p, h) for h in holders) or any(same(p.parent, h) for h in holders[1:3]):
+        return True
+    return ((any(same(p.parent, h) for h in (holders[0], holders[3])) or any(same(p.parent.parent, h) for h in holders[1:3]))
+            and os.path.ismount(p))
+
+
+@functools.lru_cache(maxsize=1)
+def _network_home() -> Path | None:
+    """Windows: the network home folder of the user (HOMESHARE, else HOMEDRIVE + HOMEPATH on another drive than the
+    system's; from the registry when the client gave no variables), resolved once (a server out of reach would make each
+    check wait)."""
+    if os.name != "nt":
+        return None
+    env = {k: os.environ.get(k, "") for k in ("HOMESHARE", "HOMEDRIVE", "HOMEPATH")}
+    if not any(env.values()):
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Volatile Environment") as key:
+                for k in env:
+                    try:
+                        env[k] = str(winreg.QueryValueEx(key, k)[0])
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    system = (os.environ.get("SystemDrive") or "C:").lower()
+    home = env["HOMESHARE"] or (env["HOMEDRIVE"] + env["HOMEPATH"] if env["HOMEDRIVE"].lower() not in ("", system) else "")
+    try:
+        return Path(home).resolve() if home else None
+    except OSError:
+        return None
+
+
+def _homes() -> list[Path]:
+    """The home folder of the user, resolved: by the variables (Path.home) and, as a client may start the server without
+    them, by the system (the password database on POSIX, the profile folder on Windows), and a network home folder."""
+    out = []
+    try:
+        out.append(Path.home())
+    except (OSError, RuntimeError):
+        pass
+    if os.name == "nt":
+        try:
+            import ctypes
+            import uuid
+            guid = (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID("5E6C858F-0E22-4760-9AFE-EA3317B67173").bytes_le)
+            buf = ctypes.c_wchar_p()                    # FOLDERID_Profile: the profile folder of the user of the process
+            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(buf)) == 0:
+                out.append(Path(buf.value))
+            ctypes.windll.ole32.CoTaskMemFree(buf)
+        except (OSError, AttributeError, ValueError):
+            pass
+    else:
+        try:
+            import pwd
+            out.append(Path(pwd.getpwuid(os.getuid()).pw_dir))
+        except (ImportError, KeyError):
+            pass
+    resolved = []
+    for h in out:
+        try:
+            resolved.append(h.resolve())
+        except OSError:
+            pass
+    if _network_home() is not None:                     # resolved once (a server out of reach would make each call wait)
+        resolved.append(_network_home())
+    return resolved
+
+
+def _home_parents() -> set[Path]:
+    """The folders that hold the home folders of the users: a folder directly in one of them is the home of some user."""
+    names = [d + "Users" for d in _windows_drives()] if os.name == "nt" else ["/home", "/Users", "/var/home"]
+    out = set()
+    for n in names:
+        try:
+            out.add(Path(n).resolve())
+        except OSError:
+            pass
+    return out
+
+
+def _nul_argument(value: Any, key: str = "", depth: int = 0) -> str:
+    """The name of the first argument whose text, also inside lists and objects, holds a NUL character ('' = none)."""
+    if isinstance(value, str):
+        return key if "\0" in value else ""
+    if depth < 20 and isinstance(value, dict):
+        for k, v in value.items():
+            name = key or str(k).replace("\0", "\\0")
+            if "\0" in str(k) or _nul_argument(v, name, depth + 1):
+                return name
+        return ""
+    if depth < 20 and isinstance(value, (list, tuple)):
+        return next((b for v in value if (b := _nul_argument(v, key, depth + 1))), "")
+    return ""
+
+
+def _project_data(data: Any) -> bool:
+    """The parsed JSON of a file FEAB wrote: an object with its whole-number file version and its geometry."""
+    return isinstance(data, dict) and type(data.get("version")) is int and "geometry" in data
+
+
+def _is_project_file(p: Path) -> bool:
+    """A FEAB project file (`_project_data`): `save` writes over such a file only."""
+    try:
+        if p.stat().st_size > 256 * 2 ** 20:
+            return False
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return _project_data(data)
+
+
+def _check_name(name: Any, what: str) -> None:
+    """CommandError for a name the project file would refuse (`check_name`: a control character, too long)."""
+    if not isinstance(name, str):
+        raise CommandError(f"{what}: a name must be a text, got {name!r}")
+    try:
+        check_name(name, what)
+    except SchemaError as e:
+        raise CommandError(str(e)) from None
+
+
+def _absolute(path: str | Path) -> Path:
+    """`path` made absolute without following a mapped drive letter or a junction of a folder (resolve() turns a mapped
+    drive into the network path of its share): the form the project file is kept in (`Session.path`), and the form a
+    geometry path is written in when a project is saved to another drive. That form is kept only when it names the same
+    file in the same folder as the resolved path; else (a link of the file itself, a `..` after a link of a folder, which
+    the system takes after the link) the resolved path, so that the folder of `Session.path` is where the file lies.
+    Relative paths count from the resolved folder (`Session.base`). The name of the file is its real one (not a short
+    8.3 name or another case of the letters: the default names of the results file and the ZIP follow it)."""
+    a = Path(os.path.abspath(path))
+    r = Path(path).resolve()
+    return plain_path(a.parent / r.name if a.resolve() == r and a.parent.resolve() == r.parent else r)
 
 # commands that `cancel` ends between their steps (`Session.check_stop`)
 STOPPABLE = frozenset({"mesh", "solve", "convergence", "parametric_study", "adapt_mesh", "verification", "cross_check"})
@@ -164,9 +413,9 @@ class Session:
         plugins.load()
         self._tls = threading.local()                        # the snapshot of the project of the running command
         self._project = project or Project()
-        self.path = Path(path).resolve() if path else None
+        self.path = _absolute(path) if path else None
         self._own_workdir = not workdir                      # a temporary folder made here is removed by close()
-        self.workdir = Path(workdir) if workdir else Path(tempfile.mkdtemp(prefix="feab_"))
+        self.workdir = Path(os.path.abspath(workdir)) if workdir else Path(tempfile.mkdtemp(prefix="feab_"))
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.in_process = in_process
         self._worker: subprocess.Popen | None = None        # compute worker kept for all solves (its matrix cache)
@@ -298,6 +547,9 @@ class Session:
             sig.bind(self, **args)
         except TypeError as e:
             raise CommandError(f"{name}: {e}") from None
+        bad = _nul_argument(args)
+        if bad:                                         # a path with NUL raises ValueError deep in the system calls
+            raise CommandError(f"{name}: the argument {bad!r} holds a control character (NUL)")
         if name not in STOPPABLE:
             return fn(self, **args)
         if self._stoppable == 0:
@@ -316,14 +568,74 @@ class Session:
 
     @property
     def base(self) -> Path:
-        return self.path.parent if self.path else Path.cwd()
+        """The folder relative paths count from: the folder of the project file with its links and junctions followed (the
+        folder `_rebase` writes them for; `..` leads out of the folder a junction points to), else the current folder."""
+        return plain_path(self.path.parent.resolve() if self.path else Path.cwd())
+
+    def write_roots(self) -> list[Path]:
+        """The folders a confined command writes into (`confined`): the given ones, the folder of the project file (not
+        when it is `too_wide`: a project file at the root of a drive or in the home folder) and the work folder of the
+        session."""
+        roots = list(_WRITE_ROOTS.get() or ())
+        own = [plain_path(self.path.parent.resolve())] if self.path else []
+        return [*roots, *(f for f in own if not too_wide(f)), plain_path(self.workdir.resolve())]
+
+    def output_path(self, path: str | Path, suffixes: tuple[str, ...], what: str) -> Path:
+        """The file a command writes for `path` (relative: in the folder of the project file). Its name must end with one
+        of `suffixes`: whatever name a command is given, it writes no script, batch file or Python .pth file. In a confined
+        command (`confined`: the MCP server) the file must also lie in `write_roots`, and a network (UNC) or device path
+        is refused."""
+        text = str(path)
+        if is_confined() and remote_path(text):
+            raise CommandError(f"{what}: a network (UNC) or device path is not written: {text}")
+        p = Path(text)
+        p = plain_path((p if p.is_absolute() else self.base / p).resolve())
+        if not p.name.lower().endswith(tuple(x.lower() for x in suffixes)):
+            raise CommandError(f"{what}: the file name must end with {' or '.join(suffixes)}, not {p.name!r}")
+        if os.name == "nt" and ":" in p.name:
+            raise CommandError(f"{what}: {p.name!r} is not a file name (':' names a stream inside a file)")
+        if is_confined():
+            roots = self.write_roots()
+            if not any(inside(p, r) for r in roots):
+                raise CommandError(f"{what}: {p} lies outside the folders this server writes into "
+                                   f"({', '.join(map(str, roots))}); more folders: --allow-dir or FEAB_MCP_ALLOW_DIRS")
+        shown = self.path.parent if self.path else Path.cwd()   # the form given (a mapped drive letter), when it names p
+        given = _absolute(text if Path(text).is_absolute() else shown / text)
+        return given if given.resolve() == p else p
 
     # -------------------------------------------------------------------------------- project
     @command
     def open(self, path: str) -> dict:
         """Open a project file (.feab.json); `notes` lists what was moved in an older file (connections among supports)."""
-        self.project = Project.open(path)
-        self.path = Path(path).resolve()
+        if is_confined() and remote_path(path):
+            raise CommandError(f"open: a network (UNC) or device path is not read: {path}")
+        f = Path(path)
+        if not (f.name.lower().endswith(".json") or (f.is_file() and f.resolve().name.lower().endswith(".json"))):
+            raise CommandError(f"open: a project file ends with .feab.json, not {f.name!r}")   # (or its short 8.3 name)
+        try:
+            text = f.read_text(encoding="utf-8")
+            data = json.loads(text)
+        except json.JSONDecodeError as e:                  # where, never what: no text of the file in the message
+            raise CommandError(f"open: {f.name} is not valid JSON ({e.msg}: line {e.lineno} column {e.colno})") from None
+        except RecursionError:
+            raise CommandError(f"open: {f.name} is not a FEAB project file (nested too deeply)") from None
+        except UnicodeDecodeError:
+            raise CommandError(f"open: {f.name} is not a FEAB project file (not UTF-8 text)") from None
+        if not (isinstance(data, dict) and "geometry" in data):   # another JSON file: none of its keys or values in a
+            raise CommandError(f"open: {f.name} is not a FEAB project file")    # message, and its folder is no write folder
+        if _nul_argument(data):                            # a path with NUL would fail deep in the system calls
+            raise CommandError(f"open: {f.name} is not a FEAB project file (a NUL character)")
+        try:
+            project = Project.from_json(text)
+        except RecursionError:
+            raise CommandError(f"open: {f.name} is not a FEAB project file (nested too deeply)") from None
+        except (SchemaError, ValueError):
+            if not _project_data(data):                    # without its file version (written by hand, or not a project):
+                raise CommandError(f"open: {f.name} is not a FEAB project file (one written by hand gets the full "
+                                   "message of what is wrong when it holds its \"version\")") from None
+            raise
+        self.project = project
+        self.path = _absolute(f)
         self._forget_artefacts()
         out = self.status()
         if getattr(self.project, "notes", None):
@@ -343,37 +655,51 @@ class Session:
     def save(self, path: str = "") -> str:
         """Save the project (to `path`, or where it was opened). In another folder the relative paths of the geometry files
         are written anew, so that they lead to the same files."""
-        p = Path(path).resolve() if path else self.path
-        if p is None:
+        if path:
+            p = keep = self.output_path(path, (".json",), "save")     # in the form given when it names that file
+        elif self.path is None:
             raise CommandError("save: no path")
+        else:
+            p = keep = self.path
+        if p.exists() and p.resolve() != (self.path.resolve() if self.path else None) and not _is_project_file(p):
+            raise CommandError(f"save: {p} is another file than a FEAB project; it is not written over")
         self._note_faces()
-        old = self._rebase(p.parent)
+        old = self._rebase(keep.parent)
         try:
             self.project.save(p)
         except Exception:
             for g, path0 in old:                             # not saved: the project stays in its folder
                 g.path = path0
             raise
-        self.path = p
+        self.path = keep
         return str(p)
 
     def _rebase(self, folder: Path) -> list[tuple[Any, str]]:
         """Relative geometry paths for a project file in `folder`; returns what was changed as (geometry, old path)."""
         old = []
         p = self.project
-        if folder.resolve() == self.base.resolve():
+        here = plain_path(folder.resolve())                  # as `base`: a verbatim \\?\ form would be another drive
+        if here == self.base:
             return old
+        shown = self.path.parent if self.path else Path.cwd()   # the folder of the project file as it was opened
         for g in [p.geometry, *(p.mesh_settings(n).geometry for n in p.mesh_names())]:
             if g is None or g.kind not in ("step", "mesh") or not g.path or Path(g.path).is_absolute():
                 continue
-            f = (self.base / g.path).resolve()
+            f = plain_path((self.base / g.path).resolve())
             if not f.is_file() or any(g is x for x, _ in old):
                 continue
             old.append((g, g.path))
             try:
-                g.path = Path(os.path.relpath(f, folder)).as_posix()
-            except ValueError:                               # another drive
-                g.path = str(f)
+                g.path = Path(os.path.relpath(f, here)).as_posix()
+            except ValueError:                               # another drive: absolute; with the drive letter as opened
+                a = _absolute(shown / g.path)               # when resolve() gave the network path of a mapped drive
+                g.path = str(a if remote_path(str(f)) and a.resolve() == f else f)
+        remote = [g.path for g, _ in old if remote_path(g.path)]
+        if remote:                                           # a project file never names a network path (it is not read)
+            for g, path0 in old:
+                g.path = path0
+            raise CommandError(f"save: the geometry {remote[0]} lies on a network path, which a project file in another "
+                               f"place cannot name; map the share to a drive letter, or copy the geometry beside the project")
         return old
 
     @command
@@ -393,6 +719,11 @@ class Session:
             ok = CAD_FORMATS if g.kind == "step" else MESH_FORMATS
             if f.suffix.lower() not in ok:
                 raise CommandError(f"set_geometry: kind {g.kind!r} takes {', '.join(ok)} files, not {f.suffix!r}")
+            if g.kind == "mesh":
+                from feab.mesh.from_mesh import mesh_file_problem
+                why = mesh_file_problem(f)
+                if why:
+                    raise CommandError(f"set_geometry: {why}")
         self.project.geometry = g
         return self.status()
 
@@ -542,6 +873,7 @@ class Session:
             raise CommandError(f"unknown analysis type {type!r} (known: {', '.join(TYPES)})")
         if any(a.name == name for a in self.project.analyses):
             raise CommandError(f"analysis {name!r} exists")
+        _check_name(name, "add_analysis")
         a = Analysis(name=name, type=type)
         mesh = settings.pop("mesh", DEFAULT_MESH)
         if not isinstance(mesh, str):
@@ -711,6 +1043,7 @@ class Session:
         self._check_excitation(a, kind, case)
         lc = next((c for c in a.cases if c.name == case), None)
         if lc is None:
+            _check_name(case, "add_load")
             lc = LoadCase(name=case)
             a.cases.append(lc)
         f = load_feature({"kind": kind, **fields}, f"{analysis}.{case}", "load")
@@ -1050,12 +1383,11 @@ class Session:
         w = self._worker
         if w is None or w.poll() is not None:
             self.workdir.mkdir(parents=True, exist_ok=True)         # the folder of a closed session is made again
-            root = str(Path(__file__).resolve().parents[2])
-            env = dict(os.environ, PYTHONPATH=root + os.pathsep + os.environ.get("PYTHONPATH", ""), PYTHONIOENCODING="utf-8",
-                       **modules.environment())
+            env = child_env(PYTHONIOENCODING="utf-8", **modules.environment())
             with open(self.workdir / "worker.log", "w", encoding="utf-8") as log:
-                w = self._worker = subprocess.Popen([sys.executable, "-m", "feab.analyses.worker"], stdin=subprocess.PIPE,
+                w = self._worker = subprocess.Popen([sys.executable, "-P", "-m", "feab.analyses.worker"], stdin=subprocess.PIPE,
                                                     stdout=subprocess.PIPE, stderr=log, env=env, text=True, encoding="utf-8",
+                                                    cwd=self.workdir,      # not the folder of a project: files read from there
                                                     creationflags=0x08000000 if os.name == "nt" else 0)
         return w
 
@@ -1239,6 +1571,8 @@ class Session:
 
     @command
     def set_memory_budget(self, gb: float | None = None) -> dict:
-        """Memory budget of the solver in GB (None = 80 % of the free memory)."""
-        self.memory_budget_gb = None if gb is None else float(gb)
+        """Memory budget of the solver in GB (None or 0 = 80 % of the free memory)."""
+        if gb is not None and not math.isfinite(float(gb)):
+            raise CommandError("set_memory_budget: the budget is a finite number of GB (0 = automatic)")
+        self.memory_budget_gb = None if gb is None or float(gb) <= 0 else float(gb)
         return {"memory_budget_gb": self.memory_budget_gb}

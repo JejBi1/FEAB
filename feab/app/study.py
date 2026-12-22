@@ -18,9 +18,9 @@ import csv
 import itertools
 import json
 import re
-from pathlib import Path
 from typing import Any
 
+from feab.app.results_api import csv_cell
 from feab.app.session import CommandError, Session, command
 from feab.model.project import Project
 from feab.model.schema import SchemaError
@@ -109,6 +109,7 @@ def parametric_study(self: Session, watch: list[str], parameters: dict | None = 
             raise CommandError(f"parametric_study: watched value {w!r} is not '<analysis>:<path>'")
         self.project.analysis(name)
         targets.append((w, name, path))
+    f = self.output_path(csv_path, (".csv",), "parametric_study") if csv_path else None   # before anything is solved
     pts = design_points(parameters or {}, mode, points)
     if len(pts) > MAX_POINTS:
         raise CommandError(f"parametric_study: {len(pts)} design points (at most {MAX_POINTS})")
@@ -140,15 +141,13 @@ def parametric_study(self: Session, watch: list[str], parameters: dict | None = 
         self.project = Project.from_json(base_json)
     out = {"points": len(rows), "failed": sum("error" in r for r in rows),
            "columns": list(dict.fromkeys([k for p in pts for k in p] + list(watch))), "rows": rows}
-    if csv_path:
-        f = Path(csv_path)
-        f = f if f.is_absolute() else self.base / f
+    if f is not None:
         f.parent.mkdir(parents=True, exist_ok=True)
         cols = ["point", *out["columns"], "error"]
         with f.open("w", newline="", encoding="utf-8") as fh:
-            wr = csv.DictWriter(fh, cols, extrasaction="ignore")
-            wr.writeheader()
+            wr = csv.writer(fh)
+            wr.writerow([csv_cell(c) for c in cols])        # names of the project: no formula, no line break
             for r in rows:
-                wr.writerow({k: (json.dumps(v) if isinstance(v, (list, dict)) else v) for k, v in r.items()})
+                wr.writerow([csv_cell(json.dumps(v) if isinstance(v, (list, dict)) else v) for v in (r.get(c, "") for c in cols)])
         out["csv"] = str(f)
     return out

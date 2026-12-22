@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
@@ -97,6 +97,7 @@ class MaterialEditor(QWidget):
         lay.addLayout(row)
         self.lbl_source = QLabel(self)
         self.lbl_source.setWordWrap(True)
+        self.lbl_source.setTextFormat(Qt.TextFormat.PlainText)
         self.lbl_source.setStyleSheet("color: gray; font-size: 11px;")
         self._show_note()
         lay.addWidget(self.lbl_source)
@@ -115,6 +116,7 @@ class MaterialEditor(QWidget):
         lay.addWidget(self.form)
         self.lbl_hint = QLabel(self)
         self.lbl_hint.setWordWrap(True)
+        self.lbl_hint.setTextFormat(Qt.TextFormat.PlainText)         # "A material '<name>' exists"
         self.lbl_hint.setStyleSheet("color: #c9a227;")
         lay.addWidget(self.lbl_hint)
         self._update_hints()

@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 
 from feab.backends import elastic_constants
-from feab.backends.calculix.deck import text
+from feab.backends.calculix.deck import text as _deck_text
 from feab.backends.calculix.shell import groups
 from feab.discrete import SIGMA_SB, DiscreteModel
 
@@ -33,6 +33,12 @@ STRESS = ("X", "Y", "Z", "XY", "XZ", "YZ")  # the FEAB order of the components
 FILES = {"run": "feab_run.txt", "u": "feab_u_{k}.txt", "rf": "feab_rf_{k}.txt", "s": "feab_s_{k}.txt", "sb": "feab_sb_{k}.txt",
          "t": "feab_t_{k}.txt", "freq": "feab_freq.txt"}
 SOLID, SHELL, FILM, RAD = 1, 2, 3, 4        # element types of the input
+
+
+def text(s) -> str:
+    """User text in the input (title, comments): the deck text of CalculiX (`feab.backends.calculix.deck.text`: ASCII, one
+    line, no leading '*', at most 120 characters) without '$', which separates two commands on one line of APDL."""
+    return _deck_text(s).replace("$", " ")
 
 
 class ApdlError(ValueError):

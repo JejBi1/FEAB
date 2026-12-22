@@ -17,7 +17,7 @@ from feab.app import CommandError, Session
 from feab.app import results_file as rf
 from feab.discrete import DiscretizationError, build
 from feab.mesh import Mesh
-from feab.model import Analysis, LoadCase, Plane, Project, Selection, load_feature
+from feab.model import Analysis, LoadCase, Plane, Project, SchemaError, Selection, load_feature
 from feab.post import weld_assessment as wa
 from tests.helpers import box_mesh
 from tests.test_replace_geometry import face_at
@@ -203,13 +203,16 @@ def test_the_autosave_of_mcp_keeps_the_results_it_does_not_have(tmp_path):
 
 
 def test_the_report_of_a_buckling_analysis_and_odd_names(tmp_path):
-    """S6: the factors of a buckling analysis are no frequencies; a control character in a name must not break the .docx; a path
-    that ends with .docx gets its HTML beside it."""
+    """S6: the factors of a buckling analysis are no frequencies; a control character in a name must not break the .docx (the
+    model refuses such a name; the writer copes with one all the same); a path that ends with .docx gets its HTML beside it."""
     import xml.etree.ElementTree as ET
     s = Session(workdir=tmp_path / "w", in_process=True)
     s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 100, 10, 10]])
     s.run("set_mesh", size=10.0)
-    s.run("add_material", name='A\x0bB "x"', E=210000.0, nu=0.3)
+    with pytest.raises((SchemaError, CommandError), match="control character"):
+        s.run("add_material", name='A\x0bB "x"', E=210000.0, nu=0.3)
+    s.run("add_material", name='AB "x"', E=210000.0, nu=0.3)
+    s.project.materials[0].name = s.project.default_material = 'A\x0bB "x"'
     s.run("add_selection", name="Root", plane={"point": [0, 0, 0], "normal": [1, 0, 0]})
     s.run("add_selection", name="Tip", plane={"point": [100, 0, 0], "normal": [1, 0, 0]})
     s.run("add_analysis", name="Static")

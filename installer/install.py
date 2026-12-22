@@ -8,7 +8,10 @@ in the target folder (the FEAB folder by default), `pip install` of FEAB with th
 server; default all on Windows, without the window on a Linux without a display) and of the optional modules of
 `modules/`: `DEFAULT_MODULES` (they need no other program) and those that `--modules` names (e.g. nastran = the Nastran cross-check;
 `none` leaves the default ones out, so `none,fatigue` installs one), then the direct solver rslab (extra direct) as an optional step:
-when it cannot be installed FEAB solves with SciPy and says so. Launchers: Windows `FEAB.bat` (window), `FEAB MCP.bat`
+when it cannot be installed FEAB solves with SciPy and says so. Every pip step takes the tested versions (`CONSTRAINTS`);
+when they do not install with this Python the step is repeated without them, with a warning. Launchers (Python with -I:
+the caller's working folder is not on sys.path, no user site-packages, no PYTHON* variables): Windows `FEAB.bat`
+(window), `FEAB MCP.bat`
 (MCP server, stdio), `FEAB shell.bat` (a console in the environment), Start menu shortcuts and a desktop shortcut to the window
 (PowerShell; skipped without it); Linux `feab-cli` (command line), `feab-ui` (window), `feab-mcp` (MCP server) and, with the window, a menu entry
 (`feab.desktop` in the user's applications folder). `doctor`: whether Gmsh starts (on Linux it needs a few X and OpenGL
@@ -21,12 +24,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import tomllib
 import urllib.request
 import zipfile
@@ -38,22 +41,24 @@ EXTRAS = ("ui", "mcp", "direct")
 OPTIONAL = ("direct",)                                    # installed after FEAB; a failure is a warning (SciPy solves then)
 APP_ICON = Path("feab/ui/data/app.ico")                   # icon of the shortcuts, in the FEAB folder (ROOT)
 APP_PNG = Path("feab/ui/data/app.png")                    # icon of the Linux menu entry
-LAUNCHERS = {
-    "FEAB.bat": 'start "" "%~dp0.venv\\Scripts\\pythonw.exe" -E -m feab.ui %*',
-    "FEAB MCP.bat": '"%~dp0.venv\\Scripts\\python.exe" -E -m feab.mcp %*',
+LAUNCHERS = {   # -I (isolated): feab comes from the .venv (editable install), never from the working folder
+    "FEAB.bat": 'start "" "%~dp0.venv\\Scripts\\pythonw.exe" -I -m feab.ui %*',
+    "FEAB MCP.bat": '"%~dp0.venv\\Scripts\\python.exe" -I -m feab.mcp %*',
     "FEAB shell.bat": 'cmd /k ""%~dp0.venv\\Scripts\\activate.bat""',
 }
 HEAD = "@echo off\r\nrem FEAB launcher (written by installer/install.py)\r\nset \"PYTHONHOME=\"\r\nset \"PYTHONPATH=\"\r\ncd /d \"%~dp0\"\r\n"
-POSIX_LAUNCHERS = {                                       # the working folder stays the caller's (projects, ZIPs)
+POSIX_LAUNCHERS = {     # the working folder stays the caller's (projects, ZIPs); -I keeps it off sys.path
     "feab-cli": "-m feab",                               # not `feab`: that is the package folder
     "feab-ui": "-m feab.ui",
     "feab-mcp": "-m feab.mcp",
 }
 POSIX_HEAD = ('#!/bin/sh\n# FEAB launcher (written by installer/install.py)\nunset PYTHONHOME PYTHONPATH\n'
               'HERE="$(cd "$(dirname "$0")" && pwd)"\n')
+CONSTRAINTS = ROOT / ".github" / "constraints.txt"       # the tested versions (CI, the setups); packed into the ZIP
 
-
-GET_PIP_URL = "https://bootstrap.pypa.io/get-pip.py"
+# pip for a Python without ensurepip: the zipapp of one pip release (an immutable URL), checked before it runs
+PIP_ZIPAPP_URL = "https://bootstrap.pypa.io/pip/zipapp/pip-26.3.1.pyz"
+PIP_ZIPAPP_SHA256 = "a1e3e6878955272f7daf728958b7a7f63b0439e5e1197c42aa5c1f0424eacf29"
 CCX_URL = "https://www.dhondt.de/calculix_2.23_4win.zip"
 CCX_SHA256 = "87fc4e1721df37370ec67d0a244bb14f9bf804b0a95df49e2ae7369d30ec72e8"
 CCX_ZIP_MEMBER = "calculix_2.23_4win/ccx_static.exe"
@@ -95,10 +100,23 @@ def venv_python(target: Path, posix: bool = not WINDOWS) -> Path:
     return target / ".venv" / ("bin/python" if posix else "Scripts/python.exe")
 
 
+def pins() -> list[str]:
+    """`-c` with the tested versions for a pip install ([] when the file is missing, e.g. a copy without .github/)."""
+    return ["-c", str(CONSTRAINTS)] if CONSTRAINTS.is_file() else []
+
+
+def without_pins(cmd: list[str]) -> list[str] | None:
+    """The pip command without the tested versions (`-c FILE` left out); None when it had none."""
+    if "-c" not in cmd:
+        return None
+    i = cmd.index("-c")
+    return cmd[:i] + cmd[i + 2:]
+
+
 def plan(target: Path, extras: list[str], modules: list[str], shortcuts: bool, posix: bool = not WINDOWS,
          calculix: bool = False) -> dict:
-    """The steps of an installation: `commands` must succeed, `optional` may fail (a warning); the launchers and whether
-    shortcuts are made."""
+    """The steps of an installation: `commands` must succeed, `optional` may fail (a warning); `download`: URL ->
+    {dest, sha256} of a file a step needs; the launchers and whether shortcuts are made."""
     bad = [e for e in extras if e not in EXTRAS]
     if bad:
         raise SystemExit(f"unknown extra(s) {bad} (known: {', '.join(EXTRAS)})")
@@ -118,43 +136,62 @@ def plan(target: Path, extras: list[str], modules: list[str], shortcuts: bool, p
         if has_ensurepip():
             steps.append([sys.executable, "-m", "venv", str(target / ".venv")])
         else:                          # Debian / Ubuntu without python3-venv: the environment without pip, pip from PyPA
-            get_pip = target / ".venv" / "get-pip.py"
+            pyz = target / ".venv" / "pip.pyz"
             steps.append([sys.executable, "-m", "venv", "--without-pip", str(target / ".venv")])
-            download[GET_PIP_URL] = str(get_pip)
-            steps.append([str(py), str(get_pip)])
-    steps.append([str(py), "-m", "pip", "install", "--upgrade", "pip"])
-    steps.append([str(py), "-m", "pip", "install", "-e", spec])
-    steps += [[str(py), "-m", "pip", "install", "-e", d] for d in mods]
-    optional = [[str(py), "-m", "pip", "install", *optional_requirements(e)] for e in extras if e in OPTIONAL]
+            download[PIP_ZIPAPP_URL] = {"dest": str(pyz), "sha256": PIP_ZIPAPP_SHA256}
+            steps.append([str(py), str(pyz), "install", "pip"])
+    steps.append([str(py), "-m", "pip", "install", *pins(), "--upgrade", "pip"])
+    steps.append([str(py), "-m", "pip", "install", *pins(), "-e", spec])
+    steps += [[str(py), "-m", "pip", "install", *pins(), "-e", d] for d in mods]
+    optional = [[str(py), "-m", "pip", "install", *pins(), *optional_requirements(e)] for e in extras if e in OPTIONAL]
     return {"target": str(target), "python": str(py), "commands": steps, "optional": optional, "download": download,
             "calculix": {"url": CCX_URL, "dest": str(target / CCX_DEST)} if (calculix and not posix) else None,
             "launchers": [str(target / n) for n in launcher_names(posix)],
             "shortcuts": shortcuts and (not posix or "ui" in extras)}
 
 
-def install_calculix(target: Path, url: str = CCX_URL, expected_sha256: str = CCX_SHA256) -> Path:
-    """Download CalculiX 2.23 for Windows (GPL, dhondt.de), verify SHA-256, and extract ccx_static.exe to tools/calculix/."""
-    dest = target / CCX_DEST
-    dest.parent.mkdir(parents=True, exist_ok=True)
+def fetch(url: str, expected_sha256: str) -> bytes:
+    """The bytes at `url`, in memory, after their SHA-256 is checked: what is checked is what is used (no file between)."""
     print(">", "download", url, flush=True)
-    fd, tmp_name = tempfile.mkstemp(prefix="feab-ccx-", suffix=".zip")
-    os.close(fd)
-    tmp = Path(tmp_name)
+    with urllib.request.urlopen(url, timeout=120) as r:
+        data = r.read()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != expected_sha256:
+        raise RuntimeError(f"{url}: SHA-256 {digest} != expected {expected_sha256}")
+    return data
+
+
+def run_step(cmd: list[str]) -> int:
+    """Run one step; a pip step whose tested versions do not install with this Python (e.g. no wheel for a newer Python)
+    is repeated without them, with a warning."""
+    print(">", " ".join(cmd), flush=True)
+    rc = subprocess.run(cmd).returncode
+    if rc != 0 and (loose := without_pins(cmd)) is not None:
+        print(f"warning: the step failed with the tested versions ({CONSTRAINTS.name}, Python 3.11); trying again with the "
+              f"newest versions for this Python {sys.version_info[0]}.{sys.version_info[1]}", file=sys.stderr)
+        print(">", " ".join(loose), flush=True)
+        rc = subprocess.run(loose).returncode
+    return rc
+
+
+def shared_location(folder: Path) -> bool:
+    """Windows: the folder is outside the user's profile, so other users may be able to change it (a folder made in the
+    root of a drive inherits 'Authenticated Users: Modify'). Only a warning: no ACL is changed."""
     try:
-        with urllib.request.urlopen(url, timeout=120) as r, tmp.open("wb") as f:
-            shutil.copyfileobj(r, f)
-        h = hashlib.sha256()
-        with tmp.open("rb") as f:
-            for block in iter(lambda: f.read(1 << 20), b""):
-                h.update(block)
-        digest = h.hexdigest()
-        if expected_sha256 and digest != expected_sha256:
-            raise RuntimeError(f"CalculiX archive SHA-256 {digest} != expected {expected_sha256}")
-        with zipfile.ZipFile(tmp) as z:
-            with z.open(CCX_ZIP_MEMBER) as src, dest.open("wb") as out:
-                shutil.copyfileobj(src, out)
-    finally:
-        tmp.unlink(missing_ok=True)
+        return not folder.resolve().is_relative_to(Path.home().resolve())
+    except (OSError, RuntimeError):
+        return True
+
+
+def install_calculix(target: Path, url: str = CCX_URL, expected_sha256: str = CCX_SHA256) -> Path:
+    """Download CalculiX 2.23 for Windows (GPL, dhondt.de, ~59 MB, kept in memory), verify SHA-256, and extract
+    ccx_static.exe of the same bytes to tools/calculix/."""
+    dest = target / CCX_DEST
+    data = fetch(url, expected_sha256)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        with z.open(CCX_ZIP_MEMBER) as src, dest.open("wb") as out:
+            shutil.copyfileobj(src, out)
     print("CalculiX installed:", dest, flush=True)
     return dest
 
@@ -164,13 +201,14 @@ def write_launchers(target: Path, posix: bool = not WINDOWS) -> list[str]:
     if posix:
         for name, args in POSIX_LAUNCHERS.items():
             p = target / name
-            p.write_text(POSIX_HEAD + f'exec "$HERE/.venv/bin/python" -E {args} "$@"\n', encoding="ascii", newline="")
+            p.write_text(POSIX_HEAD + f'exec "$HERE/.venv/bin/python" -I {args} "$@"\n', encoding="ascii", newline="")
             p.chmod(0o755)
             out.append(str(p))
         return out
     for name, line in LAUNCHERS.items():
         p = target / name
-        p.write_text(HEAD + line + "\r\n", encoding="ascii", newline="")
+        head = HEAD if name != "FEAB MCP.bat" else HEAD.replace('cd /d "%~dp0"\r\n', "")   # the MCP server keeps the
+        p.write_text(head + line + "\r\n", encoding="ascii", newline="")                  # folder of its client
         out.append(str(p))
     return out
 
@@ -191,27 +229,45 @@ def make_desktop_entry(target: Path) -> list[str]:
     return [str(f)]
 
 
+SHORTCUT_PS = ("$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:FEAB_LNK);$s.TargetPath=$env:FEAB_TARGET;"
+               "$s.WorkingDirectory=$env:FEAB_DIR;if ($env:FEAB_ICON) {$s.IconLocation=$env:FEAB_ICON};$s.Save()")
+
+
+def powershell() -> str | None:
+    """The full path of Windows PowerShell (None when it is not there): a bare name would be looked up in the working
+    folder first, where a powershell.bat could lie."""
+    root = os.environ.get("SystemRoot", "")
+    exe = Path(root if root and Path(root).is_absolute() else "C:/Windows") / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    return str(exe) if exe.is_file() else None
+
+
 def make_shortcuts(target: Path, posix: bool = not WINDOWS) -> list[str]:
     """Start menu shortcuts to the launchers and a desktop shortcut to the window (PowerShell WScript.Shell) with the icon
-    of FEAB (`APP_ICON`, the picture of FEA Studio); [] when PowerShell is not there. On Linux the menu entry
-    (`make_desktop_entry`)."""
+    of FEAB (`APP_ICON`, the picture of FEA Studio); [] when PowerShell is not there. The paths go to PowerShell in
+    environment variables, never into the script text (a ' in a folder name). A shortcut that fails is reported on
+    stderr. On Linux the menu entry (`make_desktop_entry`)."""
     if posix:
         return make_desktop_entry(target)
-    ps = shutil.which("powershell")
+    ps = powershell()
     if ps is None:
+        print("warning: PowerShell was not found, so no shortcuts were made (start FEAB with FEAB.bat)", file=sys.stderr)
         return []
     menu = start_menu()
     menu.mkdir(parents=True, exist_ok=True)
     links = [(menu / (Path(name).stem + ".lnk"), name) for name in ("FEAB.bat", "FEAB MCP.bat")]
     if (desk := desktop_dir()) is not None:
         links.append((desk / "FEAB.lnk", "FEAB.bat"))
+    icon = f"{ROOT / APP_ICON},0" if (ROOT / APP_ICON).is_file() else ""
     made = []
     for lnk, name in links:
-        script = (f"$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{lnk}');"
-                  f"$s.TargetPath='{target / name}';$s.WorkingDirectory='{target}';"
-                  + (f"$s.IconLocation='{ROOT / APP_ICON},0';" if (ROOT / APP_ICON).is_file() else "") + "$s.Save()")
-        if subprocess.run([ps, "-NoProfile", "-Command", script], capture_output=True).returncode == 0:
+        env = {**os.environ, "FEAB_LNK": str(lnk), "FEAB_TARGET": str(target / name), "FEAB_DIR": str(target),
+               "FEAB_ICON": icon}
+        r = subprocess.run([ps, "-NoProfile", "-NonInteractive", "-Command", SHORTCUT_PS], capture_output=True, text=True,
+                           errors="replace", env=env)
+        if r.returncode == 0:
             made.append(str(lnk))
+        else:
+            print(f"warning: the shortcut {lnk} was not made: {(r.stderr or r.stdout).strip()[-300:]}", file=sys.stderr)
     return made
 
 
@@ -266,7 +322,7 @@ def uninstall(target: Path, dry_run: bool = False) -> list[str]:
 
 
 GMSH_CHECK = ("import importlib.util as u\n"
-              "try:\n import gmsh; gmsh.initialize(['-noenv'], readConfigFiles=False); gmsh.finalize(); g = 'ok'\n"
+              "try:\n import gmsh; gmsh.initialize(['-noenv', '-skip_petscrc'], readConfigFiles=False); gmsh.finalize(); g = 'ok'\n"
               "except BaseException as e:\n g = f'{type(e).__name__}: {e}'\n"
               "r = 'rslab' if u.find_spec('rslab') else 'scipy (rslab not installed)'\n")
 
@@ -320,28 +376,33 @@ def main(argv: list[str] | None = None) -> int:
     extras = default_extras() if a.extras is None else a.extras
     p = plan(target, [x for x in extras.split(",") if x], chosen_modules(a.modules), not a.no_shortcuts,
              calculix=a.calculix)
+    if WINDOWS and (shared := [str(x) for x in dict.fromkeys((ROOT, target)) if shared_location(x)]):
+        print(f"warning: {' and '.join(shared)} lies outside your user folder ({Path.home()}). Other users of this computer "
+              "may be able to change FEAB there (a new folder in the root of a drive lets every user modify it), and their "
+              "code would then run as you. Move the FEAB folder into your user folder (for example "
+              "%LOCALAPPDATA%\\Programs\\FEAB) and install it there, or use the setup FEAB-Setup.exe.", file=sys.stderr)
     if a.dry_run:
         print(json.dumps(p, indent=1))
         return 0
     target.mkdir(parents=True, exist_ok=True)
     for cmd in p["commands"]:
-        for url, dest in p["download"].items():          # get-pip.py, after the environment folder exists
-            if cmd[-1] == dest and not Path(dest).is_file():
-                print(">", "download", url, flush=True)
-                import urllib.request
-                urllib.request.urlretrieve(url, dest)
-        print(">", " ".join(cmd), flush=True)
-        if subprocess.run(cmd).returncode != 0:
+        for url, dl in p["download"].items():              # pip.pyz, after the environment folder exists
+            if dl["dest"] in cmd:
+                try:
+                    Path(dl["dest"]).write_bytes(fetch(url, dl["sha256"]))
+                except (OSError, RuntimeError) as e:             # no internet, or not the pinned file
+                    print(f"installation failed: {e}", file=sys.stderr)
+                    return 1
+        if run_step(cmd) != 0:
             print("installation failed at the step above", file=sys.stderr)
             return 1
     for cmd in p["optional"]:
-        print(">", " ".join(cmd), flush=True)
-        if subprocess.run(cmd).returncode != 0:
+        if run_step(cmd) != 0:
             print("warning: the step above failed; FEAB solves with SciPy instead (slower, more memory)", file=sys.stderr)
     print("launchers:", ", ".join(write_launchers(target)))
     if p["shortcuts"]:
         made = make_shortcuts(target)
-        print("shortcuts:" if WINDOWS else "menu entry:", ", ".join(made) or "not made (no PowerShell)")
+        print("shortcuts:" if WINDOWS else "menu entry:", ", ".join(made) or "not made")
     if a.calculix:
         if WINDOWS:
             try:

@@ -39,6 +39,7 @@ def report(self: Session, analysis: str = "", path: str = "", lang: str = "cs", 
     if not path:
         stem = self.path.with_suffix("").with_suffix("") if self.path else Path.cwd() / "feab"
         path = f"{stem}_report.html"
+    path = self.output_path(path, (".html", ".htm", ".pdf", ".docx"), "report")
     try:
         return make_report(self, names, path, pdf=pdf, docx=docx, lang=lang, fields=fields, cases=cases, images=images, title=title,
                            max_cases=max_cases, verification=verification)

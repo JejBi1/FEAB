@@ -3,14 +3,17 @@
 `symbol_html(text)` turns the plain notation of the engine (index after '_', Greek letters spelled out, '<=') into HTML
 for Qt rich text: Greek names become letters, the index after '_' a subscript (up to a space or an operator), '<=' and
 '>=' the signs ≤ ≥. `RichDelegate` draws table cells with it (the item keeps the plain text: copying, sorting, tests);
-a QLabel shows it with `Qt.TextFormat.RichText`."""
+a QLabel shows it with `Qt.TextFormat.RichText`.
+
+`literal(text)` is for the widgets without a plain-text switch (a tool tip, the label of QInputDialog): a name from a
+project file that looks like HTML is shown as it is, not read as HTML (see `feab.ui.dialogs`)."""
 from __future__ import annotations
 
 import html
 import re
 
 from PySide6.QtCore import QSize
-from PySide6.QtGui import QAbstractTextDocumentLayout, QPalette, QTextDocument
+from PySide6.QtGui import QAbstractTextDocumentLayout, QPalette, Qt, QTextDocument
 from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 GREEK = {"alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "Delta": "Δ", "epsilon": "ε", "eps": "ε", "zeta": "ζ", "eta": "η",
@@ -33,6 +36,16 @@ def symbol_html(text: str) -> str:
     t = t.replace("&lt;=", "≤").replace("&gt;=", "≥")
     t = _STRENGTH_RE.sub(lambda m: f"R<sub>{STRENGTH[m.group(1)]}</sub>", t)
     return _SUB_RE.sub(_sub, t)
+
+
+def literal(text: str) -> str:
+    """`text` for a widget that takes HTML when the text looks like HTML (`Qt.mightBeRichText`: a tool tip, the label of
+    QInputDialog), shown as it is: such a text comes escaped, with its line breaks; any other text stays as it is. A name
+    '<img src="file://host/share/x.png">' would otherwise make Qt read that network path."""
+    text = str(text)
+    if not Qt.mightBeRichText(text):
+        return text
+    return '<p style="white-space:pre-wrap">' + html.escape(text, quote=False) + "</p>"
 
 
 def _sub(m: re.Match) -> str:

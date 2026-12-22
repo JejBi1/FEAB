@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
@@ -34,6 +33,7 @@ from feab.app.session import CommandError, Session
 from feab.model import SchemaError, dump
 from feab.modules import ToolContext, prop, vector
 from feab.ui import i18n, tool_help
+from feab.ui.dialogs import QMessageBox                    # plain text: errors quote the values of the form
 from feab.ui.forms import FormContext, SchemaForm
 from feab.ui.plots import CurvePlot
 

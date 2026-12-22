@@ -296,9 +296,10 @@ Reaction of a support = RF - F on its DOFs. RF is K u in all nodes.
 
 ### Internal procedure
 1. `run.find_ccx`: the environment variable FEAB_CCX, else the FEA Studio build `tools/calculix/**/ccx_spooles[.exe]`
-   in the FEAB folder or in its parent folder, else `ccx_2.23` or `ccx` in PATH.
+   in the FEAB folder or in an installed FEA Studio, else `ccx_2.23` or `ccx` in PATH (`feab.backends.which`: absolute
+   PATH entries only, never the working folder; on Windows `.exe` and `.com` only).
 2. `deck.write_deck` writes the deck in a work folder. User text (titles, names) goes only into comment lines:
-   ASCII, one line, no leading '*'. Numbers have 13 significant digits in at most 20 characters (ccx reads 20 characters).
+   ASCII, one line, no '*' at its start, also after blanks (` *INCLUDE` would be a card). Numbers have 13 significant digits in at most 20 characters (ccx reads 20 characters).
 3. `run.run_ccx` runs `ccx -i feab` without a window, with a time limit and a cancel check, and writes the output to `feab.log`.
    OMP_NUM_THREADS, CCX_NPROC_STIFFNESS and CCX_NPROC_RESULTS get the thread count.
    SPOOLES gets more than one thread only when `ccx -v` prints the two markers of the checked multi-threaded factorization of the FEA Studio build.

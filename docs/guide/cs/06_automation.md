@@ -47,15 +47,20 @@ python -m feab run projekt.feabpack.zip --save-results   # na serveru: vznikne p
 Server MCP dává každý příkaz relace jako nástroj `feab_<příkaz>` (například `feab_solve`, `feab_check_setup`).
 Asistent AI (Claude, Codex ...) tak umí sestavit model, vyřešit ho a číst výsledky.
 
-1. Spouštěč: `FEAB MCP.bat` (stdio).
-2. Konfigurace klienta (formát `mcpServers`):
+1. Spouštěč: `FEAB MCP.bat` (stdio; na Linuxu `feab-mcp`). Dejte mu přednost: spouští Python izolovaně (`-I`), takže
+   `json.py` nebo složka `feab/` v pracovní složce klienta se nespustí.
+2. Konfigurace klienta (formát `mcpServers`) s Pythonem složky FEAB (ZIP: `.venv\Scripts\python.exe`, instalátor:
+   `python\python.exe`). Ponechte `-I`:
 
    ```json
-   {"mcpServers": {"feab": {"command": "C:\\FEAB\\.venv\\Scripts\\python.exe", "args": ["-m", "feab.mcp"]}}}
+   {"mcpServers": {"feab": {"command": "C:\\Users\\<jméno>\\AppData\\Local\\Programs\\FEAB\\.venv\\Scripts\\python.exe", "args": ["-I", "-m", "feab.mcp"]}}}
    ```
 
-3. HTTP: `python -m feab.mcp --transport streamable-http --port 8767`. Mimo vlastní počítač (ne loopback) je povinný
-   `--token` nebo `FEAB_MCP_TOKEN`.
+3. HTTP: `python -m feab.mcp --transport streamable-http --port 8767`. HTTP vždy potřebuje token (`FEAB_MCP_TOKEN`
+   nebo soubor tokenu). Mimo vlastní počítač (ne loopback) je povinné i TLS: `--ssl-certfile` a `--ssl-keyfile` (nebo
+   `--insecure-http` za reverzní proxy, která TLS ukončuje).
+4. Nástroje zapisují soubory jen do složky projektu, do pracovní složky, do složky, ve které byl server spuštěn
+   (ne když je to kořen disku, domovská složka nebo složka systému), a do složek z `--allow-dir <složka>` (nebo z proměnné `FEAB_MCP_ALLOW_DIRS`). Síťové cesty (`\\server\sdílení`) odmítnou.
 
 Podrobnosti, bezpečnost a doporučený postup: [docs/mcp/cs.md](../../mcp/cs.md).
 

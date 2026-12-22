@@ -134,15 +134,16 @@ a { color: var(--accent-2); }
 <li>FEAB spustíte zástupcem <strong>FEAB</strong> na ploše nebo v nabídce Start (zástupce na ploše lze v instalátoru odškrtnout). Ve složce instalace jsou spouštěče <code>FEAB.bat</code> (okno), <code>FEAB MCP.bat</code> (server MCP), <code>FEAB CLI.bat</code> (příkazová řádka, například <code>&quot;FEAB CLI.bat&quot; run projekt.feab.json</code>) a <code>FEAB shell.bat</code>.</li>
 <li>Odinstalace: <strong>Nastavení &gt; Aplikace &gt; FEAB</strong>. Vaše projekty mimo složku instalace zůstanou.</li>
 </ol>
-<p>Instalátor sestaví <code>python installer\build_exe.py</code> (potřebuje Inno Setup 6) do <code>dist\FEAB-Setup-&lt;verze&gt;-&lt;commit&gt;.exe</code>. Knihovny mají stejné verze jako vývojové <code>.venv</code>. Z volitelných modulů (<code>modules/</code>) instalátor nainstaluje <code>feab-fracture</code> (trhliny), <code>feab-space</code> (družice: ohřev na dráze, GMAT, rezervy ECSS), <code>feab-fatigue</code> (únava) a <code>feab-machine</code> (kalkulátory strojních součástí); moduly pro křížovou kontrolu s Nastranem a Ansysem ne. Jiný výběr určí <code>--modules</code>. Modul vypnete v okně <strong>Nástroje &gt; Volitelné moduly</strong> (platí od příštího spuštění).</p>
+<p>Instalátor sestaví <code>python installer\build_exe.py</code> (potřebuje Inno Setup 6) do <code>dist\FEAB-Setup-&lt;verze&gt;-&lt;commit&gt;.exe</code>. Obsahuje soubory FEAB, které sleduje git (<code>--include-untracked</code> přidá nové soubory). Knihovny mají stejné verze jako vývojové <code>.venv</code>. Z volitelných modulů (<code>modules/</code>) instalátor nainstaluje <code>feab-fracture</code> (trhliny), <code>feab-space</code> (družice: ohřev na dráze, GMAT, rezervy ECSS), <code>feab-fatigue</code> (únava) a <code>feab-machine</code> (kalkulátory strojních součástí); moduly pro křížovou kontrolu s Nastranem a Ansysem ne. Jiný výběr určí <code>--modules</code>. Modul vypnete v okně <strong>Nástroje &gt; Volitelné moduly</strong> (platí od příštího spuštění).</p>
 <h2 id="ch1-instalace-ze-zipu">Instalace ze ZIPu</h2>
 <ol>
-<li>Rozbalte FEAB do složky, kde má zůstat (například <code>C:\FEAB</code>). Instalace vše uloží do této složky.</li>
+<li>Rozbalte FEAB do složky, kde má zůstat, ve vaší uživatelské složce (například <code>%LOCALAPPDATA%\Programs\FEAB</code>). Instalace vše uloží do této složky. Nepoužívejte novou složku v kořeni disku: soubory v ní mohou měnit i ostatní uživatelé počítače a jejich kód pak běží pod vaším účtem. Na složku mimo vaši uživatelskou složku instalátor upozorní.</li>
 <li>Dvakrát klikněte na <code>Install FEAB.bat</code>.</li>
 <li>Počkejte, až skript vypíše <code>FEAB is installed</code>. Skript:</li>
 <li>najde Python (spouštěč <code>py</code>, <code>python</code> na PATH nebo obvyklé uživatelské složky),</li>
 <li>vytvoří virtuální prostředí <code>.venv</code> ve složce FEAB,</li>
 <li>nainstaluje FEAB s oknem a serverem MCP, potom přímý řešič rslab (<code>--extras ui,mcp,direct</code>; když rslab nejde nainstalovat, FEAB počítá se SciPy a instalátor to vypíše),</li>
+<li>nainstaluje vyzkoušené verze knihoven (<code>.github/constraints.txt</code>); Python, pro který taková verze balíček nemá (novější Python), dostane nejnovější verze a instalátor na to upozorní,</li>
 <li>vytvoří spouštěče <code>FEAB.bat</code> (okno), <code>FEAB MCP.bat</code> (server MCP), <code>FEAB shell.bat</code> (konzole v prostředí) a zástupce v nabídce Start a na ploše,</li>
 <li>ověří, že se spustí Gmsh, a vypíše řešič a který CalculiX a MYSTRAN našel.</li>
 <li>Nainstalují se i volitelné moduly <code>feab-fracture</code>, <code>feab-space</code>, <code>feab-fatigue</code> a <code>feab-machine</code>. Další (křížová kontrola s Nastranem a Ansysem): <code>&quot;Install FEAB.bat&quot; --modules nastran,ansys</code>. Bez výchozích modulů: <code>--modules none</code>; jen jeden: <code>--modules none,fatigue</code>.</li>
@@ -161,8 +162,8 @@ a { color: var(--accent-2); }
 <li>Rozbalte balíček ZIP (<code>unzip FEAB-&lt;verze&gt;.zip</code>), například v domovské složce.</li>
 <li>Spusťte <code>bash FEAB/installer/install_linux.sh</code>. Skript:</li>
 <li>najde Python 3.11 nebo novější (<code>python3.13</code> ... <code>python3</code>, nebo <code>FEAB_PYTHON=/cesta/python</code>),</li>
-<li>vytvoří <code>.venv</code> ve složce FEAB; Python bez <code>ensurepip</code> (Debian a Ubuntu bez <code>python3-venv</code>) dostane pip z bootstrap.pypa.io, takže správce není potřeba,</li>
-<li>nainstaluje FEAB s oknem jen tam, kde je displej (server nebo cluster dostane <code>--extras mcp,direct</code>),</li>
+<li>vytvoří <code>.venv</code> ve složce FEAB; Python bez <code>ensurepip</code> (Debian a Ubuntu bez <code>python3-venv</code>) dostane pip z bootstrap.pypa.io (jedno vydání pipu, ověřené podle SHA-256), takže správce není potřeba,</li>
+<li>nainstaluje FEAB s oknem jen tam, kde je displej (server nebo cluster dostane <code>--extras mcp,direct</code>), ve vyzkoušených verzích knihoven jako na Windows,</li>
 <li>vytvoří spouštěče <code>feab-cli</code> (příkazová řádka), <code>feab-ui</code> (okno), <code>feab-mcp</code> (server MCP) a s oknem i položku v nabídce aplikací,</li>
 <li>ověří, že se spustí Gmsh. Gmsh potřebuje několik knihoven X a OpenGL (<code>libGLU</code>, <code>libXcursor</code>, <code>libXft</code>, <code>libXinerama</code>); když chybí, skript to vypíše (návratový kód 2). Požádejte správce (<code>apt install libglu1-mesa libxcursor1 libxft2 libxinerama1</code>) nebo použijte Python z condy s <code>gmsh</code> z conda-forge.</li>
 <li>Zkouška: <code>FEAB/feab-cli version</code>. Výpočet na serveru: 7. Výpočet na jiném počítači.</li>
@@ -172,8 +173,8 @@ a { color: var(--accent-2); }
 <p>Pořadí hledání (<code>feab/backends/calculix/run.py</code>):</p>
 <ol>
 <li>proměnná prostředí <code>FEAB_CCX</code> = plná cesta k <code>ccx</code> (libovolné sestavení),</li>
-<li><code>tools/calculix/**/ccx_spooles.exe</code> (také <code>ccx_pastix</code>, <code>ccx_2.23</code>) ve složce FEAB, v nadřazené složce a v nainstalovaném FEA Studiu (<code>%LOCALAPPDATA%\Programs\FEA Studio</code>),</li>
-<li><code>ccx_2.23</code> nebo <code>ccx</code> na PATH.</li>
+<li><code>tools/calculix/**/ccx_spooles.exe</code> (také <code>ccx_pastix</code>, <code>ccx_2.23</code>) ve složce FEAB a v nainstalovaném FEA Studiu (<code>%LOCALAPPDATA%\Programs\FEA Studio</code>),</li>
+<li><code>ccx_2.23</code> nebo <code>ccx</code> na PATH: jen složky zadané plnou cestou, nikdy pracovní složka; na Windows jen <code>.exe</code> (a <code>.com</code>).</li>
 </ol>
 <p>Balík FEAB CalculiX neobsahuje (licence GPL). Na Windows ho instalátor (<code>FEAB-Setup.exe</code> i <code>Install FEAB.bat</code> / <code>--calculix</code>) umí volitelně stáhnout z <code>dhondt.de</code> do <code>tools\calculix</code>; bez internetu nebo s jiným buildem nastavte <code>FEAB_CCX</code> nebo zkopírujte <code>ccx</code> do <code>tools\calculix</code>.</p>
 <h2 id="ch1-první-spuštění">První spuštění</h2>
@@ -205,7 +206,7 @@ a { color: var(--accent-2); }
 <h2 id="ch2-krok-1-import-geometrie">Krok 1: Import geometrie</h2>
 <ol>
 <li><strong>Soubor &gt; Importovat STEP...</strong> (nebo tlačítko <strong>Importovat STEP...</strong> na úvodní stránce, nebo <strong>STEP</strong> v pásu fáze <strong>Model</strong>).</li>
-<li>Vyberte soubor. Formáty CAD: STEP, IGES, BREP. Formáty sítě: STL, MSH, BDF, UNV, VTK, INP (z hranice sítě se udělá těleso).</li>
+<li>Vyberte soubor. Formáty CAD: STEP, IGES, BREP. Formáty sítě: STL, MSH, BDF, UNV, VTK, INP (z hranice sítě se udělá těleso). Soubor MSH musí být síť Gmsh (první řádek <code>$MeshFormat</code>, nebo <code>$NOD</code> formátu MSH 1): skripty Gmsh FEAB nespouští. Síťovou cestu (<code>\\server\sdílení</code>) FEAB nečte: použijte připojenou jednotku (písmeno disku).</li>
 <li>FEAB zobrazí plochy dílu hned po importu, ještě bez sítě. Plochy můžete vybírat.</li>
 </ol>
 <div class="callout callout-tip">Kontrola: ve stromu <strong>Model &gt; Geometrie</strong> a <strong>Díly</strong> jsou všechny díly sestavy. Díl, který nechcete počítat, vynecháte pravým tlačítkem na dílu: <strong>Vynechat (nesíťovat ani neřešit)</strong>. <strong>Skrýt</strong> díl jen nekreslí, počítá se dál.</div>
@@ -645,12 +646,12 @@ python -m feab run projekt.feabpack.zip --save-results   # na serveru: vznikne p
 <h2 id="ch6-server-mcp">Server MCP</h2>
 <p>Server MCP dává každý příkaz relace jako nástroj <code>feab_&lt;příkaz&gt;</code> (například <code>feab_solve</code>, <code>feab_check_setup</code>). Asistent AI (Claude, Codex ...) tak umí sestavit model, vyřešit ho a číst výsledky.</p>
 <ol>
-<li>Spouštěč: <code>FEAB MCP.bat</code> (stdio).</li>
-<li>Konfigurace klienta (formát <code>mcpServers</code>):</li>
+<li>Spouštěč: <code>FEAB MCP.bat</code> (stdio; na Linuxu <code>feab-mcp</code>). Dejte mu přednost: spouští Python izolovaně (<code>-I</code>), takže <code>json.py</code> nebo složka <code>feab/</code> v pracovní složce klienta se nespustí.</li>
+<li>Konfigurace klienta (formát <code>mcpServers</code>) s Pythonem složky FEAB (ZIP: <code>.venv\Scripts\python.exe</code>, instalátor: <code>python\python.exe</code>). Ponechte <code>-I</code>:</li>
 </ol>
-<pre><code>   {&quot;mcpServers&quot;: {&quot;feab&quot;: {&quot;command&quot;: &quot;C:\\FEAB\\.venv\\Scripts\\python.exe&quot;, &quot;args&quot;: [&quot;-m&quot;, &quot;feab.mcp&quot;]}}}</code></pre>
+<pre><code>   {&quot;mcpServers&quot;: {&quot;feab&quot;: {&quot;command&quot;: &quot;C:\\Users\\&lt;jméno&gt;\\AppData\\Local\\Programs\\FEAB\\.venv\\Scripts\\python.exe&quot;, &quot;args&quot;: [&quot;-I&quot;, &quot;-m&quot;, &quot;feab.mcp&quot;]}}}</code></pre>
 <ol>
-<li>HTTP: <code>python -m feab.mcp --transport streamable-http --port 8767</code>. Mimo vlastní počítač (ne loopback) je povinný <code>--token</code> nebo <code>FEAB_MCP_TOKEN</code>.</li>
+<li>HTTP: <code>python -m feab.mcp --transport streamable-http --port 8767</code>. HTTP vždy potřebuje token (<code>FEAB_MCP_TOKEN</code> nebo soubor tokenu). Mimo vlastní počítač (ne loopback) je povinné i TLS: <code>--ssl-certfile</code> a <code>--ssl-keyfile</code> (nebo <code>--insecure-http</code> za reverzní proxy, která TLS ukončuje).</li><li>Nástroje zapisují soubory jen do složky projektu, do pracovní složky, do složky, ve které byl server spuštěn (ne když je to kořen disku, domovská složka nebo složka systému), a do složek z <code>--allow-dir &lt;složka&gt;</code> (nebo z proměnné <code>FEAB_MCP_ALLOW_DIRS</code>). Síťové cesty (<code>\\server\sdílení</code>) odmítnou.</li>
 </ol>
 <p>Podrobnosti, bezpečnost a doporučený postup: docs/mcp/cs.md.</p>
 <h2 id="ch6-typické-chyby">Typické chyby</h2>
@@ -694,7 +695,7 @@ python -m feab run projekt.feabpack.zip --save-results   # na serveru: vznikne p
 <li><code>feab_pbs.sh</code> (PBS, MetaCentrum): <code>qsub -v PACK=/storage/.../projekt.feabpack.zip feab_pbs.sh</code></li>
 <li><code>feab_slurm.sh</code> (SLURM): <code>sbatch --export=ALL,PACK=$HOME/feab/projekt.feabpack.zip feab_slurm.sh</code></li>
 </ul>
-<p>Skript zkopíruje ZIP do lokálního scratch uzlu, spočítá ho s 85 % paměti úlohy a zkopíruje <code>projekt.feabres</code> a výpis <code>feab_run.json</code> vedle ZIPu. Prostředky (jádra, paměť, čas) upravte v hlavičce skriptu. Proměnná <code>FEAB</code> určuje složku FEAB (výchozí <code>~/FEAB</code>).</p>
+<p>Skript zkopíruje ZIP do nové soukromé složky (<code>mktemp -d</code>, otevřít ji můžete jen vy) v lokálním scratch uzlu, spočítá ho s 85 % paměti úlohy a zkopíruje <code>projekt.feabres</code> (pojmenovaný podle ZIPu) a výpis <code>feab_run.json</code> vedle ZIPu. Python běží izolovaně (<code>-I</code>), takže soubory jiných uživatelů na uzlu se výpočtu neúčastní. Prostředky (jádra, paměť, čas) upravte v hlavičce skriptu. Proměnná <code>FEAB</code> určuje složku FEAB (výchozí <code>~/FEAB</code>; instalace ze ZIPu s <code>.venv</code> nebo složka linuxového instalátoru).</p>
 <h2 id="ch7-typické-chyby">Typické chyby</h2>
 <ul>
 <li>„another version“ při načtení: na serveru je jiná verze FEAB. Nainstalujte tam balíček ze stejného commitu.</li>
@@ -1251,18 +1252,18 @@ python -m feab run projekt.feabpack.zip --save-results   # na serveru: vznikne p
 <li>Výpis programu jde na stderr. Nikdy se nedostane do kanálu stdio protokolu.</li>
 </ul>
 <h2 id="ch10-použití">Použití</h2>
-<p>Nainstalujte volitelnou závislost: <code>pip install &quot;feab[mcp]&quot;</code> (balíčky <code>mcp</code>, <code>uvicorn</code>). Bez ní <code>python -m feab.mcp</code> skončí s kódem 3 a řekne, co nainstalovat.</p>
+<p>Instalace (<code>Install FEAB.bat</code>, <code>install_linux.sh</code>, instalátory FEAB-Setup) nainstaluje volitelnou závislost (extra <code>mcp</code>: balíčky <code>mcp</code>, <code>uvicorn</code>). Do jiného prostředí ji nainstalujte ze složky FEAB podle cesty: <code>pip install -e &quot;&lt;složka FEAB&gt;[mcp]&quot;</code>. Ne podle jména <code>feab</code>: FEAB na PyPI není a balíček toho jména tam FEAB není. Bez této závislosti <code>python -m feab.mcp</code> skončí s kódem 3 a řekne, co nainstalovat.</p>
 <p>Spuštění:</p>
 <pre><code>python -m feab.mcp                                              # stdio (výchozí)
 feab mcp                                                        # totéž přes příkazovou řádku
 python -m feab.mcp --transport streamable-http --port 8767      # HTTP na tomto počítači
 python -m feab.mcp --workdir D                                  # složka pro soubory sítě a řešiče</code></pre>
-<p>Nastavení klienta (stdio) pro klienty s formátem <code>mcpServers</code>:</p>
+<p>Nastavení klienta (stdio) pro klienty s formátem <code>mcpServers</code>. Klient spouští server ve své pracovní složce (například v projektu, ve kterém pracuje agent). Doporučený příkaz je spouštěč <code>FEAB MCP.bat</code> (Windows) nebo <code>feab-mcp</code> (Linux) ve složce FEAB (bez <code>args</code>), pokud ho klient umí spustit. S Pythonem samotným ponechte <code>-I</code> (izolovaný režim): <code>json.py</code> nebo složka <code>feab/</code> v pracovní složce se pak nenačte místo skutečného modulu.</p>
 <pre><code>{
   &quot;mcpServers&quot;: {
     &quot;feab&quot;: {
       &quot;command&quot;: &quot;&lt;cesta k Pythonu prostředí FEAB&gt;&quot;,
-      &quot;args&quot;: [&quot;-m&quot;, &quot;feab.mcp&quot;]
+      &quot;args&quot;: [&quot;-I&quot;, &quot;-m&quot;, &quot;feab.mcp&quot;]
     }
   }
 }</code></pre>

@@ -40,10 +40,11 @@ class _PROPVARIANT(ctypes.Structure):
 
 
 def relaunch_command() -> str:
-    """The command that starts the FEAB window again (a pinned taskbar button runs it)."""
+    """The command that starts the FEAB window again (a pinned taskbar button runs it); -I as the launchers: the folder it
+    starts in is not on sys.path, no user site-packages."""
     exe = Path(sys.executable)
     pyw = exe.with_name("pythonw.exe")
-    return f'"{pyw if pyw.is_file() else exe}" -E -m feab.ui'
+    return f'"{pyw if pyw.is_file() else exe}" -I -m feab.ui'
 
 
 def set_window_identity(hwnd: int, app_id: str, icon_file: str | Path, name: str = "FEAB",

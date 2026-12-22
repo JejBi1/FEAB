@@ -1060,6 +1060,7 @@ class SchemaForm(QWidget):
                 outer.addWidget(box)
         self.lbl_error = QLabel(self)
         self.lbl_error.setWordWrap(True)
+        self.lbl_error.setTextFormat(Qt.TextFormat.PlainText)        # errors quote values and names of the project
         self.lbl_error.setStyleSheet(f"color: {RED};")
         self.lbl_error.hide()
         outer.addWidget(self.lbl_error)
@@ -1101,6 +1102,7 @@ class SchemaForm(QWidget):
                 ed.setToolTip(tip)
             err = QLabel()
             err.setWordWrap(True)
+            err.setTextFormat(Qt.TextFormat.PlainText)
             err.setStyleSheet(f"color: {RED}; font-size: 11px;")
             err.hide()
             cell = QWidget()

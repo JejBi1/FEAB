@@ -54,8 +54,7 @@ def export_bdf(self: Session, analysis: str, path: str, modes: int = 0, grid_for
             raise CommandError(f"export_bdf: not written to the bulk data file yet: {what}")
     if SOL[a.type] == "modal" and modes <= 0:
         modes = int(float(a.settings.get("modes", 10))) + (0 if dm.fixed.any() else 6)
-    p = Path(path)
-    p = (p if p.is_absolute() else self.base / p).resolve()
+    p = self.output_path(path, (".bdf", ".dat", ".nas", ".blk"), "export_bdf")
     p.parent.mkdir(parents=True, exist_ok=True)
     try:
         if SOL[a.type] in ("frequency", "random"):

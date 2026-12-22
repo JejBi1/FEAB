@@ -21,14 +21,19 @@ PACKAGES = ("numpy", "scipy", "numba", "gmsh", "rslab", "PySide6", "vtk", "pyNas
 
 
 def _git_commit() -> str | None:
-    """The commit of a FEAB working copy (a development install), else None."""
+    """The commit of a FEAB working copy (a development install), else None (also when git is not in PATH: git is looked
+    up by `feab.backends.which`, never in the working folder)."""
+    from feab.backends import which
     root = Path(__file__).resolve().parents[2]
     if not (root / ".git").exists():
         return None
+    git = which("git")
+    if git is None:
+        return None
     try:
-        r = subprocess.run(["git", "-C", str(root), "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True,
-                           timeout=10)
-        dirty = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
+        r = subprocess.run([str(git), "-C", str(root), "rev-parse", "--short=12", "HEAD"], capture_output=True,
+                           text=True, timeout=10)
+        dirty = subprocess.run([str(git), "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
                                capture_output=True, text=True, timeout=10).stdout.strip()
         return (r.stdout.strip() + (" (modified)" if dirty else "")) if r.returncode == 0 and r.stdout.strip() else None
     except (OSError, subprocess.SubprocessError):

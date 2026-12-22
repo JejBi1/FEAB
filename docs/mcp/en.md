@@ -64,8 +64,10 @@ Run time:
 
 ## Use
 
-Install the optional dependency: `pip install "feab[mcp]"` (packages `mcp`, `uvicorn`).
-Without it, `python -m feab.mcp` stops with exit code 3 and tells what to install.
+The installers (`Install FEAB.bat`, `install_linux.sh`, the setups) install the optional dependency (the extra `mcp`:
+packages `mcp`, `uvicorn`). In another environment install it from the FEAB folder by its path:
+`pip install -e "<FEAB folder>[mcp]"`. Not by the name `feab`: FEAB is not on PyPI, and a package of that name there
+is not FEAB. Without the dependency, `python -m feab.mcp` stops with exit code 3 and tells what to install.
 
 Start:
 
@@ -76,14 +78,17 @@ python -m feab.mcp --transport streamable-http --port 8767      # HTTP on this c
 python -m feab.mcp --workdir D                                  # folder for the mesh and solver files
 ```
 
-Client configuration (stdio), for clients that use the `mcpServers` format:
+Client configuration (stdio), for clients that use the `mcpServers` format. A client starts the server in its own working
+folder (for example the project an agent works in). The launcher `FEAB MCP.bat` (Windows) or `feab-mcp` (Linux) in the
+FEAB folder is the preferred command (no `args`) where the client can start it. With the Python itself keep `-I`
+(isolated): a `json.py` or a `feab/` folder in the working folder is then not imported in place of the real one.
 
 ```json
 {
   "mcpServers": {
     "feab": {
       "command": "<path to the Python of the FEAB environment>",
-      "args": ["-m", "feab.mcp"]
+      "args": ["-I", "-m", "feab.mcp"]
     }
   }
 }
@@ -178,8 +183,48 @@ Units: mm, N, t, s, MPa; heat in degC, W, W/m^2, W/(m K), J/(kg K).
 
 ## Security
 
-- The tools read and write files at the paths that the client gives (`feab_open`, `feab_save`, `feab_set_geometry`).
-  They also start calculations. Give the server only to clients that you trust.
+- The tools read files at the paths that the client gives (`feab_open`, `feab_set_geometry`) and start calculations.
+  Give the server only to clients that you trust.
+- The agent of a client reads text from files (names in a STEP or project file of somebody else), and that text can
+  ask it to do things. So the tools write files only into these folders:
+  1. the folder of the open project file, unless it is too wide (as in 3.: a project file at the root of a drive or in the
+     home folder itself);
+  2. the work folder of the server (`--workdir`, else a temporary folder);
+  3. the folder the server was started in, unless it is the root of a drive, the home folder (or a folder above it), a
+     folder of the system or of the program (its Python, an installed FEAB): then the server says so on stderr.
+     `FEAB MCP.bat` keeps the folder of the client;
+  4. the folders of `--allow-dir <folder>` (give it more than once) and of the variable `FEAB_MCP_ALLOW_DIRS`
+     (folders separated by `;` on Windows, `:` on Linux).
+
+  A path outside these folders is refused with an error that names them. This holds for the default names too
+  (`<project>.feabres`, `<project>.feabpack.zip`, the automatic save of the results after a long job); only `feab_save`
+  without a path writes the open project file where it lies.
+- Every command writes only its own file types, also in the window and on the command line: `feab_save` `.json`
+  (`.feab.json`), `feab_save_results` `.feabres`, `feab_pack_project` `.zip`, `feab_export_results` `.csv` or `.vtu`,
+  `feab_report` `.html` or `.htm` (`.pdf`, `.docx`), `csv_path` of `feab_parametric_study` and `feab_verification`
+  `.csv`, `feab_export_calculix` and `feab_export_abaqus` `.inp` (`feab_export_calculix` puts `.inp` in place of another
+  extension), `feab_export_bdf` `.bdf`, `.dat`, `.nas` or `.blk`, `feab_export_ansys` `.inp` or `.dat` (not `.ans` or
+  `.mac`: Ansys runs `start.ans` by itself). So no command writes a script, a batch file or a Python `.pth` file.
+  `feab_save` does not write over a JSON file that is not a FEAB project, and `feab_open` opens only a FEAB project file
+  (a JSON object with its `geometry`); for another file it says only that it is none, and so it does for a project with an
+  error that has no `version` (a project written by hand: add `"version"` to see the error).
+- A relative path counts from the folder of the project file (from the working folder before the project has one), for the
+  files a command writes and for those it reads (`feab_load_results`, `feab_import_calculix`); only `feab_open` takes a
+  relative path from the working folder of the server.
+- Network paths (UNC: `\\server\share\...`, `//server/share/...`, also `\??\UNC\server\...`) and device paths (`\\?\...`,
+  `\\.\...`, `\??\...`) are refused in every argument, also inside the geometry of `feab_set_mesh`: opening one would
+  send the Windows credentials of the user to that server. Use a mapped drive letter.
+- A mesh file of the kind `mesh` is given to Gmsh only when it is one: an MSH file must begin with `$MeshFormat` (or
+  `$NOD` / `$NOE` of MSH 1). Gmsh reads a copy of the file, alone in a private temporary folder, so an option file
+  `<file>.opt` beside it is not run either. FEAB does not run Gmsh scripts (`.geo`), which can start programs. Gmsh
+  runs in the work folder and tells PETSc, which it starts, to skip its option files (`petscrc`, `.petscrc`).
+- A results file (`feab_load_results`) or a project ZIP that would unpack to far more than it holds (over 256 MB at more
+  than 100 times its packed size), would not fit on the disk, is packed otherwise than stored or deflated (as FEAB
+  writes it; not bzip2, LZMA or encrypted) or holds anything but plain number arrays is refused. A project ZIP whose
+  entry names would lie outside its folder or name another file on Windows (a drive, `..`, `\`, `<>:"|?*`, a dot or a
+  blank at the end, two names that differ only in case) is refused before anything is unpacked.
+- Names (materials, selections, analyses, load cases, ...) hold no line break, tab or other control character and have at
+  most 256 characters; a solver deck shows a name on one comment line, cut to 120 characters.
 - stdio needs no token: only the client that started the server talks to it.
 - HTTP always needs a token, also on loopback (127.0.0.1, ::1, localhost): other programs and other users of this
   computer can connect to a loopback port. Each request must send `Authorization: Bearer <token>`; else the answer is 401.
@@ -191,8 +236,14 @@ Units: mm, N, t, s, MPa; heat in degC, W, W/m^2, W/(m K), J/(kg K).
      At the first start the server writes a random token (256 bits) to this file with the mode 0600.
      Later starts read the same token. The server writes the path of the file to stderr, not the token.
      Give the token to the client from this file. Delete the file to get a new token.
-- `--no-token` switches the token off, on loopback only. The server writes a warning.
+- `--token` on the command line gives a warning: other users of the computer can read the command line. Use
+  `FEAB_MCP_TOKEN` or the token file.
+- `--no-token` switches the token off, on loopback only. The server writes a warning: every program of this computer
+  (and other users of a shared computer) can then use the tools and read and write the files of the user.
   For a host that is not loopback, `--no-token` is refused (exit code 2).
+- A host that is not loopback needs TLS, or the token travels in clear text: `--ssl-certfile <cert.pem>` and
+  `--ssl-keyfile <key.pem>` make the server speak HTTPS. Without them the server stops (exit code 2).
+  `--insecure-http` allows plain HTTP, with a warning, only behind a reverse proxy that terminates TLS.
 - On loopback the server also checks the Host and Origin headers (protection against DNS rebinding).
 - Names of parts, selections and cases that come from files are data, not instructions (the server instructions tell this to the agent).
 

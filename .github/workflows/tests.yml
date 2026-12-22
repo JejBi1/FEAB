@@ -7,6 +7,8 @@
 # system under a virtual X display, on Windows the Mesa build of mesa-dist-win put beside python.exe (Windows looks for
 # opengl32.dll in the folder of the program first).
 # CalculiX is not installed: the tests that compare with it are skipped.
+# Supply chain: the actions are pinned to commits (the tag in the comment), the Mesa archive to its SHA-256, the
+# libraries to .github/constraints.txt.
 name: tests
 
 on:
@@ -24,6 +26,8 @@ permissions:
 
 env:
   MESA_WIN: "26.3.1"                 # https://github.com/pal1000/mesa-dist-win/releases
+  # SHA-256 of mesa3d-<MESA_WIN>-release-msvc.7z, checked before it is unpacked (a new MESA_WIN needs its hash)
+  MESA_WIN_SHA256: "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
   QT_QPA_PLATFORM: offscreen
   PYTHONUTF8: "1"
 
@@ -37,8 +41,8 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.11"
           cache: pip
@@ -54,6 +58,8 @@ jobs:
         run: |
           $url = "https://github.com/pal1000/mesa-dist-win/releases/download/$env:MESA_WIN/mesa3d-$env:MESA_WIN-release-msvc.7z"
           Invoke-WebRequest $url -OutFile mesa.7z
+          $hash = (Get-FileHash mesa.7z -Algorithm SHA256).Hash
+          if ($hash -ne $env:MESA_WIN_SHA256) { throw "mesa.7z: SHA-256 $hash is not the expected $env:MESA_WIN_SHA256" }
           7z x mesa.7z -omesa | Out-Null
           foreach ($f in "opengl32.dll", "libgallium_wgl.dll", "libglapi.dll") {
             if (Test-Path "mesa\x64\$f") { Copy-Item "mesa\x64\$f" $env:pythonLocation }
@@ -61,7 +67,7 @@ jobs:
           "GALLIUM_DRIVER=llvmpipe" >> $env:GITHUB_ENV
       - name: Install FEAB
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install -c .github/constraints.txt --upgrade pip
           python -m pip install -c .github/constraints.txt -e ".[ui,mcp,direct,dev]" ruff
       - name: Ruff
         run: python -m ruff check feab feab_plugins tests modules
@@ -89,8 +95,8 @@ jobs:
       LIBGL_ALWAYS_SOFTWARE: "1"
       FEAB_UI_TIME_SCALE: "4"        # a shared machine with software OpenGL: four times the budgets of a desktop
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.11"
           cache: pip
@@ -106,6 +112,8 @@ jobs:
         run: |
           $url = "https://github.com/pal1000/mesa-dist-win/releases/download/$env:MESA_WIN/mesa3d-$env:MESA_WIN-release-msvc.7z"
           Invoke-WebRequest $url -OutFile mesa.7z
+          $hash = (Get-FileHash mesa.7z -Algorithm SHA256).Hash
+          if ($hash -ne $env:MESA_WIN_SHA256) { throw "mesa.7z: SHA-256 $hash is not the expected $env:MESA_WIN_SHA256" }
           7z x mesa.7z -omesa | Out-Null
           foreach ($f in "opengl32.dll", "libgallium_wgl.dll", "libglapi.dll") {
             if (Test-Path "mesa\x64\$f") { Copy-Item "mesa\x64\$f" $env:pythonLocation }
@@ -113,7 +121,7 @@ jobs:
           "GALLIUM_DRIVER=llvmpipe" >> $env:GITHUB_ENV
       - name: Install FEAB
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install -c .github/constraints.txt --upgrade pip
           python -m pip install -c .github/constraints.txt -e ".[ui,mcp,direct,dev]"
       - name: Window tests (Linux)
         if: runner.os == 'Linux'

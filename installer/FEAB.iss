@@ -1,6 +1,8 @@
 ; Inno Setup 6 script of the offline FEAB installer. Built by installer/build_exe.py, which passes:
 ;   AppVersion, AppNumVersion, AppCommit, SourceDir (the staged FEAB folder with python\), RootDir, OutputDir, OutputBase
 ; Installs for the current user without admin rights (%LOCALAPPDATA%\Programs\FEAB); the dialog offers all users.
+; Python starts with -I (isolated): not the working folder, the user site-packages or the PYTHON* variables; FEAB is
+; found through python\Lib\site-packages\feab.pth.
 
 #ifndef AppVersion
   #error Build with installer/build_exe.py
@@ -71,14 +73,14 @@ Type: filesandordirs; Name: "{app}\modules"
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#AppName}\{#AppName}"; Filename: "{app}\python\pythonw.exe"; Parameters: "-E -m feab.ui"; WorkingDir: "{app}"; IconFilename: "{app}\feab\ui\data\app.ico"; AppUserModelID: "FEAB.FEAB"
+Name: "{autoprograms}\{#AppName}\{#AppName}"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -m feab.ui"; WorkingDir: "{app}"; IconFilename: "{app}\feab\ui\data\app.ico"; AppUserModelID: "FEAB.FEAB"
 Name: "{autoprograms}\{#AppName}\{cm:Shell}"; Filename: "{app}\FEAB shell.bat"; WorkingDir: "{userdocs}"; IconFilename: "{app}\feab\ui\data\app.ico"
 Name: "{autoprograms}\{#AppName}\{cm:Docs}"; Filename: "{app}\docs\guide\README.md"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\python\pythonw.exe"; Parameters: "-E -m feab.ui"; WorkingDir: "{app}"; IconFilename: "{app}\feab\ui\data\app.ico"; AppUserModelID: "FEAB.FEAB"; Tasks: desktopicon
+Name: "{autodesktop}\{#AppName}"; Filename: "{app}\python\pythonw.exe"; Parameters: "-I -m feab.ui"; WorkingDir: "{app}"; IconFilename: "{app}\feab\ui\data\app.ico"; AppUserModelID: "FEAB.FEAB"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\python\python.exe"; Parameters: "-E ""{app}\installer\install.py"" --calculix-only --target ""{app}"""; WorkingDir: "{app}"; StatusMsg: "{cm:DownloadingCalculix}"; Tasks: calculix; Flags: waituntilterminated
-Filename: "{app}\python\pythonw.exe"; Parameters: "-E -m feab.ui"; WorkingDir: "{app}"; Description: "{cm:Launch}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\python\python.exe"; Parameters: "-I ""{app}\installer\install.py"" --calculix-only --target ""{app}"""; WorkingDir: "{app}"; StatusMsg: "{cm:DownloadingCalculix}"; Tasks: calculix; Flags: waituntilterminated
+Filename: "{app}\python\pythonw.exe"; Parameters: "-I -m feab.ui"; WorkingDir: "{app}"; Description: "{cm:Launch}"; Flags: nowait postinstall skipifsilent
 
 [UninstallDelete]
 ; caches written while FEAB runs (the .pyc of the setup are removed with the files); the user's projects are elsewhere

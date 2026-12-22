@@ -2,10 +2,11 @@
 
 Search order (`find_ccx`):
 1. the environment variable FEAB_CCX (a path to any ccx executable);
-2. the FEA Studio build: `tools/calculix/**/ccx_spooles[.exe]` (also `ccx_pastix`, `ccx_2.23`) under the FEAB folder,
-   under its parent folder (two levels deep; the FEA Studio tree once held FEAB as a subfolder) and in the installed FEA
-   Studio (`%LOCALAPPDATA%/Programs/FEA Studio`);
-3. `ccx_2.23` or `ccx` in PATH.
+2. the FEA Studio build: `tools/calculix/**/ccx_spooles[.exe]` (also `ccx_pastix`, `ccx_2.23`, two levels deep) under
+   the FEAB folder and in the installed FEA Studio (`%LOCALAPPDATA%/Programs/FEA Studio`);
+3. `ccx_2.23` or `ccx` in PATH (`feab.backends.which`: absolute PATH entries only, never the working folder).
+
+The path found is absolute, so starting it does not depend on the working folder either.
 
 Threads: OMP_NUM_THREADS, CCX_NPROC_STIFFNESS and CCX_NPROC_RESULTS = `threads`. The SPOOLES equation solver gets more
 than one thread only when `ccx -v` prints both markers of the checked, ordered multi-threaded factorization of the FEA

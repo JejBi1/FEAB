@@ -81,6 +81,7 @@ class ResultsPanel(QWidget):
         self._overview: dict = {}
         self.lbl_status = QLabel("No result.")
         self.lbl_status.setWordWrap(True)
+        self.lbl_status.setTextFormat(Qt.TextFormat.PlainText)       # "<analysis>: ...": names come from the project file
         self.tabs = QTabWidget()
 
         self.tbl_extremes = _table(["Case", "Field", "Min", "Max", "Max at node", "Max at time [s]"])
