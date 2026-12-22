@@ -1,12 +1,13 @@
 """FEAB installer for Windows and Linux (standard library only; no admin rights, everything in one folder).
 
-    python installer/install.py [--target DIR] [--extras ui,mcp,direct] [--modules nastran] [--no-shortcuts] [--dry-run]
+    python installer/install.py [--target DIR] [--extras ui,mcp,direct] [--modules LIST] [--no-shortcuts] [--dry-run]
     python installer/install.py --uninstall [--target DIR] [--dry-run]
 
 Started by `Install FEAB.bat` (Windows) or `bash installer/install_linux.sh` (Linux). Steps: a virtual environment `.venv`
 in the target folder (the FEAB folder by default), `pip install` of FEAB with the extras (ui = the window, mcp = the MCP
 server; default all on Windows, without the window on a Linux without a display) and of the optional modules of
-`modules/` (e.g. nastran = the Nastran cross-check), then the direct solver rslab (extra direct) as an optional step:
+`modules/`: `DEFAULT_MODULES` (they need no other program) and those that `--modules` names (e.g. nastran = the Nastran cross-check;
+`none` leaves the default ones out, so `none,fatigue` installs one), then the direct solver rslab (extra direct) as an optional step:
 when it cannot be installed FEAB solves with SciPy and says so. Launchers: Windows `FEAB.bat` (window), `FEAB MCP.bat`
 (MCP server, stdio), `FEAB shell.bat` (a console in the environment), Start menu shortcuts and a desktop shortcut to the window
 (PowerShell; skipped without it); Linux `feab-cli` (command line), `feab-ui` (window), `feab-mcp` (MCP server) and, with the window, a menu entry
@@ -79,6 +80,15 @@ def launcher_names(posix: bool = not WINDOWS) -> list[str]:
 def optional_requirements(extra: str) -> list[str]:
     """The requirements of an extra in pyproject.toml (installed by name in the optional step)."""
     return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"][extra]
+
+
+DEFAULT_MODULES = ("fracture", "space", "fatigue", "machine")       # as `MODULES` of installer/build_exe.py
+
+
+def chosen_modules(option: str) -> list[str]:
+    """The modules of the option `--modules`: the default ones and the named ones; "none" leaves the default ones out."""
+    named = [x.strip().removeprefix("feab-") for x in option.split(",") if x.strip()]
+    return list(dict.fromkeys([*(() if "none" in named else DEFAULT_MODULES), *(x for x in named if x != "none")]))
 
 
 def venv_python(target: Path, posix: bool = not WINDOWS) -> Path:
@@ -280,7 +290,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--target", default=str(ROOT), help="folder of the installation (default: the FEAB folder)")
     ap.add_argument("--extras", default=None, help=f"comma separated: {', '.join(EXTRAS)} ('' = core only; default "
                     f"{default_extras()!r} here)")
-    ap.add_argument("--modules", default="", help="optional modules of modules/ (e.g. nastran)")
+    ap.add_argument("--modules", default="", help="optional modules of modules/ to add, comma separated (e.g. nastran) "
+                    f"to the default ones ({', '.join(DEFAULT_MODULES)}); 'none' leaves those out")
     ap.add_argument("--no-shortcuts", action="store_true")
     ap.add_argument("--calculix", action="store_true", help="download CalculiX 2.23 (GPL, dhondt.de) into tools/calculix/ (Windows)")
     ap.add_argument("--no-calculix", action="store_true", help="do not prompt to download CalculiX")
@@ -307,7 +318,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     target = Path(a.target).resolve()
     extras = default_extras() if a.extras is None else a.extras
-    p = plan(target, [x for x in extras.split(",") if x], [x for x in a.modules.split(",") if x], not a.no_shortcuts,
+    p = plan(target, [x for x in extras.split(",") if x], chosen_modules(a.modules), not a.no_shortcuts,
              calculix=a.calculix)
     if a.dry_run:
         print(json.dumps(p, indent=1))

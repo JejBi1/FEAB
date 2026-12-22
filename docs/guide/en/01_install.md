@@ -22,8 +22,9 @@
 
 `python installer\build_exe.py` (needs Inno Setup 6) builds the setup into `dist\FEAB-Setup-<version>-<commit>.exe`.
 The libraries have the versions of the development `.venv`. Of the optional modules (`modules/`) the setup
-installs `feab-fracture` (J and K of a meshed crack) and `feab-space` (spacecraft: orbital heating, GMAT, ECSS margins), not
-the Nastran and Ansys cross-checks.
+installs `feab-fracture` (cracks), `feab-space` (spacecraft: orbital heating, GMAT, ECSS margins), `feab-fatigue` (fatigue) and
+`feab-machine` (calculators of machine parts), not the Nastran and Ansys cross-checks; `--modules` chooses others.
+**Tools > Optional modules** switches a module off (from the next start).
 
 ## Install from the ZIP
 
@@ -37,7 +38,9 @@ the Nastran and Ansys cross-checks.
    - writes the launchers `FEAB.bat` (window), `FEAB MCP.bat` (MCP server), `FEAB shell.bat` (a console in the environment)
      and shortcuts in the Start menu and on the desktop,
    - checks that Gmsh starts and prints the solver and which CalculiX and MYSTRAN it found.
-4. Optional module for the Nastran cross-check: `"Install FEAB.bat" --modules nastran`.
+4. The optional modules `feab-fracture`, `feab-space`, `feab-fatigue` and `feab-machine` are installed too. More of them (the Nastran
+   and Ansys cross-checks): `"Install FEAB.bat" --modules nastran,ansys`. Without the default ones: `--modules none`; one alone:
+   `--modules none,fatigue`.
 
 `python installer\install.py --dry-run` prints the plan and changes nothing.
 Uninstall: `Uninstall FEAB.bat` removes `.venv`, the launchers and the shortcuts. The FEAB files and your projects stay.
@@ -45,7 +48,7 @@ Uninstall: `Uninstall FEAB.bat` removes `.venv`, the launchers and the shortcuts
 ## Installation on Linux from one file (no internet)
 
 1. Run `sh FEAB-Setup-<version>-<commit>-linux-x86_64.run`. The file holds its own Python 3.11, all libraries and the modules
-   `feab-fracture` and `feab-space`; it needs no Python, internet or admin rights. FEAB goes to `~/.local/share/FEAB`; `--target FOLDER` picks
+   `feab-fracture`, `feab-space`, `feab-fatigue` and `feab-machine`; it needs no Python, internet or admin rights. FEAB goes to `~/.local/share/FEAB`; `--target FOLDER` picks
    another folder. Install a new release over the old one the same way.
 2. Start FEAB from the applications menu or with `~/.local/share/FEAB/feab-ui`; `feab-cli` is the command line, `feab-mcp` the
    MCP server.

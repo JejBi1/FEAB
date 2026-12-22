@@ -65,6 +65,17 @@ def test_refusals_and_core_only(tmp_path):
     assert inst.plan(tmp_path, [], [], False)["commands"][2][-1] == str(ROOT)
 
 
+def test_the_modules_of_an_installation():
+    """The default modules, more of them, one alone; every one exists and is the choice of the offline setup too."""
+    assert inst.chosen_modules("") == list(inst.DEFAULT_MODULES)
+    assert inst.chosen_modules("nastran, feab-space") == [*inst.DEFAULT_MODULES, "nastran"]
+    assert inst.chosen_modules("none") == [] and inst.chosen_modules("none,fatigue") == ["fatigue"]
+    assert all((ROOT / "modules" / f"feab-{m}" / "pyproject.toml").is_file() for m in inst.DEFAULT_MODULES)
+    text = (ROOT / "installer" / "build_exe.py").read_text(encoding="utf-8")
+    line = next(x for x in text.splitlines() if x.startswith("MODULES = "))
+    assert eval(line.partition("=")[2].partition("#")[0]) == tuple(f"feab-{m}" for m in inst.DEFAULT_MODULES)
+
+
 def test_dry_run_changes_nothing(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("DISPLAY", ":0")                   # a desktop: the window is a default extra on Linux too
     target = tmp_path / "x"
