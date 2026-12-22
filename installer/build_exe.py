@@ -1,6 +1,6 @@
 """Build the offline Windows installer dist/FEAB-Setup-<version>-<commit>.exe (Inno Setup; standard library only).
 
-    python installer/build_exe.py [--out dist] [--stage .scratch/exe] [--iscc PATH] [--no-compile] [--keep]
+    python installer/build_exe.py [--modules feab-fracture,...] [--out dist] [--stage .scratch/exe] [--iscc PATH] [--no-compile] [--keep]
 
 The setup holds everything, so it installs without internet and without admin rights:
 - its own Python (the relocatable CPython of the NuGet package `python`, `PYTHON_VERSION`, checked by `PYTHON_SHA256`;
@@ -8,8 +8,8 @@ The setup holds everything, so it installs without internet and without admin ri
 - the libraries of FEAB with the extras ui, mcp and direct (the window, the MCP server, the direct solver rslab), pinned
   to the versions of the local `.venv` (`pip freeze` as constraints) so the setup carries the tested set,
 - the FEAB files of the package (`installer/package.py`: what git tracks, without tests, tools/ and the PDFs).
-- the optional modules of MODULES (feab-fracture, feab-space: they need no other program). The cross-check module, which needs Nastran,
-  is not installed (as `Install FEAB.bat` without `--modules`).
+- the optional modules of MODULES (they need no other program; `--modules` chooses others). The cross-check modules for Nastran and Ansys
+  are not among them (as `Install FEAB.bat` without `--modules`). The user switches a module off in the window, Tools > Optional modules.
 
 FEAB runs from its folder, not as an installed wheel (the code finds `examples/`, `tools/` and its code digest by
 `parents[2]`), so `python/Lib/site-packages/feab.pth` puts the install folder on `sys.path` by a relative line and the
@@ -84,7 +84,7 @@ TRIM = (
 # Scripts/ of the NuGet Python holds pip's .exe wrappers with an absolute path of the build machine: dropped
 TRIM_DIRS = ("Scripts",)
 
-MODULES = ("feab-fracture", "feab-space")      # optional modules installed in the setup (folders of modules/)
+MODULES = ("feab-fracture", "feab-space", "feab-fatigue", "feab-machine")      # optional modules installed in the setup (folders of modules/)
 
 LAUNCHERS = {   # in the install folder, for the MCP configuration of a client and for a console; the window has shortcuts
     "FEAB.bat": 'start "" "%~dp0python\\pythonw.exe" -E -m feab.ui %*',
@@ -207,7 +207,9 @@ def smoke_test(py: Path, app: Path) -> dict:
             "from vtkmodules.vtkCommonCore import vtkVersion;"
             "from feab.app.results_file import code_digest;"
             "gmsh.initialize(); gmsh.finalize();"
-            "from feab.app import Session; assert 'stress_intensity' in Session.commands(), 'feab-fracture is not active';"
+            "from feab import modules; found = {m.name for m in modules.installed()};"
+            f"assert found == set({sorted(MODULES)!r}), found;"
+            "from feab.app import Session; Session.commands();"
             "import json; print(json.dumps({'python': sys.version.split()[0], 'prefix': sys.prefix, 'feab': feab.__file__,"
             " 'version': feab.__version__, 'code_digest': code_digest(), 'numpy': numpy.__version__,"
             " 'vtk': vtkVersion.GetVTKVersion(), 'gmsh': gmsh.__version__}))")
@@ -313,13 +315,18 @@ def build(out: Path, stage: Path, iscc: str | None, compile_pyc: bool, keep: boo
 
 
 def main(argv: list[str] | None = None) -> int:
+    global MODULES
     ap = argparse.ArgumentParser(prog="build_exe.py", description="Build the offline Windows installer of FEAB (.exe).")
     ap.add_argument("--out", default=str(ROOT / "dist"), help="output folder (default dist/)")
     ap.add_argument("--stage", default=str(ROOT / ".scratch" / "exe"), help="work folder (default .scratch/exe)")
     ap.add_argument("--iscc", help="path of ISCC.exe (Inno Setup 6)")
     ap.add_argument("--no-compile", action="store_true", help="do not precompile .pyc (smaller, slower first start)")
     ap.add_argument("--keep", action="store_true", help="keep the staged FEAB folder in the work folder")
+    ap.add_argument("--modules", default=",".join(MODULES), help="optional modules in the setup, comma separated (default %(default)s)")
     a = ap.parse_args(argv)
+    MODULES = tuple(m for m in a.modules.split(",") if m)
+    if bad := [m for m in MODULES if not (ROOT / "modules" / m / "pyproject.toml").is_file()]:
+        raise SystemExit(f"unknown module(s) {', '.join(bad)} in --modules")
     if os.name != "nt":
         raise SystemExit("the .exe installer is built on Windows")
     res = build(Path(a.out).resolve(), Path(a.stage).resolve(), a.iscc, not a.no_compile, a.keep)

@@ -22,8 +22,9 @@
 
 Instalátor sestaví `python installer\build_exe.py` (potřebuje Inno Setup 6) do `dist\FEAB-Setup-<verze>-<commit>.exe`.
 Knihovny mají stejné verze jako vývojové `.venv`. Z volitelných modulů (`modules/`) instalátor nainstaluje
-`feab-fracture` (J a K trhliny v síti) a `feab-space` (družice: ohřev na dráze, GMAT, rezervy ECSS); moduly pro křížovou
-kontrolu s Nastranem a Ansysem ne.
+`feab-fracture` (trhliny), `feab-space` (družice: ohřev na dráze, GMAT, rezervy ECSS), `feab-fatigue` (únava) a `feab-machine`
+(kalkulátory strojních součástí); moduly pro křížovou kontrolu s Nastranem a Ansysem ne. Jiný výběr určí `--modules`.
+Modul vypnete v okně **Nástroje > Volitelné moduly** (platí od příštího spuštění).
 
 ## Instalace ze ZIPu
 
@@ -37,7 +38,9 @@ kontrolu s Nastranem a Ansysem ne.
    - vytvoří spouštěče `FEAB.bat` (okno), `FEAB MCP.bat` (server MCP), `FEAB shell.bat` (konzole v prostředí)
      a zástupce v nabídce Start a na ploše,
    - ověří, že se spustí Gmsh, a vypíše řešič a který CalculiX a MYSTRAN našel.
-4. Volitelný modul pro křížovou kontrolu s Nastranem: `"Install FEAB.bat" --modules nastran`.
+4. Nainstalují se i volitelné moduly `feab-fracture`, `feab-space`, `feab-fatigue` a `feab-machine`. Další (křížová kontrola
+   s Nastranem a Ansysem): `"Install FEAB.bat" --modules nastran,ansys`. Bez výchozích modulů: `--modules none`; jen jeden:
+   `--modules none,fatigue`.
 
 Plán instalace bez změn vypíše `python installer\install.py --dry-run`.
 Odinstalace: `Uninstall FEAB.bat` odstraní `.venv`, spouštěče a zástupce. Soubory FEAB a vaše projekty zůstanou.
@@ -45,7 +48,7 @@ Odinstalace: `Uninstall FEAB.bat` odstraní `.venv`, spouštěče a zástupce. S
 ## Instalace na Linuxu z jednoho souboru (bez internetu)
 
 1. Spusťte `sh FEAB-Setup-<verze>-<commit>-linux-x86_64.run`. Soubor obsahuje vlastní Python 3.11, všechny knihovny a moduly
-   `feab-fracture` a `feab-space`; Python, internet ani práva správce nepotřebuje. FEAB se uloží do `~/.local/share/FEAB`, jinou složku
+   `feab-fracture`, `feab-space`, `feab-fatigue` a `feab-machine`; Python, internet ani práva správce nepotřebuje. FEAB se uloží do `~/.local/share/FEAB`, jinou složku
    určí `--target SLOZKA`. Nové vydání nainstalujte stejně přes staré.
 2. FEAB spustíte z nabídky aplikací nebo `~/.local/share/FEAB/feab-ui`; příkazová řádka je `feab-cli`, server MCP `feab-mcp`.
 3. Když systému chybí knihovny pro okno nebo Gmsh, instalátor je vypíše i s příkazem `apt` (návratový kód 2).
