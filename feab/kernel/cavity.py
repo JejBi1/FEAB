@@ -38,6 +38,8 @@ _R = np.array([[(0.5 + i * 0.6180339887) % 1.0, (0.5 + i * 0.7548776662) % 1.0] 
 SAMPLES = np.where((_R.sum(1) <= 1.0)[:, None], _R, 1.0 - _R[:, ::-1])
 SCALING_TOL = 1e-13
 MAX_LEVEL = 4           # outer rule: at most 4^4 sub-triangles x 3 points per facet (facets close to the other patch)
+BIG_PATCH = 4           # facets of one tri6 face; a patch of more facets has BIG_RAYS x the rays
+BIG_RAYS = 4
 VIS_MIN = 1e-5          # pairs with both view factors below this are not ray tested (taken as visible; closure corrects)
 
 
@@ -49,8 +51,9 @@ class ViewFactorError(ValueError):
 @nb.njit(cache=True)
 def _point_tri(x, na, T, nt, poly):
     """Unobstructed view factor of the differential area (x, na) to the flat triangle T (3, 3) with the normal nt."""
-    if nt[0] * (x[0] - T[0, 0]) + nt[1] * (x[1] - T[0, 1]) + nt[2] * (x[2] - T[0, 2]) <= 0.0:
-        return 0.0                                          # the triangle faces away (or x lies in its plane)
+    rx, ry, rz = x[0] - T[0, 0], x[1] - T[0, 1], x[2] - T[0, 2]
+    if nt[0] * rx + nt[1] * ry + nt[2] * rz <= 1e-11 * (abs(rx) + abs(ry) + abs(rz)):
+        return 0.0                                          # it faces away, or x lies in its plane (the other side of a shell)
     m = 0
     for k in range(3):                                      # clip by the tangent plane of x (Sutherland-Hodgman)
         j = (k + 1) % 3
@@ -232,12 +235,11 @@ def _coprime_stride(nr):
 
 
 @nb.njit(cache=True)
-def _visibility_row(P, F, fmin, samp, sn, fptr, V, bmin, bmax, left, right, start, count, order, pgroup, groot, never,
+def _visibility_row(P, F, fmin, samp, sn, few, big, fptr, V, bmin, bmax, left, right, start, count, order, pgroup, groot, never,
                     convex, vis, stack, d):
     npch = len(fptr) - 1
-    nr = samp.shape[1]
     ng = len(groot)
-    stride = _coprime_stride(nr)
+    strides = (_coprime_stride(few), _coprime_stride(samp.shape[1]))
     for Q in range(P, npch):
         if F[P, Q] <= fmin and F[Q, P] <= fmin:
             continue
@@ -248,15 +250,22 @@ def _visibility_row(P, F, fmin, samp, sn, fptr, V, bmin, bmax, left, right, star
                 nb_ += 1
         if nb_ == 0:
             continue                                         # no facet can cross a segment of this pair: visible
-        valid, free = 0, 0
+        valid, free = 0.0, 0.0
+        many = big[P] or big[Q]                              # a patch of many facets: more rays
+        nr, stride = (samp.shape[1], strides[1]) if many else (few, strides[0])
         for i in range(nr):
             j = (i * stride + 1) % nr                        # a permutation of the samples of Q (stride coprime with nr)
             for c in range(3):
                 d[c] = samp[Q, j, c] - samp[P, i, c]
-            if (d[0] * sn[P, i, 0] + d[1] * sn[P, i, 1] + d[2] * sn[P, i, 2] <= 0.0
-                    or d[0] * sn[Q, j, 0] + d[1] * sn[Q, j, 1] + d[2] * sn[Q, j, 2] >= 0.0):
+            cp = d[0] * sn[P, i, 0] + d[1] * sn[P, i, 1] + d[2] * sn[P, i, 2]
+            cq = d[0] * sn[Q, j, 0] + d[1] * sn[Q, j, 1] + d[2] * sn[Q, j, 2]
+            if cp <= 0.0 or cq >= 0.0:
                 continue                                     # the ray leaves the back of P or enters the back of Q
-            valid += 1
+            w = 1.0
+            if many:                                         # large patches: the share of the ray in the view factor
+                r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+                w = -cp * cq / (r2 * r2)
+            valid += w
             hit = False
             for g in range(ng):
                 if never[g] or (convex[g] and (g == gP or g == gQ)):
@@ -266,24 +275,24 @@ def _visibility_row(P, F, fmin, samp, sn, fptr, V, bmin, bmax, left, right, star
                     hit = True
                     break
             if not hit:
-                free += 1
+                free += w
         f = free / valid if valid > 0 else 1.0
         vis[P, Q] = f
         vis[Q, P] = f
 
 
 @nb.njit(parallel=True, cache=True)
-def _visibility(F, fmin, samp, sn, fptr, V, bmin, bmax, left, right, start, count, order, pgroup, groot, never, convex, vis):
+def _visibility(F, fmin, samp, sn, few, big, fptr, V, bmin, bmax, left, right, start, count, order, pgroup, groot, never, convex, vis):
     npch = len(fptr) - 1
     half = (npch + 1) // 2
     for k in nb.prange(half):                                # rows k and npch-1-k together: equal work per index
         stack = np.empty(128, np.int64)
         d = np.empty(3)
-        _visibility_row(k, F, fmin, samp, sn, fptr, V, bmin, bmax, left, right, start, count, order, pgroup, groot, never,
-                        convex, vis, stack, d)
+        _visibility_row(k, F, fmin, samp, sn, few, big, fptr, V, bmin, bmax, left, right, start, count, order, pgroup, groot,
+                        never, convex, vis, stack, d)
         if npch - 1 - k != k:
-            _visibility_row(npch - 1 - k, F, fmin, samp, sn, fptr, V, bmin, bmax, left, right, start, count, order, pgroup,
-                            groot, never, convex, vis, stack, d)
+            _visibility_row(npch - 1 - k, F, fmin, samp, sn, few, big, fptr, V, bmin, bmax, left, right, start, count, order,
+                            pgroup, groot, never, convex, vis, stack, d)
 
 
 @nb.njit(parallel=True, cache=True)
@@ -316,6 +325,21 @@ def _group_shape(V, nrm, gfac, gptr, tol, never, convex):
             hi[ii] = mx
         never[g] = lo.min() >= -tol
         convex[g] = hi.max() <= tol
+
+
+def _sample_facets(fptr: np.ndarray, cnt: np.ndarray, fa: np.ndarray, nr: int) -> np.ndarray:
+    """(np, nr) facet of each visibility sample. A patch of one tri6 face (up to 4 facets): in turn. A larger patch: at equal
+    steps of its running area, so the samples cover the whole patch, a large facet more often, in a mixed (fixed) order: in
+    the order of the area the rays of two patches would join corresponding places only and miss or hit a screen as a whole."""
+    pick = fptr[:-1, None] + np.arange(nr)[None, :] % cnt[:, None]
+    run = np.r_[0.0, np.cumsum(fa)]
+    big = np.flatnonzero(cnt > BIG_PATCH)
+    a, b = run[fptr[big]], run[fptr[big + 1]]
+    at = a[:, None] + (np.arange(nr) + 0.5)[None, :] / nr * (b - a)[:, None]
+    pick[big] = np.clip(np.searchsorted(run, at, side="right") - 1, fptr[big, None], fptr[big + 1, None] - 1)
+    rng = np.random.default_rng(20)
+    pick[big] = rng.permuted(pick[big], axis=1)
+    return pick
 
 
 def build_bvh(V: np.ndarray, leaf: int = 4):
@@ -421,7 +445,9 @@ def view_factors(V: np.ndarray, fpatch: np.ndarray, npatch: int, *, closed: bool
         cnt = np.diff(fptr)
         if (cnt <= 0).any():
             raise ViewFactorError("a patch of the cavity has no facet")
-        pick = fptr[:-1, None] + np.arange(nr)[None, :] % cnt[:, None]          # (np, nr) facet of each sample
+        big = cnt > BIG_PATCH
+        few, nr = nr, nr * (BIG_RAYS if big.any() else 1)
+        pick = _sample_facets(fptr, cnt, fa, nr)                                # (np, nr) facet of each sample
         b = SAMPLES[np.arange(nr) % len(SAMPLES)]
         w = np.column_stack([1.0 - b.sum(1), b])
         samp = np.einsum("rj,prjc->prc", w, V[pick])
@@ -436,7 +462,7 @@ def view_factors(V: np.ndarray, fpatch: np.ndarray, npatch: int, *, closed: bool
         size = float(np.ptp(V.reshape(-1, 3), axis=0).max()) if len(V) else 1.0
         _group_shape(V, nrm, gfac, gptr, 1e-10 * size, never, convex)
         *bvh, groot = build_group_bvh(V, fg, ng)
-        _visibility(F, VIS_MIN, samp, sn, fptr, V, *bvh, pg, groot, never | (groot < 0), convex, vis)
+        _visibility(F, VIS_MIN, samp, sn, few, big, fptr, V, *bvh, pg, groot, never | (groot < 0), convex, vis)
         stats["convex_groups"] = int(convex.sum())
         stats["non_blocking_groups"] = int(never.sum())
         F *= vis
@@ -518,6 +544,9 @@ class Cavity:
         self.tris = np.asarray(tris, np.int64)
         self.nn, self.z, self.sigma = len(nodes), float(abs_zero), float(sigma)
         k = len(self.tris)
+        if k and not np.any(np.asarray(eps_face, float) > 0.0):
+            raise ViewFactorError("every face of the cavity has the emissivity 0: nothing radiates in it (give the "
+                                  "emissivities, or remove the cavity)")
         patch = make_patches(nodes, self.tris, np.asarray(group_face), patch_size)
         npch = int(patch.max()) + 1 if k else 0
         if npch > max_patches:

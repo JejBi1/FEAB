@@ -216,7 +216,7 @@ T_e = -1/20 sum T_roh + 1/5 sum T_střed (přesně pro přímý tet10: int N_roh
 - transient, explicit_dynamics s teplotním zatížením: E, nu, alpha každého materiálu při T_ref (pole se mění v čase a
   nevyhodnocuje se), s varováním.
 - Posudky při teplotách uzlů výsledku (`results_api.node_temperatures`: T_ref + dT, nebo jednotná teplota materiálu):
-  `safety_rows` (panel výsledků, zpráva, MCP), `plasticity_assessment` (E(T) pro křivku Neuber / Glinka), `margins` (Re(T),
+  `safety_rows` (panel výsledků, zpráva, MCP), `plasticity_assessment` (E(T) pro křivku Neuber / Glinka), `margins` modulu feab-space (Re(T),
   Rm(T) každého uzlu, řádek v uzlu nejmenší rezervy; skládané jednotkové stavy a kombinace: nejteplejší z jejich stavů),
   `assess_welds` (f_u, f_y = nejmenší Rm(T), Re(T) na liniích svaru přes posuzované stavy; zadané f_u, f_y a třída
   přídavného materiálu zůstávají), únava ze statického zdroje (Rm(T) nejteplejšího posuzovaného stavu v uzlu: korekce
@@ -259,7 +259,7 @@ Pokrytí (kde je teplota známa, tabulky se vyhodnotí; jinak varuje výsledek i
   `reference_temperature`), `nonlinear.py` (`plastic_temperatures`), `feab/app/results_api.py` (`node_temperatures`,
   `safety_rows`), `feab/post/plasticity.py` (`at_temperature`), `feab/analyses/_temperature.py` (`at_nodes`, `uniform`,
   `settle`, `coverage`), `buckling.attach`, `modal.attach`, `_response.attach`, `_twod.by_temperature`, `heat.Conduction`
-  (`bounds`, `explicit`), `fatigue._at_temperature`, `feab/post/margins.py` (`part_margins` s `at_nodes`),
+  (`bounds`, `explicit`), `feab_fatigue/analysis.py` modulu feab-fatigue (`_at_temperature`), `feab_space/margins.py` modulu feab-space (`part_margins` s `at_nodes`),
   `weld_assessment.strengths`, `bolt_assessment.CaseState`, `feab/app/checks.py` (kód `temperature_table`).
 - Nepokryto (s varováním): předepsané teploty s časovou křivkou a explicitní schéma s radiací k(T) / cp(T) odmítnou (chyba);
   více teplotních polí se šrouby, pružinami nebo kombinacemi zatížení (chyba); pole v nestacionární / explicitní dynamice
@@ -548,7 +548,8 @@ na plochu je h (T_slave - T_master).
 ### Metoda
 Pro každý bod x pravidla podřízené plochy je bod hlavní strany jeho průmět na hlavní plochy (nejbližší bod,
 `feab/kernel/surface.py`); s v = [N_s(x), -N_m(y)] na 12 uzlech podřízené plochy a zasažené hlavní plochy je matice
-vodivosti C = součet h dA v v^T (`feab.kernel.heat.gap_conductance`). C je symetrická pozitivně semidefinitní, při stejné
+vodivosti C = součet h dA v v^T (`feab.kernel.heat.gap_conductance`). Bod, jehož průmět padne na volný okraj hlavní strany
+a leží vedle ní, nevede nic: přenáší jen překryv obou ploch, ať je podřízená kterákoli. C je symetrická pozitivně semidefinitní, při stejné
 teplotě obou stran nepřenáší teplo (součet N = 1) a přidá do vzoru matice dvojice podřízených a hlavních uzlů. Teplo
 z hlavních do podřízených ploch = - součet h dA v . T.
 
@@ -562,6 +563,9 @@ z hlavních do podřízených ploch = - součet h dA v . T.
   potřebovalo kontaktní tlak z pevnostní úlohy.
 
 ### Vnitřní postup
+- Bod vede teplo, jen když nad ním leží hlavní plocha: jeho průmět smí být vedle normály podřízené plochy o 1 % velikosti
+  plochy + polovinu mezery. Panel větší než jednotka na něm tedy vede jen pod jednotkou, ať je podřízená kterákoli strana.
+  `info["conductance_area_mm2"]` = spojená a celá podřízená plocha.
 - `Context.add_conductance` odmítne plochy se společnými uzly sítě (spojené díly už mají stejnou teplotu).
 - Body se uloží jako `tc_conn` (p, 12), `tc_v` (p, 12), `tc_w` (p,) v diskrétním modelu; `heat.assemble` přičte w v v^T
   k K v ustálené i nestacionární tepelné analýze (i na pravou stranu předepsaných teplot).
@@ -571,11 +575,14 @@ z hlavních do podřízených ploch = - součet h dA v . T.
 ### Kontroly
 - Stejný podřízený a hlavní výběr nebo h <= 0: `SchemaError`.
 - Pevnostní analýza: odmítnuto (tepelná okrajová podmínka).
+- Nad podřízenými plochami neleží žádná hlavní: chyba. Spojeno méně než 99 % podřízené plochy: varování s podílem.
 
 ### Ověření
 - `tests/test_heat.py::test_contact_conductance_in_series_on_non_matching_meshes`: dvě kostky s plochami 2 x 2 a 3 x 3 na
   rozhraní: teplota obou bloků a skok q / h přesně na 1e-8 degC, teplo přes rozhraní rel. 1e-9.
 - `test_contact_conductance_in_a_transient_reaches_the_steady_state`: nestacionární úloha skončí ve stejném ustáleném stavu.
+- `test_contact_conductance_only_where_the_faces_lie_over_each_other`: patka 10 x 10 na panelu 20 x 20: h x 100 mm^2, ať je
+  podřízená kterákoli strana; `test_contact_conductance_of_faces_apart_is_an_error_and_a_partial_one_a_warning`.
 - `test_contact_conductance_refusals`.
 
 ### Zdroje
@@ -638,7 +645,8 @@ o dané teplotě jímky (výchozí -270,15 °C = 3 K).
   pravidlo na každé fazetě, zjemněné na 4^k dílčích trojúhelníků, když je fazeta velká proti své vzdálenosti d k druhé plošce:
   k = 1 + ceil(log2(h / d)), nejvýše `MAX_LEVEL` = 4.
 - Stínění: nezastíněná hodnota krát viditelný podíl `rays` (výchozí 16) pevných vzorkových paprsků mezi oběma ploškami (body
-  s nízkou diskrepancí na jejich fazetách). Paprsek je úsečka testovaná proti všem fazetám dutiny (Möllerův-Trumboreův test
+  s nízkou diskrepancí na jejich fazetách; ploška s více než 4 fazetami: po stejných dílech její plochy v promíchaném pořadí a se
+  čtyřnásobkem paprsků, tedy po celé plošce). Paprsek je úsečka testovaná proti všem fazetám dutiny (Möllerův-Trumboreův test
   [4] na hierarchii obalových těles); fazety obou plošek nestíní. Dvojice, jejichž oba činitele jsou pod 1e-5, se paprsky
   netestují.
 - Dvojice, které nelze zastínit, se paprsky netestují (přesně, výsledek se nemění). Každý výběr (skupina) má vlastní
@@ -676,6 +684,8 @@ o dané teplotě jímky (výchozí -270,15 °C = 3 K).
 - Paralelní výpočet (numba): smyčka činitelů osálání běží přes všechny dvojice plošek; smyčka paprsků běží přes dvojice řádků
   plošek (řádek k a řádek np-1-k spolu), takže všechna vlákna mají stejnou práci. Příspěvek fazety a k činiteli je 0 bez
   výpočtu, když obalová koule druhé plošky leží celá za rovinou fazety a.
+- Ploška z více než 4 fazet má čtyřnásobek paprsků s váhou podle jejich podílu na činiteli osálání. Ploška přes celou stěnu
+  (velký `patch_size`) má i tak v částečném stínu chybu činitele asi 0,05; výchozí `patch_size` 0 je přesný.
 - Normály ploch sítě míří ven z materiálu, tj. do dutiny.
 - Činitele osálání se spočtou jednou na model (také pro všechny kroky přechodové analýzy).
 - Tečná matice: d q / d T = Q D (D = váhy 4 sigma T^3) spojuje všechny uzly dutiny, takže je plná. Faktorizovaná matice
@@ -719,6 +729,9 @@ Syntetické plochy tri6 (`tests/test_cavity_radiation.py`, bez Gmsh):
 - Časová křivka teploty vesmíru (`test_space_temperature_time_curve_in_transient_heat`): vesmír 100 °C s a(t) = 2 dá výsledek
   vesmíru 200 °C na 1e-12; rampa a = 1 -> 2 dá teplotu mezi oběma; ustálená analýza použije činitel 1; křivka, která sníží
   teplotu vesmíru pod absolutní nulu, se odmítne.
+- Čtverce 10 x 10 ve vzdálenosti 5 se stínítkem přes polovinu v půli výšky (`test_half_a_screen_between_patches_of_many_facets`):
+  F = 0,2071 (Monte Carlo): velikost plošky 0: 0,3 %, 2,5 mm: 2 %, 5 mm: 4 %; jedna ploška na celý čtverec se 16 paprsky: 12 %.
+  Plošky mají být malé proti stínům.
 - Rychlost (koule v kouli, úroveň 3: 2560 plošek, 10240 fazet, 16 paprsků, stejné zatížení počítače): sestavení 42,6 s ->
   11,5 s (stínění 33,2 s -> 2,2 s, činitele osálání 6,8 s -> 6,5 s). Matice činitelů F je bitově stejná (největší změna 0).
 
@@ -728,6 +741,42 @@ Syntetické plochy tri6 (`tests/test_cavity_radiation.py`, bez Gmsh):
 3. J. R. Howell: A Catalog of Radiation Heat Transfer Configuration Factors, online, http://www.thermalradiation.net/indexCat.html (konfigurace: rovnoběžné obdélníky, kolmé obdélníky se společnou hranou, souosé kruhy, soustředné koule). (neověřeno)
 4. T. Möller, B. Trumbore: Fast, minimum storage ray-triangle intersection. Journal of Graphics Tools 2(1), 1997, 21-28. (neověřeno)
 5. Y. Saad, M. H. Schultz: GMRES: a generalized minimal residual algorithm for solving nonsymmetric linear systems. SIAM Journal on Scientific and Statistical Computing 7(3), 1986, 856-869 (používá se implementace SciPy). (neověřeno)
+
+## solar_load
+
+### Účel
+Sluneční světlo pohlcené plochami: sluneční pásmo dvoupásmového modelu sálání. Infračervené pásmo je `radiation` nebo
+`cavity_radiation`. Bílý nátěr má alfa 0,2 a eps 0,9: jedna šedá hodnota nedá obojí.
+
+### Metoda
+- Přímé světlo: q = alfa S cos(theta) v bodech každé plochy tri6; bod ve stínu má 0. S = 1361 W/m^2 je střední hodnota
+  u Země.
+- Stíny: paprsek z bodu ke Slunci proti všem vnějším fasetám modelu (Moller-Trumbore na hierarchii obálek, jako
+  u `cavity_radiation`).
+- Odrazy (volba): difúzní, J = (1 - alfa)(E + F J) na plošku s činiteli osálání F z `cavity_radiation`; pohlceno =
+  alfa (E + F J); zbytek odejde do vesmíru.
+
+### Proč tato volba
+Při teplotách konstrukce se ve slunečním pásmu nic nevyzařuje, takže pohlcené světlo nezávisí na teplotách. Je to zatížení,
+ne součást Newtonovy iterace. Zrcadlový odraz zahrnut není.
+
+### Vnitřní postup
+- `feab.kernel.solar`: `direct` (uzlová zatížení a osvětlené průměty), `Reflections` (jedno řešení LU, společné všem stavům).
+- `divisions` n dá 6 n^2 bodů testu na plochu; okraj stínu je tak ostrý jako tyto body.
+- Nezahrnuje albedo a infračervené záření planety ani dráhu: to je `orbit_load` modulu feab-space. V `transient_heat` pole `curve` zatížení
+  v čase násobí, ale neotáčí směr.
+
+### Kontroly
+- `info["solar"]` pro každý stav: dopadající, přímo pohlcený, po odrazech pohlcený a odražený výkon [W].
+- Poznámka, když světlo na žádnou vybranou plochu nedopadne; plocha ve dvou výběrech se odmítne.
+
+### Ověření
+`tests/test_shell_heat.py`: panel na slunci s alfa S = 2 eps sigma T^4; osvětlený průmět koule pi r^2 a stín disku; odrazy
+v polokouli proti alfa S pi r^2 / (1 - (1 - alfa) / 2).
+
+### Zdroje
+1. J. R. Howell, M. P. Menguc, R. Siegel: Thermal Radiation Heat Transfer. CRC Press (pološedé dutiny, metoda čistého sálání). (neověřeno)
+2. G. Kopp, J. L. Lean: A new, lower value of total solar irradiance. Geophysical Research Letters 38, L01706, 2011 (1360,8 W/m^2). (neověřeno)
 
 ## thermal_strain
 

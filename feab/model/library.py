@@ -5,7 +5,7 @@ Data only: the entries are checked against the `Material` schema by the tests, a
 The Czech steels (`data/materials_csn.json`): one grade of ČSN 41 xxxxx (for example 12 050) with its states, the
 supplementary number after the dot (.1 normalized, .3 soft annealed, .6 quenched and tempered ...). Each state is one
 entry "ČSN 12 050.6" with the minimum Re, Rm of that state; E, nu, rho, alpha, k, cp are those of a library entry of the
-same kind of steel (`physical`). A search ignores the spaces and the diacritics: "12050.6", "csn 12 050" find it.
+same kind of steel (`physical`), or a set of the file (`physical_sets`: manganese, ferritic cast, duplex steel). A search ignores the spaces and the diacritics: "12050.6", "csn 12 050" find it.
 """
 from __future__ import annotations
 
@@ -50,7 +50,9 @@ def _csn_entries(base: list[dict]) -> list[dict]:
     codes = d.get("state_codes", {})
     out = []
     for grade in d["grades"]:
-        phys = by_id[grade["physical"]]
+        name = grade["physical"]
+        phys = d.get("physical_sets", {}).get(name) or by_id[name]
+        origin = (f"as the library entry {name} (the same kind of steel)" if name in by_id else phys["source"])
         stds = grade["standards"]
         ids = [f"ČSN {grade['csn']}{st['code']}" for st in grade["states"]]
         for st, key in zip(grade["states"], ids):
@@ -64,8 +66,7 @@ def _csn_entries(base: list[dict]) -> list[dict]:
             out.append({
                 "id": key, "name": f"ČSN {num}" + (f" ({en})" if en else ""), "group": grade["group"],
                 "designation": stds.get("W.Nr.") or en or f"ČSN {grade['csn']}",
-                "source": f"{st['source']} ({size}); E, nu, rho, alpha, k, cp: as the library entry {phys['id']} "
-                          f"(the same kind of steel)",
+                "source": f"{st['source']} ({size}); E, nu, rho, alpha, k, cp: {origin}",
                 "props": props, "standards": std,
                 "standard_values": st.get("values") or [{"standard": f"ČSN {num}", "Re": st["Re"], "Rm": st["Rm"], "note": size}],
                 "family": "ČSN",

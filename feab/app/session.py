@@ -28,11 +28,16 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from feab import plugins
+from feab import modules, plugins
 from feab.mesh import Mesh, MeshError, generate, mesh_key
 from feab.model import (DEFAULT_MESH, Analysis, Frame, Geometry, LoadCase, Material, MeshSettings, Project, SchemaError, Selection,
                         dump, load, load_feature)
 from feab.model.project import material_data
+
+# fields of the project in the result key of a mesh analysis (`_result_key`); every field not named here is in it as well
+KEYED_FIELDS = frozenset({"geometry", "mesh", "meshes", "ignored_parts",                              # through the mesh key
+                          "materials", "assignment", "default_material", "selections", "analyses"})  # by themselves
+VIEW_ONLY_FIELDS = frozenset({"version", "hidden_parts", "faces_key", "faces_keys", "modules"})
 
 
 class CommandError(RuntimeError):
@@ -48,6 +53,14 @@ CROSS_MESH_REFUSED = {
     "source": "fatigue evaluates the nodal stresses of its source; give the fatigue analysis the mesh of its source",
     "base_state": "the static state of the bolts of a response analysis belongs to the discrete model of its basis",
 }
+
+
+def _texts(data) -> set[str]:
+    """Every text value in JSON data (the names it can refer to)."""
+    if isinstance(data, str):
+        return {data}
+    items = data.values() if isinstance(data, dict) else data if isinstance(data, (list, tuple)) else ()
+    return set().union(*map(_texts, items))
 
 
 def _result_checks(res) -> dict:
@@ -141,6 +154,10 @@ def _hash(obj: Any) -> str:
 CAD_FORMATS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp")
 MESH_FORMATS = (".stl", ".msh", ".bdf", ".nas", ".unv", ".vtk", ".inp")     # = feab.mesh.from_mesh.FORMATS
 
+# commands that `cancel` ends between their steps (`Session.check_stop`)
+STOPPABLE = frozenset({"mesh", "solve", "convergence", "parametric_study", "adapt_mesh", "verification", "cross_check"})
+
+
 class Session:
     def __init__(self, project: Project | None = None, path: str | Path | None = None, workdir: str | Path | None = None,
                  in_process: bool = False):
@@ -160,6 +177,8 @@ class Session:
         self._results: dict[str, tuple[str, Any]] = {}      # analysis -> (key, results)
         self._failed: dict[str, tuple[str, str]] = {}       # analysis -> (key, message)
         self._dm_cache: tuple[tuple, Any] | None = None     # (key of its inputs, the last discrete model built): `_built`
+        self._stop = threading.Event()                       # `cancel` during a STOPPABLE command: `check_stop` ends it
+        self._stoppable = 0                                  # how many of them run (nested)
         self.job_info = None            # a callable -> the background job of a host (`feab.mcp.server.Host`), shown by status
 
     def stop_worker(self, timeout: float = 5.0) -> None:
@@ -233,7 +252,14 @@ class Session:
         if getattr(self._tls, "project", None) is not None:
             yield
             return
-        self._tls.project = copy.deepcopy(self._project)
+        for last in (False, False, False, True):              # a change in another thread can break into the copying
+            try:
+                self._tls.project = copy.deepcopy(self._project)
+                break
+            except RuntimeError:                             # a dictionary changed its size
+                if last:
+                    raise
+                time.sleep(0.01)
         try:
             yield
         finally:
@@ -272,7 +298,21 @@ class Session:
             sig.bind(self, **args)
         except TypeError as e:
             raise CommandError(f"{name}: {e}") from None
-        return fn(self, **args)
+        if name not in STOPPABLE:
+            return fn(self, **args)
+        if self._stoppable == 0:
+            self._stop.clear()
+        self._stoppable += 1
+        try:
+            return fn(self, **args)
+        finally:
+            self._stoppable -= 1
+
+    def check_stop(self) -> None:
+        """End the running command when `cancel` was called: between the steps that run in this process, where there is no
+        child process to kill (the model is built, the next design point, the next mesh, the next benchmark)."""
+        if self._stoppable and self._stop.is_set():
+            raise CommandError("cancelled")
 
     @property
     def base(self) -> Path:
@@ -301,13 +341,40 @@ class Session:
 
     @command
     def save(self, path: str = "") -> str:
-        """Save the project (to `path`, or where it was opened)."""
+        """Save the project (to `path`, or where it was opened). In another folder the relative paths of the geometry files
+        are written anew, so that they lead to the same files."""
         p = Path(path).resolve() if path else self.path
         if p is None:
             raise CommandError("save: no path")
-        self.project.save(p)
+        self._note_faces()
+        old = self._rebase(p.parent)
+        try:
+            self.project.save(p)
+        except Exception:
+            for g, path0 in old:                             # not saved: the project stays in its folder
+                g.path = path0
+            raise
         self.path = p
         return str(p)
+
+    def _rebase(self, folder: Path) -> list[tuple[Any, str]]:
+        """Relative geometry paths for a project file in `folder`; returns what was changed as (geometry, old path)."""
+        old = []
+        p = self.project
+        if folder.resolve() == self.base.resolve():
+            return old
+        for g in [p.geometry, *(p.mesh_settings(n).geometry for n in p.mesh_names())]:
+            if g is None or g.kind not in ("step", "mesh") or not g.path or Path(g.path).is_absolute():
+                continue
+            f = (self.base / g.path).resolve()
+            if not f.is_file() or any(g is x for x, _ in old):
+                continue
+            old.append((g, g.path))
+            try:
+                g.path = Path(os.path.relpath(f, folder)).as_posix()
+            except ValueError:                               # another drive
+                g.path = str(f)
+        return old
 
     @command
     def set_geometry(self, kind: str = "step", path: str = "", boxes: list | None = None, feature_angle: float = 40.0) -> dict:
@@ -330,12 +397,16 @@ class Session:
         return self.status()
 
 
-    def _put_mesh(self, name: str, ms: MeshSettings) -> None:
+    def _put_mesh(self, name: str, ms: MeshSettings, chosen: bool = True) -> None:
+        """Set a mesh; `chosen` False = its imprints are not chosen anew (other sizes only: `_note_faces`)."""
+        p = self.project
+        old = p.mesh_settings(name) if name in p.mesh_names() else None
+        kept = not chosen or old is not None and dump(old.imprints) == dump(ms.imprints) and dump(old) != dump(ms)
         if name == DEFAULT_MESH:
-            self.project.mesh = ms
+            p.mesh = ms
         else:
-            self.project.meshes[name] = ms
-
+            p.meshes[name] = ms
+        self._note_faces("" if kept else f"mesh:{name}")
 
     @command
     def add_material(self, name: str, **props) -> dict:
@@ -350,7 +421,13 @@ class Session:
 
     @command
     def assign_material(self, part: str, material: str) -> None:
-        """Assign a material to a part ("*" = default of all parts)."""
+        """Assign a material to a part ("*" = default of all parts); an empty material takes the assignment away."""
+        if not material:
+            if part == "*":
+                self.project.default_material = type(self.project)().default_material
+            else:
+                self.project.assignment.pop(part, None)
+            return
         self.project.material(material)
         if part == "*":
             self.project.default_material = material
@@ -411,8 +488,33 @@ class Session:
         """Add or replace a selection: faces, or geometry curves (edges) and points (points); the rules parts, plane {point,
         normal, tol} and box {lo, hi} filter them."""
         s = load(Selection, {"name": name, **rules}, f"selection {name}")
+        old = next((x for x in self.project.selections if x.name == name), None)
+        kept = old is not None and old.faces == s.faces and dump(old) != dump(s)     # another rule changed, not the faces
         self.project.selections = [x for x in self.project.selections if x.name != name] + [s]
+        self._note_faces("" if kept else name)
         return dump(s)
+
+    def _note_faces(self, chosen: str = "") -> None:
+        """Remember the geometry that the face numbers of the selections and imprints belong to; a later change of the file
+        in place is then seen (`replace_geometry`, the setup check). `chosen` = the selection or `mesh:<name>` whose faces
+        were chosen just now, on the present geometry: the numbers of the others can still belong to a former one
+        (`Project.faces_key` holds for all but the exceptions in `Project.faces_keys`)."""
+        from feab.mesh.preview import faces_key
+        p = self.project
+        keys = p.face_owners()
+        if chosen in keys or not p.faces_key:
+            try:
+                now = faces_key(dump(p.geometry), self.base) if keys else ""
+            except (SchemaError, OSError):
+                now = ""                                      # no geometry yet
+            keys = {o: now if o == chosen or not k else k for o, k in keys.items()}
+        self._store_face_keys(keys)
+
+    def _store_face_keys(self, keys: dict[str, str]) -> None:
+        p = self.project
+        if p.faces_key not in keys.values():
+            p.faces_key = next(iter(keys.values()), "")
+        p.faces_keys = {o: k for o, k in keys.items() if k != p.faces_key}
 
     @command
     def add_coordinate_system(self, name: str, kind: str = "rectangular", origin=(0.0, 0.0, 0.0), z=(0.0, 0.0, 1.0),
@@ -462,21 +564,41 @@ class Session:
         a.settings.update(settings)
         return dict(a.settings)
 
+    def _type_of(self, a: Analysis):
+        """The module of the type of an analysis (`feab.analyses.TYPES`); CommandError for a type that is not here."""
+        from feab.analyses import TYPES
+        mod = TYPES.get(a.type)
+        if mod is None:
+            raise CommandError(f"analysis {a.name!r}: " + modules.missing_text(f"the type {a.type!r}", self.project.modules.get(a.type, "")))
+        return mod
+
+    def _active_type_of(self, a: Analysis):
+        """`_type_of` for a solve: every feature of the analysis must be active too."""
+        mod = self._type_of(a)
+        why = self.project.inactive(a)
+        if why:
+            raise CommandError(f"analysis {a.name!r} cannot be solved: {'; '.join(why)}")
+        return mod
+
     def _check_link_type(self, a, role: str, source: str) -> None:
         """The source of a link must be of a type the input names (`INPUTS`: "modal", "static | random_vibration")."""
-        from feab.analyses import TYPES
-        want = getattr(TYPES[a.type], "INPUTS", {}).get(role)
+        want = getattr(self._type_of(a), "INPUTS", {}).get(role)
         got = self.project.analysis(source).type
         if want is not None and got not in [w.strip() for w in want.split("|")]:
             raise CommandError(f"{a.name!r}: input {role!r} needs a {want} analysis, {source!r} is {got}")
 
     @command
     def link_analysis(self, analysis: str, role: str, source: str) -> dict:
-        """Link an input of an analysis to another analysis (for example role 'basis' -> a modal analysis)."""
-        from feab.analyses import TYPES
+        """Link an input of an analysis to another analysis (for example role 'basis' -> a modal analysis); an empty source
+        takes the link away."""
         a = self.project.analysis(analysis)
+        if not source:
+            if role not in a.links:
+                raise CommandError(f"{analysis!r} has no link {role!r}")
+            a.links.pop(role)
+            return dict(a.links)
         self.project.analysis(source)
-        roles = getattr(TYPES[a.type], "INPUTS", {})
+        roles = getattr(self._type_of(a), "INPUTS", {})
         if role not in roles:
             raise CommandError(f"{a.type} has no input {role!r} (inputs: {', '.join(roles) or 'none'})")
         self._check_link_type(a, role, source)
@@ -546,19 +668,18 @@ class Session:
             raise CommandError(f"analysis {a.name!r} ({a.type}), case {case!r}: the {kind} excitation is not used by this "
                                f"analysis type; it belongs to {', '.join(users_of(kind))}")
 
-    @staticmethod
-    def _check_settings(a: Analysis, settings: dict) -> None:
-        from feab.analyses import TYPES
-        known = TYPES[a.type].SETTINGS
+    def _check_settings(self, a: Analysis, settings: dict) -> None:
+        mod = self._type_of(a)
+        known = mod.SETTINGS
         bad = sorted(set(settings) - set(known))
         if bad:
             raise CommandError(f"{a.type} has no setting(s) {', '.join(bad)} (known: {', '.join(known) or 'none'})")
-        choices = getattr(TYPES[a.type], "CHOICES", {})
+        choices = getattr(mod, "CHOICES", {})
         for k, v in settings.items():
             if k in choices:
                 if v not in choices[k]:
                     raise CommandError(f"setting {k}: {v!r} is not one of {', '.join(choices[k])}")
-            elif k in getattr(TYPES[a.type], "TEXT_SETTINGS", ()):
+            elif k in getattr(mod, "TEXT_SETTINGS", ()):
                 if not isinstance(v, str):
                     raise CommandError(f"setting {k}: a text is required, got {v!r}")
             elif isinstance(v, bool) or not isinstance(v, (int, float)):
@@ -626,6 +747,8 @@ class Session:
         ms.pop("hex_full_integration", None)                  # the deck's element formulation, not the mesh
         if ms.get("element") == "tet10":                      # the key of a tet10 mesh stays as before
             ms.pop("element")
+        if not ms.get("cracks"):                               # the key of a mesh without cracks stays as before
+            ms.pop("cracks", None)
         if self.project.ignored_parts:                         # the parts left out of every mesh (set_part_state)
             ms["ignore_parts"] = list(self.project.ignored_parts)
         if ms.get("face_sizes"):
@@ -740,18 +863,36 @@ class Session:
             deps[src] = self._result_key(p.analysis(src), (*_seen, a.name), memo)
         if self.solves_project(a):                        # frame types: the frame model instead of the mesh
             key = _hash({"frame": dump(p.frame), "materials": [material_data(m) for m in p.materials], "analysis": dump(a),
-                         "budget": self.memory_budget_gb, "inputs": deps})
+                         "budget": self.memory_budget_gb, "inputs": deps, **self._module_digests(a)})
         else:
             mk = memo.get(("m", a.mesh))
             if mk is None:
                 mk = memo[("m", a.mesh)] = self._mesh_key(a.mesh)
-            key = _hash({"mesh": mk, "materials": [material_data(m) for m in p.materials], "assignment": p.assignment,
-                         "default": p.default_material, "selections": dump(p.selections), "analysis": dump(a),
-                         **({"shell_thickness": p.shell_thickness} if p.shell_thickness else {}),
-                         **({"shell_offset": p.shell_offset} if p.shell_offset else {}),
-                         "budget": self.memory_budget_gb, "inputs": deps})
+            # every other field of the project counts, so a new one makes the results old by itself (empty ones are left
+            # out: the keys of older files stay); KEYED = in the key above and below, VIEW_ONLY = does not touch a result
+            rest = {f.name: v for f in dataclasses.fields(p) if f.name not in KEYED_FIELDS and f.name not in VIEW_ONLY_FIELDS
+                    and (v := dump(getattr(p, f.name)))}
+            if not a.type.startswith("shell"):                # only the shell models take the members of the frame (beams)
+                rest.pop("frame", None)
+            if p.mesh_settings(a.mesh).hex_full_integration:              # not in the mesh key: the element of the deck
+                rest["hex_full_integration"] = True
+            what = {"mesh": mk, "materials": [material_data(m) for m in p.materials], "assignment": p.assignment,
+                    "default": p.default_material, "selections": dump(p.selections), "analysis": dump(a), **rest}
+            if "coordinate_systems" in what:                 # one that only turns the shown components is no input
+                systems = what.pop("coordinate_systems")
+                named = _texts([dump(p.materials), what])
+                if used := [c for c in systems if c["name"] in named]:
+                    what["coordinate_systems"] = used
+            key = _hash({**what, "budget": self.memory_budget_gb, "inputs": deps, **self._module_digests(a)})
         memo[("r", a.name)] = key
         return key
+
+    @staticmethod
+    def _module_digests(a: Analysis) -> dict:
+        """{"modules": {name: hash of its code}} of the optional modules that take part in an analysis (its type, its features),
+        {} when none does: a changed module makes the results that it had a hand in old, and no others."""
+        used = {modules.analysis_owner(a.type), *(modules.owner(type(f).__module__) for _, _, _, f in a.feature_slots())} - {""}
+        return {"modules": {name: modules.digest(name) for name in sorted(used)}} if used else {}
 
     @staticmethod
     def solves_project(a: Analysis) -> bool:
@@ -808,14 +949,12 @@ class Session:
         return self._results[analysis][1].summary()
 
     def _solve_one(self, analysis: str) -> None:
-        from feab.analyses import TYPES
         a = self.project.analysis(analysis)
         key = self._result_key(a)
         if analysis in self._results and self._results[analysis][0] == key:
             return
-        mod = TYPES.get(a.type)
-        if mod is None:
-            raise CommandError(f"analysis {analysis!r}: unknown type {a.type!r}")
+        self.check_stop()
+        mod = self._active_type_of(a)
         for c in a.cases:                                  # a project file can hold an excitation that add_load refuses
             for ld in c.loads:
                 self._check_excitation(a, ld.KIND, c.name)
@@ -876,17 +1015,19 @@ class Session:
         return copy.deepcopy(hit[1])                       # the callers add to it (info, solver state)
 
     def _solve_discrete(self, a: Analysis, mod, settings: dict, inputs: dict) -> Any:
+        from feab.analyses import physics_of
         mesh = self._mesh_for(a.mesh)
         if mesh.is_hex and not getattr(mod, "HEX20", False):
             try:
                 mesh.require_tet10(f"analysis {a.name!r} ({a.type})")
             except MeshError as e:
                 raise CommandError(str(e)) from None
-        if not len(mesh.tets) and not mesh.is_hex and mod.PHYSICS not in ("shell", "twod"):
+        if not len(mesh.tets) and not mesh.is_hex and physics_of(self.project, a) not in ("shell", "twod", "thermal"):
             raise CommandError(f"analysis {a.name!r} ({a.type}): the geometry has only surface parts (shells); use "
-                               "shell_static or shell_modal (twod_static or twod_modal for a planar 2D section). Solids "
+                               "shell_static, shell_modal or a response analysis on a shell_modal basis (twod_static or twod_modal for a planar 2D section). Solids "
                                "and shells are not mixed in one analysis")
         dm = self._built(a, mod, inputs, settings, for_worker=not self.in_process)   # the linked inputs (roles) attached
+        self.check_stop()                                  # cancelled while the model was built: no worker was there to kill
         moved = {k: v.info["mesh_transfer"] for k, v in inputs.items()
                  if self.project.analysis(k).mesh != a.mesh and "mesh_transfer" in (getattr(v, "info", None) or {})}
         if moved:                                          # the result info says which inputs were interpolated
@@ -910,7 +1051,8 @@ class Session:
         if w is None or w.poll() is not None:
             self.workdir.mkdir(parents=True, exist_ok=True)         # the folder of a closed session is made again
             root = str(Path(__file__).resolve().parents[2])
-            env = dict(os.environ, PYTHONPATH=root + os.pathsep + os.environ.get("PYTHONPATH", ""), PYTHONIOENCODING="utf-8")
+            env = dict(os.environ, PYTHONPATH=root + os.pathsep + os.environ.get("PYTHONPATH", ""), PYTHONIOENCODING="utf-8",
+                       **modules.environment())
             with open(self.workdir / "worker.log", "w", encoding="utf-8") as log:
                 w = self._worker = subprocess.Popen([sys.executable, "-m", "feab.analyses.worker"], stdin=subprocess.PIPE,
                                                     stdout=subprocess.PIPE, stderr=log, env=env, text=True, encoding="utf-8",
@@ -977,12 +1119,22 @@ class Session:
     def _discrete(self, a: Analysis):
         """The discrete model of a mesh analysis with its settings, the inherited supports and the attached results of its
         sources (sources solved)."""
-        from feab.analyses import TYPES
-        mod = TYPES[a.type]
+        mod = self._active_type_of(a)
         return self._built(a, mod, None, {**mod.SETTINGS, **a.settings})
 
-    def _static_assessment(self, analysis: str, cmd: str, cases):
-        """(analysis, mesh, discrete model, case names) of a solved static analysis for the bolt / weld assessments."""
+    def discrete_model(self, analysis: str, solve: bool = False) -> tuple:
+        """(discrete model, own results or None) of a mesh analysis for the command modules of optional packages (inputs of other
+        programs and their comparison). solve = the analysis too; else only its sources (a heat analysis of a temperature field)."""
+        if solve:
+            self.solve(analysis)
+        else:
+            for name in self.solve_order(analysis)[:-1]:
+                self._solve_one(name)
+        return self._discrete(self.project.analysis(analysis)), (self.results(analysis) if solve else None)
+
+    def static_assessment(self, analysis: str, cmd: str, cases):
+        """(analysis, mesh, discrete model, case names) of a solved static analysis for the bolt / weld assessments and the
+        command modules of optional packages; `cmd` names the command in the error of an analysis that is not static."""
         a = self.project.analysis(analysis)
         if a.type != "static":
             raise CommandError(f"{cmd}: {analysis!r} is a {a.type} analysis (static is required)")
@@ -1028,62 +1180,13 @@ class Session:
         ranges F_SA(a) - F_SA(b). Returns per bolt and case the rows, utilization, warnings, the FE values and their
         origin, Phi_FE against the VDI Phi, and a table bolt x case."""
         from feab.post.bolt_assessment import BoltAssessmentError, assess
-        a, mesh, dm, names = self._static_assessment(analysis, "assess_bolts", cases)
+        a, mesh, dm, names = self.static_assessment(analysis, "assess_bolts", cases)
         try:
             from feab.mesh.split import model_mesh     # the copied nodes of open weld roots, as in the results
             return assess(self.project, model_mesh(mesh, dm), a, dm, self._results[analysis][1], names, overrides, per_bolt,
                           preload_meaning, pairs)
         except BoltAssessmentError as e:
             raise CommandError(f"assess_bolts: {e}") from None
-
-    @command(results=STATIC_RESULTS, tet10=True)
-    @_on_snapshot
-    def bolt_margins(self, analysis: str, cases: str = "", scatter: float = 0.25, F_Z: float | None = None,
-                     dF_th: float = 0.0, FOSY: float = 1.1, FOSU: float = 1.25, FOS_sep: float = 1.2, FOS_slip: float = 1.1,
-                     KM: float = 1.0, KP: float = 1.0, KQ: float = 1.0, mu: float = 0.0, q_F: float = 1.0,
-                     preload_meaning: str = "after_settlement") -> dict:
-        """Margins of safety of every FE bolt of a static analysis in the form of ECSS-E-HB-32-23 (feab/post/bolt_ecss.py):
-        separation (gapping), bolt yield and ultimate, slip (with `mu` > 0), per case from the FE force split of
-        assess_bolts (F_SA, F_PA, F_Q through the joint plane). The FE preload is the nominal one: F_V,min = (1 - scatter)
-        F_V - F_Z - dF_th, F_V,max = (1 + scatter) F_V (F_Z: the VDI 2230 embedding loss unless given). Returns per bolt
-        and case the margins and the governing one, the smallest margin of every bolt and pass / fail."""
-        from feab.analytic import fasteners as fs
-        from feab.post.bolt_assessment import BoltAssessmentError, assess
-        from feab.post.bolt_ecss import BoltFactors, BoltMarginError, case_margins
-        a, mesh, dm, names = self._static_assessment(analysis, "bolt_margins", cases)
-        f = BoltFactors(scatter, FOSY, FOSU, FOS_sep, FOS_slip, KM, KP, KQ)
-        try:
-            from feab.mesh.split import model_mesh
-            ar = assess(self.project, model_mesh(mesh, dm), a, dm, self._results[analysis][1], names, {}, None, preload_meaning)
-        except BoltAssessmentError as e:
-            raise CommandError(f"bolt_margins: {e}") from None
-        meta = {(m.get("name") or f"Bolt {i + 1}"): m for i, m in enumerate(dm.info.get("constraints", {}).get("beams", []))}
-        out, worst = {}, None
-        try:
-            for name, b in ar["bolts"].items():
-                m = meta[name]
-                mat = fs.strength_class(m["bolt_class"], m["d"])
-                F_V = float(m.get("preload_N") or 0.0)
-                if not F_V > 0:
-                    raise BoltMarginError(f"bolt {name!r} has no preload")
-                rows = {}
-                for cn, c in b["cases"].items():
-                    fe = c.get("fe") or {}
-                    fz = float(F_Z) if F_Z is not None else float(c.get("result", {}).get("results", {}).get("F_Z", 0.0) or 0.0)
-                    rows[cn] = case_margins(F_V, float(fe.get("F_SA", 0.0) or 0.0), float(fe.get("F_PA", 0.0) or 0.0),
-                                            float(fe.get("F_Q", 0.0) or 0.0), float(m["A_s_mm2"]), mat.Rp02, mat.Rm, f, fz,
-                                            dF_th, mu, q_F)
-                gc = min(rows, key=lambda k: rows[k]["MoS_min"])
-                out[name] = {"F_V_N": F_V, "class": m["bolt_class"], "d_mm": m["d"], "A_s_mm2": m["A_s_mm2"], "cases": rows,
-                             "governing_case": gc, "MoS_min": rows[gc]["MoS_min"], "governing": rows[gc]["governing"]}
-                if worst is None or rows[gc]["MoS_min"] < worst[1]:
-                    worst = (name, rows[gc]["MoS_min"])
-        except BoltMarginError as e:
-            raise CommandError(f"bolt_margins: {e}") from None
-        import dataclasses
-        return {"analysis": analysis, "factors": dataclasses.asdict(f), "design_load_factor": f.load, "bolts": out,
-                "minimum": {"bolt": worst[0], "MoS_min": worst[1]} if worst else None,
-                "pass": worst is None or worst[1] >= 0.0}
 
     @command(results=STATIC_RESULTS, tet10=True)
     @_on_snapshot
@@ -1095,7 +1198,7 @@ class Session:
         zero) replaces `fatigue.pairs` of the welds: Miner sum of the stress differences of the cases. Open root
         (default): the contact is bonded only in the weld strips; see `limitation` and `open_root` in the result."""
         from feab.post.weld_assessment import WeldError, assess
-        a, mesh, dm, names = self._static_assessment(analysis, "assess_welds", cases)
+        a, mesh, dm, names = self.static_assessment(analysis, "assess_welds", cases)
         try:
             return assess(self.project, mesh, a, dm, self._results[analysis][1], names, pairs)
         except WeldError as e:

@@ -65,6 +65,8 @@ def test_imported_external_run_equals_the_feab_solution(tmp_path):
     r = s.results("NL")
     assert out["frames"] == 2 and r.case_names == ["Step 1: Hold x1 (t = 1)", "Step 2: Lift x1 (t = 2)"]
     assert r.info["backend"] == "calculix (imported)"
+    ov = s.run("result_overview", analysis="NL")                          # nobody checked the equilibrium: it is not "ok"
+    assert all(b["imbalance"] is None and b["ok"] is None for b in ov["balance"]) and "not checked" in ov["warnings"][0]
     assert r.U == pytest.approx(U0, abs=1e-6 * np.abs(U0).max())
     assert r.S == pytest.approx(S0, abs=1e-5 * np.abs(S0).max())
     hist = next(iter(r.info["reference_history"].values()))

@@ -482,6 +482,79 @@ elements beside the shells and the solids (without it the frame stays out: it ma
    src/e_c3d.f (the integration of the expanded beam), src/gen3dforc.f (moments on beam nodes: knot or mean rotation).
    https://github.com/Dhondtguido/CalculiX
 
+## shell_heat
+
+### Purpose
+Heat conduction in thin parts (`heat`, `transient_heat`) on the tri6 mesh of the surface parts, alone or with solids.
+
+### Method
+- One temperature through the thickness: K_ij = integral of k t grad N_i . grad N_j dA, capacity rho cp t N_i N_j. A layup
+  gives the sum over the plies: along the fibre k, across it k2, turned by the ply angle.
+- A shell and a solid that share nodes share their temperatures (the heat crosses the joint without a resistance).
+- Two sides: `convection` and `radiation` have the field `side` (top = the side of the element normal, bottom, both),
+  `cavity_radiation` and `solar_load` the list `sides`. Each side is a face of its own with the same nodes.
+- The temperatures go to `shell_static` with `temperature_field`: the free strain alpha dT of every ply, uniform through
+  its thickness, gives the thermal N and M (M of an offset or an unsymmetric layup).
+
+### Why this option
+A metal panel of 2 mm has Bi = h t / k below 0.001: the difference over the thickness is negligible. For a sandwich or
+an insulation, where the two sides differ, use solids or two shells with `contact_conductance`.
+
+### Internal procedure
+`feab.kernel.heat.ShellHeat` makes the blocks; the assembly adds them to those of the tet10. The thermal forces of the
+statics: `feab.kernel.shell.thermal_load`; the stresses take the free strain off (`_mixed._shell_stresses`).
+
+### Checks
+- A shell part without a thickness: refused. A temperature table of k or cp on a shell part: refused.
+- In `shell_static` a temperature needs the own solver (`solver` feab), a non-zero alpha and no frame members.
+- The heat balance as for solids ([kernel: equilibrium_checks](kernel.md#equilibrium_checks)).
+
+### Validation
+`tests/test_shell_heat.py`: a fin with convection on both sides against cosh; a skin on a block; the transient of a strip
+against the same thin solid; a layup along and across the fibre; a radiation shield between two plates.
+`tests/test_shell_thermal_stress.py`: hindered expansion -E alpha dT / (1 - nu), free expansion without stress, the
+bimetal strip of Timoshenko, a skin on a solid.
+
+### Sources
+1. F. P. Incropera, D. P. DeWitt, T. L. Bergman, A. S. Lavine: Fundamentals of Heat and Mass Transfer, 6th edition. Wiley, 2007 (fins, radiation shields). (not verified)
+2. S. P. Timoshenko: Analysis of bi-metal thermostats. J. Opt. Soc. Am. 11 (1925) 233-255. (not verified)
+
+## shell_response
+
+### Purpose
+`harmonic`, `random_vibration` and `response_spectrum` of a shell or mixed model: the link `basis` points to a
+`shell_modal` analysis of the own solver.
+
+### Method
+The equations are those of [analyses: harmonic](analyses.md#harmonic), [random_vibration](analyses.md#random_vibration) and
+[response_spectrum](analyses.md#response_spectrum), with 6 DOFs per node: K and M of `mixed_model_own` (lumped shell mass),
+the mode shapes with their rotations and the static correction of the truncated modes. The stresses are made at the top and
+the bottom surface; the result keeps the larger von Mises value of the two at every node (random: the surface with the
+larger RMS, with all its spectral moments).
+
+### Why this option
+The same superposition code serves solids and shells; only the unknowns and the stress recovery differ. The CalculiX modes
+have no rotations of the nodes, so they cannot be the basis.
+
+### Internal procedure
+- `_response.build`: the settings `solver`, `joint`, `beams` and `material_temperature` come from the basis, the supports too.
+- `_shell_space.ShellSpace`: K and M of the free DOFs in the node axes, the fields and the stresses of its vectors.
+- Loads: `sine_base`, `random_base`, `shock_base`; in `harmonic` also the shell loads.
+- A probe takes the nearest point of the shell; its stress is that of the TOP surface.
+
+### Checks
+- A basis of CalculiX, other supports than the basis, a load for solids: refused.
+- `transient`, `buckling` and the nonlinear types do not take shells.
+
+### Validation
+`tests/test_shell_response.py`: modal = direct; 0.01 Hz = `shell_static`; a cantilever strip at resonance, under white noise
+(Miles) and under a shock spectrum: the displacement within 1.2 % of the first mode of the beam.
+`tests/test_shell_e2e.py`: sunlight, infrared, thermal stress and random vibration of one STEP model; a plate on a block
+with a rigid joint and an inclined support, modal = direct within 1 %.
+
+### Sources
+See [analyses: harmonic](analyses.md#harmonic).
+
 ## mixed_model_own
 
 ### Purpose
@@ -497,7 +570,7 @@ hinge about the normal. Code: `feab/analyses/_mixed.py`, the element `feab/kerne
   of the section, releases kept in the member (no tie nodes).
 - Shells: the own tri6 element (`feab.kernel.shell`): the membrane of the six-node triangle on the plane of the element
   corners, DKT bending of its four flat facets, the drilling rotation tied to the membrane rotation by a penalty (gamma =
-  G, Hughes and Brezzi); section [A B; B D] about the mesh surface (plain: t C, t^3 / 12 C; layup: CLT; the offset by the
+  G, Hughes and Brezzi; a share of 1e-4 at every facet corner removes two zero-energy patterns of regular meshes); section [A B; B D] about the mesh surface (plain: t C, t^3 / 12 C; layup: CLT; the offset by the
   shift of A B D); lumped mass.
 - Solids: the tet10 of the FEAB kernel (stiffness and consistent mass) on the translations of their nodes.
 - Members: every quadratic chain element = two exact Timoshenko elements (end - middle, middle - end) of the frame kernel

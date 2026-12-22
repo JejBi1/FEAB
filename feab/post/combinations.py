@@ -193,8 +193,7 @@ def append_static(res, combinations: list):
         sup: dict = {}
         for k, v in c.factors.items():
             for lab, r in res.reactions[k].items():
-                acc = sup.setdefault(lab, np.zeros(3))
-                sup[lab] = acc + v * np.asarray(r, float)
+                sup[lab] = sup.get(lab, 0.0) + v * np.asarray(r, float)
         reactions[c.name] = {lab: [float(x) for x in r] for lab, r in sup.items()}
         equilibrium[c.name] = max(res.equilibrium[k] for k in c.factors)
     info = {**res.info, "combinations": [{"name": c.name, "factors": dict(c.factors), "kind": c.kind} for c in combinations]}

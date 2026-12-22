@@ -1,6 +1,7 @@
 """MCP server: the tools are generated from the session commands (one per command), they run a workflow through an
 in-memory client, errors come back with their text, and the start imports no solver."""
 import asyncio
+import contextlib
 import inspect
 import json
 import os
@@ -177,15 +178,16 @@ def test_one_command_at_a_time(tmp_path):
 
 READONLY = {"cancel", "check_setup", "status", "state", "project_graph", "summary", "analysis_types", "feature_kinds", "calculator_kinds",
             "calculate", "probe_curves", "bolt_curves", "list_meshes", "result_fields", "result_overview", "probe_point", "hotspots",
-            "list_materials", "envelope", "path_results", "section_force", "error_estimate", "plasticity_assessment", "margins", "sine_assessment", "steel_check",
-            "crack_assessment", "compare_materials", "mesh_quality",
+            "list_materials", "envelope", "path_results", "section_force", "error_estimate", "plasticity_assessment", "sine_assessment", "steel_check",
+            "compare_materials", "mesh_quality",
             "reproducibility"}
 
 
 def test_read_only_commands_are_marked_in_the_registry():
-    marked = {n for n in session_mod._COMMANDS if session_mod.is_readonly(n)}
+    own = {n for n, f in session_mod._COMMANDS.items() if f.__module__.startswith("feab.")}    # without the optional modules
+    marked = {n for n in own if session_mod.is_readonly(n)}
     assert marked == READONLY
-    assert all(s.readonly == (s.command in READONLY) for s in tools.tool_specs())
+    assert all(s.readonly == (s.command in READONLY) for s in tools.tool_specs() if s.command in own)
 
 
 def test_read_only_commands_answer_while_a_long_command_runs(tmp_path):
@@ -374,11 +376,14 @@ class _Gated:
 
     def run(self, name, /, **kw):
         import threading
-        who = threading.current_thread().name
+        who = name if name in self.entered else threading.current_thread().name
         if who in self.entered:
             self.entered[who].set()
             assert self.release[who].wait(20)
         return {"command": name}
+
+    def progress(self) -> str:
+        return ""
 
 
 def test_overlapping_calls_leave_stdout_as_it_was(tmp_path):
@@ -416,15 +421,39 @@ def test_read_only_calls_are_refused_while_convergence_changes_the_project(tmp_p
     for cmd, args in (("convergence", {"analysis": "A"}), ("parametric_study", {"watch": ["A:x"]})):
         fake = _Gated()
         host = Host(session=fake)
-        t = threading.Thread(target=host.call, args=(specs[cmd], args), name=cmd)
+        def call():
+            with contextlib.suppress(ToolError):              # it is cancelled below
+                host.call(specs[cmd], args)
+        t = threading.Thread(target=call, name=cmd)
         t.start()
         assert fake.entered[cmd].wait(20)
-        for command in ("status", "state"):
-            with pytest.raises(ToolError, match=f"busy: feab_{cmd}"):
-                host.call(specs[command], {"analysis": "A"} if command == "state" else {})
+        with pytest.raises(ToolError, match=f"busy: feab_{cmd}"):
+            host.call(specs["state"], {"analysis": "A"})
+        job = json.loads(host.call(specs["status"], {}))["job"]            # only the job, nothing of the project
+        assert job["command"] == cmd and job["state"] == "running"
+        assert json.loads(host.call(specs["cancel"], {})) == {"command": "cancel"}
         fake.release[cmd].set()
         t.join(20)
+        assert host.job["state"] == "cancelled"
         assert json.loads(host.call(specs["status"], {})) == {"command": "status"}
+
+
+def test_a_study_runs_in_the_background_and_leaves_its_result(monkeypatch):
+    """A convergence longer than SOLVE_WAIT returns the job; its table is in the status when it has ended."""
+    import time
+    pytest.importorskip("mcp")
+    from feab.mcp import server
+    monkeypatch.setattr(server, "SOLVE_WAIT", 0.05)
+    specs = {s.command: s for s in tools.tool_specs()}
+    fake = _Gated()
+    host = server.Host(session=fake)
+    assert json.loads(host.call(specs["convergence"], {"analysis": "A"}))["status"] == "running"
+    fake.release["convergence"].set()
+    for _ in range(200):
+        if host.job["state"] != "running":
+            break
+        time.sleep(0.02)
+    assert host.job_status()["state"] == "done" and host.job_status()["result"] == {"command": "convergence"}
 
 
 class _SlowSolve:

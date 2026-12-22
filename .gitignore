@@ -21,7 +21,13 @@ dist/
 .codex/
 .claude/
 
+# Local module, not published
+modules/feab-abaqus/
+
 # Local launchers created by installer/install.py
 /FEAB.bat
 /FEAB MCP.bat
 /FEAB shell.bat
+
+# Internal tutorial video (not published)
+docs/guide/video/

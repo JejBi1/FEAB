@@ -29,8 +29,8 @@ import numpy as np
 from feab.analyses import _beams
 from feab.backends.calculix import frd, shell as ccs
 from feab.backends.calculix.run import run_ccx
-from feab.discrete import (DiscreteModel, DiscretizationError, elasticity, part_materials, point_rules, resolve_selection,
-                           selection_edges, selection_points, selection_tris)
+from feab.discrete import (CAPABILITIES, DiscreteModel, DiscretizationError, add_probe_arrays, elasticity, part_materials, point_rules,
+                           resolve_selection, selection_edges, selection_points, selection_tris)
 from feab.kernel import integrate
 from feab.kernel.elements import iso_C
 from feab.kernel.recovery import von_mises
@@ -43,6 +43,11 @@ MOMENT_TOL = 1e-4          # global moment balance: the expanded-node forces in 
 TRI_EDGES = ((0, 3, 1), (1, 4, 2), (2, 5, 0))
 PAIR_NORMAL_TOL = 0.1     # two held rotations: the node normal within ~6 deg of their plane holds the drilling (see fix)
 G3 = (np.array([-np.sqrt(0.6), 0.0, np.sqrt(0.6)]), np.array([5.0, 8.0, 5.0]) / 9.0)   # Gauss-Legendre 3 points
+
+
+RESPONSE_TYPES = ("harmonic", "random_vibration", "response_spectrum")       # on a `shell_modal` basis (`_response.build`)
+RESPONSE_FEATURES = ("sine_base", "random_base", "shock_base", "probe")
+TEMPERATURE_LOADS = ("uniform_temperature", "temperature_expression", "temperature_field")     # shell_static, own solver
 
 
 class SurfaceContext:
@@ -120,6 +125,54 @@ class ShellContext(SurfaceContext):
         self.beam_accel = np.zeros((max(n_cases, 1), 3))   # acceleration of the beams per case (CalculiX *DLOAD GRAV)
         self.rho_t = np.zeros(len(self.shell_tris))   # filled by `build`
         self.density = np.zeros(len(mesh.tets))       # of the solid elements (mixed), filled by `build`
+        self.inputs: dict = {}                        # results of the linked analyses (temperature_field)
+        self.dT: np.ndarray | None = None             # (mesh nodes, nc) temperature changes
+        self.excitation: dict[int, list[dict]] = {}   # base excitations of the cases (the response analyses)
+        self.probes: list = []
+
+    def input(self, analysis: str):
+        """Results of a linked analysis (solved before this one by the session)."""
+        if analysis not in self.inputs:
+            raise DiscretizationError(f"the results of analysis {analysis!r} are not available (is it solved and linked?)")
+        return self.inputs[analysis]
+
+    def on_mesh(self, values: np.ndarray) -> np.ndarray:
+        return np.asarray(values)                     # a shell model has no split nodes
+
+    def part_nodes(self, parts: list[str]) -> np.ndarray:
+        """Mesh nodes of the elements (shells and solids) of parts (all for an empty list)."""
+        m = self.mesh
+        if not parts:
+            return np.union1d(np.unique(self.shell_tris), np.unique(m.tets))
+        try:
+            idx = [m.part_index(p) for p in parts]
+        except Exception as e:
+            raise DiscretizationError(str(e)) from None
+        shell = np.isin(m.tri_parts[:, 0], [i for i in idx if i in shell_parts(m)])
+        return np.union1d(np.unique(m.tris[shell]), np.unique(m.tets[np.isin(m.tet_part, idx)])).astype(np.int64)
+
+    def add_temperature_change(self, dT: np.ndarray, curve=None, follow=None, T_ref: float | None = None) -> None:
+        """Nodal temperature change of the current load case (adds up; one temperature through the thickness)."""
+        if self.case < 0:
+            raise DiscretizationError("a temperature change belongs to a load case")
+        if self.dT is None:
+            self.dT = np.zeros((len(self.mesh.nodes), self.F.shape[1]))
+        self.dT[:, self.case] += dT
+
+    def add_excitation(self, kind: str, data: dict) -> None:
+        """Response analyses: a base excitation of the current load case."""
+        if self.case < 0:
+            raise DiscretizationError("an excitation belongs to a load case")
+        self.excitation.setdefault(self.case, []).append({"kind": kind, **data})
+
+    nodes_of = SurfaceContext.nodes                   # the name of the solid context (the mean of a probe over a selection)
+
+    def add_probe(self, name: str, nodes: np.ndarray, weights: np.ndarray, meta: dict) -> None:
+        """A probe (`feab.post.probes`): the response = the sum of weights times the nodal values."""
+        if any(p[0] == name for p in self.probes):
+            raise DiscretizationError(f"probe name {name!r} used twice")
+        self.probes.append((name, np.asarray(nodes, np.int64), np.asarray(weights, float),
+                            {**meta, "stress_surface": "top (+t/2, the side of the element normal)"}))
 
     def nodal_mass(self) -> np.ndarray:
         """(n,) consistent nodal masses of the shells (rho t over the area), of the solid elements and of the beams of a
@@ -275,7 +328,8 @@ def ply_material(m) -> dict:
     else:
         G = m.E / (2 * (1 + m.nu))
         c = {"E1": m.E, "E2": m.E, "E3": m.E, "nu12": m.nu, "nu13": m.nu, "nu23": m.nu, "G12": G, "G13": G, "G23": G}
-    return {"material": m.name, **{k: float(v) for k, v in c.items()}, "rho": float(m.rho), "strengths": m.ply_strengths}
+    return {"material": m.name, **{k: float(v) for k, v in c.items()}, "rho": float(m.rho), "alpha": float(m.alpha),
+            "strengths": m.ply_strengths}
 
 
 def layup_info(project, mesh, ip: int, name: str, lay) -> dict:
@@ -306,6 +360,22 @@ def layup_info(project, mesh, ip: int, name: str, lay) -> dict:
             "plies": plies}
 
 
+def _combinations(analysis, names: list[str], own: bool) -> list[dict]:
+    """The load combinations of a shell analysis for the model info."""
+    from feab.model.project import COMBINED_TYPES, check_combinations
+    if analysis.type not in COMBINED_TYPES:
+        raise DiscretizationError(f"analysis {analysis.name!r} ({analysis.type}): load combinations superpose the cases of a "
+                                  "linear static analysis only")
+    if not own:
+        raise DiscretizationError(f"analysis {analysis.name!r}: the load combinations of shells need the own solver (setting "
+                                  "solver = feab)")
+    try:
+        check_combinations(analysis.combinations, names)
+    except SchemaError as e:
+        raise DiscretizationError(f"analysis {analysis.name!r}: {e}") from None
+    return [{"name": c.name, "factors": dict(c.factors), "kind": c.kind} for c in analysis.combinations]
+
+
 def build(project, mesh, analysis, physics: str, inputs=None, settings=None, require_support: bool = True) -> DiscreteModel:
     """Shell DiscreteModel of an analysis (the signature of `feab.discrete.build`)."""
     from feab import plugins
@@ -325,12 +395,22 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
                                   "solver 'feab'): CalculiX takes no equation on a shell rotation")
     beams = _beams.build(project, mesh, np.unique(tris), own=own) if st.get("beams") else None
     for f in [*analysis.supports, *analysis.connections, *(ld for c in analysis.cases for ld in c.loads), *analysis.probes]:
+        if f.KIND in TEMPERATURE_LOADS and analysis.type == "shell_static":
+            if not own:
+                raise DiscretizationError(f"{f.KIND!r} on shells needs the own solver (setting solver 'feab')")
+            if beams is not None:
+                raise DiscretizationError(f"{f.KIND!r}: temperatures of the frame members of a mixed model are not supported; "
+                                          "set beams 0")
+            continue
+        if f.KIND in RESPONSE_FEATURES and analysis.type in RESPONSE_TYPES:
+            continue
         if f.PHYSICS != "shell" and not (f.PHYSICS == "frame" and hasattr(f, "apply_shell") and beams is not None):
             raise DiscretizationError(f"{f.KIND!r} is a {f.PHYSICS} feature; analysis {analysis.name!r} is a shell analysis "
                                       "(shell_support, shell_displacement, shell_force, shell_moment, shell_pressure, shell_acceleration; "
                                       "with the setting beams 1 also frame_support and node_load)")
     cases = analysis.cases or []
     ctx = ShellContext(project, mesh, len(cases), tris, beams)
+    ctx.inputs = inputs or {}
     th, offs, lays = project.shell_thickness, project.shell_offset, project.shell_layups
     missing = [p for p in shell_names if p not in lays and not th.get(p, 0.0) > 0]
     if missing:
@@ -365,6 +445,9 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
         ctx.case = i
         for ld in case.loads:
             ld.apply_shell(ctx)
+    ctx.case = -1
+    for p in analysis.probes:
+        p.apply_shell(ctx)
     if beams is not None and not own:
         moment_axes(ctx, beams)
     nn = len(ctx.fixed) // 6                              # mesh nodes and the new nodes of the beams
@@ -394,6 +477,10 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
                          "coupling": "shared nodes: CalculiX ties the expanded shell to the solid elements there"}
     if beams is not None:
         info["beams"] = _beams.info(beams)
+    if getattr(analysis, "combinations", None):          # superposed by the own solver (`_mixed.solve_static`)
+        info["combinations"] = _combinations(analysis, names, own)
+    if ctx.excitation:
+        info["excitation"] = {names[k]: v for k, v in ctx.excitation.items()}
     if ctx.dropped_drilling:
         info["drilling_rotations_left_free"] = ctx.dropped_drilling
     if layups:
@@ -410,6 +497,8 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
     arrays = {"shell_tris": tris, "shell_mat": mat_of_part[part], "shell_layup": lay_of_part[part],
               "shell_t": t_el, "shell_rho": rho_el, "shell_part": part.astype(np.int32), "shell_offset": o_el,
               "shell_frames": ctx.T}
+    if ctx.probes:
+        add_probe_arrays(ctx, analysis, CAPABILITIES.get(analysis.type, frozenset()), arrays, info)
     nodes = mesh.nodes
     if beams is not None:
         arrays.update(beam_elements=beams.elements, beam_member=beams.member, beam_mass=beams.beam_mass,
@@ -418,6 +507,13 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
         nodes = np.vstack([mesh.nodes, beams.xyz])
     Ctab = np.stack([iso_C(m.E, m.nu) for m in mats] + [elasticity(project, m) for m in smats]) if mats or smats \
         else np.zeros((0, 6, 6))
+    if ctx.dT is not None:
+        cold = [m.name for m in mats + smats if m.alpha == 0.0]
+        cold += [p["material"] for li in layups for p in li["plies"] if p["alpha"] == 0.0 and project.material(p["material"]).model
+                 != "orthotropic"]                        # a carbon ply may have alpha = 0 on purpose
+        if cold:
+            raise DiscretizationError(f"material(s) {', '.join(dict.fromkeys(cold))} have no thermal expansion coefficient (alpha)")
+        arrays.update(dT=ctx.dT, alpha=np.array([m.alpha for m in mats + smats]))
     dm = DiscreteModel(nodes, mesh.tets.astype(np.int64), tet_mat, Ctab, ctx.density, ctx.fixed, ctx.g, ctx.F, names,
                        sup, info, 6, arrays)
     from feab.analyses import _temperature                # temperature-dependent materials: the setting material_temperature

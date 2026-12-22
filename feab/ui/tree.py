@@ -28,8 +28,10 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QHeaderView, QInputDialog, QMenu, QMessageBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from feab import modules
 from feab.app.session import CommandError, Session
 from feab.model import DEFAULT_MESH, SchemaError, dump, field_role
+from feab.model.schema import InactiveFeature
 from feab.ui.i18n import tr
 
 ROLE = Qt.ItemDataRole.UserRole
@@ -39,7 +41,7 @@ STATE_COLOR = {"solved": "#4caf50", "meshed": "#4caf50", "ok": "", "stale": "#e0
 EDITABLE = {"material", "selection", "csys", "mesh", "analysis", "support", "load", "connection", "probe", "part", "case"}
 RENAMABLE = {"material", "selection", "csys", "mesh", "analysis", "case", "connection", "probe"}
 DUPLICABLE = {"material", "selection", "mesh", "analysis"}
-DELETABLE = {"material", "selection", "csys", "mesh", "analysis", "support", "load", "connection", "probe", "case"}
+DELETABLE = {"material", "selection", "csys", "mesh", "analysis", "support", "load", "connection", "probe", "case", "link"}
 ADD_KIND = {"materials": "material", "selections": "selection", "coordinate_systems": "csys", "meshes": "mesh", "analyses": "analysis",
             "supports": "support",
             "loads": "load", "connections": "connection", "probes": "probe"}
@@ -82,6 +84,7 @@ class ModelTree(QWidget):
         super().__init__(parent)
         self.session = session
         self.act_directly = act_directly
+        self.renamed_to = ""                            # the new name of the last rename (signal modified)
         # the questions are attributes so a test (or another front end) can answer them without a dialog
         self.ask_text: Callable[[str, str, str], str | None] = self._ask_text
         self.ask_yes: Callable[[str, str], bool] = self._ask_yes
@@ -184,9 +187,13 @@ class ModelTree(QWidget):
 
     def _analysis(self, ait: QTreeWidgetItem, a, sel_names: set[str], state: str) -> None:
         name = a.name
+        p_modules = self.session.project_data().modules
 
         def check(f) -> tuple[str, str]:
-            """('ok' | 'error', the reason) of a feature: a selection it names must exist."""
+            """('ok' | 'error', the reason) of a feature: a selection it names must exist, its optional module
+            must be there."""
+            if isinstance(f, InactiveFeature):
+                return "error", "inactive: " + modules.missing_text(repr(f.KIND), p_modules.get(f.KIND, ""))
             bad = []
             for fld in f.__dataclass_fields__:
                 role, val = field_role(fld), getattr(f, fld)
@@ -360,6 +367,8 @@ class ModelTree(QWidget):
         a = self.session.project_data().analysis(key[0]) if isinstance(key, tuple) and key else None
         if kind == "case":
             return tr("load case {case!r} of {analysis!r}", case=key[1], analysis=key[0])
+        if kind == "link":
+            return tr("link {role!r} of {analysis!r}", role=key[1], analysis=key[0])
         if a is not None and kind in ("support", "connection", "probe"):
             return tr("{what} {kind} of {analysis!r}", what=tr(kind), kind=getattr(a, kind + 's')[key[1]].KIND, analysis=key[0])
         if a is not None and kind == "load":
@@ -409,6 +418,8 @@ class ModelTree(QWidget):
             return "remove_mesh", {"name": key}
         if kind == "case":
             return "remove_feature", {"analysis": key[0], "domain": "case", "in_case": key[1]}
+        if kind == "link":
+            return "link_analysis", {"analysis": key[0], "role": key[1], "source": ""}
         if kind == "load":
             return "remove_feature", {"analysis": key[0], "domain": "load", "in_case": key[1], "index": key[2]}
         return "remove_feature", {"analysis": key[0], "domain": kind, "index": key[1]}
@@ -436,6 +447,7 @@ class ModelTree(QWidget):
             self._fail(str(e))
             return False
         self.refresh()
+        self.renamed_to = new
         self.modified.emit("rename", kind, key)
         return True
 

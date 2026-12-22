@@ -233,3 +233,14 @@ def test_elastic_constants_and_groups_are_shared_by_the_backends():
         backends.elastic_constants(C, Other, "the other file")
     with pytest.raises(ValueError, match="positive definite"):
         backends.elastic_constants(np.zeros((6, 6)))
+
+
+@needs_ccx
+def test_files_of_an_older_run_are_removed(tmp_path):
+    deck_text = "\n".join(["*NODE", "1, 0., 0., 0.", "*STEP", "*STATIC", "*FOO", "*END STEP", ""])
+    (tmp_path / "bad.inp").write_text(deck_text, encoding="ascii")
+    (tmp_path / "bad.sta").write_text("  1  1  1  1  1.0  1.0  1.0", encoding="ascii")          # a converged run of yesterday
+    (tmp_path / "bad.frd").write_text("old", encoding="ascii")
+    with pytest.raises(calculix.CcxError):
+        calculix.run_ccx(tmp_path, "bad", threads=1, accept_incomplete=True)
+    assert not (tmp_path / "bad.frd").is_file() or "old" not in (tmp_path / "bad.frd").read_text(encoding="latin-1")

@@ -49,11 +49,13 @@ Run time:
   not `failed`). A job longer than 60 s whose project has a file saves the up-to-date results to `<project>.feabres`
   (`feab_load_results` after a restart of the server). Ending the server ends the compute worker with its child
   processes (a running ccx too).
+- `feab_convergence`, `feab_parametric_study`, `feab_adapt_mesh`, `feab_cross_check` and `feab_verification` run in the
+  background the same way. Their result is in `feab_status` when they are done (`job.result`); `feab_cancel` stops the whole study.
 - Read-only commands are answered also while a long command runs: `status`, `state`, `project_graph`, `summary`,
   `analysis_types`, `feature_kinds`, `calculator_kinds`, `calculate`, `list_materials` (and `feab_schema`). The registry marks them
   (`@command(readonly=True)`), and their tools have the MCP hint `readOnlyHint`. A new read-only command needs only the mark.
-  The exception is `feab_convergence`: it puts finer mesh settings into the project while it runs, so a read-only call in
-  that time gets the error `busy` too.
+  The exceptions are `feab_convergence` and `feab_parametric_study`: they put temporary values into the project while they run, so
+  a read-only call in that time gets the error `busy` too. Only `feab_status` (the job alone) and `feab_cancel` answer.
 - `feab_solve`, `feab_mesh`, `feab_cross_check`, `feab_export_bdf`, `feab_compare_op2`, `feab_assess_bolts` and `feab_assess_welds`
   work on a copy of the project taken when the command starts. An edit made meanwhile (by the window or another client) changes the
   project but not the running command; the result belongs to the old inputs, so the analysis shows `needs_update` afterwards.
@@ -104,7 +106,7 @@ with `feab_add_connection(kind='contact', slave, master, mu)`. `feab_summary` gi
 `max_contact_pressure_MPa` per step; the forces of the contact pairs are in `info.contacts`.
 
 Links: `feab_link_analysis(analysis, role, source)`, for example role `basis` to a modal analysis. The session solves the source first.
-Named meshes: `feab_add_mesh(name, copy_from, settings)`, `feab_set_mesh(mesh, settings)` (also the local refinement `spheres` and
+Named meshes: `feab_add_mesh(name, copy_from, settings)`, `feab_set_mesh(mesh, settings)` (also `cracks` = seam + quarter points, the local refinement `spheres` and
 `face_sizes`), `feab_set_analysis_mesh(analysis, mesh)`, `feab_list_meshes`, `feab_remove_mesh`. The setting `element` = "hex20" gives a structured hex20 / wedge15 mesh (every volume a block of 6 or 5 faces) used only by
 static, modal and nonlinear_static (in CalculiX); the other analyses and the tet10 post-processing refuse it. Element quality of a generated
 mesh: `feab_mesh_quality(mesh, per_element, worst)` (read-only; Jacobian ratio, radius ratio, dihedral angles: the counts below the
@@ -133,13 +135,15 @@ Bolt section forces in the response and time-integration analyses: `feab_bolt_cu
 `F_clamp` is the clamp force of the joint interface (> 0 = compression). The static clamp force of every joint plane, the
 VDI 2230 estimate and the opening indicator are in `feab_summary` (`info.bolts.clamp`). The bolt fields `clamp_min`,
 `slip_F_Q`, `mu_T`, `q_F`, `k_peak`, `k_random` and `clamp_phi` set the required clamp force and the separation check.
-Crack assessment (BS 7910 Option 1 FAD, critical size, Paris growth) on a path through the wall of a static result:
+Crack assessment (BS 7910 Option 1 FAD, critical size, Paris growth; optional module `feab-fracture`) on a path through the wall of a static result:
 `feab_crack_assessment(analysis, start, end, K_mat, a, c, geometry, crack, ...)`, `start` = the cracked surface. `geometry`
 'plate' (crack 'surface', 'embedded' with `d`, 'corner', 'through', 'edge' with `bending_restrained`, default free to
 bend), 'cylinder' (`Ri`, `location` inside / outside, `orientation` axial / circumferential; 'surface', 'through'), 'bar'
 (`D`; 'surface', 'circumferential'), 'hole' (`hole_radius`, `cracks` 1 / 2, `width`; 'through'); `weld_toe` with `weld_L`
 adds M_k to a surface crack. A size outside the validity range of the solution is an error that names the limit; the
-result gives `source` and the growth history. Table of solutions: `docs/methods/en/results.md#crack_assessment`.
+result gives `source` and the growth history. Table of solutions: `modules/feab-fracture/docs/assessment_en.md`.
+A crack that is part of the mesh (the same module): `feab_stress_intensity(analysis, start, end, direction,
+case, points, radius, contours)` gives J and K_I, K_II, K_III along a straight crack front: `modules/feab-fracture/docs/en.md`.
 Units: mm, N, t, s, MPa; heat in degC, W, W/m^2, W/(m K), J/(kg K).
 
 ### Summary of remaining commands
@@ -157,12 +161,14 @@ Units: mm, N, t, s, MPa; heat in degC, W, W/m^2, W/(m K), J/(kg K).
   `feab_path_results(analysis, start, end, ...)`, `feab_section_force(analysis, point, normal, ...)`,
   `feab_error_estimate(analysis, cases, top)`, `feab_envelope(analysis, field, over, kind, ...)`,
   `feab_export_results(analysis, path, format, case, step)`, `feab_report(analysis, path, lang, ...)`.
-- **Assessments**: `feab_margins(analysis, cases, ...)`, `feab_bolt_margins(analysis, cases, ...)`,
+- **Assessments**: `feab_margins(analysis, cases, ...)` and `feab_bolt_margins(analysis, cases, ...)` (module feab-space),
   `feab_plasticity_assessment(analysis, case, ...)`, `feab_sine_assessment(analysis, probe, case, ...)`,
   `feab_steel_check(analysis, cases, ...)`.
 - **Verification, studies and external solvers**: `feab_verification(cases, csv_path)`, `feab_reproducibility`,
   `feab_parametric_study(watch, parameters, mode, points, csv_path)`,
-  `feab_export_abaqus(analysis, path, modes)`, `feab_compare_abaqus(analysis, cpus, keep_files, tol)`.
+  `feab_export_ansys(analysis, path, modes)`, `feab_compare_ansys(analysis, folder, tol)` (module feab-ansys),
+  `feab_gmat_orbit(path, ...)` shows the orbit of a GMAT report and `feab_import_gmat(analysis, case, path, selections,
+  absorptivity, emissivity, attitude, ...)` makes an `orbit_load` from it (module feab-space).
 - **CalculiX decks and external runs**: `feab_export_calculix(analysis, path)` writes the deck of a nonlinear_static
   (or static) analysis as FEAB runs it (rigid faces as *EQUATION to REF / ROT nodes, the steps of `sequence`) and the map
   `<deck>.feabmap.json` (node numbering FEAB + 1, step end times, the REF / ROT node of every reference point);

@@ -22,7 +22,7 @@ import numpy as np
 
 from feab.analyses import _response as rsp
 from feab.analyses._response import (CONSTRAINTS, INHERIT_SUPPORTS, INPUTS, OPTIONAL_INPUTS, PHYSICS, PROBES,  # noqa: F401
-                                     TEXT_SETTINGS, attach)
+                                     SHELL_BASIS, TEXT_SETTINGS, attach, build)
 from feab.analyses.harmonic import _columns
 from feab.discrete import DiscreteModel
 from feab.kernel.recovery import von_mises
@@ -35,6 +35,19 @@ EXCITATIONS = frozenset({'shock_base'})   # base excitation features this analys
 SETTINGS: dict[str, float | str | None] = {"combination": "srss", "damping": 0.05, "base_case": ""}
 CHOICES = {"combination": ("srss", "cqc")}
 Results = ResponseResults
+
+
+def spectrum_at(table: np.ndarray, f: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(SRS at the frequencies f, mask of the f below the table). Above the table a mode follows the base: the value at the
+    highest frequency (ZPA). Below it the first slope of the table goes on in log-log, or its first value when the table
+    falls there (a mode without a value would drop out of the result)."""
+    x, y = np.log(table[:, 0]), np.log(np.maximum(table[:, 1], 1e-300))
+    lf = np.log(f)
+    out = np.exp(np.interp(lf, x, y))
+    low = lf < x[0] - 1e-12
+    if low.any() and len(x) > 1 and table[0, 1] > 0:
+        out[low] = np.exp(y[0] + max((y[1] - y[0]) / (x[1] - x[0]), 0.0) * (lf[low] - x[0]))
+    return out, low
 
 
 def cqc_rho(w: np.ndarray, zeta: float) -> np.ndarray:
@@ -54,6 +67,9 @@ def _combine(X: np.ndarray, rho: np.ndarray | None) -> np.ndarray:
 def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0) -> ResponseResults:
     s = {**SETTINGS, **dm.info.get("settings", {})}
     t0 = time.perf_counter()
+    if np.any(dm.g):
+        raise rsp.ResponseError("prescribed displacements are not used by a response spectrum analysis: hold the faces and "
+                                "use shock_base for a moving base")
     sysm = rsp.System(dm, mass=True)
     cols, forces, dirs, _ = _columns(dm, sysm.force_loads(), "srs")
     if forces:
@@ -63,12 +79,12 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     phi_r = sysm.basis(phi)                                               # the mode shapes in the unknowns
     p = phi_r.T @ L                                                       # (k, m) modal load per unit base acceleration
     R, plan = sysm.static_correction(L, phi_r, lam, p, budget_gb)
-    Sphi, SR = rsp.modal_stresses(dm, phi), rsp.modal_stresses(dm, R)
+    Sphi, SR = sysm.stresses(phi, phi_r), sysm.stresses(R, sysm.R_red)   # (ns, 6, k): shells top, bottom
     w = np.sqrt(lam)
     fj = w / (2 * np.pi)
     rho = cqc_rho(w, float(s["damping"])) if s["combination"] == "cqc" else None
     n, nc = len(dm.nodes), len(dm.case_names)
-    U2, S2 = np.zeros((3 * n, nc)), np.zeros((n, 6, nc))
+    U2, S2 = np.zeros((3 * n, nc)), np.zeros((sysm.layers * n, 6, nc))
     space = sysm.space
     nb = space.n_bolts
     if nb:
@@ -76,11 +92,18 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         B2 = np.zeros((nb, len(rsp.bd.COMPONENTS), nc))
     pr = Probes.of(dm)
     if pr is not None:
-        phi_p, R_p, Sphi_p, SR_p = pr.vectors(phi), pr.vectors(R), pr.nodal(Sphi), pr.nodal(SR)
+        phi_p, R_p, Sphi_p, SR_p = pr.vectors(phi), pr.vectors(R), pr.nodal(Sphi[:n]), pr.nodal(SR[:n])
         Pu2, Pa2, PS2 = np.zeros((len(pr), 3, nc)), np.zeros((len(pr), 3, nc)), np.zeros((len(pr), 6, nc))
+    below: list[str] = []
     for i, (k, e, _) in enumerate(cols):
         tb = np.asarray(e["table"], float)
-        sa = rsp.G * rsp.loglog(tb, fj)                                   # mm/s^2 at every mode
+        sg, low = spectrum_at(tb, fj)
+        sa = rsp.G * sg                                                   # mm/s^2 at every mode
+        low &= p[:, i] ** 2 > 1e-3 * (p[:, i] ** 2).sum()                 # only the modes that take part
+        if low.any():
+            below.append(f"case {dm.case_names[k]!r}: the SRS starts at {tb[0, 0]:g} Hz, above {int(low.sum())} excited mode(s) from "
+                         f"{fj[low].min():.4g} Hz; the table was extended down by its first slope: give the SRS from a lower "
+                         "frequency")
         q = np.abs(p[:, i]) * sa / lam                                    # peak modal displacement
         zpa = rsp.G * tb[-1, 1]
         Uj = phi * (np.sign(p[:, i]) * q)[None, :]                        # (3n, k) signed modal peaks
@@ -98,11 +121,11 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
             Pa2[:, :, k] += _combine(Aj, rho) ** 2 + miss ** 2
     U = np.sqrt(U2).reshape(n, 3, nc)
     S = np.sqrt(S2)
-    info = {"combination": s["combination"], "damping": float(s["damping"]), "modes": int(len(lam)), "warnings": rsp.mass_check(dm, dirs),
+    info = {"combination": s["combination"], "damping": float(s["damping"]), "modes": int(len(lam)), "warnings": rsp.mass_check(dm, dirs) + below,
             "dof": int(dm.ndof), "plan": plan, "times_s": {"total": round(time.perf_counter() - t0, 3)}}
     merge_info(info, dm.info)
     add_warnings(info, "static correction factor", sysm)
-    fields = {"u_mm": np.linalg.norm(U, axis=1), "von_mises_MPa": von_mises(S)}
+    fields = {"u_mm": np.linalg.norm(U, axis=1), "von_mises_MPa": sysm.worst(von_mises(S).T).T}
     probes = {}
     if pr is not None:
         PS = np.sqrt(PS2)

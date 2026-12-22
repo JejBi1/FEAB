@@ -119,6 +119,8 @@ def run_ccx(workdir: str | Path, job: str, *, exe: str | Path | None = None, thr
     threads = int(threads) if threads and threads > 0 else default_threads()
     env = ccx_env(threads, vi["threaded_spooles"])
     log = wd / f"{job}.log"
+    for ext in ("frd", "dat", "sta", "cvg"):             # of an older run: they must not pass for the result of this one
+        (wd / f"{job}.{ext}").unlink(missing_ok=True)
     stopped = ""
     t0 = time.perf_counter()
     with open(log, "w", encoding="latin-1", errors="replace") as lf:

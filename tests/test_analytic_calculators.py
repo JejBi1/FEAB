@@ -5,6 +5,7 @@ import math
 
 import pytest
 
+from feab import modules
 from feab.analytic import curved, registry, shapes
 from feab.app import CommandError, Session
 
@@ -25,10 +26,9 @@ def test_curved_tube_counts_the_hole():
 def test_calculator_kinds_describe_their_fields():
     s = Session()
     k = s.run("calculator_kinds")
-    assert set(k) == {"section", "beam", "continuous_beam", "curved_beam", "column", "ring", "bolt_joint", "bolt_group",
-                      "weld", "plate", "press_fit", "natural_frequency", "torsion_section", "helical_spring", "bonded_lap",
-                      "snap_fit", "friction", "damping", "key_spline", "pin", "rivet", "flange", "fatigue_life", "hardness",
-                      "shaft", "critical_speed", "rolling_bearing", "beam_torsion"}
+    assert {n for n in k if not modules.owner(registry.CALCULATORS[n].__module__)} == {
+        "section", "beam", "continuous_beam", "curved_beam", "column", "ring", "bolt_joint", "bolt_group", "weld", "plate",
+        "natural_frequency", "torsion_section", "damping", "beam_torsion"}
     assert k["beam"]["properties"]["E"]["unit"] == "MPa"
     assert k["beam"]["required"] == ["length", "E"]
     assert k["column"]["properties"]["curve"]["enum"] == ["a0", "a", "b", "c", "d"]

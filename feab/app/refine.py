@@ -48,7 +48,7 @@ def refine_hot_spots(self: Session, analysis: str, count: int = 3, radius: float
     picked = conv.pick_peaks(vm, X, count, radius)
     new = [{"center": [float(x) for x in X[i]], "radius": radius, "size": size} for i in picked]
     old = [] if replace else dump(ms.spheres)
-    self._put_mesh(target, load(MeshSettings, {**dump(ms), "spheres": old + new}, f"mesh {target}"))
+    self._put_mesh(target, load(MeshSettings, {**dump(ms), "spheres": old + new}, f"mesh {target}"), chosen=False)
     return {"mesh": target, "added": [{**sp, "node": i, "von_mises_MPa": float(vm[i])} for sp, i in zip(new, picked)],
             "spheres": len(old) + len(new),
             "note": "singular peaks (support edges, point loads, re-entrant edges) are not excluded"}
@@ -93,7 +93,7 @@ def convergence(self: Session, analysis: str, quantity: str = "max_von_mises", l
     try:
         for i in range(levels):
             d = conv.scale_mesh_settings(dump(ms0), ratio ** i, refine)
-            self._put_mesh(name, load(MeshSettings, d, f"mesh {name}"))
+            self._put_mesh(name, load(MeshSettings, d, f"mesh {name}"), chosen=False)
             t0 = time.perf_counter()
             self.solve(analysis)
             seconds = time.perf_counter() - t0
@@ -109,7 +109,7 @@ def convergence(self: Session, analysis: str, quantity: str = "max_von_mises", l
             if i == 0:
                 keep = ({n_: self._results[n_] for n_ in self.solve_order(analysis) if n_ in self._results}, mesh)
     finally:
-        self._put_mesh(name, ms0)
+        self._put_mesh(name, ms0, chosen=False)
         self._results, self._failed, self._meshes = saved
         self._dm_cache = None                          # the model of the finest level would keep its mesh alive
         if keep is not None:                           # the first level is the current mesh: keep its results
@@ -158,7 +158,7 @@ def adapt_mesh(self: Session, analysis: str, target: float = 0.05, cycles: int =
         picked = pick_peaks(ind, cen, int(spheres), 2.0 * float(np.median(h)))
         ms = self.project.mesh_settings(a.mesh)
         new = [{"center": [float(x) for x in cen[e]], "radius": 2.0 * float(h[e]), "size": float(factor * h[e])} for e in picked]
-        self._put_mesh(a.mesh, load(MeshSettings, {**dump(ms), "spheres": dump(ms.spheres) + new}, f"mesh {a.mesh}"))
+        self._put_mesh(a.mesh, load(MeshSettings, {**dump(ms), "spheres": dump(ms.spheres) + new}, f"mesh {a.mesh}"), chosen=False)
         added += len(new)
     return {"analysis": analysis, "target": target, "reached": rows[-1]["eta"] <= target, "cycles": rows,
             "spheres_added": added, "mesh": a.mesh}

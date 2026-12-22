@@ -23,12 +23,16 @@ def _model(self: Session, analysis: str, cmd: str, solve: bool):
         raise CommandError(f"{cmd}: no Nastran export / comparison for {a.type!r} yet ({', '.join(SOL)})")
     if a.links and SOL[a.type] not in ("frequency", "random"):
         raise CommandError(f"{cmd}: an analysis with linked inputs (prestress) is not exported yet")
-    if solve:
-        self.solve(analysis)
-    else:
-        for name in self.solve_order(analysis)[:-1]:            # the sources (a heat analysis of a temperature field)
-            self._solve_one(name)
-    return a, self._discrete(a), (self.results(analysis) if solve else None)
+    return a, *self.discrete_model(analysis, solve)
+
+
+def _tables_used(self: Session, analysis: str, dm) -> bool:
+    """The temperature tables of the materials change the model: a temperature change, or the setting material_temperature
+    of the analysis or of its sources. A table alone (no temperature anywhere) leaves the constants of the material."""
+    if not dm.info.get("temperature_tables"):
+        return False
+    chain = (self.project.analysis(n) for n in self.solve_order(analysis))
+    return "T_ref" in dm.arrays or any(str(a.settings.get("material_temperature", "")).strip() for a in chain)
 
 
 @command
@@ -44,6 +48,10 @@ def export_bdf(self: Session, analysis: str, path: str, modes: int = 0, grid_for
     section forces of compare_op2). The deck asks for the mass properties (PARAM GRDPNT 0). Returns what was written."""
     import feab_nastran as nastran
     a, dm, _ = _model(self, analysis, "export_bdf", solve=False)
+    for used, what in ((_tables_used(self, analysis, dm), "temperature-dependent materials"),
+                       (bool(dm.info.get("contacts")), "contacts")):
+        if used:                                               # the deck would hold another model without a word
+            raise CommandError(f"export_bdf: not written to the bulk data file yet: {what}")
     if SOL[a.type] == "modal" and modes <= 0:
         modes = int(float(a.settings.get("modes", 10))) + (0 if dm.fixed.any() else 6)
     p = Path(path)

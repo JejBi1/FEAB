@@ -37,6 +37,7 @@ def solve_project(project, analysis, settings: dict, inputs: dict | None = None,
         _frame.factor(sys_, dK, budget_gb).release()       # a held frame must be stable: else the mechanism with its node
     k_scale = float((Upper(sys_.n, sys_.indptr, sys_.indices, sys_.data(sys_.Kg, None, sys_.ks)).d / M.d).max())
     modes = _eigen.modal_modes(K, M, sys_.n, sys_.indptr, sys_.indices, dK, dM, want, free_body=free_body, rigid_scale=k_scale,
+                               rigid_motions=sys_.rigid_motions(),
                                dense_limit=DENSE_LIMIT, budget_gb=budget_gb)     # the rigid limit without the spin penalty
     lam, vecs, rigid = modes.lam, modes.vecs, modes.rigid
     Rf = sys_.rigid_motions()

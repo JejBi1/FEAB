@@ -48,11 +48,13 @@ Běh:
   `feab_cancel` úlohu zastaví (analýza ukazuje `needs_update`, ne `failed`). Úloha delší než 60 s, jejíž projekt má soubor,
   uloží aktuální výsledky do `<projekt>.feabres` (`feab_load_results` po restartu serveru). Ukončení serveru ukončí
   výpočetní proces i s podřízenými procesy (i běžící ccx).
+- Stejně na pozadí běží `feab_convergence`, `feab_parametric_study`, `feab_adapt_mesh`, `feab_cross_check` a
+  `feab_verification`. Jejich výsledek je po doběhnutí v `feab_status` (`job.result`); `feab_cancel` zastaví celou studii.
 - Příkazy jen pro čtení dostanou odpověď i během dlouhého příkazu: `status`, `state`, `project_graph`, `summary`,
   `analysis_types`, `feature_kinds`, `calculator_kinds`, `calculate`, `list_materials` (a `feab_schema`). Registr je označuje
   (`@command(readonly=True)`) a jejich nástroje mají nápovědu MCP `readOnlyHint`. Nový příkaz jen pro čtení potřebuje jen označení.
-  Výjimka je `feab_convergence`: po dobu běhu vkládá do projektu jemnější nastavení sítě, takže i volání jen pro čtení dostane
-  v té době chybu `busy`.
+  Výjimka jsou `feab_convergence` a `feab_parametric_study`: po dobu běhu vkládají do projektu dočasné hodnoty, takže i volání
+  jen pro čtení dostane v té době chybu `busy`. Odpoví jen `feab_status` (pouze úloha) a `feab_cancel`.
 - `feab_solve`, `feab_mesh`, `feab_cross_check`, `feab_export_bdf`, `feab_compare_op2`, `feab_assess_bolts` a `feab_assess_welds`
   pracují s kopií projektu pořízenou při spuštění příkazu. Úprava provedená mezitím (oknem nebo jiným klientem) změní projekt,
   ale ne běžící příkaz; výsledek patří ke starým vstupům, takže analýza potom ukazuje `needs_update`.
@@ -103,7 +105,7 @@ Nelineární statika (typ `nonlinear_static`, řeší CalculiX): zpevnění mate
 a `max_contact_pressure_MPa`; síly kontaktních dvojic jsou v `info.contacts`.
 
 Vazby: `feab_link_analysis(analysis, role, source)`, například role `basis` na modální analýzu. Sezení vyřeší zdroj jako první.
-Pojmenované sítě: `feab_add_mesh(name, copy_from, settings)`, `feab_set_mesh(mesh, settings)` (také místní zjemnění `spheres`
+Pojmenované sítě: `feab_add_mesh(name, copy_from, settings)`, `feab_set_mesh(mesh, settings)` (také `cracks` = šev a čtvrtinové uzly, místní zjemnění `spheres`
 a `face_sizes`), `feab_set_analysis_mesh(analysis, mesh)`, `feab_list_meshes`, `feab_remove_mesh`. Nastavení `element` = "hex20" dá strukturovanou síť hex20 / wedge15 (každý objem blok se 6 nebo 5 stěnami), kterou berou jen
 static, modal a nonlinear_static (v CalculiXu); ostatní analýzy a vyhodnocení pro tet10 ji odmítnou. Kvalita prvků
 vygenerované sítě: `feab_mesh_quality(mesh, per_element, worst)` (jen čte; poměr Jacobiánů, poměr poloměrů, úhly mezi stěnami:
@@ -132,13 +134,15 @@ Vnitřní síly šroubů v analýzách odezvy a v časových integracích: `feab
 `F_clamp` je svěrná síla ve stykové ploše spoje (> 0 = tlak). Statická svěrná síla každé roviny spoje, odhad podle VDI 2230
 a ukazatel rozevření jsou ve `feab_summary` (`info.bolts.clamp`). Pole šroubu `clamp_min`, `slip_F_Q`, `mu_T`, `q_F`,
 `k_peak`, `k_random` a `clamp_phi` určují potřebnou svěrnou sílu a kontrolu oddělení.
-Posouzení trhliny (BS 7910 FAD varianta 1, kritická velikost, Parisův růst) na dráze přes stěnu statického výsledku:
+Posouzení trhliny (BS 7910 FAD varianta 1, kritická velikost, Parisův růst; volitelný modul `feab-fracture`) na dráze přes stěnu statického výsledku:
 `feab_crack_assessment(analysis, start, end, K_mat, a, c, geometry, crack, ...)`, `start` = povrch s trhlinou. `geometry`
 'plate' (trhlina 'surface', 'embedded' s `d`, 'corner', 'through', 'edge' s `bending_restrained`, výchozí volná
 v ohybu), 'cylinder' (`Ri`, `location` inside / outside, `orientation` axial / circumferential; 'surface', 'through'),
 'bar' (`D`; 'surface', 'circumferential'), 'hole' (`hole_radius`, `cracks` 1 / 2, `width`; 'through'); `weld_toe`
 s `weld_L` přidá povrchové trhlině M_k. Rozměr mimo oblast platnosti řešení je chyba, která mez pojmenuje; výsledek
-uvádí `source` a historii růstu. Tabulka řešení: `docs/methods/cs/results.md#crack_assessment`.
+uvádí `source` a historii růstu. Tabulka řešení: `modules/feab-fracture/docs/assessment_cs.md`.
+Trhlina, která je v síti (stejný modul): `feab_stress_intensity(analysis, start, end, direction, case, points,
+radius, contours)` dá J a K_I, K_II, K_III podél rovného čela trhliny. Popis: `modules/feab-fracture/docs/cs.md`.
 Jednotky: mm, N, t, s, MPa; teplo ve °C, W, W/m^2, W/(m K), J/(kg K).
 
 ### Přehled dalších příkazů
@@ -156,12 +160,14 @@ Jednotky: mm, N, t, s, MPa; teplo ve °C, W, W/m^2, W/(m K), J/(kg K).
   `feab_path_results(analysis, start, end, ...)`, `feab_section_force(analysis, point, normal, ...)`,
   `feab_error_estimate(analysis, cases, top)`, `feab_envelope(analysis, field, over, kind, ...)`,
   `feab_export_results(analysis, path, format, case, step)`, `feab_report(analysis, path, lang, ...)`.
-- **Posudky**: `feab_margins(analysis, cases, ...)`, `feab_bolt_margins(analysis, cases, ...)`,
+- **Posudky**: `feab_margins(analysis, cases, ...)` a `feab_bolt_margins(analysis, cases, ...)` (modul feab-space),
   `feab_plasticity_assessment(analysis, case, ...)`, `feab_sine_assessment(analysis, probe, case, ...)`,
   `feab_steel_check(analysis, cases, ...)`.
 - **Ověření, studie a externí řešiče**: `feab_verification(cases, csv_path)`, `feab_reproducibility`,
   `feab_parametric_study(watch, parameters, mode, points, csv_path)`,
-  `feab_export_abaqus(analysis, path, modes)`, `feab_compare_abaqus(analysis, cpus, keep_files, tol)`.
+  `feab_export_ansys(analysis, path, modes)`, `feab_compare_ansys(analysis, folder, tol)` (modul feab-ansys),
+  `feab_gmat_orbit(path, ...)` ukáže dráhu z reportu GMATu a `feab_import_gmat(analysis, case, path, selections, absorptivity,
+  emissivity, attitude, ...)` z ní vytvoří zatížení `orbit_load` (modul feab-space).
 - **Decky CalculiX a externí běhy**: `feab_export_calculix(analysis, path)` zapíše deck analýzy nonlinear_static (nebo
   static) tak, jak ho FEAB spouští (tuhé plochy jako *EQUATION k uzlům REF / ROT, kroky podle `sequence`), a mapu
   `<deck>.feabmap.json` (číslování uzlů FEAB + 1, časy konců kroků, uzly REF / ROT každého referenčního bodu);

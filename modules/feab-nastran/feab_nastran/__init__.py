@@ -5,13 +5,20 @@ The BDF writer needs nothing but numpy. Reading an OP2 needs the package pyNastr
 `op2` when a file is read, and a clear message names the install command when it is missing.
 
 Modules: `bdf` (writer), `shell` (the shell deck), `response` (the frequency response deck), `extras` (the parts outside the mesh), `op2` (reader, node matching), `comparison` (static and
-modal comparison), `run` (MYSTRAN as a separate process), `commands` (the session commands, loaded by FEAB through the
-entry point group `feab.modules`). The names below are imported on first use (PEP 562), so loading the commands at the
+modal comparison), `run` (MYSTRAN as a separate process), `commands` (the session commands). The names below are imported on first use (PEP 562), so loading the commands at the
 start of FEAB imports nothing heavy.
-"""
+
+`MODULE` describes the module for FEAB (`feab.modules`), `window` its tools in the window."""
 from __future__ import annotations
 
 import importlib
+
+from feab.modules import Module
+
+MODULE = Module(name="feab-nastran", title="Nastran: export of the bulk data, comparison with an OP2 file, MYSTRAN runs",
+                titles={"cs": "Nastran: export vstupu BDF, porovnání se souborem OP2, výpočty v MYSTRAN"},
+                commands=("feab_nastran.commands",),
+                window="feab_nastran.window")
 
 _WHERE = {"BdfError": "bdf", "real16": "bdf", "text": "bdf", "write_bdf": "bdf",
           "TOLERANCES": "comparison", "compare": "comparison", "compare_modal": "comparison", "compare_static": "comparison",

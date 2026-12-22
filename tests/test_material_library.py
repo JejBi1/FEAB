@@ -170,3 +170,16 @@ def test_the_czech_steels_with_their_states():
         assert st["state_text"]["cs"] and st["state_text"]["en"] and m["source"]
         assert m["props"]["Rm"] > 0 and 0 <= m["props"]["Re"] <= m["props"]["Rm"] <= 2500, m["id"]
         assert st["related"] == "" or st["related"] in {x["id"] for x in ENTRIES}
+
+
+def test_czech_steels_with_their_own_physical_data():
+    """The manganese, the chromium cast and the duplex steels do not take E, alpha, k of 1.4301."""
+    from feab.model.library import library_material
+    get = lambda key: {**library_material(key)["props"], "source": library_material(key)["source"]}
+    for key in ("ČSN 17 618.9", "ČSN 42 2920.4", "ČSN 42 2921.4"):          # BÖHLER K700 (1.3401)
+        m = get(key)
+        assert (m["E"], m["alpha"], m["k"], m["rho"], m["cp"]) == (190000, 1.82e-5, 13, 7.9e-9, 500) and "K700" in m["source"]
+    for key in ("ČSN 42 2904.5", "ČSN 42 2905.5", "ČSN 42 2906.5"):          # 13 % Cr, martensitic: as 1.4021
+        assert get(key)["k"] == 30 and get(key)["alpha"] == 1.05e-5
+    assert get("ČSN 42 2911.2")["alpha"] == 1e-5 and get("ČSN 42 2914.2")["k"] == 18
+    assert get("ČSN 42 2943.4")["alpha"] == 1.3e-5 and get("ČSN 42 2931.4")["alpha"] == 1.6e-5

@@ -8,6 +8,9 @@ base class `Feature` accept any registered feature of the allowed domain.
 """
 from __future__ import annotations
 
+import contextlib
+import contextvars
+import copy
 import dataclasses as dc
 import functools
 import math
@@ -38,10 +41,35 @@ class Feature:
     DOMAIN = ""
     TITLE = ""
     PHYSICS = ""
+    ON_FACES = False           # a load that acts on faces (the setup check looks for held faces); set by a kind that wants it
 
     def sources(self) -> list[str]:
         """Names of the analyses whose results this feature reads (links between analyses)."""
         return []
+
+
+@dc.dataclass
+class InactiveFeature(Feature):
+    """A feature of a project whose kind is not registered here (its optional module is not installed or switched off): the data
+    as they were in the file. It is shown, saved back unchanged and can be removed; an analysis that has one is not solved."""
+
+    data: dict[str, Any]
+
+    def __post_init__(self):
+        self.KIND = self.TITLE = self.data["kind"]
+
+
+_KEEP_UNKNOWN: contextvars.ContextVar[bool] = contextvars.ContextVar("keep_unknown", default=False)
+
+
+@contextlib.contextmanager
+def keep_unknown_features():
+    """Inside: `load` keeps a feature of an unknown kind as an `InactiveFeature` (opening a project). Outside it is an error."""
+    token = _KEEP_UNKNOWN.set(True)
+    try:
+        yield
+    finally:
+        _KEEP_UNKNOWN.reset(token)
 
 
 DOMAINS = ("support", "load", "connection", "tool")
@@ -201,6 +229,8 @@ def load_feature(data: Any, path: str = "", domain: str | None = None) -> Featur
     plugins.load()
     cls = REGISTRY.get(data["kind"])
     if cls is None or (domain is not None and cls.DOMAIN != domain):
+        if cls is None and isinstance(data["kind"], str) and data["kind"] and _KEEP_UNKNOWN.get():
+            return InactiveFeature(copy.deepcopy(data))
         known = features(domain)
         where = f" in {domain}" if domain else ""
         raise SchemaError(f"{path}: unknown feature kind {data['kind']!r}{where} (known: {', '.join(sorted(known))})")
@@ -209,6 +239,8 @@ def load_feature(data: Any, path: str = "", domain: str | None = None) -> Featur
 
 def dump(obj: Any) -> Any:
     """JSON data of an object (dataclasses, features, lists, tuples)."""
+    if isinstance(obj, InactiveFeature):
+        return copy.deepcopy(obj.data)
     if isinstance(obj, Feature):
         return {"kind": obj.KIND, **{f.name: dump(getattr(obj, f.name)) for f in dc.fields(obj)}}
     if dc.is_dataclass(obj) and not isinstance(obj, type):

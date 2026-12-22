@@ -20,6 +20,20 @@ The window has six areas:
    detached into its own window or hidden and restored from the **View** menu.
 6. **Status bar** at the bottom: messages, job status and a **Cancel** button while meshing or solving.
 
+**Typing numbers:** a decimal comma works like a decimal point (`2,5` = `2.5`). In a list of numbers separate values with a
+comma by semicolons (`0,5; 1,5`); a text with two meanings is refused. A value out of the allowed range is not changed, it is
+marked in red.
+
+**Edits without Apply:** when you change a form in the panel **Inspector** and select another item, the changes are not lost.
+They wait with their item and the status bar says so. A solve does not use them and warns about them before it starts.
+
+**While a job runs** the tree, the schematic, the menus that change the project and the open tool windows are locked. Long
+tools (convergence, adaptive refinement, parametric study, verification, cross-check) run in the background; the progress and
+**Cancel** are in the status bar.
+
+**The default material** of all parts is set after a click on the group **Parts** of the tree. An empty material of a part takes
+its own assignment away. Delete a **link** between analyses in the tree with `Delete` or from the context menu.
+
 ## Analysis schematic
 
 ![Analysis schematic](../images/en/window_schematic.png)
@@ -77,13 +91,17 @@ In the **Results** phase the **Result Display** dock and the bottom **Results** 
 - **Section**: opens the **Section plane** bar below the viewport header with axis choice (**X**, **Y**, **Z**), **Flip**
   and a position slider.
 - **Compare**: splits the 3D area into two views side by side. In the second view you choose another analysis or load case
-  (**Compare with**); both views share the camera and the colour scale.
+  (**Compare with**); both views share the camera and the colour scale. With time results the second
+  view shows the nearest output time.
+- **Probe** reads the values at the time on screen. At the interface of two materials the probe gives the stress of one part,
+  the picture the mean of both; the label of the probe says so there.
 
 ## File, Edit, View and Help menus
 
 - **File**: **New** (`Ctrl+N`), **Open...** (`Ctrl+O`), **Open Recent**, **Save** (`Ctrl+S`), **Save As...** (`Ctrl+Shift+S`),
   **Import STEP...**, **Replace Geometry (STEP)...**, **Pack for Another Computer...**, **Save Results...**, **Load Results...**,
-  **Start page** and exports:
+  **Start page** and exports (the project file holds no results; the window asks before it closes with unsaved results that took
+  more than 30 s to compute):
   - **Screenshot (PNG)...** – saves the 3D view with legend and labels,
   - **Animation (GIF)...** – saves an animation to GIF or numbered PNG frames,
   - **Results (CSV)...** – exports result tables to CSV,

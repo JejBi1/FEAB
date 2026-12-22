@@ -62,12 +62,12 @@ Rigid modes of a free body are left out. The static correction uses one factor o
 One modal analysis serves several response analyses. A change of the modal analysis (modes, mesh, material) makes the responses out of date through the cache key.
 
 ### Internal procedure
-- Role `basis`, type `modal` (`INPUTS = {"basis": "modal"}`); command `link_analysis(analysis, "basis", source)`.
+- Role `basis`, type `modal` or `shell_modal` (`INPUTS = {"basis": "modal | shell_modal"}`; [shells: shell_response](shells.md#shell_response)); command `link_analysis(analysis, "basis", source)`.
 - The info of the result records the number of modes, f_max and the effective masses of the basis.
 - The basis must belong to the same mesh; another named mesh is refused ([mesh_transfer](#mesh_transfer)).
 
 ### Checks
-- The link must point to a modal analysis (also not a shell_modal one). Every link is checked against the type that its
+- The link must point to a `modal` or `shell_modal` analysis. Every link is checked against the type that its
   input names (`INPUTS`), at `link_analysis` and again before the solve (a project file can hold any link).
 - The basis must have no displacement on the DOFs that the response analysis holds (the same supports).
 - Warning below 90 % of the mass in an excited direction.
@@ -75,7 +75,7 @@ One modal analysis serves several response analyses. A change of the modal analy
 ### Validation
 `tests/test_response.py::test_links_are_checked` (a missing link "needs a link basis", an unknown role "no input");
 `test_project_graph_for_the_window` (the link Modal -> H with role basis in the project graph);
-`tests/test_session.py::test_a_link_needs_a_source_of_the_named_type` (a static and a shell_modal source are refused).
+`tests/test_session.py::test_a_link_needs_a_source_of_the_named_type` (a static and a twod_modal source are refused).
 
 ### Sources
 1. R. E. Cornwell, R. R. Craig, C. P. Johnson: On the application of the mode-acceleration method to structural engineering problems. Earthquake Engineering and Structural Dynamics 11 (5), 679-688, 1983.

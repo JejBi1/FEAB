@@ -65,6 +65,17 @@ def test_refusals_and_core_only(tmp_path):
     assert inst.plan(tmp_path, [], [], False)["commands"][2][-1] == str(ROOT)
 
 
+def test_the_modules_of_an_installation():
+    """The default modules, more of them, one alone; every one exists and is the choice of the offline setup too."""
+    assert inst.chosen_modules("") == list(inst.DEFAULT_MODULES)
+    assert inst.chosen_modules("nastran, feab-space") == [*inst.DEFAULT_MODULES, "nastran"]
+    assert inst.chosen_modules("none") == [] and inst.chosen_modules("none,fatigue") == ["fatigue"]
+    assert all((ROOT / "modules" / f"feab-{m}" / "pyproject.toml").is_file() for m in inst.DEFAULT_MODULES)
+    text = (ROOT / "installer" / "build_exe.py").read_text(encoding="utf-8")
+    line = next(x for x in text.splitlines() if x.startswith("MODULES = "))
+    assert eval(line.partition("=")[2].partition("#")[0]) == tuple(f"feab-{m}" for m in inst.DEFAULT_MODULES)
+
+
 def test_dry_run_changes_nothing(tmp_path, capsys, monkeypatch):
     monkeypatch.setenv("DISPLAY", ":0")                   # a desktop: the window is a default extra on Linux too
     target = tmp_path / "x"
@@ -258,3 +269,27 @@ def test_optional_calculix_download_and_sha256(tmp_path):
     with pytest.raises(RuntimeError, match="SHA-256"):
         inst.install_calculix(tmp_path / "bad", url=zpath.as_uri(), expected_sha256="0" * 64)
 
+
+
+def test_linux_setup_header_and_modes(tmp_path):
+    """The .run file: the fields of the script are filled in, LINES is the line of the archive, glibc from the wheel tags."""
+    import re
+    sys.path.insert(0, str(ROOT / "installer"))
+    try:
+        import build_linux as bl
+    finally:
+        sys.path.pop(0)
+    raw = (ROOT / "installer" / "linux_setup.sh").read_text(encoding="utf-8")
+    head = bl.header(raw, {"VERSION": "1", "COMMIT": "abc", "GLIBC": "2.28", "SIZE_MB": "9", "SHA256": "0" * 64}).decode("utf-8")
+    assert head.startswith("#!") and "\r" not in head and not re.search("@[A-Z0-9_]+@", head)
+    line = int(re.search(r"tail -n .(\d+)", head).group(1))
+    assert (head + "ARCHIVE").split("\n", line - 1)[-1] == "ARCHIVE"
+    for i, tags in enumerate(("manylinux_2_17_x86_64", "manylinux_2_34_x86_64.manylinux_2_28_x86_64", "any")):
+        (tmp_path / f"w{i}.dist-info").mkdir()
+        (tmp_path / f"w{i}.dist-info" / "WHEEL").write_text(f"Tag: cp311-cp311-{tags}")
+    assert bl.glibc_of(tmp_path) == "2.28"
+    elf = bytes([127]) + b"ELF"
+    for name, data, mode in (("feab-ui", b"#!sh", True), ("libx.so", elf, True), ("a.py", b"#!python", False), ("b", b"", False)):
+        (tmp_path / name).write_bytes(data)
+        assert bl.executable(tmp_path / name) == mode
+    assert f"{bl.LIB}/test/*" in bl.TRIM and bl.PYTHON_VERSION == bl.bx.PYTHON_VERSION

@@ -432,7 +432,7 @@ def test_legend_controls_reach_the_view(quick):
     assert sc.legend_opts["bands"] == 6 and sc.legend_opts["minmax"] is True and sc.undef_actor.GetVisibility()
     w.set_phase("results")                                                   # the ribbon offers what a static result takes
     rb = w.ribbon.buttons
-    assert rb["margins"].isEnabled() and rb["hotspots"].isEnabled() and rb["animation"].isEnabled()
+    assert rb["assess_welds"].isEnabled() and rb["hotspots"].isEnabled() and rb["animation"].isEnabled()
     assert not rb["steel_check"].isEnabled() and "frame" in rb["steel_check"].toolTip()
     assert not rb["sine_assessment"].isEnabled()
     w.cmb_cmap.setCurrentIndex(w.cmb_cmap.findData("viridis"))
@@ -667,6 +667,47 @@ def test_phases_schematic_theme_and_floating_docks(qapp, tmp_path, messages):
     w._open_windows[0].close()
     w.close()
     sess.close()
+
+
+def test_schematic_rows_open_the_model_without_the_result(quick, monkeypatch):
+    """Clicks in the schematic of a solved project of boxes: geometry and materials open on the plain model (no import
+    dialog), the results come back with their row or phase, another analysis does not show the result of the first."""
+    from PySide6.QtTest import QTest
+    w = quick
+    monkeypatch.setattr(w, "import_step_dialog", lambda: pytest.fail("the project has a geometry"))
+    _solved(w)
+    w.session.run("add_analysis", name="Modes", type="modal", modes=3)
+    w.refresh_all()
+    assert w.cmb_color.currentData() == "Result"
+
+    def click(pick) -> None:
+        w.set_phase("schematic")
+        w.schematic.grab()                                                   # paints now: the rows get their places
+        QTest.mouseClick(w.schematic, Qt.MouseButton.LeftButton, pos=pick(w.schematic).center().toPoint())
+
+    def model_row(what):
+        return lambda s: next(r for r, k, _ in s._model_rows if k == what)
+
+    def card_row(name, row):
+        return lambda s: next(r for r, n, k in s._hitboxes if (n, k) == (name, row))
+
+    click(model_row("geometry"))
+    assert w._phase == "model" and w.inspector.current == ("geometry", "") and w.cmb_color.currentData() == "Part"
+    w.set_phase("results")
+    assert w.cmb_color.currentData() == "Result"
+    click(model_row("materials"))
+    first = w.session.project_data().materials[0].name
+    assert w._phase == "model" and w.inspector.current == ("material", first) and w.cmb_color.currentData() == "Part"
+    click(card_row("Static", "results"))
+    assert w._phase == "results" and w.cmb_color.currentData() == "Result"
+    click(card_row("Static", "geometry"))
+    assert w._phase == "model" and w.inspector.current == ("geometry", "") and w.cmb_color.currentData() == "Part"
+    click(card_row("Static", "setup"))
+    assert w._phase == "setup" and w.inspector.current == ("analysis", "Static")
+    click(card_row("Modes", "results"))
+    assert w._current_analysis_name() == "Modes" and w._shown is None and w.cmb_color.currentData() == "Part"
+    w.schematic._set_hover(w.schematic._model_rows[0][0])
+    assert w.schematic.cursor().shape() == Qt.CursorShape.PointingHandCursor
 
 
 def test_material_library_window(qapp, tmp_path, messages):

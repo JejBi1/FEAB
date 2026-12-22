@@ -186,3 +186,22 @@ def test_word_document(solved):
     assert doc.count("<w:drawing>") == len(pngs) and 'w:val="Heading1"' in doc and "<w:tbl>" in doc
     for label in ("Zpráva o výpočtu FEAB", "1  ", "Reakce a rovnováha", "S235", "Reprodukovatelnost"):
         assert label in doc, label
+
+
+def test_the_report_of_a_shell_has_its_reactions_and_unknowns(tmp_path):
+    """Six unknowns per node and the reactions with moments; an equilibrium nobody checked is not called balanced or not."""
+    from tests.test_shell_beams import session
+    s = session(tmp_path, "occ.addRectangle(0, 0, 0, 40, 10)", 5.0, 1.0)
+    s.run("add_analysis", name="A", type="shell_static")
+    s.run("add_support", analysis="A", kind="shell_support", selection="Root", type="fixed")
+    s.run("add_load", analysis="A", case="G", kind="shell_acceleration")
+    s.run("solve", analysis="A")
+    h = text(s.run("report", analysis="A", path=str(tmp_path / "r.html"), lang="en", images=False)["html"])
+    r = s.results("A").reactions["G"]["Root"]
+    assert "My [N mm]" in h and data.fmt(r[2]) in h and data.fmt(r[4]) in h and "balanced" in h
+    n = s.mesh_object().n_nodes
+    assert f"{6 * n}" in h and f">{3 * n}<" not in h
+    s.results("A").equilibrium = {"G": None}
+    h = text(s.run("report", analysis="A", path=str(tmp_path / "r2.html"), lang="en", images=False)["html"])
+    assert "not checked" in h and "NOT balanced" not in h
+    s.close()

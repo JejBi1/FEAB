@@ -33,6 +33,8 @@ import numpy as np
 from feab.mesh.small import inv2
 
 DRILL_PENALTY = 1.0                      # gamma of the drilling penalty (x G t A; Hughes and Brezzi: gamma = G)
+DRILL_CORNER = 1e-4      # share of that penalty taken at every facet corner by itself: the facet means alone leave two drilling
+                         # patterns (1, -1, 0 on a mesh whose nodes take three colours: a regular one) without stiffness
 # 3-point rule (area coordinates of the mid-sides, weight 1/3 of the area): exact for quadratic integrands
 G3 = (np.array([[0.5, 0.0], [0.5, 0.5], [0.0, 0.5]]), np.full(3, 1.0 / 3.0))
 TRI6_SUB = np.array([[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]])    # the four facets of a tri6 (corners 0 1 2, mid 3 4 5)
@@ -215,7 +217,35 @@ def element_K(X6: np.ndarray, ABD: np.ndarray, G_t: np.ndarray, ref: np.ndarray 
         for c in range(3):
             p[:, 6 * sub[c] + 3:6 * sub[c] + 6] += Rb[:, 2] / 3.0
         K += (DRILL_PENALTY * G_t * area)[:, None, None] * (p[:, :, None] * p[:, None, :])
+        for c in range(3):
+            p = np.zeros((n, 36))
+            p[:, TRANS] = -_rotation_row(Xp, *pr[c], Rb)
+            p[:, 6 * sub[c] + 3:6 * sub[c] + 6] = Rb[:, 2]
+            K += (DRILL_CORNER * DRILL_PENALTY * G_t * area / 3)[:, None, None] * (p[:, :, None] * p[:, None, :])
     return K, axes
+
+
+def thermal_load(X6: np.ndarray, NM: np.ndarray, dT: np.ndarray, axes: np.ndarray) -> np.ndarray:
+    """(n, 36, nc) nodal loads int B^T (N_T, M_T) dT dA of tri6 elements: `NM` (n, 6) = the section forces and moments per
+    kelvin of a hindered expansion (element axes, about the reference surface), dT (n, 6, nc) = the nodal temperature
+    changes; the points and the B matrices are those of `element_K`."""
+    from feab.kernel.elements import tri6_N
+    out = np.zeros((len(X6), 36, dT.shape[2]))
+    Rb = axes[:, 0]
+    Xp = projected(X6, Rb)
+    for f, sub in enumerate(TRI6_SUB):
+        R = axes[:, f + 1]
+        xy = local_xy(X6[:, sub], R)
+        _, area = _jac(xy)
+        corner = (6 * sub[:, None] + np.arange(6)[None, :]).ravel()
+        pr = TRI6_PARAM[sub]
+        for (l2, l3), w in zip(*G3):
+            r, s = (1 - l2 - l3) * pr[0] + l2 * pr[1] + l3 * pr[2]
+            fe = np.zeros((len(X6), 36))
+            fe[:, TRANS] = np.einsum("nij,ni->nj", membrane_B(Xp, r, s, Rb), NM[:, :3])
+            fe[:, corner] += np.einsum("nij,ni->nj", _bending_B(dkt_B(xy, l2, l3), R), NM[:, 3:])
+            out += (w * area)[:, None, None] * fe[:, :, None] * np.einsum("a,nac->nc", tri6_N(r, s), dT)[:, None, :]
+    return out
 
 
 def element_strains(X6: np.ndarray, U: np.ndarray, axes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

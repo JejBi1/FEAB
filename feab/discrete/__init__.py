@@ -31,6 +31,8 @@ class DiscretizationError(ValueError):
     pass
 
 
+MASS_LOAD_TEXT = ("analysis {name!r} ({type}), case {case!r}: the load {kind!r} follows the mass, and the design changes the mass: "
+                  "the force of the full solid would be wrong. Give the loads that the layout carries as forces")
 CAPABILITIES: dict[str, frozenset[str]] = {}     # analysis type -> its capabilities; `feab.analyses` fills it when it is imported
 
 
@@ -182,6 +184,40 @@ def selection_face_ids(sel: Selection, mesh: Mesh) -> list[int]:
     return sorted({int(f) for f in face_id[selection_tris(sel, mesh)]}) if len(face_id) else []
 
 
+def shell_part_ids(mesh: Mesh) -> np.ndarray:
+    """Part numbers of the shell parts of a mesh: parts of its faces without a solid element."""
+    ids = np.setdiff1d(np.unique(mesh.tri_parts[:, 0]), np.unique(mesh.element_part))
+    return ids[ids >= 0]
+
+
+@dc.dataclass
+class ShellSections:
+    """The thin parts of a thermal model: their tri6 faces, the part of each and the thickness of each [mm]."""
+    tris: np.ndarray             # (m, 6)
+    part: np.ndarray             # (m,)
+    t: np.ndarray                # (m,)
+    names: list[str]
+
+
+def shell_sections(project: Project, mesh: Mesh) -> ShellSections | None:
+    """The shell parts with their thickness (set_shell_thickness, or the sum of the plies of set_shell_layup); None without."""
+    ids = shell_part_ids(mesh)
+    if not len(ids):
+        return None
+    t_part = np.zeros(len(mesh.part_names))
+    for i in ids:
+        name = mesh.part_names[i]
+        t_part[i] = project.shell_layups[name].thickness if name in project.shell_layups else project.shell_thickness.get(name, 0.0)
+        if not t_part[i] > 0:
+            raise DiscretizationError(f"part {name!r} has no shell thickness (command set_shell_thickness or set_shell_layup)")
+    on = np.isin(mesh.tri_parts[:, 0], ids)
+    part = mesh.tri_parts[on, 0]
+    return ShellSections(mesh.tris[on].astype(np.int64), part, t_part[part], [mesh.part_names[i] for i in ids])
+
+
+SHELL_SIDES = ("top", "bottom", "both")
+
+
 @dc.dataclass
 class PointMass:
     """A point mass for the loads of a rotation: its faces (tri6), the point, the mass [t] and the inertia (3, 3) [t mm^2]."""
@@ -239,6 +275,9 @@ class Context:
         self.notes: dict[str, set] = {}              # "tied:<label>" / "skipped:<label>" -> what `warnings` reports
         self.blocks = None                   # feab.kernel.blocks.Collector (springs, point and surface masses), on first use
         self.point_masses: list[PointMass] = []     # the point masses (their loads under a rotation)
+        self.reports: dict[str, list] = {}           # result info that features write (kind -> rows)
+        self.memo: dict = {}                         # expensive intermediate results that several features share
+        self._shells: ShellSections | None | bool = False   # `shells`, read on first use
 
     def on_mesh(self, values: np.ndarray) -> np.ndarray:
         """Nodal values (first axis = nodes) of the unsplit mesh, for example the temperatures of a heat analysis without
@@ -267,6 +306,48 @@ class Context:
                 raise DiscretizationError(f"selection {selection!r} holds curves or points; this feature needs faces")
             self._sel[selection] = resolve_selection(sel, self.mesh)
         return self.mesh.surface[0][self._sel[selection]]
+
+    @property
+    def shells(self) -> ShellSections | None:
+        """The thin (shell) parts of the mesh with their thickness; None without."""
+        if self._shells is False:
+            self._shells = shell_sections(self.project, self.mesh)
+        return self._shells
+
+    def sided_faces(self, selection: str, side: str = "top") -> np.ndarray:
+        """Faces of a selection with the shell faces on the given side: `top` = the side of the surface normal (the faces as
+        they are), `bottom` = the other side (the faces reversed), `both` = both. The faces of solids have one side."""
+        tris = self.faces(selection)
+        if side == "top":
+            return tris
+        thin = np.isin(self.mesh.tri_parts[self._sel[selection], 0], shell_part_ids(self.mesh))
+        if not thin.any():
+            raise DiscretizationError(f"selection {selection!r}: the side {side!r} needs faces of shell parts; the selection has "
+                                      "only faces of solids")
+        back = tris[thin][:, [0, 2, 1, 5, 4, 3]]
+        return np.concatenate([tris, back]) if side == "both" else np.concatenate([tris[~thin], back])
+
+    def rule_nodes(self, selection: str) -> np.ndarray:
+        """`nodes_of`, and on shell parts every node that satisfies the plane / box / sphere rules by itself (a plane through
+        an edge of a shell takes the edge, as the shell supports)."""
+        sel = self.selection_of(selection)
+        thin = shell_part_ids(self.mesh)
+        if not len(thin) or not sel.has_point_rules or ((sel.edges or sel.points) and not sel.faces):
+            return self.nodes_of(selection)
+        on = selection_tris(sel, self.mesh, rules=False) & np.isin(self.mesh.tri_parts[:, 0], thin)
+        n = np.unique(self.mesh.tris[on])
+        n = n[point_rules(sel, self.mesh.nodes[n])]
+        if not len(n):
+            return self.nodes_of(selection)
+        try:
+            return np.union1d(n, self.nodes_of(selection))
+        except DiscretizationError:                            # no whole face: the edge alone
+            return n
+
+    def face_index(self, selection: str) -> np.ndarray:
+        """Indices of the mesh faces of a selection."""
+        self.faces(selection)
+        return self._sel[selection]
 
     def selection_of(self, selection: str):
         """The Selection of a name (a DiscretizationError when it does not exist)."""
@@ -316,10 +397,16 @@ class Context:
             raise DiscretizationError(str(e)) from None
         return np.nonzero(np.isin(self.mesh.element_part, idx))[0]
 
+    def part_nodes(self, parts: list[str]) -> np.ndarray:
+        """Nodes of the elements of parts (all elements for an empty list)."""
+        n = np.unique(self.mesh.elements[self.elements_of(parts)])
+        return n[n >= 0]                                    # a hex mesh: -1 = padding
+
     @property
     def density(self) -> np.ndarray:
         if self._density is None:
-            rho = np.array([self.project.material_of(p).rho for p in self.mesh.part_names])
+            solid = set(np.unique(self.mesh.element_part).tolist())
+            rho = np.array([self.project.material_of(p).rho if i in solid else 0.0 for i, p in enumerate(self.mesh.part_names)])
             self._density = rho[self.mesh.element_part]
         return self._density
 
@@ -549,7 +636,7 @@ class Context:
             raise DiscretizationError(f"radiation {label!r}: the ambient temperature is below absolute zero")
         for cav in self.cavities:
             for sel, t, _ in cav["surfaces"]:
-                if _shared_faces(tris, t):
+                if shared_faces(tris, t):
                     raise DiscretizationError(f"radiation {label!r}: faces of {sel!r} are also in {cav['label']!r}; a face "
                                               "radiates either to the ambient or in a cavity, not in both (it would count twice)")
         self.radiations.append((label, tris, float(emissivity), float(ambient), None if curve is None else dict(curve)))
@@ -564,16 +651,16 @@ class Context:
                 raise DiscretizationError(f"cavity radiation {label!r}: the emissivity of {sel!r} must be between 0 and 1")
         for i, (sa, ta, _) in enumerate(surfaces):
             for sb, tb, _ in surfaces[i + 1:]:
-                if _shared_faces(ta, tb):
+                if shared_faces(ta, tb):
                     raise DiscretizationError(f"cavity radiation {label!r}: the selections {sa!r} and {sb!r} share faces; "
                                               "every face must be in one selection only")
             for rl, tr, *_ in self.radiations:
-                if _shared_faces(ta, tr):
+                if shared_faces(ta, tr):
                     raise DiscretizationError(f"cavity radiation {label!r}: faces of {sa!r} are also under the radiation "
                                               f"{rl!r}; a face radiates either to the ambient or in a cavity, not in both")
             for cav in self.cavities:
                 for sc, tc, _ in cav["surfaces"]:
-                    if _shared_faces(ta, tc):
+                    if shared_faces(ta, tc):
                         raise DiscretizationError(f"cavity radiation {label!r}: faces of {sa!r} are also in "
                                                   f"{cav['label']!r} ({sc!r})")
         if not settings["closed"] and settings["space_temperature"] + ABS_ZERO < 0.0:
@@ -704,7 +791,7 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
     takes from the discretization ("constraints", "probes"; default: those registered for its type in `CAPABILITIES`)."""
     caps = CAPABILITIES.get(analysis.type, frozenset()) if capabilities is None else capabilities
     cases = analysis.cases or []
-    if len(mesh.tets) and len(mesh.tris):
+    if len(mesh.tets) and len(mesh.tris) and physics != "thermal":       # heat: solids and shells in one model
         loose = set(np.unique(mesh.tri_parts[:, 0]).tolist()) - set(np.unique(mesh.tet_part).tolist()) - {-1}
         if loose:
             raise DiscretizationError(f"analysis {analysis.name!r} ({analysis.type}): the mesh has shell parts (faces without "
@@ -731,11 +818,19 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
         ctx.case = i
         for ld in case.loads:
             _check_physics(ld, physics, analysis)
+            if getattr(ld, "MASS_LOAD", False) and "varying_mass" in caps:
+                raise DiscretizationError(MASS_LOAD_TEXT.format(name=analysis.name, type=analysis.type, case=case.name, kind=ld.KIND))
             ld.discretize(ctx)
     for pr in getattr(analysis, "probes", []):          # probes of the response / time-integration analyses
         _check_physics(pr, physics, analysis)
         pr.discretize(ctx)
-    mats, mat_of_part = part_materials(project, mesh.part_names)
+    if physics == "thermal" and ctx.shells is not None:       # a layup part has the materials of its plies
+        plain = [i for i, p in enumerate(mesh.part_names) if not (p in ctx.shells.names and p in project.shell_layups)]
+        mats, of_plain = part_materials(project, [mesh.part_names[i] for i in plain])
+        mat_of_part = np.full(len(mesh.part_names), -1, np.int32)
+        mat_of_part[plain] = of_plain
+    else:
+        mats, mat_of_part = part_materials(project, mesh.part_names)
     mat_of = np.asarray(mat_of_part, np.int32)[mesh.element_part]
     sup = {lab: np.nonzero(ctx.owner == i)[0] for i, lab in enumerate(ctx.labels)}
     for lab, dofs in ctx.reaction_dofs.items():             # supports by equations (local axes, rigid faces): their tied DOFs
@@ -794,7 +889,7 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
         if ctx.blocks is not None:
             _add_blocks(ctx, analysis, caps, arrays, info)
         if ctx.probes:
-            _add_probes(ctx, analysis, caps, arrays, info)
+            add_probe_arrays(ctx, analysis, caps, arrays, info)
         if ctx.contacts:
             if mesh.is_hex:                            # the contact faces and ground elements are tet10 ones
                 _check_hex(project, mesh, analysis, frozenset(), "a contact (compression-only support)")
@@ -806,8 +901,10 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
                 raise DiscretizationError(f"material {m.name!r} has no thermal conductivity (k)")
             if transient and (m.cp <= 0 or m.rho <= 0):
                 raise DiscretizationError(f"material {m.name!r} needs a density and a specific heat (cp) for a transient analysis")
-        Ctab = np.stack([conductivity(project, m) for m in mats])
-        arrays["capacity"] = np.array([m.rho * m.cp * J_KGK for m in mats])[mat_of]
+        Ctab = np.stack([conductivity(project, m) for m in mats]) if mats else np.zeros((0, 3, 3))
+        arrays["capacity"] = np.array([m.rho * m.cp * J_KGK for m in mats])[mat_of] if len(mat_of) else np.zeros(0)
+        if ctx.shells is not None:
+            _add_shell_heat(ctx, mats, np.asarray(mat_of_part), Ctab, arrays, info, transient)
         if any(given(m.temperature_table, "k") or (transient and given(m.temperature_table, "cp")) for m in mats):
             _temperature_tables(None, mats, arrays, info)
         if ctx.films:
@@ -826,6 +923,14 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
             arrays["tc_conn"], arrays["tc_v"], arrays["tc_w"] = (np.concatenate([p[i] for p in pts]) for i in range(3))
             arrays["tc_label"] = np.concatenate([np.full(len(p[2]), i) for i, p in enumerate(pts)]).astype(np.int32)
             info["conductance_labels"] = [c[0] for c in ctx.conductances]
+            info["conductance_area_mm2"] = {c[0]: {"coupled": p[3][0], "slave": p[3][1]} for c, p in zip(ctx.conductances, pts)}
+            for label, a in info["conductance_area_mm2"].items():
+                if not a["coupled"] > 0:
+                    raise DiscretizationError(f"contact_conductance {label}: no master face lies over the slave faces")
+                if a["coupled"] < 0.99 * a["slave"]:
+                    info.setdefault("warnings", []).append(
+                        f"contact_conductance {label}: {100 * a['coupled'] / a['slave']:.0f} % of the slave area has a master face "
+                        "over it; only this part conducts")
         rad = [r for r in ctx.radiations if r[2] > 0.0]
         if rad:
             arrays["rad_tris"] = np.concatenate([r[1] for r in rad]).astype(np.int64)
@@ -843,13 +948,16 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
                 arrays[f"cav{i}_group"] = np.concatenate([np.full(len(x[1]), j) for j, x in enumerate(c["surfaces"])]).astype(np.int32)
                 cav_info.append({k: v for k, v in c.items() if k != "surfaces"} | {"selections": [x[0] for x in c["surfaces"]]})
             info["cavities"] = cav_info
-        if ctx.curved or "film_curves" in info or ctx.g_curves:
+        if transient and (ctx.curved or "film_curves" in info or ctx.g_curves):
             F = _thermal_histories(ctx, arrays, info, F)
+        elif "film_curves" in info:                            # steady: every curve at factor 1
+            F = F + integrate.face_scalar(mesh.nodes, arrays["film_tris"], arrays["film_h"] * arrays["film_T"])[:, None]
         open_cavity = any(not c["closed"] for c in ctx.cavities)
         if not ctx.fixed.any() and not ctx.films and not rad and not open_cavity:
             raise DiscretizationError(f"analysis {analysis.name!r} has no prescribed temperature, no convection, no radiation and no "
                                       "open cavity: "
                                       "the temperature level is not defined")
+    info.update(ctx.reports)
     _finalize(ctx, analysis, arrays, info)
     if physics == "structural" and len(mesh.part_names) > 1:   # the part of every element: stresses averaged per part too
         arrays["elem_part"] = np.asarray(mesh.element_part, np.int32)
@@ -862,6 +970,59 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
             arrays["split_share"] = split["share"]
         info["open_root"] = split["info"]
     return DiscreteModel(mesh.nodes, mesh.tets, mat_of, Ctab, ctx.density, ctx.fixed, ctx.g, F, names, sup, info, ctx.ncomp, arrays)
+
+
+def _add_shell_heat(ctx: Context, mats: list, mat_of_part: np.ndarray, Ctab: np.ndarray, arrays: dict, info: dict,
+                    transient: bool) -> None:
+    """The thin parts of a heat analysis -> `hshell_*`: faces, conductivity tensor times thickness [mW/K] (a layup: the sum
+    over its plies, k along and k2 across the fibre), rho cp t [mW s/(mm^2 K)] and thickness."""
+    from feab.kernel import integrate
+    s, project = ctx.shells, ctx.project
+    kt, cap = np.zeros((len(s.tris), 3, 3)), np.zeros(len(s.tris))
+    X = ctx.mesh.nodes[s.tris[:, :3]]
+    n = np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0])
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+
+    def check(m, part):
+        if m.k <= 0:
+            raise DiscretizationError(f"material {m.name!r} (part {part!r}) has no thermal conductivity (k)")
+        if transient and (m.cp <= 0 or m.rho <= 0):
+            raise DiscretizationError(f"material {m.name!r} (part {part!r}) needs a density and a specific heat (cp) for a "
+                                      "transient analysis")
+        if given(m.temperature_table, "k") or (transient and given(m.temperature_table, "cp")):
+            raise DiscretizationError(f"material {m.name!r}: a temperature table of k or cp is not supported on the shell part "
+                                      f"{part!r}; use constants, or model the part as a solid")
+
+    for i in np.unique(s.part):
+        name, sel = ctx.mesh.part_names[i], s.part == i
+        lay = project.shell_layups.get(name)
+        if lay is None:
+            m, t = mats[mat_of_part[i]], s.t[sel][0]
+            check(m, name)
+            kt[sel], cap[sel] = Ctab[mat_of_part[i]] * t, m.rho * m.cp * J_KGK * t
+            continue
+        nrm, ref = n[sel], np.asarray(lay.reference, float)
+        e1 = ref[None, :] - (nrm @ ref)[:, None] * nrm
+        size = np.linalg.norm(e1, axis=1, keepdims=True)
+        if not (size > 1e-6 * np.linalg.norm(ref)).all():
+            raise DiscretizationError(f"part {name!r}: the layup reference direction is normal to the part")
+        e1 /= size
+        e2 = np.cross(nrm, e1)
+        for ply in lay.plies:
+            try:
+                m = project.material(ply.material)
+            except SchemaError as e:
+                raise DiscretizationError(f"part {name!r}: {e}") from None
+            check(m, name)
+            a = np.radians(ply.angle)
+            f1, f2 = np.cos(a) * e1 + np.sin(a) * e2, np.cos(a) * e2 - np.sin(a) * e1
+            k2 = (m.k2 or m.k) if m.model == "orthotropic" else m.k
+            kt[sel] += ply.thickness * W_MK * (m.k * f1[:, :, None] * f1[:, None, :] + k2 * f2[:, :, None] * f2[:, None, :])
+            cap[sel] += ply.thickness * m.rho * m.cp * J_KGK
+    arrays.update(hshell_tris=s.tris, hshell_kt=kt, hshell_cap=cap, hshell_t=s.t)
+    info["shells"] = {"thickness_mm": {ctx.mesh.part_names[i]: float(s.t[s.part == i][0]) for i in np.unique(s.part)},
+                      "area_mm2": integrate.face_area(ctx.mesh.nodes, s.tris), "elements": int(len(s.tris)),
+                      "model": "one temperature through the thickness, conduction in the surface"}
 
 
 def given(table, name: str) -> bool:
@@ -1074,7 +1235,7 @@ def _add_contacts(ctx: Context, analysis: Analysis, arrays: dict, info: dict) ->
     info["contacts"] = out
 
 
-def _add_probes(ctx: Context, analysis: Analysis, caps: frozenset[str], arrays: dict, info: dict) -> None:
+def add_probe_arrays(ctx: Context, analysis: Analysis, caps: frozenset[str], arrays: dict, info: dict) -> None:
     """Probes -> CSR weights over the nodes (`probe_ptr`, `probe_node`, `probe_w`) and `info["probes"]`; only analysis
     types with the capability "probes" (PROBES = True) record them."""
     if "probes" not in caps:
@@ -1181,9 +1342,14 @@ def _check_physics(f, physics: str, analysis: Analysis) -> None:
         raise DiscretizationError(f"{f.KIND!r} is a {f.PHYSICS} feature; analysis {analysis.name!r} is {physics}")
 
 
-def _shared_faces(a: np.ndarray, b: np.ndarray) -> bool:
-    """True when two face lists (tri connectivity) have a face in common (same sorted corner nodes)."""
+def shared_faces(a: np.ndarray, b: np.ndarray) -> bool:
+    """True when two face lists (tri connectivity) have a face in common: the same corner nodes in the same sense of
+    rotation (the two sides of a shell face are different faces)."""
     if len(a) == 0 or len(b) == 0:
         return False
-    ka = {tuple(r) for r in np.sort(np.asarray(a)[:, :3], axis=1).tolist()}
-    return any(tuple(r) in ka for r in np.sort(np.asarray(b)[:, :3], axis=1).tolist())
+
+    def keys(t):                                            # the smallest corner first, the cyclic order kept
+        c = np.asarray(t)[:, :3]
+        i = np.argmin(c, axis=1)
+        return {tuple(r) for r in np.take_along_axis(c, (i[:, None] + np.arange(3)) % 3, axis=1).tolist()}
+    return bool(keys(a) & keys(b))

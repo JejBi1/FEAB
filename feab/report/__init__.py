@@ -28,6 +28,8 @@ def make_report(session, analyses: list[str], path: str | Path, *, pdf: bool = F
     if o.lang not in LANGS:
         raise ValueError(f"unknown language {o.lang!r} (known: {', '.join(LANGS)})")
     path = Path(path)
+    if path.suffix.lower() in (".docx", ".pdf"):              # the HTML gets its own file beside the document asked for
+        path = path.with_suffix(".html")
     path.parent.mkdir(parents=True, exist_ok=True)
     doc = build_document(session, list(analyses), o)
     title = o.title or tr(o.lang, "title")

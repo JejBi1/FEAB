@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from feab import modules
 from feab.app.checks import worst_level
 from feab.app.preview import cached_preview_of
 from feab.app.results_api import describe, with_csys
@@ -70,6 +71,7 @@ from feab.ui.viewer import VtkViewer
 IMPORT_FILTER = (f"CAD ({' '.join('*' + e for e in CAD_FORMATS)});;"
                  f"Mesh / STL ({' '.join('*' + e for e in MESH_FORMATS)});;"
                  f"All geometry ({' '.join('*' + e for e in CAD_FORMATS + MESH_FORMATS)})")
+RESULT_ASK_S = 30.0             # s: unsaved results that took longer to compute are asked for before they are lost
 RIBBON_TEXT = 62                # px of the ribbon besides its icons (label, group caption, scroll bar)
 ANALYSIS_KEYED = {"analysis", "supports", "loads", "connections", "probes", "links", "results"}       # key = the analysis name
 
@@ -103,6 +105,7 @@ class MainWindow(QMainWindow):
         self._panel_key: tuple | None = None
         self.last_probe: dict | None = None                   # the last result of the probe mode (command probe_point)
         self._active_analysis: str = ""
+        self._result_put_away = False                            # the schematic showed the plain model over a result
         self._active_mesh: str = DEFAULT_MESH
         self._analysis_names: list[str] = [a.name for a in self._project().analyses]
         self._calcs: dict | None = None
@@ -112,6 +115,9 @@ class MainWindow(QMainWindow):
         self._icon_size = saved_size if saved_size in theme.ICON_SIZES else "medium"
         self._phase = "model"
         self._open_windows: list[QWidget] = []
+        self._solve_times: dict[str, tuple[Any, float]] = {}   # analysis -> (its result, the seconds of its solve)
+        self._kept_results: list[Any] = []                     # results that are in a results file
+        self._quality_legend = False                           # the legend is that of the mesh quality
         self._undo_stack: list[dict] = []
         self._redo_stack: list[dict] = []
         self._last_snapshot: dict = json.loads(self._project().to_json())
@@ -159,6 +165,7 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         self._busy_widgets: list[QWidget] = []               # locked while a job runs
         self._busy_actions: list[QAction] = []
+        self._busy_menus: list[QWidget] = []                 # menus that change the project or run a command
 
         # --- toolbar 1: project, add, run
         tb = QToolBar("Project", self)
@@ -262,6 +269,7 @@ class MainWindow(QMainWindow):
         self.anim_bar = AnimationBar(self.anim)
         self.anim_bar.exportRequested.connect(lambda: self.export_animation())
         self.anim.stepChosen.connect(self._on_step_chosen)
+        self.anim.frameShown.connect(self._on_frame_shown)
         self.anim.configured.connect(lambda: self._update_ribbon() if "animation" in self.ribbon.buttons else None)
         self.btn_pick_sel = QPushButton("Selection from the picked")
         self.btn_pick_sel.setEnabled(False)
@@ -542,6 +550,8 @@ class MainWindow(QMainWindow):
             if phase == "results":
                 self.dock_display.raise_()
         self._populate_rail(phase)
+        if phase == "results" and self._result_put_away and self._shown is not None and self._shown["view"].kind != "none":
+            self._on_color_mode("Result")
         if phase == "schematic":
             self.schematic.set_analysis_types(self.inspector.analysis_types()["types"])
             self.schematic.set_graph(self.session.run("project_graph"))
@@ -577,23 +587,28 @@ class MainWindow(QMainWindow):
                         ("Refine", [tool("error_estimate", "Error", "estimate"), tool("refine_hot_spots", "Refine", "refine"),
                                     tool("adapt_mesh", "Adaptive", "refine"),
                                     tool("convergence", "Convergence", "convergence")]),
-                        ("Assess", [tool("margins", "Margins", "margin"), tool("plasticity_assessment", "Plasticity", "plasticity"),
+                        ("Assess", [tool("plasticity_assessment", "Plasticity", "plasticity"),
                                     tool("en1990_combinations", "EN 1990", "combine"), tool("envelope", "Envelope", "envelope"),
                                     tool("assess_bolts", "Bolts", "bolt"), tool("assess_welds", "Welds", "weld"),
-                                    tool("bolt_margins", "Bolt margins", "bolt"), tool("steel_check", "Members", "steel"),
-                                    tool("crack_assessment", "Crack", "crack"), tool("sine_assessment", "Sine", "sine")]),
+                                    tool("steel_check", "Members", "steel"),
+                                    tool("sine_assessment", "Sine", "sine"),
+                                    *(tool(t.command, *t.ribbon) for t in modules.tools().values() if t.ribbon)]),
                         ("Output", [Item("report", "Report", "report", self.run_report),
                                     Item("screenshot", "PNG", "camera", lambda: self.export_screenshot(), "Screenshot (PNG)..."),
                                     Item("animation", "Animation", "film", lambda: self.export_animation()),
                                     Item("export_csv", "CSV", "table", lambda: self.export_results("csv")),
                                     Item("export_vtu", "VTU", "export", lambda: self.export_results("vtu"))])],
         }.get(phase, [])
+        groups = [(title, kept) for title, items in groups if (kept := [i for i in items if i is not None])]
         self.ribbon.set_groups(groups, theme.palette(self._theme)["ribbon_icon"])
         if phase == "results":
             self._update_ribbon()
 
-    def _ribbon_tool(self, cmd: str, label: str, icon: str) -> Item:
-        """A ribbon button that opens the dialog of a session command (its help is the tool tip)."""
+    def _ribbon_tool(self, cmd: str, label: str, icon: str) -> Item | None:
+        """A ribbon button that opens the dialog of a session command (its help is the tool tip); None for a command that
+        does not exist here."""
+        if cmd not in self._commands_meta:
+            return None
         return Item(cmd, label, icon, lambda: self.open_tool_dialog(cmd), self._tool_title(cmd))
 
     def _update_ribbon(self) -> None:
@@ -609,36 +624,61 @@ class MainWindow(QMainWindow):
                 reason = i18n.tr("The shown result cannot be animated")
             self.ribbon.set_available(key, i18n.tr("Wait for the running job") if busy and not reason else reason)
 
-    def _on_schematic_step(self, analysis_name: str, phase: str) -> None:
+    def _on_schematic_step(self, analysis_name: str, row: str) -> None:
+        """A row of an analysis card: its geometry, mesh or setup on the plain model, or its results."""
         self._active_analysis = analysis_name
-        self.set_phase(phase)
+        self._active_mesh = self._project().analysis(analysis_name).mesh
+        self._update_mesh_buttons()
+        self._load_results_if_ready(switch_color=row == "results")
         self._update_results_panel()
-        self.update_scene()
+        self._update_summary()
+        self._update_enabled()
+        if row == "results":
+            self.set_phase("results")
+            self.update_scene()
+            self._update_setup()
+        elif row in ("geometry", "mesh"):
+            self._on_schematic_model(row, self._active_mesh)
+        else:
+            self._show_plain_model(row)
+            self._show_in_inspector("analysis", analysis_name)
+
+    def _show_plain_model(self, phase: str) -> None:
+        """A phase with the undeformed model without the result colours (they come back with the phase Results)."""
+        self.set_phase(phase)
+        self.anim.stop()
+        if self.cmb_color.currentData() == "Result":
+            self._on_color_mode("Part")
+            self._result_put_away = True
+        else:
+            self.update_scene()
+            self._update_setup()
+
+    def _show_in_inspector(self, kind: str, key: Any) -> None:
+        if self.tree.select(kind, key):
+            self.inspector.show_item(kind, key)
+            self.dock_inspector.show()
+            self.dock_inspector.raise_()
 
     def _on_schematic_model(self, what: str, mesh: str) -> None:
         """A row or an action of the model card of the schematic: the geometry (import when there is none), the materials,
         a mesh (its form), a new material / mesh, mesh all, a new analysis on a mesh."""
         p = self._project()
         if what == "geometry":
-            g = p.geometry
-            if g.kind == "step" and g.path:
-                self.set_phase("model")
-                self.tree.select("geometry", "")
+            if p.geometry.path or p.geometry.boxes:
+                self._show_plain_model("model")
+                self._show_in_inspector("geometry", "")
             else:
                 self.import_step_dialog()
         elif what == "material" or (what == "materials" and not p.materials):
             self.add_material_dialog()
         elif what == "materials":
-            self.set_phase("model")
-            if self.tree.select("material", p.materials[0].name):
-                self.inspector.show_item("material", p.materials[0].name)
-                self.dock_inspector.show()
+            self._show_plain_model("model")
+            self._show_in_inspector("material", p.materials[0].name)      # the others are beside it in the tree
         elif what == "mesh":
             self._active_mesh = mesh
-            self.set_phase("model")
-            if self.tree.select("mesh", mesh):
-                self.inspector.show_item("mesh", mesh)
-                self.dock_inspector.show()
+            self._show_plain_model("model")
+            self._show_in_inspector("mesh", mesh)
             self._update_mesh_buttons()
         elif what == "add_mesh":
             self.add_item("mesh")
@@ -664,9 +704,8 @@ class MainWindow(QMainWindow):
             self.refresh_all()
 
     def _on_schematic_delete(self, name: str) -> None:
-        if self._run_cmd(lambda: self.session.run("remove_analysis", name=name),
-                         i18n.tr("Removed {name}", name=name)):
-            self.refresh_all()
+        if self.tree.delete_item("analysis", name):                # the same question and the same rules as in the tree
+            self.statusBar().showMessage(i18n.tr("Removed {name}", name=name), 4000)
 
     def _build_add_menu(self) -> None:
         m = self.menu_add
@@ -685,21 +724,22 @@ class MainWindow(QMainWindow):
         """Open a project file (no question about unsaved changes: open_dialog and open_recent ask first)."""
         ok = self._run_cmd(lambda: self.session.run("open", path=str(path)), i18n.tr("Opened {path}", path=path))
         if ok:
+            self._close_project_windows()
             self.recent.add(path)
             self._saved_sig = project_signature(self._project())
             self._active_analysis, self._active_mesh = "", DEFAULT_MESH
             self._preview = None
             self._rebuild_recent_menu()
-        else:
+        else:                                         # the open project stays as it is, with its undo and its open form
             self.recent.remove(path)
             self._rebuild_recent_menu()
+            return False
         self._clear_picks()
         self._clear_inspector()
-        loaded = self._load_results_beside() if ok else False
+        loaded = self._load_results_beside()
         self.refresh_all(reset_view=True, forget=True, show_result=loaded)
-        if ok:
-            self.set_phase("results" if loaded else "model")
-        return ok
+        self.set_phase("results" if loaded else "model")
+        return True
 
     # ---------------------------------------------------------------- solving on another computer (feab.app.results_file)
     def _beside_project(self, suffix: str) -> Path | None:
@@ -792,6 +832,7 @@ class MainWindow(QMainWindow):
         if not self._run_cmd(lambda: out.update(self.session.run("save_results", path=p)),
                              i18n.tr("Saved results {path}", path=p)):
             return None
+        self._results_kept()
         return out
 
     def load_results_dialog(self, path: str | None = None) -> dict | None:
@@ -826,6 +867,7 @@ class MainWindow(QMainWindow):
             self._forget_picture()
         self.refresh_all(show_result=took)
         if took:
+            self._results_kept()
             self.set_phase("results")
         return out
 
@@ -870,6 +912,7 @@ class MainWindow(QMainWindow):
         if self._job is not None or not self.maybe_save():
             return
         if self._run_cmd(lambda: self.session.run("new_project"), i18n.tr("New project")):
+            self._close_project_windows()
             self._saved_sig = project_signature(self._project())
             self._active_analysis, self._active_mesh = "", DEFAULT_MESH
             self._clear_picks()
@@ -893,8 +936,9 @@ class MainWindow(QMainWindow):
                                            "" if self._in_workdir() else str(self.session.path or ""), "FEAB (*.feab.json)")
         if not p:
             return False
-        if not p.lower().endswith(".json"):
-            p += ".feab.json"
+        p = self._with_suffix(p, ".feab.json", (".json",))
+        if not p:
+            return False
         return self._saved(self._run_cmd(lambda: self.session.run("save", path=p), i18n.tr("Saved {path}", path=p)))
 
     def _saved(self, ok: bool) -> bool:
@@ -913,13 +957,35 @@ class MainWindow(QMainWindow):
     def maybe_save(self) -> bool:
         """Ask what to do with unsaved changes before they are lost; False = the user cancelled (or saving failed)."""
         if not self.is_modified():
-            return True
+            return self._maybe_save_results()
         name = self.session.path.name if self.session.path and not self._in_workdir() else i18n.tr("the new project")
         box = QMessageBox.StandardButton
         ans = QMessageBox.question(self, "FEAB", i18n.tr("Save the changes of {name}?", name=name), box.Save | box.Discard | box.Cancel, box.Save)
         if ans == box.Save:
-            return self.save_project()
+            return self.save_project() and self._maybe_save_results()
+        return ans == box.Discard and self._maybe_save_results()
+
+    def unsaved_results(self) -> list[str]:
+        """The analyses whose results are in no results file and took longer than RESULT_ASK_S to compute."""
+        return [n for n, (key, seconds) in self._solve_times.items() if seconds > RESULT_ASK_S and key not in self._kept_results
+                and any(a.name == n for a in self._project().analyses) and self.session.state(n) == "up_to_date"
+                and self.session.stored("result", n) is key]
+
+    def _maybe_save_results(self) -> bool:
+        """Ask before long results are lost (the project file does not hold them); False = cancelled."""
+        names = self.unsaved_results()
+        if not names:
+            return True
+        box = QMessageBox.StandardButton
+        ans = QMessageBox.question(self, "FEAB", i18n.tr("The results of {names} are not saved. Save them to a results file?",
+                                                         names=", ".join(names)), box.Save | box.Discard | box.Cancel, box.Save)
+        if ans == box.Save:
+            return self.save_results_dialog() is not None
         return ans == box.Discard
+
+    def _results_kept(self) -> None:
+        """The results of the session are in a file now (saved or read)."""
+        self._kept_results = [self.session.stored("result", a.name) for a in self._project().analyses]
 
     def _update_title(self) -> None:
         name = self.session.path.name if self.session.path else i18n.tr("Untitled")
@@ -937,6 +1003,7 @@ class MainWindow(QMainWindow):
             m.addAction(act)
             self._busy_actions.append(act)
         self.menu_recent = m.addMenu("Open &Recent")
+        self._busy_menus += [self.menu_recent, self.menu_add]
         m.addSeparator()
         for text, key, slot in (("&Save", "Ctrl+S", self.save_project), ("Save &As...", "Ctrl+Shift+S", self.save_as_dialog),
                                 ("&Import STEP...", "", self.import_step_dialog),
@@ -981,6 +1048,7 @@ class MainWindow(QMainWindow):
         mat.addAction("&Compare standards...", lambda: self.open_material_library(compare=True))
         mat.addSeparator()
         mat.addAction("&New material...", self.add_material_dialog)
+        self._busy_menus.append(mat)
         v = self.menuBar().addMenu("&View")
         for d in (self.dock_tree, self.dock_inspector, self.dock_results):
             v.addAction(d.toggleViewAction())
@@ -1017,29 +1085,32 @@ class MainWindow(QMainWindow):
         t = self.menuBar().addMenu("&Tools")
         t.addAction("&Calculators...", self.open_calculator_form)
         t.addSeparator()
-        mod_m = t.addMenu("&Model Setup")
-        for cmd in ("set_frame", "set_shell_layup", "set_case_category", "add_combination", "remove_combination", "set_memory_budget"):
-            mod_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
-        post_m = t.addMenu("&Post-processing")
-        for cmd in ("path_results", "section_force", "hotspots", "error_estimate", "plasticity_assessment", "en1990_combinations", "envelope"):
-            post_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
-        ass_m = t.addMenu("&Assessments")
-        for cmd in ("margins", "assess_bolts", "bolt_margins", "assess_welds", "steel_check", "crack_assessment", "sine_assessment"):
-            ass_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
-        ver_m = t.addMenu("&Verification && Study")
-        ver_cmds = ["cross_check", "verification", "reproducibility", "convergence", "refine_hot_spots", "adapt_mesh",
-                    "parametric_study"]
-        avail = self.session.commands()
-        for cmd in ("export_bdf", "compare_op2"):
-            if cmd in avail:
-                ver_cmds.append(cmd)
-        for cmd in ver_cmds:
-            ver_m.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
+        self._busy_menus += [self._tools_menu(t, title) for title in modules.MENUS]
+        t.addSeparator()
+        t.addAction("&Optional modules...", lambda: self.open_modules())
         hm = self.menuBar().addMenu("&Help")
         hm.addAction("&Tools...", lambda: self.open_tool_help())
         hm.addAction("&User guide", lambda: self.open_user_guide())
         hm.addAction("&Material library (ČSN, EN ...)", lambda: self.open_user_guide("04_calculators_materials.md"))
         hm.addAction("&Methods and theory", lambda: self.open_user_guide("", methods=True))
+
+    def _tools_menu(self, tools: QMenu, title: str) -> QMenu:
+        """One group of the menu Tools: the own commands, then those of the optional modules."""
+        own = {"Model Setup": ("set_frame", "set_shell_layup", "set_case_category", "add_combination", "remove_combination", "set_memory_budget"),
+               "Post-processing": ("path_results", "section_force", "hotspots", "error_estimate", "plasticity_assessment",
+                                   "en1990_combinations", "envelope"),
+               "Assessments": ("assess_bolts", "assess_welds", "steel_check", "sine_assessment"),
+               "Verification & Study": ("cross_check", "verification", "reproducibility", "convergence", "refine_hot_spots", "adapt_mesh",
+                                        "parametric_study", "export_calculix", "import_calculix")}[title]
+        menu = tools.addMenu("&" + title.replace("&", "&&"))
+        for cmd in (*own, *(x.command for x in modules.tools().values() if x.menu == title)):
+            menu.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
+        return menu
+
+    def open_modules(self) -> None:
+        """The list of the optional modules with their switches (menu Tools > Optional modules)."""
+        from feab.ui.modules_dialog import ModulesDialog
+        ModulesDialog(self).exec()
 
     def open_tool_help(self, cmd: str = "") -> None:
         """The help window of the tools (menu Help > Tools...)."""
@@ -1105,9 +1176,13 @@ class MainWindow(QMainWindow):
 
     def replace_geometry_dialog(self) -> None:
         p, _ = QFileDialog.getOpenFileName(self, i18n.tr("Replace Geometry (STEP)"), "", "STEP (*.step *.stp)")
-        if p and self._run_cmd(lambda: self.session.run("replace_geometry", path=p), i18n.tr("Geometry replaced: {name}", name=Path(p).name)):
+        out: dict = {}
+        if p and self._run_cmd(lambda: out.update(self.session.run("replace_geometry", path=p)),
+                               i18n.tr("Geometry replaced: {name}", name=Path(p).name)):
             self._clear_picks()
             self.refresh_all(reset_view=True, forget=True)
+            if out.get("warning"):
+                QMessageBox.warning(self, "FEAB", out["warning"])
 
     def _on_measure_toggled(self, on: bool) -> None:
         if on and self.btn_probe.isChecked():
@@ -1163,9 +1238,17 @@ class MainWindow(QMainWindow):
         except (CommandError, SchemaError) as e:
             QMessageBox.warning(self, "FEAB", str(e))
             return
+        items += [{"level": "warning", "code": "not_applied", "item": what,
+                   "message": i18n.tr("the changes in the panel Properties are not applied: the solve does not use them")}
+                  for what in self.inspector.unapplied()]
         if not self._confirm_checks(name, items):
             return
-        self._start_job(Job.solve(self.session, name, self), lambda _r: self.refresh_all(show_result=True))
+        self._start_job(Job.solve(self.session, name, self), lambda res: self._solved(name, res))
+
+    def _solved(self, name: str, res: JobResult) -> None:
+        if res.ok:
+            self._solve_times[name] = (self.session.stored("result", name), res.seconds)
+        self.refresh_all(show_result=True)
 
     def _confirm_checks(self, name: str, items: list[dict]) -> bool:
         """False when the solve must not start: an error, or a warning the user does not accept. Notes only go to the status bar."""
@@ -1293,6 +1376,8 @@ class MainWindow(QMainWindow):
             w.setEnabled(not busy)
         for a in self._busy_actions:
             a.setEnabled(not busy)
+        for w in (*self._busy_menus, self.schematic, self.start_page, *self._project_windows()):
+            w.setEnabled(not busy)
         self.btn_pick_sel.setEnabled(not busy and self._any_picked())
         self.btn_probe.setEnabled(not busy and self._live)
         if self.btn_probe.isChecked() and not self.btn_probe.isEnabled():
@@ -1369,7 +1454,7 @@ class MainWindow(QMainWindow):
             if kind in ("case", "result") and isinstance(key, tuple) and key[1] in [self.cmb_case.itemText(i) for i in range(self.cmb_case.count())]:
                 self.cmb_case.setCurrentText(key[1])
                 if kind == "result" and self._live:
-                    self.cmb_color.setCurrentText("Result")
+                    self.cmb_color.setCurrentIndex(self.cmb_color.findData("Result"))
         elif kind == "mesh":
             self._active_mesh = str(key)
             self._update_mesh_buttons()
@@ -1387,7 +1472,7 @@ class MainWindow(QMainWindow):
         self.inspector.show_item(kind, key)
 
     def _clear_inspector(self) -> None:
-        self.inspector.clear()
+        self.inspector.forget()
         self.inspector.current = None
 
     def _on_edit_requested(self, kind: str, key: Any) -> None:
@@ -1463,9 +1548,8 @@ class MainWindow(QMainWindow):
 
     def _on_tree_modified(self, action: str, kind: str, key: Any) -> None:
         if action in ("delete", "rename"):
-            cur = self.inspector.current
-            if cur is not None and cur[0] == kind:
-                self._clear_inspector()
+            new = self.tree.renamed_to if action == "rename" else None
+            self.inspector.item_gone(kind, key, new, self._last_snapshot, json.loads(self.session.project_data().to_json()))
         self._after_edit(action, kind, key)
 
     def _after_edit(self, action: str, kind: str, key: Any) -> None:
@@ -1631,6 +1715,7 @@ class MainWindow(QMainWindow):
         self.chk_setup.blockSignals(False)
 
     def _on_color_mode(self, mode: str) -> None:
+        self._result_put_away = False
         self._set_color(mode)
         self.update_scene()
         self._update_setup()
@@ -1693,6 +1778,9 @@ class MainWindow(QMainWindow):
         stale_mesh = mesh is None and self._surf_src is not None and self._surf_src[0] == "mesh" and self._surf_mesh_name == mesh_name
         pv = None if (mesh is not None or stale_mesh) else self._current_preview()
         mode = self.cmb_color.currentData()
+        if (mode == "Mesh quality") != self._quality_legend:
+            self._quality_legend = mode == "Mesh quality"
+            sc.set_legend(**self._value_limits(), redraw=False)
         if mesh is not None:
             hidden = tuple(project.hidden_parts)
             if self._surf is None or self._surf_src != ("mesh", mesh.key, mesh.n_nodes, hidden):
@@ -1734,6 +1822,12 @@ class MainWindow(QMainWindow):
         if self.btn_clip.isChecked():
             self._update_clip_plane()
 
+    def _on_frame_shown(self, _phase: float, step: int) -> None:
+        """Another output time in the main view: the second view shows its nearest time."""
+        v = self._shown["view"] if self._shown is not None else None
+        if self.btn_compare.isChecked() and v is not None and v.times is not None and self.anim.view is v:
+            self.compare.show_time(float(v.times[v.step_index(step)]))
+
     def _on_step_chosen(self, j: int) -> None:
         """A state of a load path chosen by the slider or the step buttons: it is the shown case (the case box follows
         without drawing again)."""
@@ -1742,6 +1836,11 @@ class MainWindow(QMainWindow):
             self.cmb_case.setCurrentIndex(j)
             self.cmb_case.blockSignals(False)
 
+    def _shown_step(self) -> int:
+        """The output time on screen (-1 = the last one, or a result without times)."""
+        v = self._shown["view"]
+        return self.anim.step if (v.times is not None and self.anim.view is v) else -1
+
     def _show_result(self) -> None:
         """Colour the surface with the chosen field of the chosen case (deformed by the chosen scale) and tell the animation."""
         v = self._shown["view"]
@@ -1749,7 +1848,7 @@ class MainWindow(QMainWindow):
         field = self.cmb_field.currentText()
         if field not in v.fields:
             field = v.default_field
-        step = self.anim.step if (v.times is not None and self.anim.view is v) else -1
+        step = self._shown_step()
         mult = self.spn_scale.value()
         comparing = self.btn_compare.isChecked()
         sc = self.viewer.scene
@@ -1760,7 +1859,7 @@ class MainWindow(QMainWindow):
         info = self.viewer.show_result(v, k, field, step, mult)
         self.anim.set_result(v, k, field, mult, step, disp=info["disp"], scale=info["scale"])
         if comparing:
-            self.compare.show(field, mult, dict(sc.legend_opts))
+            self.compare.show(field, mult, dict(sc.legend_opts), None if v.times is None else float(v.times[v.step_index(step)]))
         if self.chk_auto.isChecked():
             self.display.set_range(info["range"], info["data"])
         else:
@@ -1862,15 +1961,13 @@ class MainWindow(QMainWindow):
         auto = self.chk_auto.isChecked()
         for s in (self.spn_lo, self.spn_hi):
             s.setEnabled(not auto and self._shown is not None)
-        rng = None if auto else (self.spn_lo.value(), self.spn_hi.value())
         for s in (self.spn_flo, self.spn_fhi):
             s.setEnabled(self.chk_filter.isChecked() and self._shown is not None)
-        flt = (self.spn_flo.value(), self.spn_fhi.value()) if self.chk_filter.isChecked() else None
         d = self.display
         d.cmb_clip.setEnabled(auto and self._shown is not None)
-        self.viewer.set_legend(range=rng, bands=self.spn_bands.value(), minmax=self.chk_minmax.isChecked(),
+        self.viewer.set_legend(**self._value_limits(), bands=self.spn_bands.value(), minmax=self.chk_minmax.isChecked(),
                                colormap=self.cmb_cmap.currentData(), symmetric=self.chk_sym.isChecked(),
-                               surface=self.chk_surface.isChecked(), filter=flt, place=self.cmb_place.currentData(),
+                               surface=self.chk_surface.isChecked(), place=self.cmb_place.currentData(),
                                clip=d.cmb_clip.currentData(), reverse=d.chk_reverse.isChecked(),
                                outside=d.chk_outside.isChecked())
         if auto and self._shown is not None:                         # the spin boxes and sliders show the range drawn
@@ -1878,6 +1975,15 @@ class MainWindow(QMainWindow):
             d.set_range(sc.shown_range, sc.data_range)
         else:
             d.sync_sliders()
+        if self.btn_compare.isChecked() and self._shown is not None and self.cmb_color.currentData() == "Result" and self._live:
+            self._show_result()                                    # the second view has the same legend
+
+    def _value_limits(self) -> dict:
+        """The manual range and the value filter of the legend: they belong to the result, not to the mesh quality."""
+        if self.cmb_color.currentData() == "Mesh quality":
+            return {"range": None, "filter": None}
+        return {"range": None if self.chk_auto.isChecked() else (self.spn_lo.value(), self.spn_hi.value()),
+                "filter": (self.spn_flo.value(), self.spn_fhi.value()) if self.chk_filter.isChecked() else None}
 
     # -------------------------------------------------------------------------------- picking and probing
     def _clear_picks(self) -> None:
@@ -1975,7 +2081,8 @@ class MainWindow(QMainWindow):
         if not self._live or self._job is not None:
             return self.statusBar().showMessage(i18n.tr("The probe needs a solved analysis that is up to date"), 4000)
         try:
-            out = self.session.run("probe_point", analysis=name, point=[float(v) for v in xyz], case=self.cmb_case.currentText())
+            out = self.session.run("probe_point", analysis=name, point=[float(v) for v in xyz], case=self.cmb_case.currentText(),
+                                   step=self._shown_step())
         except (CommandError, SchemaError, ValueError) as e:
             return self.statusBar().showMessage(i18n.tr("Probe: {e}", e=e), 6000)
         self.last_probe = out
@@ -2046,8 +2153,8 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _tool_title(cmd: str) -> str:
-        from feab.ui.tools_dialog import TOOL_TITLES
-        return TOOL_TITLES.get(cmd, cmd)
+        from feab.ui.tools_dialog import tool_title
+        return tool_title(cmd)
 
     def undo(self) -> bool:
         if self._job is not None or not self._undo_stack:
@@ -2084,13 +2191,32 @@ class MainWindow(QMainWindow):
             dlg = LayupEditorDialog(self.session, parent=self)
         else:
             from feab.ui.tools_dialog import CommandRunnerDialog
-            dlg = CommandRunnerDialog(self.session, cmd, self._current_analysis_name(), parent=self)
+            dlg = CommandRunnerDialog(self.session, cmd, self._current_analysis_name(), parent=self, runner=self._run_tool)
         dlg.setWindowFlag(Qt.WindowType.Window, True)
         dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         dlg.executed.connect(lambda _c: self.refresh_all())
+        dlg.setProperty("project", True)
         self._open_windows.append(dlg)
         dlg.destroyed.connect(lambda _obj=None, w=dlg: self._open_windows.remove(w) if w in self._open_windows else None)
         dlg.show()
+
+    def _project_windows(self) -> list[QWidget]:
+        """The open windows that read or change the project (tools, table editors), not the help and the calculators."""
+        return [w for w in self._open_windows if w.property("project")]
+
+    def _close_project_windows(self) -> None:
+        """Another project is open: a window with the names and values of the old one must not write them into it."""
+        for w in self._project_windows():
+            w.close()
+
+    def _run_tool(self, cmd: str, args: dict, done: Callable[[Any, str], None]) -> bool:
+        """A long command of a tool window in the background, with the progress and Cancel of the window; `done(result,
+        error)` at its end. False when another job runs."""
+        def _after(res: JobResult) -> None:
+            done(res.value, i18n.tr("cancelled") if res.cancelled else res.error)
+            self.refresh_all()                             # the tool may have changed the meshes and the results
+        title = i18n.tr(self._tool_title(cmd))
+        return self._start_job(Job.call(self.session, "tool", title, cmd, self, **args), _after)
 
     # -------------------------------------------------------------------------------- calculators
     def open_calculator_form(self) -> None:

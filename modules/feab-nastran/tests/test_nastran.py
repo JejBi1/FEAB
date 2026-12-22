@@ -265,11 +265,18 @@ def test_static_comparison_finds_a_difference_and_another_mesh(tmp_path):
     # another mesh of the same cantilever: only global quantities
     dm2 = cantilever((2, 2, 12))
     own2 = static.solve(dm2)
-    r = nastran.compare(dm, own, "static", nastran.read_op2(write_op2(tmp_path / "b.op2", dm2.nodes, static_res=own2, dm=dm2)))
-    assert "differ" in r["node_match"] and "limits" in r
+    op = nastran.read_op2(write_op2(tmp_path / "b.op2", dm2.nodes, static_res=own2, dm=dm2))
+    assert nastran.compare(dm, own, "static", op)["agrees"]      # the grids are known: the displacements at them are compared
+    # the file of the coarser mesh without its grid geometry: only global quantities
+    op = nastran.read_op2(write_op2(tmp_path / "c.op2", dm.nodes, static_res=own, dm=dm))
+    op.xyz = None
+    r = nastran.compare(dm2, own2, "static", op)
+    assert "limits" in r
     tip = r["cases"]["Tip"]
     assert tip["reaction_resultant_N"]["rel"] < 1e-6 and tip["max_U_mm"]["rel"] < 2e-2
-    assert r["agrees"]                                          # the verdict is the reaction resultant only
+    assert r["agrees"] is None and "no verdict" in r["limits"]   # equal resultants: the same loads, not the same model
+    own2.reactions = {c: {k: [1.01 * x for x in v] for k, v in sup.items()} for c, sup in own2.reactions.items()}
+    assert nastran.compare(dm2, own2, "static", op)["agrees"] is False
 
 
 @needs_pynastran
@@ -557,3 +564,39 @@ def test_mystran_mass_properties_and_section_forces(tmp_path):
     assert m["agrees"] and m["mass_properties"]["agrees"] is None and "COUPMASS" in m["mass_properties"]["note"]
     with pytest.raises(CommandError, match="static solid"):
         s.run("compare_op2", analysis="Free", sections=[{"point": [0, 0, 1], "normal": [0, 0, 1]}])
+
+
+def test_export_refuses_what_the_deck_would_leave_out(tmp_path, monkeypatch):
+    s = _session(tmp_path)
+    real = s.discrete_model
+    for key, what in (("temperature_tables", "temperature-dependent"), ("contacts", "contacts")):
+        def model(analysis, solve, key=key):
+            dm, res = real(analysis, solve)
+            dm.info = {**dm.info, key: ["x"]}
+            if key == "temperature_tables":                     # the tables count only when a temperature reads them
+                dm.arrays["T_ref"] = np.zeros(len(dm.nodes))
+            return dm, res
+        monkeypatch.setattr(s, "discrete_model", model)
+        with pytest.raises(CommandError, match=what):
+            s.run("export_bdf", analysis="Static", path=str(tmp_path / "x.bdf"))
+        assert not (tmp_path / "x.bdf").exists()
+
+
+def test_a_steel_with_a_temperature_table_exports_when_nothing_reads_it(tmp_path):
+    """S235 of the library has E(T): an analysis without a temperature uses the constants, the deck is complete; with a
+    uniform temperature the table is read and the export refuses."""
+    s = Session(workdir=tmp_path, in_process=True)
+    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 40]])
+    s.run("set_mesh", size=8.0)
+    s.run("add_material", name="S", E=2e5, nu=0.3, alpha=1e-5, rho=7.85e-9, temperature_table=[{"T": 20, "E": 2e5}, {"T": 220, "E": 1e5}])
+    s.run("add_selection", name="a", faces=[5])
+    s.run("add_selection", name="b", faces=[6])
+    s.run("add_analysis", name="A")
+    s.run("add_support", analysis="A", kind="fixed", selection="a")
+    s.run("add_load", analysis="A", case="P", kind="force", selection="b", F=[100.0, 0, 0])
+    s.run("export_bdf", analysis="A", path=str(tmp_path / "x.bdf"))
+    assert "MAT1" in (tmp_path / "x.bdf").read_text()
+    s.run("add_load", analysis="A", case="P", kind="uniform_temperature", T=220.0, T_ref=20.0)
+    with pytest.raises(CommandError, match="temperature-dependent"):
+        s.run("export_bdf", analysis="A", path=str(tmp_path / "y.bdf"))
+    s.close()

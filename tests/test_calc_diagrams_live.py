@@ -13,7 +13,7 @@ from PySide6.QtSvg import QSvgRenderer  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from feab.analytic import registry  # noqa: E402
-from feab.ui import calc_diagrams as cd  # noqa: E402
+from feab.ui import calc_diagrams as cd, calc_draw as draw  # noqa: E402
 
 app = QApplication.instance() or QApplication([])
 KINDS = registry.kinds()
@@ -47,8 +47,8 @@ def test_every_kind_draws_its_example_and_its_result(kind, results):
     assert _valid(live) and live != plain
     assert cd.diagram_svg(kind, "light", ex) == live                # the schema is looked up when not given
     # the labels carry the entered numbers
-    wrote = [cd._quantity(cd._pick(ex, e[1]), (e[2] if len(e) > 2 and e[2] and not e[2].startswith("@") else "")
-                          or cd._schema_unit(KINDS[kind], e[1])) for e in cd._LABELS[kind]]
+    wrote = [draw.quantity(draw.value_at(ex, e[1]), (e[2] if len(e) > 2 and e[2] and not e[2].startswith("@") else "")
+                          or draw.schema_unit(KINDS[kind], e[1])) for e in cd.labels(kind)]
     assert any(q and q.split(" ")[0] in _texts(live) for q in wrote), kind
     full = cd._svg(kind, "dark", ex, out, KINDS[kind])
     gov = cd._governing(kind, out)
@@ -66,7 +66,7 @@ def test_garbage_never_raises_and_gives_a_picture(kind):
 
 
 def test_quantities_have_three_digits_and_a_readable_unit():
-    q = cd._quantity
+    q = draw.quantity
     assert q(12000, "N") == "12 kN" and q(2000, "mm") == "2 m" and q(20, "mm") == "20 mm"
     assert q(2e7, "N mm") == "20 kN m" and q(0.0251, "mm") == "0.0251 mm" and q(123456, "mm^4") == "123000 mm⁴"
     assert q(30, "deg") == "30°" and q(0.05, "t") == "50 kg" and q(1.94e7, "mm^4") == "1.94e7 mm⁴"
@@ -85,14 +85,11 @@ def test_beam_labels_and_load_positions_follow_the_form():
 
 
 @pytest.mark.parametrize("kind, a, b", [
-    ("helical_spring", {"n": 4}, {"n": 12}),
     ("column", {"case": "pinned-pinned"}, {"case": "fixed-free"}),
     ("bolt_group", {"points": [[0, 0], [80, 0]]}, {"points": [[0, 0], [80, 0], [0, 80], [80, 80], [40, 40]]}),
-    ("rivet", {"n": 2, "rows": 1}, {"n": 6, "rows": 2}),
     ("ring", {"R": 100, "section": {"shape": "rect", "dims": {"h": 10}}},
      {"R": 100, "section": {"shape": "rect", "dims": {"h": 30}}}),
     ("curved_beam", {"R": 60, "section": {"dims": {"h": 20}}}, {"R": 60, "section": {"dims": {"h": 80}}}),
-    ("shaft", {"d": 50, "D": 60, "r": 3}, {"d": 30, "D": 60, "r": 3}),
 ])
 def test_proportions_follow_the_form(kind, a, b):
     sa, sb = cd.diagram_svg(kind, "light", a), cd.diagram_svg(kind, "light", b)
@@ -105,11 +102,11 @@ def test_proportions_follow_the_form(kind, a, b):
 
 def test_the_colour_follows_the_worst_utilization(results):
     ex, out = KINDS["column"]["x-example"], results["column"]
-    for u, col in ((0.5, cd._OK), (0.9, cd._WARN), (1.2, cd._BAD)):
+    for u, col in ((0.5, draw.OK), (0.9, draw.WARN), (1.2, draw.BAD)):
         res = {**out, "checks": [{**out["checks"][0], "utilization": u}]}
         svg = cd.diagram_svg("column", "light", ex, res)
-        assert col in svg and f"u = {cd._num3(u)}" in _texts(svg)
-    assert cd._BAD not in cd.diagram_svg("column", "light", ex)
+        assert col in svg and f"u = {draw.num3(u)}" in _texts(svg)
+    assert draw.BAD not in cd.diagram_svg("column", "light", ex)
 
 
 def test_dialog_redraws_after_a_change_of_the_form(monkeypatch):
@@ -148,7 +145,7 @@ def test_value_labels_do_not_overlap_and_sit_on_a_halo(kind, results):
         for i, a in enumerate(boxes):
             assert a[0] >= 0 and a[1] >= 0 and a[2] <= cd.W and a[3] <= cd.H, (kind, a)
             for b in boxes[i + 1:]:
-                assert not cd._overlap(a, b, 0.0), (kind, a, b)
+                assert not draw.overlap(a, b, 0.0), (kind, a, b)
         assert svg.count('fill-opacity="0.82"') >= len(boxes) - (1 if out else 0)
     plain = cd.diagram_svg(kind, "dark")
     assert 'fill-opacity="0.82"' not in plain and "\x00" not in plain

@@ -1,0 +1,19 @@
+[project]
+name = "feab-machine"
+version = "0.1.0.dev0"
+description = "Optional FEAB module: calculators of machine parts (shaft, bearing, key, pin, rivet, spring, flange, press fit, bonded joint, snap-fit, friction, hardness)"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = ["feab", "numpy", "scipy"]
+
+[project.entry-points."feab.modules"]
+machine = "feab_machine:MODULE"
+
+[tool.setuptools.packages.find]
+include = ["feab_machine*"]
+
+[tool.setuptools.package-data]
+feab_machine = ["*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

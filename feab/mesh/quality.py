@@ -8,6 +8,9 @@ Measures of every element (vectorised, in chunks of CHUNK elements):
   <= 0 = the element is inverted or folded (det J changes sign: the stiffness integral is wrong, a solver stops on it). This is
   Gmsh's "minJ / maxJ" of a high-order element (the "Jacobian range" of its AnalyseMeshQuality plugin), and the reciprocal of
   the Jacobian ratio of ANSYS MAPDL (max / min, sampled at the corners and the integration points).
+  In a mesh with a crack (mesh setting `cracks`) a corner where det J is zero to rounding is left out when the Gauss points
+  are positive: the crack front of a quarter-point element, singular on purpose and valid for the integration. Its ratio
+  is taken over the Gauss points (0.11 to 0.15 for straight edges).
 - Radius ratio = 3 r_in / R_circ of the corner tetrahedron (1 = regular, -> 0 for a sliver, a needle, a wedge, a cap); the
   "gamma" quality measure of Gmsh (Mesh.QualityType = 0), normalised like there.
 - Smallest and largest dihedral angle of the corner tetrahedron (70.53 deg for the regular one). Angles near 180 deg make the
@@ -109,13 +112,17 @@ def _cross(a: np.ndarray, b: np.ndarray) -> np.ndarray:
                      a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]], axis=1)
 
 
-def _chunk(X: np.ndarray) -> tuple[np.ndarray, ...]:
+def _chunk(X: np.ndarray, quarter_points: bool = False) -> tuple[np.ndarray, ...]:
     """The measures of elements with node coordinates X (k, 10, 3)."""
     k = len(X)
     # Jacobian at the 8 samples: G[e, a, p, b] = sum_n X[e, n, a] dN_n/dxi_b (p); det J = col0 . (col1 x col2)
     G = (np.transpose(X, (0, 2, 1)) @ _D).reshape(k, 3, 8, 3)
     det = _dot(G[..., 0], _cross(G[..., 1], G[..., 2]))                 # (k, 8)
     big = np.abs(det).max(axis=1)
+    if quarter_points:
+        tip = (np.abs(det[:, 4:]) <= 1e-9 * big[:, None]) & (det[:, :4] > 0).all(axis=1)[:, None]
+        det[:, 4:] = np.where(tip, det[:, :4].min(axis=1)[:, None], det[:, 4:])
+        big = np.where(tip.any(axis=1), np.abs(det[:, :4]).max(axis=1), big)
     with np.errstate(divide="ignore", invalid="ignore"):
         jr = np.where(big > 0, det.min(axis=1) / big, 0.0)
 
@@ -143,14 +150,15 @@ def _chunk(X: np.ndarray) -> tuple[np.ndarray, ...]:
     return jr, np.nan_to_num(rr), dmin, dmax, P.mean(axis=1)
 
 
-def tet10_quality(nodes: np.ndarray, tets: np.ndarray) -> Quality:
-    """The measures of tet10 elements (C3D10 node order); `tets` (m, 10). An empty `tets` gives an empty Quality."""
+def tet10_quality(nodes: np.ndarray, tets: np.ndarray, quarter_points: bool = False) -> Quality:
+    """The measures of tet10 elements (C3D10 node order); `tets` (m, 10). An empty `tets` gives an empty Quality.
+    `quarter_points`: the corners at a crack front with det J = 0 are intended (see the Jacobian ratio above)."""
     tets = np.asarray(tets).reshape(-1, 10) if np.size(tets) else np.zeros((0, 10), np.int64)
     m = len(tets)
     out = [np.empty(m), np.empty(m), np.empty(m), np.empty(m), np.empty((m, 3))]
     x = np.asarray(nodes, dtype=np.float64)
     for s in range(0, m, CHUNK):
-        part = _chunk(x[tets[s:s + CHUNK]])
+        part = _chunk(x[tets[s:s + CHUNK]], quarter_points)
         for dst, src in zip(out, part):
             dst[s:s + CHUNK] = src
     return Quality(*out)
@@ -161,7 +169,7 @@ def mesh_quality_of(mesh) -> Quality:
     session keys its meshes by their inputs, so this is a cache per mesh key)."""
     q = mesh.__dict__.get("_quality")
     if q is None:
-        q = mesh.__dict__["_quality"] = tet10_quality(mesh.nodes, mesh.tets)
+        q = mesh.__dict__["_quality"] = tet10_quality(mesh.nodes, mesh.tets, bool(mesh.info.get("cracks")))
     return q
 
 

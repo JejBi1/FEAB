@@ -219,11 +219,6 @@ def test_links_that_need_one_discrete_model_are_refused_across_meshes(tmp_path):
     s.run("link_analysis", analysis="H", role="basis", source="Modal")
     with pytest.raises(CommandError, match="eigenvectors"):
         s.run("solve", analysis="H")
-    _tension(s, "Static", "default")
-    s.run("add_analysis", name="Fat", type="fatigue", mesh="fine")
-    s.run("link_analysis", analysis="Fat", role="source", source="Static")
-    with pytest.raises(CommandError, match="mesh of its source"):
-        s.run("solve", analysis="Fat")
 
 
 # ------------------------------------------------------------------------------------------------ GCI arithmetic
@@ -340,3 +335,14 @@ def test_part_size_holds_for_every_volume_of_a_part_that_the_fragmentation_cuts(
     assert set(plain) == {"Part1", "Part1_2", "Part2"}
     assert one == both                                         # without the fix only the first volume was refined
     assert one["Part1_2"] > 2 * plain["Part1_2"]
+
+
+def test_a_face_refinement_takes_a_sphere_rule(tmp_path):
+    """The faces inside a sphere are found on the surface mesh, like those of a plane or a box."""
+    s = _gmsh_session(tmp_path)
+    s.run("add_selection", name="Ball", sphere={"center": [40, 10, 10], "radius": 15.0})                 # holds the end x = 40 only
+    s.run("add_mesh", name="ref", face_sizes=[{"selection": "Ball", "size": 1.5}])
+    ref = s.run("mesh", name="ref")
+    assert len(ref["refinement"]["face_sizes"][0]["surfaces"]) == 1
+    cen, h = _edges(s._meshes["ref"])
+    assert h[cen[:, 0] > 39.0].mean() < 0.6 * h[cen[:, 0] < 10.0].mean()

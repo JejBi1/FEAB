@@ -98,8 +98,7 @@ PRINCIPAL_TINY = 1e-140        # a deviator below this [MPa] (its square underfl
 def principal_stresses(S6: np.ndarray) -> np.ndarray:
     """(n, 3) principal stresses S1 >= S2 >= S3 of stresses (n, 6) in the FEAB order.
 
-    Closed form of the cubic (trigonometric, Smith 1961; the scalar one of the kernels is `feab.kernel.rainflow.principal`),
-    vectorized: ~15 times faster than `eigvalsh`. Where two principal stresses are (nearly) equal the acos loses digits
+    Closed form of the cubic (trigonometric, Smith 1961), vectorized: ~15 times faster than `eigvalsh`. Where two principal stresses are (nearly) equal the acos loses digits
     (its slope grows as 1 / sqrt(1 - r^2)); those rows are solved by `eigvalsh`, so every row is exact to ~1e-13 of the
     stress magnitude."""
     S6 = np.asarray(S6, float)
@@ -297,7 +296,7 @@ def view_and_mesh(session, analysis: str, nodal: bool = True):
     return describe(res, mesh.n_nodes), mesh, res
 
 
-def _case_index(view: ResultView, case) -> int | None:
+def case_index(view: ResultView, case) -> int | None:
     """Index of a case given by name, by its text number or as int; '' / None = None (all cases)."""
     if case in ("", None):
         return None
@@ -612,7 +611,7 @@ def probe_point(self, analysis: str, point: list[float], case: str = "", field: 
     if pv is not None:
         meta["stresses"] = "averaged over the elements of this part"
     view = pv if pv is not None else describe(res, mesh.n_nodes, nodes)     # the fields at the element's nodes only
-    ks = [_case_index(view, case)]
+    ks = [case_index(view, case)]
     ks = list(range(len(view.cases))) if ks == [None] else ks
     names = [_field_name(view, field)] if field else list(view.fields)
     j = view.step_index(step)
@@ -670,7 +669,7 @@ def hotspots(self, analysis: str, case: str = "", field: str = "", n: int = 5, r
     if not view.cases:
         raise CommandError(f"analysis {analysis!r} has no nodal fields")
     name = _field_name(view, field)
-    k = _case_index(view, case)
+    k = case_index(view, case)
     j = view.step_index(step)
     if k is None:
         ext = [extrema(view.field(name, c, j)) for c in range(len(view.cases))]
@@ -753,7 +752,7 @@ def _xml(s: str) -> str:
 
 def export_columns(view: ResultView, case, step: int) -> tuple[list[str], list[np.ndarray]]:
     """Names and (n,) columns of every field of the selected case(s): 'field' for one case, 'field | case' for several."""
-    k = _case_index(view, case)
+    k = case_index(view, case)
     ks = list(range(len(view.cases))) if k is None else [k]
     names, cols = [], []
     for c in ks:
@@ -778,7 +777,7 @@ def export_results(self, analysis: str, path: str, format: str = "", case: str =
     names, cols = export_columns(view, case, step)
     n = len(cols[0])
     xyz = mesh.nodes[:n]
-    k = _case_index(view, case)
+    k = case_index(view, case)
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     if fmt == "csv":
@@ -823,6 +822,29 @@ def _nodes_of_part(mesh, part: int) -> np.ndarray:
     if len(mesh.tris):
         return np.unique(mesh.tris[mesh.tri_parts[:, 0] == part])
     return np.empty(0, np.int64)
+
+
+class PartNodes:
+    """The nodes of the parts one after the other: a node on the interface of parts once per part, each time with the
+    stresses of that part alone (`StaticResults.part_stress`; a result without them: the averaged ones in every part)."""
+
+    def __init__(self, res, mesh):
+        idx = [i[i < mesh.n_nodes] for i in (_nodes_of_part(mesh, p) for p in range(len(mesh.part_names)))]
+        self.res, self.node = res, np.concatenate([*idx, np.zeros(0, np.int64)]).astype(np.int64)
+        self.part = np.repeat(np.arange(len(idx)), [len(i) for i in idx])
+        self.at, self.rows = np.zeros(0, np.int64), np.zeros(0, np.int64)
+        if getattr(res, "side_node", None) is not None:
+            start = np.r_[0, np.cumsum([len(i) for i in idx])]
+            at = [start[p] + np.searchsorted(idx[p], n) for n, p in zip(res.side_node, res.side_part)]
+            ok = np.array([a < start[p + 1] and self.node[a] == n for a, n, p in zip(at, res.side_node, res.side_part)], bool)
+            self.at, self.rows = np.asarray(at, np.int64)[ok], np.flatnonzero(ok)
+
+    def stress(self, k: int) -> np.ndarray:
+        """(entries, 6) of the case k."""
+        S = self.res.S[self.node, :, k]
+        if len(self.at):
+            S[self.at] = self.res.side_S[self.rows, :, k]
+        return S
 
 
 def safety_rows(res, mesh, project) -> list[dict]:

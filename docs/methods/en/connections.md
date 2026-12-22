@@ -235,7 +235,8 @@ The mesh gives the joint geometry. The FE results give the loads of each case.
 - Information line per case: Phi_FE, Phi_K (n = 1), n_FE and, with a given n, Phi_n = n Phi_K.
 - Fatigue: without `pairs` the fatigue row of each case uses the range case - zero (the row `fatigue` of the
   calculator, or `fe_fatigue`). With `pairs` = [[case_a, case_b, cycles]] (case_b "" = zero): sigma_a = |F_SA(a) -
-  F_SA(b)| / (2 A_s) per pair, and the Miner sum D = sum n / N(S_D sigma_a) on the S-N curve of the bolt: sigma_ASV =
+  F_SA(b)| / (2 A_s) + |M_b(a) - M_b(b)| / (2 W_s) (the larger of the two ends, difference of the vectors `M_ends`; the preload
+  case has no moment) per pair, and the Miner sum D = sum n / N(S_D sigma_a) on the S-N curve of the bolt: sigma_ASV =
   0.85 (150 / d + 45) at N_D = 2e6, slope k = 3 above sigma_ASV and k2 = 5 below (VDI 2230 R9 [1], Haibach). Row
   `fatigue_pairs`: D <= 1.
 
@@ -297,9 +298,8 @@ The mesh gives the joint geometry. The FE results give the loads of each case.
   assessed, without case_a, or with cycles <= 0: error.
 - Warnings: the sum of the layers differs from the FE grip by more than 1 %; a gap along the axis; no FE preload;
   `preload` / `preload_value` given as overrides (the FE preload is then not used for F_M).
-- The pair fatigue row counts only for steel bolts of ISO 898-1 (sigma_ASV). It uses the limit sigma_ASV of a thread
-  rolled before the heat treatment also for `rolled` "after", and the axial force only (no bending, as the VDI fatigue
-  row).
+- The pair fatigue row counts only for steel bolts of ISO 898-1 (sigma_ASV). A thread rolled after the heat treatment
+  (`rolled` "after") has the limit of the mean force of each pair.
 
 ### Validation
 - `tests/test_bolt_assessment.py`: two bonded steel plates 40 x 40 x 10, M10 8.8, F_V = 10 kN, F_A = 4 kN, F_Q = 500 N
@@ -424,46 +424,6 @@ response spectrum, transient, explicit dynamics). It checks separation (F_K belo
 2. FEA Studio (local reference implementation): `fea_core/joints/evaluate.py` (`step_forces`: force through the joint plane, bolt cell by the nearest axis); not a publication.
 3. NASA-STD-5020B (2021) Requirements for Threaded Fastening Systems in Spaceflight Hardware: separation (gapping) of preloaded joints under the limit loads as a design check. (not verified)
 
-## bolt_ecss
-
-### Purpose
-Margins of safety of the bolted joints of a spacecraft in the form of ECSS-E-HB-32-23: separation (gapping) of the
-clamped parts, bolt yield and ultimate, and slip, per FE bolt and load case (session command `bolt_margins`).
-
-### Method
-- Forces per case from the FE split of [bolt_assessment](#bolt_assessment): F_SA (bolt force increment), F_PA = F_A - F_SA
-  (unloading of the clamped parts), F_Q (transverse force through the joint plane).
-- Preload: the FE preload F_V is nominal; F_V,max = (1 + Gamma) F_V, F_V,min = (1 - Gamma) F_V - F_Z - dF_th (Gamma the
-  scatter of the tightening method, F_Z the embedding loss of VDI 2230 unless given, dF_th a thermal loss).
-- Kd = KM KP KQ. MoS_sep = F_V,min / (FOS_sep Kd F_PA) - 1 (F_PA > 0); MoS_y = Rp0.2 A_s / (F_V,max + FOSY Kd F_SA+) - 1;
-  MoS_u = Rm A_s / (F_V,max + FOSU Kd F_SA+) - 1; MoS_slip = mu q_F (F_V,min - Kd F_PA+) / (FOS_slip Kd F_Q) - 1 (mu > 0).
-  The preload is not multiplied by the factors (it is not an external load).
-
-### Why this option
-- The linear FE gives the force split of the joint (the load factor Phi from the stiffness of the real parts); the margins
-  of the handbook then need only the preload range and the factors, which are project data (inputs).
-- The separation itself (the nonlinear opening) is modelled by `nonlinear_static` with contact and preloaded bolts
-  ([analyses: nonlinear_static](analyses.md#nonlinear_static)); the margin here is the design check of the linear
-  analysis.
-
-### Internal procedure
-- `feab/post/bolt_ecss.py` (numerics), the session command `bolt_margins` runs `bolt_assessment.assess` for the forces and
-  takes d, class and A_s of every bolt from its beam (`info["constraints"]["beams"]`), Rp0.2 and Rm of ISO 898-1 / 3506-1.
-- Forces below 1e-6 F_V count as zero (round-off of the preload case).
-- Defaults (to be replaced by the values of the project): scatter 0.25, FOSY 1.1, FOSU 1.25, FOS_sep 1.2, FOS_slip 1.1.
-
-### Checks
-- A bolt without preload, F_V,min <= 0, a factor below 1, scatter outside 0 ... 1: `CommandError`.
-
-### Validation
-- `tests/test_bolt_assessment.py::test_ecss_bolt_margins_by_hand`: two plates with M10 8.8, F_V 10 kN, F_A 4 kN, F_Q 500 N:
-  the four margins by hand from the FE forces to 1e-12; the preload case has no separation and no slip margin.
-
-### Sources
-1. ECSS-E-HB-32-23A: Space engineering - Threaded fasteners handbook. ESA-ESTEC, 2010. (not verified)
-2. VDI 2230 Part 1: Systematic calculation of highly stressed bolted joints. VDI, 2015 (embedding loss F_Z).
-3. NASA-STD-5020B: Requirements for threaded fastening systems in spaceflight hardware. NASA, 2021. (not verified)
-
 ## tied
 
 ### Purpose
@@ -562,6 +522,12 @@ check.
   A double fillet weld is two lines (one on each side).
 - Butt weld (full penetration, a = the thickness of the joint): sigma_perp = f_n / a, tau_perp = f_o / a,
   tau_par = f_l / a.
+- The force of a node is spread over the segments by the length that the contact faces around it take on the line.
+- Bending of the throat: the nodal forces of a cell have a moment about its centre line m = sum ((x - c) x F) . e / L_s,
+  sigma_bend = 6 |m| / a^2. It counts for a butt weld and for a joint with one open fillet line (nothing else carries the moment;
+  EN 1993-1-8 4.12 asks to avoid it): the checks take |sigma_perp| + sigma_bend, a range |d sigma_perp| + |d sigma_bend|. Several
+  lines carry the moment as a couple of their f_n; the rest in a strip is only listed (`m_N_mm_mm`).
+- beta_w belongs to the grade of the steel: it follows the yield strength at 20 degC, also when f_u is the hot one.
 - Checks per segment: fillet weld: sqrt(sigma_perp^2 + 3 (tau_perp^2 + tau_par^2)) <= f_u / (beta_w gamma_M2) and
   sigma_perp <= 0.9 f_u / gamma_M2 (EN 1993-1-8 4.5.3.2 [1], beta_w of table 4.1). Butt weld: the same equivalent
   stress <= f_y / gamma_M0 (4.7.1: the resistance of the weaker part). f_u and f_y: the fields `fu` and `fy`, else the

@@ -213,3 +213,24 @@ def test_faces_are_checked_on_the_cached_geometry_before_meshing(tmp_path):
     assert r["selection_empty"][0]["item"] == "selection 'Air'" and "geometry" in r["selection_empty"][0]["message"]
     assert r["selection_faces"][0]["item"] == "selection 'Old'"
     s.close()
+
+
+def test_shell_edge_selections_and_a_layup_pass_the_check_and_an_empty_one_does_not(tmp_path):
+    """A shell support on an edge plane takes nodes of the surface mesh (no face lies in the plane), and a part with a
+    layup has its thickness: neither is an error. A plane that misses the panel still is."""
+    from tests.test_shell import plane, session
+    s = session(tmp_path, [(0, 0, 0, 100, 50)], 2.0, 10.0)
+    part = s.run("mesh")["parts"][0]
+    s.run("set_shell_thickness", part=part, thickness=0)
+    s.run("set_shell_layup", part=part, plies=[{"material": "Steel", "thickness": 1.0}] * 2)
+    plane("Root", s, 0, 0.0)
+    plane("Air", s, 0, 500.0)
+    s.run("add_analysis", name="A", type="shell_static")
+    s.run("add_support", analysis="A", kind="shell_support", selection="Root", type="fixed")
+    r = rows(s, "A")
+    assert "shell_thickness" not in r and "selection_empty" not in r
+    s.run("add_support", analysis="A", kind="shell_support", selection="Air", type="fixed")
+    r = rows(s, "A")
+    assert [(x["level"], x["item"]) for x in r["selection_empty"]] == [("error", "selection 'Air'")]
+    s.run("set_shell_layup", part=part, plies=[])
+    assert rows(s, "A")["shell_thickness"][0]["level"] == "error"

@@ -202,21 +202,27 @@ def test_preload_given_as_override_is_not_changed(session):
 
 
 def test_fatigue_from_pairs_of_cases_by_hand(session, result):
-    """Miner sum of two pairs on the VDI 2230 S-N curve: sigma_a = |dF_SA| / (2 A_s), N = N_D (sigma_ASV / S_D sigma_a)^k."""
-    F_SA = result["bolts"]["M10"]["cases"]["Tension"]["fe"]["F_SA"]
+    """Miner sum of two pairs on the VDI 2230 S-N curve: sigma_a = |dF_SA| / (2 A_s) + the bending M_b / (2 W_s) of the
+    bolt, N = N_D (sigma_ASV / S_D sigma_a)^k. Both pairs go between the load and the preloaded state."""
+    from feab.analytic.bolt_vdi2230 import bending_amplitude
+    fe = result["bolts"]["M10"]["cases"]["Tension"]["fe"]
+    F_SA = fe["F_SA"]
     pairs = [["Tension", "", 1e5], ["Tension", "Bolt preload", 3e6]]
     r = session.run("assess_bolts", analysis="S", pairs=pairs, S_D_min=40.0)
     fp = r["bolts"]["M10"]["fatigue_pairs"]
     th = fs.thread(10.0)
     sASV = 0.85 * (150 / 10 + 45)
-    s = 40.0 * abs(F_SA) / (2 * th.As)
+    sab = bending_amplitude(fe["M_b"], th.As)
+    assert sab > 0
+    sa = abs(F_SA) / (2 * th.As) + sab
+    s = 40.0 * sa
 
     def N(x):
         return 2e6 * (sASV / x) ** (3 if x >= sASV else 5)
 
     D = 1e5 / N(s) + 3e6 / N(s)
     assert fp["D"] == pytest.approx(D, rel=1e-12) and fp["check"]["key"] == "fatigue_pairs"
-    assert [p["sigma_a"] for p in fp["pairs"]] == pytest.approx([abs(F_SA) / (2 * th.As)] * 2, rel=1e-12)
+    assert [p["sigma_a"] for p in fp["pairs"]] == pytest.approx([sa] * 2, rel=1e-12)
     assert fp["utilization"] == pytest.approx(D, rel=1e-12) and r["pairs"] == [list(p[:2]) + [p[2]] for p in pairs]
     assert any(t["case"] == "fatigue pairs" for t in r["table"])
     assert r["bolts"]["M10"]["utilization"] >= fp["utilization"]
@@ -239,7 +245,7 @@ def test_fatigue_limit_of_a_thread_rolled_after_heat_treatment(session, result):
 
     # the row fe_fatigue (added when the FE has no joint plane or F_A = 0): on / off cycle, mean = F_Vmax + F_SA / 2
     def fe_limit(j, F_SA):
-        return next(x for x in _fe_rows(j, joint_basics(j), F_SA, None, 0.0) if x.key == "fe_fatigue").limit
+        return next(x for x in _fe_rows(j, joint_basics(j), F_SA, None, 0.0, 0.0) if x.key == "fe_fatigue").limit
 
     j_after = joint(rolled="after")
     bj = joint_basics(j_after)
@@ -258,7 +264,7 @@ def test_fatigue_limit_of_a_thread_rolled_after_heat_treatment(session, result):
     for (a, b, n), p in zip(pairs, after["fatigue_pairs"]["pairs"]):
         Fb = F_SA[b] if b else 0.0
         lim = sAS(res["F_Mmax"] - res["F_Z"] + (F_SA[a] + Fb) / 2, Rp02)
-        s = 40.0 * abs(F_SA[a] - Fb) / (2 * th.As)
+        s = 40.0 * (abs(F_SA[a] - Fb) / (2 * th.As) + p["sigma_ab"])
         D += n / (2e6 * (lim / s) ** (3 if s >= lim else 5))
         assert p["sigma_AS"] == pytest.approx(lim, rel=1e-12) and lim > sASV
     assert after["fatigue_pairs"]["D"] == pytest.approx(D, rel=1e-12)
@@ -272,7 +278,7 @@ def test_forces_at_are_the_nodal_forces_of_the_whole_recovery_bit_for_bit(sessio
     import numpy as np
     from feab.mesh.split import model_mesh
     from feab.post.bolt_assessment import CaseState
-    a, mesh, dm, _ = session._static_assessment("S", "assess_bolts", "")
+    a, mesh, dm, _ = session.static_assessment("S", "assess_bolts", "")
     res, mesh = session._results["S"][1], model_mesh(mesh, dm)
     st = CaseState(mesh, dm, res, list(range(len(res.case_names))))
     n = len(mesh.nodes)
@@ -280,25 +286,3 @@ def test_forces_at_are_the_nodal_forces_of_the_whole_recovery_bit_for_bit(sessio
     assert np.array_equal(st.forces_at(nodes), st.recover()[1].reshape(n, 3, -1)[nodes])
     for p in range(len(mesh.part_names)):
         assert np.array_equal(st.forces_at(nodes, p), st.part(p)[1].reshape(n, 3, -1)[nodes])
-
-
-# ------------------------------------------------------------------------------------------------ ECSS-E-HB-32-23 margins
-def test_ecss_bolt_margins_by_hand(session, result):
-    from feab.post.bolt_ecss import BoltFactors, BoltMarginError, case_margins
-    out = session.run("bolt_margins", analysis="S", scatter=0.2, F_Z=500.0, dF_th=300.0, mu=0.2, KM=1.1)
-    b = out["bolts"]["M10"]
-    fe = result["bolts"]["M10"]["cases"]["Tension"]["fe"]
-    c = b["cases"]["Tension"]
-    lo, hi = 0.8 * F_V - 500.0 - 300.0, 1.2 * F_V
-    As = fs.thread(10.0).As
-    assert c["F_V_min_N"] == pytest.approx(lo) and c["F_V_max_N"] == pytest.approx(hi)
-    assert c["MoS_separation"] == pytest.approx(lo / (1.2 * 1.1 * fe["F_PA"]) - 1, rel=1e-12)
-    assert c["MoS_yield"] == pytest.approx(640.0 * As / (hi + 1.1 * 1.1 * fe["F_SA"]) - 1, rel=1e-12)
-    assert c["MoS_ultimate"] == pytest.approx(800.0 * As / (hi + 1.25 * 1.1 * fe["F_SA"]) - 1, rel=1e-12)
-    assert c["MoS_slip"] == pytest.approx(0.2 * (lo - 1.1 * fe["F_PA"]) / (1.1 * 1.1 * fe["F_Q"]) - 1, rel=1e-12)
-    assert c["MoS_min"] == min(c["MoS_separation"], c["MoS_yield"], c["MoS_ultimate"], c["MoS_slip"])
-    pre = b["cases"]["Bolt preload"]
-    assert pre["MoS_separation"] is None and pre["MoS_slip"] is None     # no external load in the preload case
-    assert out["minimum"]["bolt"] == "M10" and out["pass"] == (b["MoS_min"] >= 0)
-    with pytest.raises(BoltMarginError, match="not positive"):
-        case_margins(1000.0, 0.0, 0.0, 0.0, As, 640.0, 800.0, BoltFactors(scatter=0.5), F_Z=600.0)

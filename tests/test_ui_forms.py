@@ -127,8 +127,7 @@ def test_a_selection_that_is_not_in_the_project_is_kept_visible():
 
 
 def test_case_field_is_a_combo_of_the_cases_that_also_takes_a_new_name():
-    from feab.model.schema import features
-    form = SchemaForm(describe(features()["load_history"]), cases=["Down", "Side"])
+    form = SchemaForm({"properties": {"load_case": {"type": "string", "default": ""}}}, cases=["Down", "Side"])
     ed = form.field_editor("load_case")
     assert [ed.combo.itemText(i) for i in range(ed.combo.count())] == ["", "Down", "Side"] and ed.combo.currentText() == ""
     assert ed.combo.isEditable()                                          # the case may belong to the source analysis or be new
@@ -170,7 +169,9 @@ def test_spin_box_shows_and_keeps_numbers_of_any_size():
     sb.lineEdit().setText("2e-3")
     assert sb.value() == pytest.approx(2e-3)
     assert sb.validate("1e", 2)[0].name == "Intermediate" and sb.validate("abc", 3)[0].name == "Invalid"
-    assert forms.SciSpin(lo=0.0).validate("-1", 2)[0].name == "Intermediate"
+    low = forms.SciSpin(lo=0.0)                                             # typed, kept and reported
+    low.lineEdit().setText("-1")
+    assert low.value() == -1.0 and "below the minimum 0" in low.problem()
 
 
 def test_selection_form_tables_lists_and_optional_groups():
@@ -207,7 +208,7 @@ def test_mesh_form_tables_for_spheres_face_sizes_and_part_sizes():
     assert form.values() == {"size": 5.0, "min_size": 0.0, "part_sizes": {"P": 2.0}, "algorithm": 10,
                              "algorithm_2d": 6, "curvature_elements": 0, "high_order_optimize": 0,
                              "second_order_linear": False, "threads": 1, "spheres": [sph],
-                             "face_sizes": [{"selection": "A", "size": 1.5, "transition": 0.0}], "parts": [], "imprints": [],
+                             "face_sizes": [{"selection": "A", "size": 1.5, "transition": 0.0}], "parts": [], "imprints": [], "cracks": [],
                              "element": "tet10", "hex_full_integration": False}
     sp.add_row()
     assert sp.table.rowCount() == 2 and form.values()["spheres"][1] == {"center": [0.0, 0.0, 0.0], "radius": 0.0, "size": 1e-06, "transition": 0.0}
@@ -340,3 +341,51 @@ def test_an_enum_without_a_value_shows_the_first_choice_or_a_blank_when_optional
     assert form.values(omit_none=False) == {"k": "a", "o": None} and form.values() == {"k": "a"}
     form.set_values({"o": "b", "k": "zz"})                                 # a value the schema does not list stays visible
     assert form.values() == {"k": "zz", "o": "b"}
+
+
+def test_a_decimal_comma_is_a_decimal_point_and_never_dropped():
+    from feab.ui.numbers import number, numbers
+    assert number("2,5") == 2.5 and number("-1,2e-3") == -1.2e-3 and number(" 3 ") == 3.0
+    assert numbers("1, 2.5, 3") == numbers("1 2.5 3") == numbers("1; 2,5; 3") == [1.0, 2.5, 3.0] and numbers("1,2,3") == [1, 2, 3]
+    for text in ("0,5 1,5", "1,5"):                                       # two meanings: asked, not guessed
+        with pytest.raises(ValueError, match="two meanings"):
+            numbers(text)
+    sb = forms.SciSpin()
+    sb.setPrefix("x ")
+    sb.lineEdit().setText("x 2,5")
+    assert sb.value() == 2.5 and sb.validate("2,5,", 4)[0].name == "Invalid"
+    ed = forms.NumberListEditor({})
+    ed.edit.setText("0,5; 1,5")
+    assert ed.get() == [0.5, 1.5]
+    curve = forms.make_editor("points", {"type": "array", "items": {"type": "array", "minItems": 2, "maxItems": 2,
+                                                                    "items": {"type": "number"}}}, forms.FormContext())
+    curve.set([[0.0, 1.0]])
+    curve.table.item(0, 1).setText("2,5")
+    assert curve.get() == [[0.0, 2.5]]
+
+
+def test_a_value_out_of_the_range_is_reported_not_replaced():
+    form = SchemaForm(describe(Material), initial={"name": "A", "E": 70000.0, "nu": 0.3})
+    nu = form.field_editor("nu")
+    nu.spin.lineEdit().setText("0,7")
+    assert nu.spin.value() == pytest.approx(0.7) and "nu" in form.errors() and "maximum" in form.errors()["nu"]
+    nu.spin.lineEdit().setText("0,33")
+    assert "nu" not in form.errors() and form.values()["nu"] == pytest.approx(0.33)
+    sb = forms.SciSpin(lo=0.0, hi=1.0)
+    sb.setValue(0.95)
+    sb.stepBy(9)
+    assert sb.value() == 1.0 and not sb.problem()
+    whole = forms.NumberEditor({"type": "integer", "minimum": 1, "maximum": 20})
+    whole.spin.lineEdit().setText("500")
+    with pytest.raises(ValueError, match="above the maximum 20"):
+        whole.get()
+
+
+def test_small_ranges_of_the_colour_scale_keep_their_digits():
+    from feab.ui.display_panel import ResultDisplay
+    d = ResultDisplay()
+    d.set_range((1.25e-7, 3.5e-7), (0.0, 4e-7))
+    assert d.spn_lo.value() == 1.25e-7 and d.spn_hi.value() == 3.5e-7
+    d.spn_hi.lineEdit().setText(d.spn_hi.prefix() + "2.5")
+    d.spn_hi.interpretText()
+    assert d.spn_hi.value() == 2.5

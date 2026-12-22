@@ -1,6 +1,8 @@
 """Texts of the report in Czech and English (option `lang`). A key missing in a language falls back to English."""
 from __future__ import annotations
 
+from feab import modules
+
 LANGS = ("cs", "en")
 
 TEXT: dict[str, dict[str, str]] = {
@@ -71,6 +73,7 @@ TEXT: dict[str, dict[str, str]] = {
         "equilibrium": "Equilibrium (relative residual)",
         "equilibrium_ok": "balanced",
         "equilibrium_bad": "NOT balanced",
+        "equilibrium_unknown": "not checked",
         "safety": "Safety factors",
         "safety_note": "Safety against yield Re and tensile strength Rm from the nodal von Mises stress of the part "
                        "(a stress at a support edge, a sharp corner or a point load is a singularity: it grows with the "
@@ -81,6 +84,8 @@ TEXT: dict[str, dict[str, str]] = {
         "modes": "Natural frequencies",
         "mode": "Mode",
         "frequency": "Frequency [Hz]",
+        "load_factor": "Load factor [-]",
+        "buckling_modes": "Buckling modes",
         "rigid": "rigid body",
         "eff_mass": "Effective mass ratio x / y / z",
         "other_results": "Other results",
@@ -182,6 +187,7 @@ TEXT: dict[str, dict[str, str]] = {
         "equilibrium": "Rovnováha (relativní reziduum)",
         "equilibrium_ok": "v rovnováze",
         "equilibrium_bad": "NENÍ v rovnováze",
+        "equilibrium_unknown": "nekontrolována",
         "safety": "Bezpečnosti",
         "safety_note": "Bezpečnost proti mezi kluzu Re a pevnosti Rm z uzlového napětí von Mises v dílu (napětí na hraně "
                        "podpory, v ostrém rohu nebo u bodové síly je singularita: roste se zjemněním sítě a bezpečnost "
@@ -192,6 +198,8 @@ TEXT: dict[str, dict[str, str]] = {
         "modes": "Vlastní frekvence",
         "mode": "Tvar",
         "frequency": "Frekvence [Hz]",
+        "load_factor": "Součinitel zatížení [-]",
+        "buckling_modes": "Tvary vybočení",
         "rigid": "tuhé těleso",
         "eff_mass": "Efektivní hmotnost x / y / z",
         "other_results": "Další výsledky",
@@ -234,13 +242,13 @@ TYPE_NAMES: dict[str, dict[str, str]] = {
            "transient": "Transient dynamics", "explicit_dynamics": "Explicit dynamics", "modal": "Modal (natural frequencies)",
            "harmonic": "Harmonic response", "random_vibration": "Random vibration", "response_spectrum": "Response spectrum",
            "buckling": "Linear buckling", "nonlinear_static": "Nonlinear statics", "nonlinear_dynamic": "Nonlinear dynamics", "model_check": "Model checks",
-           "fatigue": "Fatigue", "frame_static": "Frame statics", "frame_modal": "Frame modal", "frame_buckling": "Frame buckling",
+           "frame_static": "Frame statics", "frame_modal": "Frame modal", "frame_buckling": "Frame buckling",
            "shell_static": "Shell statics", "shell_modal": "Shell modal", "twod_static": "2D statics", "twod_modal": "2D modal"},
     "cs": {"static": "Lineární statika", "heat": "Ustálené vedení tepla", "transient_heat": "Neustálené vedení tepla",
            "transient": "Přechodová dynamika", "explicit_dynamics": "Explicitní dynamika", "modal": "Modální (vlastní frekvence)",
            "harmonic": "Harmonická odezva", "random_vibration": "Náhodné vibrace", "response_spectrum": "Odezvové spektrum",
            "buckling": "Lineární vzpěr", "nonlinear_static": "Nelineární statika", "nonlinear_dynamic": "Nelineární dynamika", "model_check": "Kontroly modelu",
-           "fatigue": "Únava", "frame_static": "Statika rámu", "frame_modal": "Modální analýza rámu", "frame_buckling": "Vzpěr rámu",
+           "frame_static": "Statika rámu", "frame_modal": "Modální analýza rámu", "frame_buckling": "Vzpěr rámu",
            "shell_static": "Statika skořepin", "shell_modal": "Modální analýza skořepin", "twod_static": "Statika 2D",
            "twod_modal": "Modální analýza 2D"},
 }
@@ -252,4 +260,4 @@ def tr(lang: str, key: str) -> str:
 
 
 def type_name(lang: str, kind: str) -> str:
-    return TYPE_NAMES.get(lang, {}).get(kind) or TYPE_NAMES["en"].get(kind) or kind
+    return TYPE_NAMES.get(lang, {}).get(kind) or modules.enums(lang).get(kind) or TYPE_NAMES["en"].get(kind) or kind

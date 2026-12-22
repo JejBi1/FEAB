@@ -17,12 +17,12 @@ from feab.app import Session  # noqa: E402
 from feab.ui.start_page import GALLERY, StartPage, load_gallery  # noqa: E402
 
 app = QApplication.instance() or QApplication([])
-ENTRIES = json.loads((GALLERY / "index.json").read_text(encoding="utf-8"))
+ENTRIES = [e for e in json.loads((GALLERY / "index.json").read_text(encoding="utf-8")) if e["name"] in {x["name"] for x in load_gallery()}]
 
 
 def test_index_and_files():
     ex = load_gallery(lang="en")
-    assert [e["name"] for e in ex] == [e["name"] for e in ENTRIES] and len(ex) >= 6
+    assert [e["name"] for e in ex] == [e["name"] for e in ENTRIES] and len(ex) >= 5
     assert all(e["image"] is not None and e["title"] and e["text"] for e in ex)
     cs = load_gallery(lang="cs")
     assert all(a["title"] != b["title"] for a, b in zip(ex, cs))                  # Czech titles

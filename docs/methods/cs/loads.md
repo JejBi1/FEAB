@@ -443,8 +443,8 @@ které se opakují v každém sektoru (nodální průměr 0), na 1/N modelu.
 
 ### Metoda
 Uzly horní řezné plochy pootočené zpět o úhel sektoru 2 pi / N kolem osy se promítnou na dolní řeznou plochu: nejbližší
-bod jejích ploch tri6 Gaussovou-Newtonovou iterací v lokálních souřadnicích (`kernel/surface.py`, 8 nejbližších ploch,
-krok omezený do trojúhelníku). Každá složka horního uzlu sleduje pootočený posuv dolní plochy v tom místě:
+bod jejích ploch tri6 Gaussovou-Newtonovou iterací v lokálních souřadnicích (`kernel/surface.py`, 8 nejbližších ploch
+a každá další, která může být blíž, každý krok do minima přes trojúhelník). Každá složka horního uzlu sleduje pootočený posuv dolní plochy v tom místě:
 u_h = R sum N_i u_i, R = otočení o úhel sektoru (Rodrigues). Rovnice se eliminují stejně jako tuhé plochy. Uzel na ose
 leží na obou plochách: u = R u ponechá jen osový pohyb, jeho dvě složky kolmé k ose se proto drží (`Context.fix_local`).
 

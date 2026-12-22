@@ -132,3 +132,12 @@ def test_categories_and_combinations_survive_the_project_file(tmp_path):
     a = q.analysis("S")
     assert [c.category for c in a.cases] == ["permanent", "variable", "variable"]
     assert a.cases[1].exclusive == "wind" and a.combinations[0].factors == {"G": 1.0}
+
+
+def test_reactions_with_moments_superpose_too():
+    from feab.post import StaticResults
+    from feab.post.combinations import append_static
+    R = {"a": {"S": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]}, "b": {"S": [0.0, 1.0, 0.0, 1.0, 0.0, 1.0]}}
+    r = append_static(StaticResults(["a", "b"], np.zeros((1, 3, 2)), np.zeros((1, 6, 2)), np.zeros((1, 2)), R, {"a": 0.0, "b": 0.0}),
+                      [Combination("C", {"a": 2.0, "b": -1.0})])
+    assert r.reactions["C"]["S"] == [2.0, 3.0, 6.0, 7.0, 10.0, 11.0]

@@ -137,11 +137,6 @@ def test_remove_feature_by_index_name_and_case():
 
 def test_remove_case_that_is_named_elsewhere():
     s = model()
-    s.run("add_analysis", name="Hist", type="fatigue")
-    s.run("link_analysis", analysis="Hist", role="source", source="Static")
-    s.run("add_load", analysis="Hist", case="Hist", kind="load_history", load_case="Down", points=[[0, 0], [1, 1]])
-    with pytest.raises(CommandError, match="analysis 'Hist': load load_history.*field load_case"):
-        s.run("remove_feature", analysis="Static", domain="case", in_case="Down")
     s.run("add_analysis", name="NL", type="nonlinear_static", sequence="Down*0.5, Side*1")
     s.run("add_load", analysis="NL", case="Down", kind="force", selection="Tip", F=[0, -1, 0])
     s.run("add_load", analysis="NL", case="Side", kind="force", selection="Tip", F=[1, 0, 0])
@@ -241,11 +236,7 @@ def test_rename_connection_probe_and_case():
     with pytest.raises(CommandError, match="0 connection"):
         s.run("rename", kind="connection", analysis="Static", name="C1", new_name="X")
     s.run("rename", kind="feature", analysis="Static", name="Seat", new_name="Seat2")
-    s.run("add_analysis", name="Hist", type="fatigue")
-    s.run("link_analysis", analysis="Hist", role="source", source="Static")
-    s.run("add_load", analysis="Hist", case="Hist", kind="load_history", load_case="Down", points=[[0, 0], [1, 1]])
-    out = s.run("rename", kind="case", analysis="Static", name="Down", new_name="Gravity")
-    assert s.project.analysis("Hist").cases[0].loads[0].load_case == "Gravity" and len(out["references"]) == 1
+    s.run("rename", kind="case", analysis="Static", name="Down", new_name="Gravity")
     assert [c.name for c in s.project.analysis("Static").cases] == ["Gravity", "Side"]
     with pytest.raises(CommandError, match="is used"):
         s.run("rename", kind="case", analysis="Static", name="Side", new_name="Gravity")
@@ -365,3 +356,27 @@ def test_the_snapshot_is_per_thread_and_nested_calls_keep_the_first(monkeypatch)
         s.run("add_selection", name="InSnapshot", faces=[2])                    # a command of this thread edits the copy
     assert s.project is s._project and not any(x.name == "InSnapshot" for x in s.project.selections)
     assert isinstance(SchemaError("x"), ValueError)
+
+
+def test_welds_and_layups_follow_a_rename():
+    """The pairs of selections of a weld and the materials of the plies are references too."""
+    s = Session(in_process=True)
+    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 10]])
+    for m in ("Ply", "Core"):
+        s.run("add_material", name=m, E=70000.0, nu=0.3)
+    for n in ("A", "B"):
+        s.run("add_selection", name=n, faces=[1])
+    s.run("add_analysis", name="St")
+    s.run("add_connection", analysis="St", kind="weld", name="W", parts=["P", "Q"], edges=[["A", "B"]], a=3.0)
+    s.run("set_shell_layup", part="P", plies=[{"material": "Ply", "thickness": 0.5}, {"material": "Core", "thickness": 5.0}])
+    s.run("rename", kind="selection", name="A", new_name="A2")
+    s.run("rename", kind="material", name="Ply", new_name="Skin")
+    p = s.project_data()
+    assert [list(e) for e in p.analysis("St").connections[0].edges] == [["A2", "B"]]
+    assert [x.material for x in p.shell_layups["P"].plies] == ["Skin", "Core"]
+    with pytest.raises(CommandError, match="connection weld"):
+        s.run("remove_selection", name="B")
+    with pytest.raises(CommandError, match="layup of the part"):
+        s.run("remove_material", name="Core", force=True)
+    s.run("remove_selection", name="B", force=True)
+    assert not s.project_data().analysis("St").connections

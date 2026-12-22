@@ -8,13 +8,15 @@ Time integration exists in both forms: implicit (one factorization, any step: `t
 `explicit_dynamics`).
 
 Frame types (`frame_static`, `frame_modal`, `frame_buckling`) need no mesh: they declare SOLVES_PROJECT = True and
-`solve_project(project, analysis, settings, inputs, budget_gb=)`, run in the main process on the frame model."""
-from feab import discrete
+`solve_project(project, analysis, settings, inputs, budget_gb=)`, run in the main process on the frame model.
+
+An optional module (`feab.modules`) brings types of its own with the same interface; its GROUP = (key, title) names the group
+of the picker, NO_LOADS = True says that the type needs no load."""
+from feab import discrete, modules
 from feab.analyses import (explicit_dynamics, frame_buckling, frame_modal, frame_static, harmonic, heat, modal, random_vibration,
                            response_spectrum, static, transient, transient_heat)
 from feab.analyses import buckling
 from feab.analyses import model_check
-from feab.analyses import fatigue
 from feab.analyses import nonlinear_static
 from feab.analyses import nonlinear_dynamic
 from feab.analyses import shell_modal, shell_static
@@ -26,10 +28,12 @@ TYPES = {"static": static, "heat": heat, "transient_heat": transient_heat, "tran
          "explicit_dynamics": explicit_dynamics, "modal": modal, "harmonic": harmonic, "random_vibration": random_vibration,
          "response_spectrum": response_spectrum, "frame_static": frame_static, "frame_modal": frame_modal,
          "frame_buckling": frame_buckling, "buckling": buckling,
-         "model_check": model_check, "fatigue": fatigue,
+         "model_check": model_check,
          "nonlinear_static": nonlinear_static, "nonlinear_dynamic": nonlinear_dynamic, "shell_static": shell_static, "shell_modal": shell_modal,
          "twod_static": twod_static, "twod_modal": twod_modal, "topology": topology,
          "arc_length": arc_length}
+_ADDED = {k: m for k, m in modules.analysis_modules().items() if k not in TYPES}        # a module cannot replace an own type
+TYPES.update(_ADDED)
 
 
 def temperature_coverage(project, a) -> str | None:
@@ -44,11 +48,12 @@ def capabilities_of(kind: str) -> frozenset[str]:
     nodes: bolts), "probes", "hex20" (a hex20 / wedge15 mesh: the types that run in CalculiX), "temperature_field" (evaluates
     temperature-dependent materials on the temperature field of its loads) and "temperature_own" (handles the temperature
     tables itself: no warning of `feab.discrete.build`), "contacts" (contact pairs, compression-only supports: the CalculiX
-    nonlinear types), "case_values" (the value of a held DOF per load case: the step-wise nonlinear static)."""
+    nonlinear types), "varying_mass" (the design changes the mass: no loads by the mass), "case_values" (the value of a held DOF per load case: the step-wise nonlinear static)."""
     mod = TYPES.get(kind)
     return frozenset(name for name, flag in (("constraints", "CONSTRAINTS"), ("probes", "PROBES"), ("hex20", "HEX20"),
                                              ("contacts", "CONTACTS"), ("case_values", "CASE_VALUES"),
-                                             ("temperature_field", "TEMPERATURE_FIELD"), ("temperature_own", "TEMPERATURE_OWN"))
+                                             ("temperature_field", "TEMPERATURE_FIELD"), ("temperature_own", "TEMPERATURE_OWN"),
+                                             ("varying_mass", "VARYING_MASS"))
                      if getattr(mod, flag, False))
 
 
@@ -62,8 +67,10 @@ GROUPS = {"statics_heat": ("Statics and heat", ("static", "heat", "transient_hea
           "frames": ("Frames and bars", ("frame_static", "frame_modal", "frame_buckling")),
           "shells": ("Shells", ("shell_static", "shell_modal")),
           "twod": ("2D sections", ("twod_static", "twod_modal")),
-          "checks": ("Model checks", ("model_check",)),
-          "fatigue": ("Fatigue", ("fatigue",))}
+          "checks": ("Model checks", ("model_check",))}
+for _kind, _mod in _ADDED.items():
+    _key, _title = getattr(_mod, "GROUP", ("other", "Other"))
+    GROUPS[_key] = (GROUPS.get(_key, (_title, ()))[0], (*GROUPS.get(_key, (_title, ()))[1], _kind))
 
 
 def excitations_of(kind: str) -> frozenset[str]:
@@ -79,6 +86,15 @@ def excitation_kinds() -> frozenset[str]:
 def users_of(excitation: str) -> list[str]:
     """Analysis types that use an excitation feature."""
     return [k for k in TYPES if excitation in excitations_of(k)]
+
+
+def physics_of(project, a) -> str:
+    """The physics of an analysis: that of its type, "shell" for a response analysis on a `shell_modal` basis."""
+    mod = TYPES.get(a.type)
+    src = a.links.get(getattr(mod, "SHELL_BASIS", ""))
+    if src is not None and any(x.name == src and x.type == "shell_modal" for x in project.analyses):
+        return "shell"
+    return getattr(mod, "PHYSICS", "structural")
 
 
 def group_of(kind: str) -> str:

@@ -6,20 +6,21 @@ from __future__ import annotations
 
 import numpy as np
 
+from feab import modules
 from feab.app.session import CommandError, Session, command
-from feab.model import Selection, selection_names
+from feab.model import SchemaError, Selection, dump, selection_names
 
 # analyses that need no load (what they compute does not come from the loads)
-NO_LOAD_TYPES = frozenset({"modal", "buckling", "model_check", "fatigue", "shell_modal", "twod_modal", "frame_modal"})
+NO_LOAD_TYPES = frozenset({"modal", "buckling", "model_check", "shell_modal", "twod_modal", "frame_modal"})
 EXCITATION_ONLY = frozenset({"harmonic", "random_vibration", "response_spectrum"})      # driven by a base excitation feature only
 FREE_BODY_OK = frozenset({"frame_modal"})                      # solved without supports (REQUIRES_SUPPORT is not set there)
 NEEDS_DENSITY = frozenset({"modal", "harmonic", "random_vibration", "response_spectrum", "transient", "explicit_dynamics",
                            "model_check", "shell_modal", "twod_modal", "transient_heat", "nonlinear_dynamic"})
-SUPPORT_HOLDS = ("fixed", "displacement", "temperature", "shell_support", "twod_support", "remote_support",
+SUPPORT_HOLDS = ("fixed", "displacement", "temperature", "shell_support", "shell_displacement", "twod_support", "remote_support",
                  "cylindrical_support", "elastic_support", "compression_only_support")                                                       # supports that hold a face
 LOCAL_SUPPORTS = ("remote_support", "cylindrical_support", "elastic_support", "compression_only_support")      # their directions are not global: no mechanism guess
 LOAD_ON_FACES = ("force", "pressure", "remote_force", "hydrostatic_pressure", "bearing_load", "shell_force", "shell_moment", "shell_pressure", "twod_pressure", "twod_force", "heat_flux",
-                 "heat_flow")
+                 "heat_flow", "solar_load")            # and the kinds with ON_FACES = True
 THERMAL_STRAIN_LOADS = ("uniform_temperature", "temperature_expression", "temperature_field", "twod_temperature",
                         "member_temperature")
 
@@ -29,6 +30,20 @@ def _mesh_refs(project) -> set[str]:
     for name in project.mesh_names():
         refs |= {fs.selection for fs in project.mesh_settings(name).face_sizes}
     return refs
+
+
+FACE_FEATURES = {"shell_pressure"}       # shell / 2D: acts on faces; the other features there take the nodes of a selection
+NODE_FEATURES = {"temperature"}          # thermal: takes nodes; the other thermal features act on faces
+
+
+def _file_changed(project, base) -> bool:
+    """The file of the geometry was written over since the face numbers were chosen."""
+    from feab.mesh.preview import changed_in_place
+    keys = set(project.face_owners().values()) - {""}
+    try:
+        return any(changed_in_place(k, dump(project.geometry), base) for k in sorted(keys))
+    except (SchemaError, OSError):                                   # a missing file has its own row
+        return False
 
 
 def used_selections(project) -> set[str]:
@@ -67,6 +82,27 @@ class Faces:
             return None
         from feab.discrete import selection_edges, selection_points
         return len(selection_edges(sel, self.mesh)), len(selection_points(sel, self.mesh))
+
+    def surface_nodes(self, sel: Selection) -> int | None:
+        """Nodes that a shell or 2D analysis takes for a selection (supports and line loads work on nodes: the nodes of
+        the triangles allowed by its faces / parts rules that satisfy its plane / box / sphere rules, plus its curves and
+        points, as `feab.analyses._shell` resolves them); None without a mesh."""
+        if self.mesh is None:
+            return None
+        from feab.discrete import point_rules, selection_edges, selection_points, selection_tris
+        from feab.mesh import MeshError
+        m = self.mesh
+        try:
+            v = np.unique(m.tris[selection_tris(sel, m, outer=False, rules=False)])
+        except MeshError:                                       # a part the mesh does not know
+            return 0
+        v = v[point_rules(sel, m.nodes[v])] if len(v) else v
+        n = len(v)
+        if sel.edges and len(m.edges):
+            n += len(selection_edges(sel, m))
+        if sel.points and len(m.vertex_node):
+            n += len(selection_points(sel, m))
+        return n
 
     def faces(self, sel: Selection) -> set[int] | None:
         """The geometry faces of a selection (empty set = it selects nothing); None when no mesh and no preview exist."""
@@ -203,15 +239,17 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
     material or a needed property, a missing link or setting), warnings = doubtful (no loads, a load on a fixed face, a
     possible rigid-body motion), infos = notes (free-free modal, an unused selection, the mesh is not generated yet, a
     source analysis that is solved first). The face checks use the generated mesh, else the cached geometry preview."""
-    from feab.analyses import TYPES
+    from feab.analyses import TYPES, physics_of
     p = self.project
     a = p.analysis(analysis)
     mod = TYPES.get(a.type)
     out = _Items()
+    for why in p.inactive(a):
+        out.error("inactive", f"analysis '{a.name}'", why)
     if mod is None:
-        out.error("unknown_type", f"analysis '{a.name}'", f"the analysis type {a.type!r} is unknown")
+        out.error("unknown_type", f"analysis '{a.name}'", modules.missing_text(f"the analysis type {a.type!r}", p.modules.get(a.type, "")))
         return out.rows
-    physics = getattr(mod, "PHYSICS", "structural")
+    physics = physics_of(p, a)
     solves_project = bool(getattr(mod, "SOLVES_PROJECT", False))
     needs_mesh = not solves_project
     where = f"analysis '{a.name}'"
@@ -271,10 +309,13 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
             solids = faces.has_solids
             if solids and physics in ("shell", "twod"):
                 out.error("mesh_kind", f"mesh '{a.mesh}'", f"{a.type} needs surface parts but the geometry is made of solids")
-            elif solids is False and physics not in ("shell", "twod"):
+            elif solids is False and physics not in ("shell", "twod", "thermal"):
                 out.error("mesh_kind", f"mesh '{a.mesh}'", f"{a.type} needs solids but the geometry has only surface parts "
                                                            "(use shell_static / shell_modal)")
             _mesh_quality(out, faces.mesh, a.mesh)
+    if geometry_ok and physics != "frame" and _file_changed(p, self.base):
+        out.warn("geometry_changed", "geometry", "the geometry file changed after the faces of the selections were chosen, so their "
+                                                 "numbers may belong to other faces: run replace_geometry with the same file")
     if physics == "frame" and (p.frame is None or not p.frame.members):
         out.error("frame_missing", "frame", "the project has no frame model (nodes, sections, members)")
 
@@ -285,19 +326,33 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
     for role, case, _, f in a.feature_slots():
         for s in selection_names(f):
             refs.append((role, case, f, s))
-    reported = set()
+    reported, checked = set(), set()
+    surface = physics in ("shell", "twod") and faces is not None and faces.mesh is not None
+    if physics == "thermal" and faces is not None and faces.mesh is not None:      # shells: a temperature takes nodes
+        from feab.discrete import shell_part_ids
+        surface = bool(len(shell_part_ids(faces.mesh)))
     for role, case, f, s in refs:
         if s not in sel_by_name:
             out.error("selection_unknown", _label(role, f, case), f"{f.KIND} uses the selection {s!r}, which does not exist")
             continue
-        if s in reported or faces is None:
+        on_faces = surface and (f.KIND not in NODE_FEATURES if physics == "thermal" else f.KIND in FACE_FEATURES)
+        if (s, on_faces) in checked or faces is None:
             continue
+        checked.add((s, on_faces))
         reported.add(s)
         sel = sel_by_name[s]
         cp = faces.curves_points(sel) if (sel.edges or sel.points) else None
         if cp is not None and ((sel.edges and not cp[0]) or (sel.points and not cp[1])):
             out.error("selection_empty", f"selection '{s}'", f"the selection {s!r} has no curve or point on the mesh "
                                                              f"(used by {_label(role, f, case)}; an older mesh: mesh again)")
+        if surface:                                              # shell / 2D: supports and line loads take nodes
+            if faces.surface_nodes(sel) == 0:
+                out.error("selection_empty", f"selection '{s}'", f"the selection {s!r} has no node of the surface mesh "
+                                                                 f"(used by {_label(role, f, case)})")
+            elif on_faces and not faces.faces(sel):
+                out.error("selection_empty", f"selection '{s}'", f"the selection {s!r} has only nodes of an edge, no face of the "
+                                                                 f"surface mesh, and {_label(role, f, case)} acts on faces")
+            continue
         fs = faces.faces(sel)
         if fs is not None and not fs:
             out.error("selection_empty", f"selection '{s}'", f"the selection {s!r} has no face on the {faces.source} "
@@ -305,6 +360,10 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
     if faces is not None and faces.source:
         for s in p.selections:
             if s.name in reported or s.name not in used_all:
+                continue
+            if surface:
+                if faces.surface_nodes(s) == 0:
+                    out.warn("selection_empty", f"selection '{s.name}'", f"the selection {s.name!r} has no node of the surface mesh")
                 continue
             fs = faces.faces(s)
             if fs is not None and not fs:
@@ -345,7 +404,7 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
     exc = getattr(mod, "EXCITATIONS", frozenset())
     if a.type in EXCITATION_ONLY and not any(ld.KIND in exc for c in a.cases for ld in c.loads):
         out.error("no_excitation", where, f"no excitation: {a.type} needs a {' / '.join(sorted(exc))} load in a load case")
-    elif a.type not in NO_LOAD_TYPES:
+    elif a.type not in NO_LOAD_TYPES and not getattr(mod, "NO_LOADS", False):
         load_count = sum(len(c.loads) for c in a.cases)
         if not a.cases or load_count == 0:
             out.warn("no_load", where, "no loads: the result of this analysis is zero" if physics != "thermal" else
@@ -377,7 +436,7 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
                     out.warn("support_overlap", _label("support", f2), f"{f2.KIND} and {f1.KIND} hold the same faces "
                                                                           f"({', '.join(map(str, sorted(a1 & a2)))}): over-constrained")
         for role, case, _, f in a.feature_slots():
-            if role != "load" or f.KIND not in LOAD_ON_FACES:
+            if role != "load" or not (f.KIND in LOAD_ON_FACES or f.ON_FACES):
                 continue
             for s in selection_names(f):
                 fs = faces.faces(sel_by_name[s]) if s in sel_by_name else None
@@ -395,6 +454,18 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
                                  f"the {f.KIND} on {s!r} acts on faces that are held by {sf.KIND} "
                                  f"({', '.join(map(str, sorted(sa & fs)))}): the load goes straight into the support")
 
+    # ---- a curve times a temperature in degC: its zero is 0 degC, not the cold of space
+    if a.type == "transient_heat":
+        for role, case, _, f in a.feature_slots():
+            crv = getattr(f, "curve", None)
+            T_amb = {"radiation": "ambient", "cavity_radiation": "space_temperature"}.get(f.KIND)
+            if crv is None or T_amb is None or abs(getattr(f, T_amb)) in (0.0, 1.0):       # 1 = the curve holds the temperatures
+                continue
+            if crv.shape != "table" or any(abs(pt[1]) < 1e-9 for pt in crv.points):
+                out.warn("ambient_curve", _label(role, f, case), f"the curve multiplies the temperature of the surroundings "
+                         f"({getattr(f, T_amb):g} degC): where it is 0 they have 0 degC = 273 K, they are not switched off; for a "
+                         "changing temperature give 1 here and the temperatures in degC in the table")
+
     # ---- parts, materials
     part_names = faces.parts if faces is not None else None
     mats = {m.name: m for m in p.materials}
@@ -404,7 +475,22 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
             out.error("no_material", "materials", "the project has no material")
         else:
             used: dict[str, list[str]] = {}
+            of_plies: set[str] = set()
+            shell_parts = set(part_names or []) if physics == "shell" else set()
+            if physics in ("shell", "thermal") and faces is not None and faces.mesh is not None:
+                from feab.discrete import shell_part_ids
+                shell_parts = {faces.mesh.part_names[i] for i in shell_part_ids(faces.mesh)}
             for pn in (part_names if part_names is not None else []):
+                lay = p.shell_layups.get(pn) if pn in shell_parts else None
+                if lay is not None:                    # a laminate: the materials of its plies, none of the part itself
+                    for nm in dict.fromkeys(ply.material for ply in lay.plies):
+                        if nm in mats:
+                            used.setdefault(nm, []).append(pn)
+                            of_plies.add(nm)
+                        else:
+                            out.error("material_unknown", f"part '{pn}'", f"the layup of the part {pn!r} has the material {nm!r}, "
+                                                                          "which does not exist")
+                    continue
                 nm = p.assignment.get(pn) or p.default_material
                 if not nm and len(p.materials) == 1:
                     nm = p.materials[0].name
@@ -443,7 +529,9 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
                     out.error("material_property", item, f"the material {nm!r} has no density: {a.type} needs the mass")
                 elif m.rho <= 0 and "acceleration" in kinds | {"shell_acceleration", "twod_acceleration"}:
                     out.warn("material_property", item, f"the material {nm!r} has no density: the acceleration (gravity) load is zero on it")
-                if m.alpha <= 0 and kinds & set(THERMAL_STRAIN_LOADS):
+                expands = (m.alpha != 0 or any(row.alpha is not None for row in m.temperature_table)
+                           or nm in of_plies and m.model == "orthotropic")       # a carbon ply may have 0; a negative one is a value too
+                if not expands and kinds & set(THERMAL_STRAIN_LOADS):
                     out.error("material_property", item, f"the material {nm!r} has no thermal expansion alpha: the temperature load "
                                                          "has no effect")
                 if a.type in ("nonlinear_static", "nonlinear_dynamic") and m.Re <= 0 and not m.plastic_curve:
@@ -461,10 +549,16 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
         if why:
             out.warn("temperature_table", where, f"material(s) {', '.join(map(repr, tabbed))} have a temperature table; "
                                                  f"{a.type} uses the constants or the values at T_ref ({why})")
-    if physics == "shell":
-        for pn in (part_names or []):
-            if p.shell_thickness.get(pn, 0.0) <= 0:
-                out.error("shell_thickness", f"part '{pn}'", f"the surface part {pn!r} has no shell thickness (command set_shell_thickness)")
+    thin = part_names or [] if physics == "shell" else []
+    if physics == "thermal" and faces is not None and faces.mesh is not None:
+        from feab.discrete import shell_part_ids
+        thin = [faces.mesh.part_names[i] for i in shell_part_ids(faces.mesh)]
+    if thin:
+        layups = getattr(p, "shell_layups", None) or {}
+        for pn in thin:
+            if p.shell_thickness.get(pn, 0.0) <= 0 and pn not in layups:    # a layup gives the thickness (sum of plies)
+                out.error("shell_thickness", f"part '{pn}'", f"the surface part {pn!r} has no shell thickness "
+                                                             "(command set_shell_thickness or set_shell_layup)")
 
     # ---- selections nobody uses
     for s in p.selections:

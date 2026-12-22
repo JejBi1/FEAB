@@ -15,3 +15,4 @@ psutil==7.2.2
 rainflow==3.2.0
 vulture==2.16
 ruff==0.17.6
+pyNastran==1.4.1

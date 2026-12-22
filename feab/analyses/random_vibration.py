@@ -33,7 +33,7 @@ import numpy as np
 
 from feab.analyses import _response as rsp
 from feab.analyses._response import (CONSTRAINTS, INHERIT_SUPPORTS, INPUTS, OPTIONAL_INPUTS, PHYSICS, PROBES,  # noqa: F401
-                                     TEXT_SETTINGS, attach)
+                                     SHELL_BASIS, TEXT_SETTINGS, attach, build)
 from feab.analyses.harmonic import _columns
 from feab.discrete import DiscreteModel
 from feab.kernel.solver import add_warnings, merge_info
@@ -57,7 +57,7 @@ def frequency_grid(dm: DiscreteModel) -> np.ndarray:
         raise rsp.ResponseError("no random_base excitation")
     s["f_min"] = float(s["f_min"]) or min(tb[0, 0] for tb in tables)
     s["f_max"] = float(s["f_max"]) or max(tb[-1, 0] for tb in tables)
-    return rsp.grid(s, dm.arrays["lam"], max(float(s["damping"]), 0.5 * float(s["eta"])), dense=True)
+    return rsp.grid(s, dm.arrays["lam"], dense=True)
 
 
 def trapezoid_weights(f: np.ndarray) -> np.ndarray:
@@ -71,6 +71,9 @@ def trapezoid_weights(f: np.ndarray) -> np.ndarray:
 def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0) -> ResponseResults:
     s = {**SETTINGS, **dm.info.get("settings", {})}
     t, t0 = {}, time.perf_counter()
+    if np.any(dm.g):
+        raise rsp.ResponseError("prescribed displacements are not used by a random vibration analysis: hold the faces and "
+                                "use random_base for a moving base")
     sysm = rsp.System(dm, mass=True)
     cols, forces, dirs, onehot = _columns(dm, sysm.force_loads(), "psd")
     if forces:
@@ -89,7 +92,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     k = len(lam)
     K = k + m                                                             # generalized coordinates: k modal + m static ones
     basis = np.concatenate([phi, R], axis=1).reshape(n, 3, K)             # displacement u = basis Z, (n, 3, K)
-    stress = np.concatenate([rsp.modal_stresses(dm, phi), rsp.modal_stresses(dm, R)], axis=2)    # sigma = stress Z, (n, 6, K)
+    stress = np.concatenate([sysm.stresses(phi, phi_r), sysm.stresses(R, sysm.R_red)], axis=2)    # sigma = stress Z, (ns, 6, K)
     dfun = rsp.damping_terms(s, lam)
     D = np.asarray(dirs, float)                                           # (m, 3)
     t["setup"] = time.perf_counter() - t0
@@ -109,7 +112,10 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     for c in range(nc):
         for q, e in enumerate(MOMENTS):
             C[c, q] = _covariance(Z, Wc[:, :, c] * fa[:, None] ** e)
-    var_u, mom = _node_variances(basis, stress, C)                        # (n, nc), m0, m1, m2, m4 of the von Mises: (n, 4, nc)
+    var_u, mom = _node_variances(basis, stress[:n], C)                    # (n, nc), m0, m1, m2, m4 of the von Mises: (n, 4, nc)
+    if sysm.layers == 2:                                                  # shells: the surface with the larger RMS, all its moments
+        low = _node_variances(basis, stress[n:], C)[1]
+        mom = np.where(low[:, :1] > mom[:, :1], low, mom)
     var_vm = mom[:, 0]
     var_a, acc_psd = np.zeros((n, nc)), np.zeros((len(f), nc))
     Phia = np.ascontiguousarray(np.concatenate([basis, np.broadcast_to(D.T[None], (n, 3, m))], axis=2).transpose(1, 0, 2))   # (3, n, K + m)
@@ -125,7 +131,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         npr, nfq = len(pr), len(f)
         P_u, P_a = np.zeros((npr, nfq, 3, nc)), np.zeros((npr, nfq, 3, nc))
         P_S, P_vm = np.zeros((npr, nfq, 6, nc)), np.zeros((npr, nfq, nc))
-        _probes(pr, basis, stress, Z, D, om, onehot, Sga, act, P_u, P_a, P_S, P_vm)
+        _probes(pr, basis, stress[:n], Z, D, om, onehot, Sga, act, P_u, P_a, P_S, P_vm)
     t["integration"] = time.perf_counter() - t0
     info = {"sigma": 1, "frequencies": len(f), "band_Hz": [float(f[0]), float(f[-1])], "modes": int(len(lam)),
             "damping": {k: s[k] for k in rsp.DAMPING}, "warnings": rsp.mass_check(dm, dirs),

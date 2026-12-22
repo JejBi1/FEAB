@@ -1,0 +1,7 @@
+{
+ "Compare Nastran OP2...": "Porovnat Nastran OP2...",
+ "Export Nastran BDF...": "Exportovat Nastran BDF...",
+ "Number of modes of a modal analysis (0 = as in the analysis).": "Počet tvarů modální analýzy (0 = jako v analýze).",
+ "The Nastran OP2 result file to compare with.": "Soubor výsledků Nastranu OP2, se kterým se porovná.",
+ "The Nastran input file to write (relative = the folder of the project).": "Vstupní soubor Nastranu, který se zapíše (relativní cesta = složka projektu)."
+}

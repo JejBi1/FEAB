@@ -127,19 +127,21 @@ def plastic_temperatures(dm: DiscreteModel, mi: int, yield0: float) -> list[tupl
     return [(float(t), float(r) / yield0) for t, r in zip(T, Re)]
 
 
+NO_TERM = 1e20                      # 1/MPa: a compressibility D so large that its term 1 / D vanishes
 HYPER_CARD = {"neo_hooke": "NEO HOOKE", "mooney_rivlin": "MOONEY-RIVLIN", "yeoh": "YEOH", "ogden": "OGDEN, N=1"}
 
 
 def material_cards(mat: dict) -> tuple[str, str]:
     """(*HYPERELASTIC card, *CREEP card) of a material dict ('' = none). Data lines in the order of the CalculiX 2.23
-    manual: NEO HOOKE C10, D1; MOONEY-RIVLIN C10, C01, D1; YEOH C10, C20, C30, D1, D2, D3 (D2 = D3 = 0); OGDEN, N=1 mu1,
+    manual: NEO HOOKE C10, D1; MOONEY-RIVLIN C10, C01, D1; YEOH C10, C20, C30, D1, D2, D3 (the terms (J - 1)^4 / D2 and
+    (J - 1)^6 / D3 are left out: D = `NO_TERM`, CalculiX 2.24 refuses 0); OGDEN, N=1 mu1,
     alpha1, D1; *CREEP, LAW=NORTON A, n, m (eps_cr' = A sigma^n t^m, t = the total time). The constants are checked by
     `Material.validate`."""
     from feab.model.project import HYPERELASTIC
     kind = mat.get("hyperelastic") or ""
     hyper = ""
     if kind:
-        v = [float(mat.get(f"hyper_{k}") or 0.0) for k in HYPERELASTIC[kind]] + ([0.0, 0.0] if kind == "yeoh" else [])
+        v = [float(mat.get(f"hyper_{k}") or 0.0) for k in HYPERELASTIC[kind]] + ([NO_TERM, NO_TERM] if kind == "yeoh" else [])
         hyper = f"*HYPERELASTIC, {HYPER_CARD[kind]}\n" + ", ".join(map(_f, v)) + "\n"
     A = float(mat.get("creep_A") or 0.0)
     creep = (f"*CREEP, LAW=NORTON\n{_f(A)}, {_f(float(mat.get('creep_n', 1.0)))}, {_f(float(mat.get('creep_m') or 0.0))}\n"
@@ -582,13 +584,15 @@ def stop_diagnosis(why: str, sta_text: str, history: dict) -> dict:
     return out
 
 
-def load_path(disp: list, seq) -> dict:
-    """The load path of the increments: total time, load factor (within step j the loads ramp from the step before: the
+def load_path(disp: list, seq, ends) -> dict:
+    """The load path of the increments: total time, load factor (within step j, which ends at ends[j], the loads
+    ramp over its first unit of time (a creep step then holds them) from the step before: the
     factor of the step before when it has the same load case, else 0, to the factor of step j) and the largest nodal |u|
     (of all the *NODE PRINT displacement blocks, in file order)."""
     t = np.array([b[0] for b in disp])
-    j = np.clip(np.ceil(t - 1e-6).astype(int) - 1, 0, len(seq) - 1)
-    frac = t - j
+    ends = np.asarray(ends, float)[:len(seq)]
+    j = np.clip(np.searchsorted(ends + 1e-6, t), 0, len(ends) - 1)
+    frac = np.clip(t - np.r_[0.0, ends[:-1]][j], 0.0, 1.0)
     start = np.array([seq[k - 1][1] if k > 0 and seq[k - 1][0] == seq[k][0] else 0.0 for k in j])
     lf = start + frac * (np.array([seq[k][1] for k in j]) - start)
     um = np.array([float(np.linalg.norm(b[2], axis=1).max()) for b in disp])
@@ -685,7 +689,7 @@ def solve_nonlinear(dm: DiscreteModel, workdir: str | Path, seq, tables, *, titl
         if cp is not None:
             out.update(plan=cp, U_all=U_all, RF_all=RF_all, anchors=anchors)
         if opts.get("every_increment"):
-            out["load_path"] = load_path(all_disp, seq)
+            out["load_path"] = load_path(all_disp, seq, ends)
             out["stopped_at_time"] = float(disp[-1][0]) if rinfo["incomplete"] else None
         if winfo["contacts"]:
             out.update(contact_results(wd, [b for b in last["CONTACT"] if b is not None], winfo["contacts"], n, ns,

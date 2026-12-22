@@ -244,4 +244,5 @@ def spring_reactions(space: Space, U: np.ndarray, nc: int) -> dict[str, np.ndarr
 def _bolt_forces(f: np.ndarray) -> dict[str, float]:
     """Local end forces (12,) of a bolt beam (u v w rx ry rz at both ends, forces ON the ends) -> the bolt quantities."""
     return {"F_axial": float(f[6]), "F_shear": float(np.hypot(f[7], f[8])),
-            "M_bending": float(max(np.hypot(f[4], f[5]), np.hypot(f[10], f[11]))), "M_torsion": float(f[9])}
+            "M_bending": float(max(np.hypot(f[4], f[5]), np.hypot(f[10], f[11]))), "M_torsion": float(f[9]),
+            "M_ends": [float(f[k]) for k in (4, 5, 10, 11)]}            # M of both ends: the ranges of case pairs need its direction

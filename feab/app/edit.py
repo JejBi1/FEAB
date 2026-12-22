@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from feab.app.session import CommandError, Session, command
 from feab.model import DEFAULT_MESH, Analysis, Project, SchemaError, dump, field_role, load_feature
+from feab.model.schema import InactiveFeature
 
 
 # ------------------------------------------------------------------------------------------------ references
@@ -71,7 +72,7 @@ def _where(a: Analysis, domain: str, case: str, f) -> str:
 
 
 def _selection_refs(project: Project, name: str) -> list[_Ref]:
-    refs = []
+    refs = _inactive_refs(project, name)
     for a in project.analyses:
         for domain, case, lst, f in a.feature_slots():
             for fld in dataclasses.fields(f):
@@ -83,6 +84,10 @@ def _selection_refs(project: Project, name: str) -> list[_Ref]:
                 elif role == "selections" and name in v:
                     refs.append(_Ref(f"{_where(a, domain, case, f)} (field {k})",
                                      lambda new, f=f, k=k: setattr(f, k, [new if x == name else x for x in getattr(f, k)]),
+                                     lambda lst=lst, f=f: _drop_from(lst, f)))
+                elif k == "edges" and name in [x for pair in v or [] for x in pair]:           # the pairs of a weld
+                    refs.append(_Ref(f"{_where(a, domain, case, f)} (field {k})",
+                                     lambda new, f=f, k=k: setattr(f, k, [type(p)(new if x == name else x for x in p) for p in getattr(f, k)]),
                                      lambda lst=lst, f=f: _drop_from(lst, f)))
     for mn in project.mesh_names():
         ms = project.mesh_settings(mn)
@@ -103,6 +108,10 @@ def _material_refs(project: Project, name: str) -> list[_Ref]:
     if p.default_material == name:
         refs.append(_Ref("it is the default material of the parts", lambda new: setattr(p, "default_material", new),
                          lambda: setattr(p, "default_material", "")))
+    for part, lay in p.shell_layups.items():
+        plies = [ply for ply in lay.plies if ply.material == name]
+        if plies:                                      # not removable: the laminate without the ply would be another one
+            refs.append(_Ref(f"the layup of the part {part!r}", lambda new, plies=plies: [setattr(ply, "material", new) for ply in plies]))
     for sec in (p.frame.sections if p.frame is not None else []):
         if sec.material == name:
             refs.append(_Ref(f"frame section {sec.name!r}", lambda new, sec=sec: setattr(sec, "material", new)))
@@ -110,7 +119,7 @@ def _material_refs(project: Project, name: str) -> list[_Ref]:
 
 
 def _csys_refs(project: Project, name: str) -> list[_Ref]:
-    refs = []
+    refs = _inactive_refs(project, name)
     for m in project.materials:
         if m.orientation == name:
             refs.append(_Ref(f"material {m.name!r}: orientation", lambda new, m=m: setattr(m, "orientation", new),
@@ -125,7 +134,7 @@ def _csys_refs(project: Project, name: str) -> list[_Ref]:
 
 
 def _analysis_refs(project: Project, name: str) -> list[_Ref]:
-    refs = []
+    refs = _inactive_refs(project, name)
     for a in project.analyses:
         if a.name == name:
             continue
@@ -146,7 +155,7 @@ def _analysis_refs(project: Project, name: str) -> list[_Ref]:
 def _case_refs(project: Project, analysis: str, case: str) -> list[_Ref]:
     """Where a load case of an analysis is named: the preload case of its bolts, the load_case / case fields of the features
     of analyses that take their results, the setting base_case, the step sequence of a nonlinear analysis."""
-    refs = []
+    refs = _inactive_refs(project, case)
     a = project.analysis(analysis)
     for b in project.analyses:
         for domain, c, lst, f in b.feature_slots():
@@ -172,6 +181,15 @@ def _case_refs(project: Project, analysis: str, case: str) -> list[_Ref]:
             a.settings["sequence"] = ", ".join(out)
         refs.append(_Ref(f"analysis {a.name!r}: setting sequence", _seq, lambda: _seq(None)))
     return refs
+
+
+def _inactive_refs(project: Project, name: str) -> list[_Ref]:
+    """The inactive features (of a missing optional module) whose data hold the text `name`: what the field means is not known
+    here, so it cannot be rewritten; the feature can be removed."""
+    def holds(v) -> bool:
+        return v == name or (isinstance(v, dict) and any(map(holds, v.values()))) or (isinstance(v, list) and any(map(holds, v)))
+    return [_Ref(f"{_where(a, domain, case, f)} (inactive: its optional module is missing)", None, lambda lst=lst, f=f: _drop_from(lst, f))
+            for a in project.analyses for domain, case, lst, f in a.feature_slots() if isinstance(f, InactiveFeature) and holds(f.data)]
 
 
 def _use_refs(cmd: str, what: str, name: str, refs: list[_Ref], force: bool) -> list[str]:
@@ -220,6 +238,7 @@ def remove_selection(self: Session, name: str, force: bool = False) -> dict:
                            f"(selections: {', '.join(x.name for x in self.project.selections) or 'none'})")
     dropped = _use_refs("remove_selection", "selection", name, _selection_refs(self.project, name), force)
     self.project.selections = [x for x in self.project.selections if x is not s]
+    self.project.faces_keys.pop(name, None)
     return {"removed": name, "removed_users": dropped}
 
 
@@ -363,6 +382,9 @@ def rename(self: Session, kind: str, name: str, new_name: str, analysis: str = "
         raise CommandError(f"rename: cannot rewrite: {'; '.join(stuck)}")
     for r in refs:
         r.rename(new)
+    owner = {"selection": "", "mesh": "mesh:"}.get(kind)
+    if owner is not None and owner + name in p.faces_keys:
+        p.faces_keys[owner + new] = p.faces_keys.pop(owner + name)
     if kind == "mesh":
         p.meshes = {(new if k == name else k): v for k, v in p.meshes.items()}
         if name in self._meshes:

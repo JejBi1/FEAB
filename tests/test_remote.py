@@ -194,7 +194,7 @@ def test_remote_force_needs_a_force_or_moment_and_rigid_needs_constraints():
     m = box_mesh((10.0, 10.0, 10.0), (1, 1, 1))
     p = project([{"kind": "fixed", "selection": "F5"}],
                 {"T": [{"kind": "remote_force", "selection": "F6", "F": [1, 0, 0], "behavior": "rigid"}]})
-    p.analyses[0].type = "fatigue"                          # a post-processing type: no constraint equations
+    p.analyses[0].type = "arc_length"                       # a type without constraint equations
     with pytest.raises(DiscretizationError, match="constraint equations"):
         build(p, m, p.analyses[0], require_support=False)
 

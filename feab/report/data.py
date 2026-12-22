@@ -176,6 +176,20 @@ def _mesh_stats(mesh) -> dict:
     return out
 
 
+def _dof_rows(doc: Doc, mesh, types: set) -> list[tuple[str, int]]:
+    """The displacement unknowns of a mesh, before the supports: 3 per node of a solid, 6 per node of a shell, 2 per node of
+    a 2D section."""
+    n = mesh.n_nodes
+    if any(t.startswith("twod_") for t in types):
+        return [(doc.t("dof"), 2 * n)]
+    from feab.discrete import shell_part_ids             # here: the start of the program loads no solver
+    shells = shell_part_ids(mesh)
+    if not len(shells):
+        return [(doc.t("dof"), 3 * n)]
+    on = len(np.unique(mesh.tris[np.isin(mesh.tri_parts[:, 0], shells)]))
+    return [(doc.t("dof"), 3 * n + 3 * on)]
+
+
 def _part_table(doc: Doc, session, mesh) -> None:
     from feab.kernel import integrate
     p = session.project_data()
@@ -235,7 +249,7 @@ def _model_section(doc: Doc, session, analyses: list[Analysis], meshes: dict) ->
         rows = [(doc.t("nodes"), st["nodes"]), (doc.t("elements"), st["elements"]),
                 (doc.t("element_type"), "hex20 / wedge15 (C3D20R / C3D20, C3D15)" if mesh.is_hex else
                  "tet10 (C3D10)" if len(mesh.tets) else "tri6 (shell)"),
-                (doc.t("dof"), 3 * st["nodes"]), (doc.t("faces"), st["faces"])]
+                *_dof_rows(doc, mesh, {a.type for a in analyses if a.mesh == name}), (doc.t("faces"), st["faces"])]
         if "edge" in st:
             rows.append((doc.t("edge_length"), " / ".join(fmt(x) for x in st["edge"])))
         doc.kv(rows, doc.t("mesh_stats"))
@@ -337,29 +351,35 @@ def _result_tables(doc: Doc, summary: dict, ov: dict) -> None:
             rows.append([m.get("mode", ""), m.get("frequency_Hz", m.get("load_factor", "-")),
                          doc.t("yes") if m.get("rigid") else "",
                          " / ".join(fmt(em.get(c)) for c in "xyz") if em else "-"])
-        doc.table([doc.t("mode"), doc.t("frequency"), doc.t("rigid"), doc.t("eff_mass")], rows, doc.t("modes"))
+        doc.table([doc.t("mode"), doc.t("frequency" if "frequency_Hz" in modes[0] else "load_factor"), doc.t("rigid"), doc.t("eff_mass")], rows,
+                  doc.t("modes" if "frequency_Hz" in modes[0] else "buckling_modes"))
     top = {k: v for k, v in summary.items() if k not in ("cases", "modes", "info") and isinstance(v, (int, float, str, bool))}
     doc.kv([(pretty_key(k), v) for k, v in top.items()], doc.t("other_results"))
 
 
 def _reactions(doc: Doc, ov: dict) -> None:
-    """Force reactions of the supports (Fx, Fy, Fz) per case with their sum and the equilibrium verdict of `result_overview`;
+    """Reactions of the supports (Fx, Fy, Fz, of a shell also Mx, My, Mz about the origin) per case with their sum and the equilibrium verdict of `result_overview`;
     other reactions (frame forces and moments, heat flows) are shown by the generic tables of the summary."""
     balance = {b["case"]: b for b in ov.get("balance", [])}
     rows, cls = [], []
+    comps = ["Fx", "Fy", "Fz"]
+    if not str(ov.get("kind", "")).startswith("frame") and any(len(r["values"]) == 6 for r in ov.get("reactions", [])):
+        comps += ["Mx", "My", "Mz"]                                       # moments about the origin
     for name in dict.fromkeys(r["case"] for r in ov.get("reactions", [])):
-        mine = [r for r in ov["reactions"] if r["case"] == name and len(r["values"]) == 3]
+        mine = [r for r in ov["reactions"] if r["case"] == name and r["components"] == comps]
         for r in mine:
             v = r["values"]
-            rows.append([name, r["support"], v[0], v[1], v[2], float(np.linalg.norm(v)), ""])
+            rows.append([name, r["support"], *v[:3], float(np.linalg.norm(v[:3])), *v[3:], ""])
             cls.append("")
         if mine:
             b = balance[name]
-            tot, ok = b["sum"], bool(b["ok"])
-            rows.append([name, doc.t("sum"), tot[0], tot[1], tot[2], float(np.linalg.norm(tot)),
-                         f"{doc.t('equilibrium')}: {fmt(b['imbalance'])} - {doc.t('equilibrium_ok') if ok else doc.t('equilibrium_bad')}"])
-            cls.append("sum" if ok else "bad")
-    doc.table([doc.t("case"), doc.t("support"), "Fx [N]", "Fy [N]", "Fz [N]", "|F| [N]", ""], rows, doc.t("reactions"), cls)
+            tot, ok = b["sum"], b["ok"]
+            verdict = doc.t("equilibrium_unknown" if ok is None else "equilibrium_ok" if ok else "equilibrium_bad")
+            rows.append([name, doc.t("sum"), *tot[:3], float(np.linalg.norm(tot[:3])), *tot[3:],
+                         f"{doc.t('equilibrium')}: {fmt(b['imbalance'])} - {verdict}"])
+            cls.append("bad" if ok is False else "sum")
+    doc.table([doc.t("case"), doc.t("support"), "Fx [N]", "Fy [N]", "Fz [N]", "|F| [N]",
+               *(f"{c} [N mm]" for c in comps[3:]), ""], rows, doc.t("reactions"), cls)
 
 
 def _safety(doc: Doc, ov: dict) -> None:

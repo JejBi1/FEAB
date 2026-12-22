@@ -1,0 +1,35 @@
+{
+ "fatigue_life": {
+  "example": {"Rm": 700, "load": "spectrum", "spectrum": [{"amplitude": 140, "mean": 50, "cycles": 100}, {"amplitude": 100, "mean": 50, "cycles": 2000}, {"amplitude": 70, "mean": 50, "cycles": 50000}], "repetitions": 200, "K_f": 1.6, "C_surface": 0.9, "C_size": 0.85, "reliability": 90, "mean_stress": "goodman", "miner": "haibach", "D_limit": 0.5},
+  "titles": {
+   "Rm": "Tensile strength R_m",
+   "group": "Material group",
+   "load": "Load input",
+   "sigma_a": "Stress amplitude σ_a",
+   "sigma_m": "Mean stress σ_m",
+   "cycles": "Required cycles n",
+   "spectrum": "Load spectrum",
+   "spectrum[].amplitude": "Stress amplitude σ_a",
+   "spectrum[].mean": "Mean stress σ_m",
+   "spectrum[].cycles": "Cycles per repetition n_i",
+   "history": "Stress history",
+   "closed_block": "Repeated block",
+   "repetitions": "Required repetitions",
+   "Re": "Yield strength R_e",
+   "sigma_W": "Fatigue limit σ_W",
+   "f_W": "Fatigue strength factor f_W",
+   "N_D": "Knee cycles N_D",
+   "k": "S-N slope k",
+   "miner": "Miner rule",
+   "k2": "Slope below the knee k_2",
+   "K_f": "Fatigue notch factor K_f",
+   "C_surface": "Surface factor C_s",
+   "C_size": "Size factor C_d",
+   "reliability": "Reliability",
+   "K_total": "Total reduction factor K",
+   "mean_stress": "Mean stress correction",
+   "D_limit": "Allowed damage sum D_lim",
+   "j_required": "Required safety factor j_req"
+  }
+ }
+}

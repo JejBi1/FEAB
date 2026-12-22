@@ -45,6 +45,7 @@ class Rotation(Feature):
     axis: Vec3 = field((0.0, 0.0, 1.0), help="Direction of the axis (right-hand rule for the speed)")
     angular_acceleration: float = field(0.0, unit="rad/s^2", help="Angular acceleration about the axis")
     parts: list[str] = field(default_factory=list, help="Parts that turn (empty = all)")
+    MASS_LOAD = True                                          # the force follows the mass (refused where the mass changes)
 
     def validate(self) -> None:
         _unit(self.axis, "rotation")

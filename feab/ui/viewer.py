@@ -314,7 +314,8 @@ class VtkScene:
         self.probe_actor.GetProperty().RenderPointsAsSpheresOn()
         self.probe_actor.VisibilityOff()
         self._clip_plane = vtkPlane()
-        self._clipped_maps = (self._surf_map, self._edge_map, self._hl_map, self._frame_map, self._setup_map)
+        self._clipped_maps = (self._surf_map, self._edge_map, self._hl_map, self._frame_map, self._setup_map, self._arrow_map,
+                              self._extra_map, self._undef_map, self._chl_map, self._vhl_map, self._mm_map, self._probe_map)
         self.stale_actor = self._text(0.5, 0.94, 22, (1.0, 1.0, 1.0), centered=True, bold=True, bg=(0.78, 0.12, 0.10))
         self.scale_actor = self._text(0.20, 0.025, 13, (0.85, 0.88, 0.95))
         self.probe_label = self._text(0.20, 0.075, 14, (1.0, 0.95, 0.6), bold=True, bg=(0.10, 0.11, 0.14))
@@ -457,7 +458,7 @@ class VtkScene:
         animation passes the full factor while the geometry follows a sine of it)."""
         ref = np.asarray(nodes, dtype=np.float64)
         coords = ref
-        deformed = disp is not None and bool(scale) and len(ref)
+        deformed = disp is not None and bool(scale) and 0 < len(ref) <= len(disp)     # else: of another mesh
         if deformed:
             coords = ref + float(scale) * np.asarray(disp[:len(ref)], dtype=np.float64)
         arr = numpy_to_vtk(np.ascontiguousarray(coords if len(coords) else np.zeros((0, 3), np.float64)), deep=True)

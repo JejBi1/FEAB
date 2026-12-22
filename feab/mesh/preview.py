@@ -111,6 +111,16 @@ def preview_key(geometry: dict, base: Path) -> str:
     return mesh_key(geometry, {"preview": VERSION}, base)
 
 
+def faces_key(geometry: dict, base: Path) -> str:
+    """`Project.faces_key` of a geometry: the version of the face table and its hash."""
+    return f"{VERSION}:{preview_key(geometry, base)}"
+
+
+def changed_in_place(noted: str, geometry: dict, base: Path) -> bool:
+    """The file of the geometry is not the one the face numbers were taken from (`noted` = `Project.faces_key`)."""
+    return noted.startswith(f"{VERSION}:") and noted != faces_key(geometry, base)
+
+
 _MEMORY: dict[str, Preview] = {}                 # key -> preview, the last few used (a preview is small, reading it is not free)
 
 
@@ -124,7 +134,11 @@ def _remember(key: str, pv: Preview) -> Preview:
 
 def cached_preview(geometry: dict, base: Path, workdir: Path) -> Preview | None:
     """The preview of a geometry when it is in the cache (memory, then `workdir/preview_<key>`), else None: no child process."""
-    key = preview_key(geometry, base)
+    return preview_by_key(preview_key(geometry, base), workdir)
+
+
+def preview_by_key(key: str, workdir: Path) -> Preview | None:
+    """The cached preview of a key (`preview_key`), also of a file that no longer has that content."""
     hit = _MEMORY.get(key)
     if hit is not None:
         return hit
@@ -170,15 +184,22 @@ def _area_centroid(xyz: np.ndarray, tris: np.ndarray) -> tuple[list[float], floa
 
 
 def _tessellate(gmsh, g: dict, out: str, faces_path: str) -> int:
-    from feab.mesh.worker import import_geometry, name_surfaces, name_volumes
+    from feab.mesh.worker import fragment_mixed, import_geometry, name_surfaces, name_volumes
     gmsh.model.add("feab")
     import_geometry(gmsh, g)
     vols = gmsh.model.getEntities(3)
     loose = [e for e in gmsh.model.getEntities(2) if not len(gmsh.model.getAdjacencies(*e)[0])]
-    if vols and loose:
-        print("the geometry mixes solids and surface parts (faces without a solid, shells)", flush=True)
-        return 2
-    if loose:                                                       # surface parts: the same naming as the shell mesh
+    if vols and loose:                                              # solids with shells: as the mesher cuts and names them
+        shell_names = fragment_mixed(gmsh, vols, loose)
+        vols, part_names, vol_part, _ = name_volumes(gmsh, gmsh.model.getEntities(3), fragment=False)
+        surf_part = {}
+        for _, t in gmsh.model.getEntities(2):
+            if not len(gmsh.model.getAdjacencies(2, t)[0]):
+                nm = shell_names.get(t) or f"Shell{t}"
+                if nm not in part_names:
+                    part_names.append(nm)
+                surf_part[t] = part_names.index(nm)
+    elif loose:                                                       # surface parts: the same naming as the shell mesh
         _, part_names, surf_part = name_surfaces(gmsh)
         vol_part: dict = {}
     elif vols:

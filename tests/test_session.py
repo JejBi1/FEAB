@@ -108,14 +108,14 @@ def test_one_worker_shares_the_stiffness_between_analyses(tmp_path):
 
 
 def test_a_link_needs_a_source_of_the_named_type():
-    """A response analysis takes its basis only from a `modal` analysis (not from a shell_modal or a static one)."""
+    """A response analysis takes its basis only from a `modal` or `shell_modal` analysis (not from a twod_modal or a static one)."""
     from feab.app.session import CommandError
     s = Session()
     s.run("add_analysis", name="S", type="static")
-    s.run("add_analysis", name="SM", type="shell_modal")
+    s.run("add_analysis", name="SM", type="twod_modal", kind="plane_stress")
     s.run("add_analysis", name="H", type="harmonic")
     for src in ("S", "SM"):
-        with pytest.raises(CommandError, match="needs a modal analysis"):
+        with pytest.raises(CommandError, match="needs a modal \\| shell_modal analysis"):
             s.run("link_analysis", analysis="H", role="basis", source=src)
     s.run("add_analysis", name="M", type="modal")
     s.run("link_analysis", analysis="H", role="basis", source="M")
@@ -245,4 +245,79 @@ def test_the_cached_discrete_model_follows_the_stored_results_of_its_sources(tmp
     s.run("solve", analysis="Heat")
     s._dm_cache = kept              # as if Heat had been solved without a model of its own (a result put back, a frame)
     assert s._discrete(static).arrays["dT"].max() == pytest.approx(200.0)
+    s.close()
+
+
+def test_every_field_of_the_project_that_changes_the_result_is_in_its_key():
+    """A turned coordinate system, another layup or offset must not leave the results of the old model marked as valid."""
+    import dataclasses as dc
+    from feab.app.session import KEYED_FIELDS, VIEW_ONLY_FIELDS
+    from feab.model import Project
+    names = {f.name for f in dc.fields(Project)}
+    assert KEYED_FIELDS | VIEW_ONLY_FIELDS <= names
+    with Session(in_process=True) as s:
+        s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 10]])
+        s.run("add_material", name="Steel", E=210000.0, nu=0.3)
+        s.run("add_selection", name="A", faces=[1])
+        s.run("add_coordinate_system", name="CS", kind="rectangular", z=[0, 0, 1], x=[1, 0, 0])
+        s.run("add_analysis", name="St", type="static")
+        s.run("add_support", analysis="St", kind="displacement", selection="A", ux=0.0, csys="CS")
+        s.run("add_analysis", name="Sh", type="shell_static")
+        s.run("set_shell_layup", part="P1", plies=[{"material": "Steel", "thickness": 0.5, "angle": 0.0}])
+
+        def keys():
+            return [s._result_key(a) for a in s.project.analyses]
+        k = [keys()]
+        s.run("add_coordinate_system", name="CS", kind="rectangular", z=[0, 0, 1], x=[0, 1, 0])
+        k.append(keys())
+        s.run("set_shell_layup", part="P1", plies=[{"material": "Steel", "thickness": 5.0, "angle": 90.0}])
+        k.append(keys())
+        s.project.hidden_parts = ["P1"]
+        k.append(keys())
+        assert k[0][0] != k[1][0] and k[1][1] != k[2][1] and k[2] == k[3]
+        s.run("add_coordinate_system", name="View", kind="cylindrical")          # nothing refers to it: only shown components
+        assert keys() == k[3]
+
+
+def test_save_in_another_folder_keeps_the_way_to_the_geometry(tmp_path):
+    (tmp_path / "a" / "cad").mkdir(parents=True)
+    f = tmp_path / "a" / "cad" / "part.step"
+    f.write_text("ISO-10303-21;")
+    s = Session(workdir=tmp_path / "w", in_process=True)
+    s.run("save", path=str(tmp_path / "a" / "p.feab.json"))
+    s.run("set_geometry", kind="step", path="cad/part.step")
+    s.run("save", path=str(tmp_path / "b" / "c" / "p.feab.json") if (tmp_path / "b" / "c").mkdir(parents=True) is None else "")
+    g = s.project.geometry
+    assert g.path == "../../a/cad/part.step" and (s.base / g.path).resolve() == f.resolve()
+    s.run("save", path=str(tmp_path / "a" / "p2.feab.json"))
+    assert s.project.geometry.path == "cad/part.step"
+    s.close()
+
+
+def test_pack_takes_geometry_files_only(tmp_path):
+    from feab.app.session import CommandError
+    secret = tmp_path / "secret.txt"
+    secret.write_text("x")
+    s = Session(workdir=tmp_path / "w", in_process=True)
+    s.run("save", path=str(tmp_path / "p.feab.json"))
+    s.project.geometry.kind, s.project.geometry.path = "step", str(secret)       # as in a project file from elsewhere
+    with pytest.raises(CommandError, match="no geometry file"):
+        s.run("pack_project")
+    s.close()
+
+
+def test_a_curve_times_the_ambient_temperature_is_doubtful_at_zero(tmp_path):
+    s = Session(workdir=tmp_path / "w", in_process=True)
+    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 10]])
+    s.run("add_selection", name="Top", plane={"point": [0, 0, 10], "normal": [0, 0, 1]})
+    s.run("add_analysis", name="H", type="transient_heat")
+
+    def codes(**fields):
+        s.project.analysis("H").supports.clear()
+        s.run("add_support", analysis="H", kind="radiation", selection="Top", emissivity=0.8, **fields)
+        return [i["code"] for i in s.run("check_setup", analysis="H")]
+    ramp, table = {"shape": "ramp", "duration": 5.0}, {"shape": "table", "points": [[0, 0.5], [9, 1.0]]}
+    assert "ambient_curve" in codes(ambient=-270.0, curve=ramp)
+    assert "ambient_curve" not in codes(ambient=-270.0, curve=table)
+    assert "ambient_curve" not in codes(ambient=1.0, curve={"shape": "table", "points": [[0, 0.0], [9, -200.0]]})
     s.close()

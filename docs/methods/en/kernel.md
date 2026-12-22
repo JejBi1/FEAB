@@ -221,7 +221,7 @@ T_e = -1/20 sum T_corner + 1/5 sum T_mid (exact for a straight tet10: int N_corn
   and is not evaluated), with a warning.
 - Assessments at the node temperatures of the result (`results_api.node_temperatures`: T_ref + dT, or the uniform
   material temperature): `safety_rows` (result panel, report, MCP), `plasticity_assessment` (E(T) for the Neuber / Glinka
-  curve), `margins` (Re(T), Rm(T) of every node, the row at the node of the smallest margin; superposed unit cases and
+  curve), `margins` of the module feab-space (Re(T), Rm(T) of every node, the row at the node of the smallest margin; superposed unit cases and
   combinations: the hottest of their cases), `assess_welds` (f_u, f_y = the smallest Rm(T), Re(T) on the weld lines over the
   assessed cases; a given f_u, f_y and the filler class stay), fatigue from a static source (Rm(T) of the hottest assessed
   case per node: the mean-stress correction, the S-N estimate S_D = 0.5 Rm(T), the strain-life estimate from Rm(T), E(T)).
@@ -264,7 +264,7 @@ Coverage (where the temperature is known the tables are evaluated; otherwise the
   `reference_temperature`), `nonlinear.py` (`plastic_temperatures`), `feab/app/results_api.py` (`node_temperatures`,
   `safety_rows`), `feab/post/plasticity.py` (`at_temperature`), `feab/analyses/_temperature.py` (`at_nodes`, `uniform`,
   `settle`, `coverage`), `buckling.attach`, `modal.attach`, `_response.attach`, `_twod.by_temperature`, `heat.Conduction`
-  (`bounds`, `explicit`), `fatigue._at_temperature`, `feab/post/margins.py` (`part_margins` with `at_nodes`),
+  (`bounds`, `explicit`), `feab_fatigue/analysis.py` of the module feab-fatigue (`_at_temperature`), `feab_space/margins.py` of the module feab-space (`part_margins` with `at_nodes`),
   `weld_assessment.strengths`, `bolt_assessment.CaseState`, `feab/app/checks.py` (code `temperature_table`).
 - Not covered (warned): prescribed temperatures with a time curve and the explicit scheme with radiation refuse k(T) /
   cp(T) (an error); several temperature fields with bolts, springs or load combinations (an error); the field of a
@@ -553,7 +553,8 @@ per area is h (T_slave - T_master).
 ### Method
 For every point x of the rule of a slave face the master point is its projection onto the master faces (nearest point,
 `feab/kernel/surface.py`); with v = [N_s(x), -N_m(y)] on the 12 nodes of the slave face and the hit master face the
-conductance matrix is C = sum h dA v v^T (`feab.kernel.heat.gap_conductance`). C is symmetric positive semi-definite, it
+conductance matrix is C = sum h dA v v^T (`feab.kernel.heat.gap_conductance`). A point whose projection falls on the free
+edge of the master and that lies beside it conducts nothing: only the overlap of the two surfaces counts, whichever is the slave. C is symmetric positive semi-definite, it
 transfers no heat when the two sides have the same temperature (sum N = 1) and it adds the pairs of slave and master
 nodes to the matrix pattern. The heat from the master into the slave faces = - sum h dA v . T.
 
@@ -566,6 +567,9 @@ nodes to the matrix pattern. The heat from the master into the slave faces = - s
   the structural contact pressure.
 
 ### Internal procedure
+- A point conducts only when a master face lies over it: its projection may be beside the normal of the slave face by 1 % of
+  the face size + half of the gap. So a panel larger than the unit on it conducts only under the unit, whichever side is the
+  slave. `info["conductance_area_mm2"]` = the coupled and the whole slave area.
 - `Context.add_conductance` refuses faces that share mesh nodes (bonded parts: the same temperature already).
 - The points become `tc_conn` (p, 12), `tc_v` (p, 12), `tc_w` (p,) in the discrete model; `heat.assemble` adds w v v^T
   to K in the steady and the transient heat analyses (also in the right-hand side of the prescribed temperatures).
@@ -575,11 +579,14 @@ nodes to the matrix pattern. The heat from the master into the slave faces = - s
 ### Checks
 - The slave and the master selection the same, or h <= 0: `SchemaError`.
 - A structural analysis: refused (a thermal boundary condition).
+- No master face over the slave faces: error. Less than 99 % of the slave area coupled: a warning with the share.
 
 ### Validation
 - `tests/test_heat.py::test_contact_conductance_in_series_on_non_matching_meshes`: two cubes with 2 x 2 and 3 x 3 faces at
   the interface: the temperature of both blocks and the jump q / h exact to 1e-8 degC, the heat across rel. 1e-9.
 - `test_contact_conductance_in_a_transient_reaches_the_steady_state`: the transient ends in the same steady state.
+- `test_contact_conductance_only_where_the_faces_lie_over_each_other`: a foot 10 x 10 on a panel 20 x 20: h x 100 mm^2 with
+  either side as the slave; `test_contact_conductance_of_faces_apart_is_an_error_and_a_partial_one_a_warning`.
 - `test_contact_conductance_refusals`.
 
 ### Sources
@@ -641,7 +648,8 @@ also radiates to space at a given sink temperature (default -270.15 degC = 3 K).
   3-point rule on each facet, refined into 4^k sub-triangles when the facet is large against its distance d to the other
   patch: k = 1 + ceil(log2(h / d)), at most `MAX_LEVEL` = 4.
 - Shadowing: the unobstructed value times the visible fraction of `rays` (default 16) fixed sample rays between the two patches
-  (low-discrepancy points on their facets). A ray is a segment tested against all facets of the enclosure (Moller-Trumbore [4]
+  (low-discrepancy points on their facets; a patch of more than 4 facets: at equal steps of its area in a mixed order
+  and with four times the rays, so over the whole patch). A ray is a segment tested against all facets of the enclosure (Moller-Trumbore [4]
   on a bounding-volume hierarchy); the facets of the two patches do not block. Pairs with both view factors below 1e-5 are not
   ray tested.
 - Pairs that cannot be blocked are not ray tested (exact, the result does not change). Each selection (group) gets its own
@@ -680,6 +688,8 @@ also radiates to space at a given sink temperature (default -270.15 degC = 3 K).
 - Parallel work (numba): the view factor loop runs over all patch pairs; the ray loop runs over pairs of patch rows (row k and
   row np-1-k together), so all threads get the same work. A view factor contribution of a facet a is 0 without a
   computation when the bounding sphere of the other patch is fully behind the plane of a.
+- A patch of more than 4 facets has four times the rays, weighted with their share in the view factor. A patch over a whole wall
+  (a large `patch_size`) still has an error of about 0.05 of the factor in a partial shadow; the default `patch_size` 0 is accurate.
 - The face normals of the mesh point out of the material, i.e. into the cavity.
 - The view factors are computed once per model (also for all steps of a transient analysis).
 - Tangent: d q / d T = Q D (D = 4 sigma T^3 weights) couples all nodes of the enclosure, so it is dense. The factored matrix
@@ -724,6 +734,9 @@ Synthetic tri6 surfaces (`tests/test_cavity_radiation.py`, no Gmsh):
 - Time curve of the space temperature (`test_space_temperature_time_curve_in_transient_heat`): space 100 degC with a(t) = 2
   gives the result of space 200 degC to 1e-12; a ramp a = 1 -> 2 gives a temperature between the two; the steady analysis uses
   factor 1; a curve that takes the space below absolute zero is refused.
+- Squares 10 x 10 at 5 with a screen over one half at mid height (`test_half_a_screen_between_patches_of_many_facets`): F = 0.2071
+  (Monte Carlo): patch size 0: 0.3 %, 2.5 mm: 2 %, 5 mm: 4 %; one patch for a whole square with 16 rays: 12 %. Keep the patches
+  small against the shadows.
 - Speed (sphere in a sphere, level 3: 2560 patches, 10240 facets, 16 rays, same machine load): build 42.6 s -> 11.5 s
   (shadowing 33.2 s -> 2.2 s, view factors 6.8 s -> 6.5 s). The view factor matrix F is bit-identical (max change 0).
 
@@ -733,6 +746,42 @@ Synthetic tri6 surfaces (`tests/test_cavity_radiation.py`, no Gmsh):
 3. J. R. Howell: A Catalog of Radiation Heat Transfer Configuration Factors, online, http://www.thermalradiation.net/indexCat.html (configurations: parallel rectangles, perpendicular rectangles with a common edge, coaxial discs, concentric spheres). (not verified)
 4. T. Moller, B. Trumbore: Fast, minimum storage ray-triangle intersection. Journal of Graphics Tools 2(1), 1997, 21-28. (not verified)
 5. Y. Saad, M. H. Schultz: GMRES: a generalized minimal residual algorithm for solving nonsymmetric linear systems. SIAM Journal on Scientific and Statistical Computing 7(3), 1986, 856-869 (the SciPy implementation is used). (not verified)
+
+## solar_load
+
+### Purpose
+Sunlight absorbed by faces: the solar band of a two-band radiation model. The infrared band is `radiation` or
+`cavity_radiation`. A white paint has alpha 0.2 and eps 0.9: one grey value cannot give both.
+
+### Method
+- Direct light: q = alpha S cos(theta) at the points of every tri6 face; a point in the shade gets 0. S = 1361 W/m^2 is the
+  mean at the Earth.
+- Shadows: a ray from the point to the Sun against all outer facets of the model (Moller-Trumbore on a bounding-volume
+  hierarchy, as for `cavity_radiation`).
+- Reflections (option): diffuse, J = (1 - alpha)(E + F J) per patch with the view factors F of `cavity_radiation`; absorbed =
+  alpha (E + F J); the rest goes to space.
+
+### Why this option
+At the temperatures of a structure nothing is emitted in the solar band, so the absorbed light does not depend on the
+temperatures. It is a load, not a part of the Newton iteration. Mirror-like (specular) reflection is not included.
+
+### Internal procedure
+- `feab.kernel.solar`: `direct` (nodal loads and lit projected areas), `Reflections` (one LU solve, kept for all cases).
+- `divisions` n gives 6 n^2 test points per face; the edge of a shadow is as sharp as these points.
+- Not included: albedo and infrared of a planet, an orbit: that is the `orbit_load` of the module feab-space. In `transient_heat` the field `curve` scales
+  the load over time, but it does not turn the direction.
+
+### Checks
+- `info["solar"]` per case: incident, directly absorbed, absorbed after reflections and reflected power [W].
+- A note when the light reaches no selected face; a face in two selections is refused.
+
+### Validation
+`tests/test_shell_heat.py`: a panel in the Sun with alpha S = 2 eps sigma T^4; the lit area of a sphere pi r^2 and the shadow
+of a disc; the reflections in a hemisphere against alpha S pi r^2 / (1 - (1 - alpha) / 2).
+
+### Sources
+1. J. R. Howell, M. P. Menguc, R. Siegel: Thermal Radiation Heat Transfer. CRC Press (semigrey enclosures, net radiation method). (not verified)
+2. G. Kopp, J. L. Lean: A new, lower value of total solar irradiance. Geophysical Research Letters 38, L01706, 2011 (1360.8 W/m^2). (not verified)
 
 ## thermal_strain
 

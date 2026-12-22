@@ -36,7 +36,15 @@ SETTINGS: dict[str, float | str | None] = {"equilibrium_tol": 1e-6, "threads": 0
 TEXT_SETTINGS = ("failure_criterion", "solver", "joint", "material_temperature")
 CHOICES = {"failure_criterion": ("tsai_wu", "tsai_hill", "max_stress"),       # `feab.kernel.laminate.CRITERIA`
            "solver": ("feab", "calculix"), "joint": ("hinge", "rigid")}
+EXTRA_FEATURES = _shell.TEMPERATURE_LOADS       # loads of the structural analyses that this type takes too (own solver)
 build = _shell.build
+
+
+def offset_moments(dm, F: np.ndarray) -> np.ndarray:
+    """(6n, nc) the moments of the nodal forces F (6n, nc) about the DOFs of shells with an offset (`_mixed`); for the
+    inputs of other programs."""
+    from feab.analyses import _mixed
+    return _mixed._offset_moments(dm, F)
 
 
 @dc.dataclass

@@ -20,6 +20,18 @@ Okno má šest částí:
    odepnout do samostatného okna nebo zavřít a znovu zapnout v nabídce **Zobrazení**.
 6. **Stavový řádek** dole: hlášení, stav úlohy a při delším výpočtu nebo síťování tlačítko **Zrušit**.
 
+**Zadávání čísel:** desetinná čárka platí stejně jako tečka (`2,5` = `2.5`). V seznamu čísel oddělujte hodnoty s čárkou
+středníkem (`0,5; 1,5`); zápis se dvěma významy okno odmítne. Hodnotu mimo povolený rozsah okno nezmění, označí ji červeně.
+
+**Úpravy bez Použít:** když změníte formulář v panelu **Vlastnosti** a vyberete jinou položku, změny nepropadnou. Čekají
+u své položky a stavový řádek to řekne. Výpočet s nimi nepočítá, před spuštěním na ně upozorní.
+
+**Během výpočtu** jsou strom, schéma, nabídky měnící projekt a otevřená okna nástrojů zamčené. Dlouhé nástroje (konvergence,
+adaptivní zjemnění, parametrická studie, ověření, křížová kontrola) běží na pozadí; průběh a **Zrušit** jsou ve stavovém řádku.
+
+**Výchozí materiál** všech dílů se nastaví po kliknutí na skupinu **Díly** ve stromu. Prázdný materiál u dílu jeho vlastní
+přiřazení odebere. **Vazbu** mezi analýzami smažete ve stromu klávesou `Delete` nebo z kontextové nabídky.
+
 ## Schéma analýzy
 
 ![Schéma analýzy](../images/cs/window_schematic.png)
@@ -72,11 +84,13 @@ Ve fázi **Výsledky** se otevře panel **Zobrazení výsledku** a spodní panel
 ![Rovina řezu a porovnání výsledků](../images/cs/window_section_compare.png)
 
 - **Řez**: pod lištou pohledu se zobrazí lišta **Rovina řezu** s volbou osy (**X**, **Y**, **Z**), přepínačem **Otočit** a posuvníkem polohy řezu.
-- **Porovnat**: rozdělí 3D plochu na dva pohledy vedle sebe. V druhém pohledu zvolíte jinou analýzu nebo jiný zatěžovací stav (**Porovnat s**); oba pohledy sdílejí kameru a barevnou škálu.
+- **Porovnat**: rozdělí 3D plochu na dva pohledy vedle sebe. V druhém pohledu zvolíte jinou analýzu nebo jiný zatěžovací stav (**Porovnat s**); oba pohledy sdílejí kameru a barevnou škálu. U časových výsledků ukazuje druhý pohled nejbližší výstupní čas.
+- **Sonda** čte hodnoty v čase, který je na obrázku. Na styku dvou materiálů dává sonda napětí jednoho dílu, kdežto obrázek
+  průměr obou; popisek sondy to v takovém místě uvede.
 
 ## Nabídky Soubor, Úpravy, Zobrazení a Nápověda
 
-- **Soubor**: **Nový** (`Ctrl+N`), **Otevřít...** (`Ctrl+O`), **Otevřít nedávný**, **Uložit** (`Ctrl+S`), **Uložit jako...** (`Ctrl+Shift+S`), **Importovat STEP...**, **Nahradit geometrii (STEP)...**, **Zabalit pro jiný počítač...**, **Uložit výsledky...**, **Načíst výsledky...**, **Úvodní stránka** a exporty:
+- **Soubor**: **Nový** (`Ctrl+N`), **Otevřít...** (`Ctrl+O`), **Otevřít nedávný**, **Uložit** (`Ctrl+S`), **Uložit jako...** (`Ctrl+Shift+S`), **Importovat STEP...**, **Nahradit geometrii (STEP)...**, **Zabalit pro jiný počítač...**, **Uložit výsledky...**, **Načíst výsledky...**, **Úvodní stránka** a exporty (soubor projektu výsledky neobsahuje; na neuložené výsledky, které se počítaly déle než 30 s, se okno před zavřením zeptá):
   - **Snímek obrazovky (PNG)...** – uloží 3D pohled včetně legendy a popisků,
   - **Animace (GIF)...** – uloží animaci do GIF nebo sady PNG snímků,
   - **Výsledky (CSV)...** – export tabulek výsledků do CSV,

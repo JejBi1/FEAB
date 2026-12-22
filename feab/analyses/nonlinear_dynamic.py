@@ -107,14 +107,16 @@ Results = NonlinearDynamicResults
 
 def amplitude_table(curve: dict, end_time: float) -> np.ndarray:
     """(k, 2) table (step time, factor) of a load-time curve over 0 ... end_time for a CalculiX *AMPLITUDE: the points of
-    a table, the corners of a ramp (exact), a sine / half sine at CURVE_POINTS per period / pulse (and a point just after
+    a table (of every period, with a point just before the next one), the corners of a ramp (exact), a sine / half sine at CURVE_POINTS per period / pulse (and a point just after
     the end of a sine of finite duration: the jump to 0)."""
     shape = curve.get("shape", "table")
     s0, d = float(curve.get("start", 0.0)), float(curve.get("duration", 0.0))
     T = float(end_time)
     ts = [0.0, T]
     if shape == "table":
-        ts += [float(p[0]) for p in curve["points"]]
+        p = float(curve.get("period") or 0.0)
+        starts = p * np.arange(int(np.ceil(T / p)) + 1) if p else np.zeros(1)
+        ts += [float(s + q[0]) for s in starts for q in curve["points"]] + [float(s - 1e-9 * T) for s in starts[1:]]
     elif shape == "ramp":
         ts += [s0, s0 + d]
     elif shape == "half_sine":
@@ -276,7 +278,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     for k, (name, r) in enumerate(zip(dm.case_names, runs)):
         energy[name] = _energy(dm, k, r, nf, s["end_time"], mass)
         momentum[name] = [[float(x) for x in mass @ V[:, :, j, k]] for j in range(nf)]
-        reactions[name] = _reactions(dm, r, times, n)
+        reactions[name] = _reactions(dm, r, times, n, case_loads(dm, k, s["end_time"]))
         if r["plan"] is not None and r["plan"].axial:
             bolts[name] = _bolts(dm, r, times)
         if r["stopped_at"] is not None:
@@ -355,14 +357,18 @@ def _list(a) -> list:
     return [None if not np.isfinite(x) else float(x) for x in a]
 
 
-def _reactions(dm: DiscreteModel, r: dict, times: np.ndarray, n: int) -> dict:
-    """{support: [[Fx, Fy, Fz] per frame]} from RF of the supported nodes (frame 0: no print, zero)."""
+def _reactions(dm: DiscreteModel, r: dict, times: np.ndarray, n: int, loads: list) -> dict:
+    """{support: [[Fx, Fy, Fz] per frame]} from RF of the supported nodes (frame 0: no print, zero). The RF of CalculiX is
+    the force of the elements; the loads that act on the held DOFs themselves (`loads` = `case_loads`) go into the support
+    too: reaction = RF - F(t)."""
     from feab.backends.calculix import frd
     out = {lab: [[0.0, 0.0, 0.0] for _ in times] for lab in dm.support_dofs}
     for j, blk in enumerate(r["RF"][:len(times)]):
         if blk is None:
             continue
         R = frd.nodal(blk, n, 3).ravel()
+        for F, table in loads:
+            R = R - F[:3 * n] * (1.0 if table is None else np.interp(times[j], table[:, 0], table[:, 1]))
         for lab, dofs in dm.support_dofs.items():
             v = np.zeros(3)
             np.add.at(v, dofs % 3, R[dofs])

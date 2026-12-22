@@ -15,10 +15,10 @@ from __future__ import annotations
 
 import numpy as np
 
-from feab.discrete import W, W_M2, Context, DiscretizationError
+from feab.discrete import SHELL_SIDES, W, W_M2, Context, DiscretizationError, shared_faces, shell_part_ids
 from feab.kernel import integrate
 from feab.kernel.expression import ExpressionError, compile_expression, node_field
-from feab.model.schema import Feature, SchemaError, feature, field
+from feab.model.schema import Feature, SchemaError, Vec3, feature, field
 from feab_plugins.common import Curve, curve_json
 
 HEAT_CURVE_HELP = ("Load-time curve of transient_heat: the load acts as a(t) times its value (none = full value from t = 0); "
@@ -26,20 +26,38 @@ HEAT_CURVE_HELP = ("Load-time curve of transient_heat: the load acts as a(t) tim
 T_CURVE_HELP = ("Temperature-time curve of transient_heat: the temperature is value * a(t) (none = constant); a table with "
                 "value 1 gives the temperatures in degC; the steady heat analysis uses factor 1")
 AMBIENT_CURVE_HELP = "Temperature-time curve of transient_heat: the ambient is ambient * a(t) (none = constant)"
+SIDE_HELP = "Shell parts: the side of the surface normal (top), the other side (bottom) or both; solids have one side"
+SIDES_HELP = ("Shell parts: top (the side of the surface normal), bottom or both, per selection (one value = all, empty = top); "
+              "solids have one side")
 STRUCT_CURVE_HELP = ("Temperature-time curve of transient / explicit_dynamics: the change is a(t) (T - T_ref) (none = full "
                      "change from t = 0); the other analyses use factor 1")
+
+
+def check_sides(kind: str, sides: list[str], selections: list[str]) -> None:
+    if len(sides) not in (0, 1, len(selections)):
+        raise SchemaError(f"{kind}: give no side, one side or one per selection")
+    if bad := [s for s in sides if s not in SHELL_SIDES]:
+        raise SchemaError(f"{kind}: unknown side {bad[0]!r} (top, bottom or both)")
+
+
+def _sided(ctx: Context, selections: list[str], sides: list[str]) -> list[tuple[str, np.ndarray]]:
+    """(selection, its faces on its side) of a list of selections; one side for all skips the selections of solids."""
+    if len(sides) == 1 and len(selections) > 1:
+        thin = shell_part_ids(ctx.mesh)
+        sides = [sides[0] if np.isin(ctx.mesh.tri_parts[ctx.face_index(s), 0], thin).any() else "top" for s in selections]
+    return [(s, ctx.sided_faces(s, side)) for s, side in zip(selections, sides or ["top"] * len(selections))]
 
 
 @feature("temperature", "support", "Prescribed temperature", physics="thermal")
 class Temperature(Feature):
     """The selected faces have a given temperature (from t = 0 in a transient analysis; with a curve value * a(t))."""
 
-    selection: str = field(help="Selection of faces")
+    selection: str = field(help="Selection of faces (on shell parts also an edge: a plane through it, or curves)")
     value: float = field(unit="degC")
     curve: Curve | None = field(None, help=T_CURVE_HELP)
 
     def discretize(self, ctx: Context) -> None:
-        ctx.fix(self.selection, ctx.nodes_of(self.selection), values=(self.value,), curve=curve_json(self.curve))
+        ctx.fix(self.selection, ctx.rule_nodes(self.selection), values=(self.value,), curve=curve_json(self.curve))
 
 
 @feature("convection", "support", "Convection", physics="thermal")
@@ -50,9 +68,11 @@ class Convection(Feature):
     h: float = field(unit="W/(m^2 K)", min=0.0, help="Film coefficient")
     ambient: float = field(unit="degC", help="Ambient temperature")
     curve: Curve | None = field(None, help=AMBIENT_CURVE_HELP)
+    side: str = field("top", choices=SHELL_SIDES, help=SIDE_HELP)
 
     def discretize(self, ctx: Context) -> None:
-        ctx.add_film(self.selection, ctx.faces(self.selection), self.h * W_M2, self.ambient, curve=curve_json(self.curve))
+        ctx.add_film(self.selection, ctx.sided_faces(self.selection, self.side), self.h * W_M2, self.ambient,
+                     curve=curve_json(self.curve))
 
 
 @feature("contact_conductance", "support", "Thermal contact conductance", physics="thermal")
@@ -76,6 +96,19 @@ class ContactConductance(Feature):
                             self.h * W_M2)
 
 
+def absorbing_faces(ctx: Context, kind: str, selections: list[str], sides: list[str], *values: list[float]) -> tuple:
+    """(faces, selection index of every face, one array per list of `values`: its value of every face) of a load on several
+    selections; a list with one value is for all; two selections with a common face are refused."""
+    groups = _sided(ctx, selections, sides)
+    for i, (sa, ta) in enumerate(groups):
+        for sb, tb in groups[i + 1:]:
+            if shared_faces(ta, tb):
+                raise DiscretizationError(f"{kind}: the selections {sa!r} and {sb!r} share faces; every face must be in one selection only")
+    group = np.concatenate([np.full(len(t), i) for i, (_, t) in enumerate(groups)])
+    return (np.concatenate([t for _, t in groups]), group,
+            *(np.asarray(v * len(groups) if len(v) == 1 else v, float)[group] for v in values))
+
+
 @feature("radiation", "support", "Radiation to the ambient", physics="thermal")
 class Radiation(Feature):
     """Radiation exchange eps sigma (T_ambient^4 - T^4) (absolute temperatures) between the selected faces and a large
@@ -86,9 +119,11 @@ class Radiation(Feature):
     emissivity: float = field(unit="-", min=0.0, max=1.0, help="Emissivity of the faces (grey, diffuse)")
     ambient: float = field(unit="degC", help="Ambient (sink) temperature")
     curve: Curve | None = field(None, help=AMBIENT_CURVE_HELP)
+    side: str = field("top", choices=SHELL_SIDES, help=SIDE_HELP)
 
     def discretize(self, ctx: Context) -> None:
-        ctx.add_radiation(self.selection, ctx.faces(self.selection), self.emissivity, self.ambient, curve=curve_json(self.curve))
+        ctx.add_radiation(self.selection, ctx.sided_faces(self.selection, self.side), self.emissivity, self.ambient,
+                          curve=curve_json(self.curve))
 
 
 @feature("cavity_radiation", "support", "Radiation between faces (cavity)", physics="thermal")
@@ -108,8 +143,10 @@ class CavityRadiation(Feature):
     rays: int = field(16, min=0, help="Rays per patch pair for the shadowing (0 = no shadowing)")
     curve: Curve | None = field(None, help="Temperature-time curve of transient_heat: the space temperature is "
                                            "space_temperature * a(t) (none = constant); the steady heat analysis uses factor 1")
+    sides: list[str] = field(default_factory=list, help=SIDES_HELP)
 
     def validate(self) -> None:
+        check_sides("cavity_radiation", self.sides, self.selections)
         if not self.selections:
             raise SchemaError("cavity_radiation: no selection")
         if len(self.emissivity) not in (1, len(self.selections)):
@@ -121,7 +158,7 @@ class CavityRadiation(Feature):
 
     def discretize(self, ctx: Context) -> None:
         eps = self.emissivity * len(self.selections) if len(self.emissivity) == 1 else self.emissivity
-        surfaces = [(s, ctx.faces(s), e) for s, e in zip(self.selections, eps)]
+        surfaces = [(s, t, e) for (s, t), e in zip(_sided(ctx, self.selections, self.sides), eps)]
         ctx.add_cavity("cavity " + ", ".join(self.selections), surfaces, closed=self.closed,
                        space_temperature=self.space_temperature, patch_size=self.patch_size, max_patches=self.max_patches,
                        rays=self.rays, obstruction=self.rays > 0, curve=curve_json(self.curve))
@@ -163,12 +200,86 @@ class HeatGeneration(Feature):
     curve: Curve | None = field(None, help=HEAT_CURVE_HELP)
 
     def discretize(self, ctx: Context) -> None:
-        el = ctx.elements_of(self.parts)
-        tets = ctx.mesh.tets[el]
-        V = integrate.tet_volumes(ctx.mesh.nodes, tets).sum()
-        q = np.full(len(el), self.P * W / V)
         label = "generation " + (", ".join(self.parts) if self.parts else "(all parts)")
-        ctx.add_load(integrate.volume_scalar(ctx.mesh.nodes, tets, q), label, curve=curve_json(self.curve))
+        nodes = ctx.mesh.nodes
+        tets = ctx.mesh.tets[ctx.elements_of(self.parts)]
+        V = integrate.tet_volumes(nodes, tets).sum()
+        thin = np.zeros(len(nodes))                                    # t int N dA of the shell parts
+        if ctx.shells is not None:
+            on = np.isin(ctx.shells.part, [ctx.mesh.part_index(p) for p in self.parts]) if self.parts else slice(None)
+            thin = integrate.face_scalar(nodes, ctx.shells.tris[on], ctx.shells.t[on])
+            V = V + thin.sum()
+        q = self.P * W / V
+        ctx.add_load(integrate.volume_scalar(nodes, tets, np.full(len(tets), q)) + q * thin, label, curve=curve_json(self.curve))
+
+
+@feature("solar_load", "load", "Sunlight (solar band)", physics="thermal")
+class SolarLoad(Feature):
+    """Sunlight absorbed by the selected faces: a parallel beam of the flux S in a direction, alpha S cos(theta) on every
+    lit point, with shadows of all outer faces of the model and (optionally) diffuse reflections between the selected
+    faces. alpha is the SOLAR absorptivity; the infrared emissivity is given in radiation / cavity_radiation: together a
+    two-band (solar + infrared) radiation model. Not included: albedo and infrared of a planet."""
+
+    selections: list[str] = field(help="Selections of faces that absorb (and reflect) sunlight; the other faces only cast shadows")
+    absorptivity: list[float] = field(unit="-", help="Solar absorptivity alpha per selection (one value = all)")
+    direction: Vec3 = field(help="Direction in which the light travels (from the Sun to the model)")
+    flux: float = field(1361.0, unit="W/m^2", min=0.0, help="Flux on a plane normal to the beam (1361 = mean at the Earth)")
+    sides: list[str] = field(default_factory=list, help=SIDES_HELP)
+    shadows: bool = field(True, help="True: the outer faces of the model shade each other")
+    reflections: bool = field(False, help="True: diffuse reflections (1 - alpha) between the selected faces, the rest to space")
+    divisions: int = field(2, min=1, max=16, help="Shadow test points: 6 n^2 per face")
+    patch_size: float = field(0.0, unit="mm", min=0.0, help="Reflections: size of the patches (0 = one patch per mesh face)")
+    max_patches: int = field(4000, min=1, help="Reflections: largest number of patches (dense matrices of np^2 values)")
+    rays: int = field(16, min=0, help="Reflections: rays per patch pair for the shadowing (0 = no shadowing)")
+    curve: Curve | None = field(None, help=HEAT_CURVE_HELP)
+
+    def validate(self) -> None:
+        check_sides("solar_load", self.sides, self.selections)
+        if not self.selections:
+            raise SchemaError("solar_load: no selection")
+        if len(set(self.selections)) != len(self.selections):
+            raise SchemaError("solar_load: a selection is given twice")
+        if len(self.absorptivity) not in (1, len(self.selections)):
+            raise SchemaError("solar_load: give one absorptivity or one per selection")
+        if any(not 0.0 <= a <= 1.0 for a in self.absorptivity):
+            raise SchemaError("solar_load: the absorptivity must be between 0 and 1")
+        if not any(self.direction):
+            raise SchemaError("solar_load: the direction must not be zero")
+
+    def discretize(self, ctx: Context) -> None:
+        from feab.kernel import cavity, solar
+        nodes, mesh = ctx.mesh.nodes, ctx.mesh
+        tris, group, alpha = absorbing_faces(ctx, "solar_load", self.selections, self.sides, self.absorptivity)
+        to_sun = -np.asarray(self.direction, float) / np.linalg.norm(self.direction)
+        S = self.flux * W_M2
+        outer = mesh.tris[mesh.tri_parts[:, 1] < 0] if self.shadows else None
+        fe, E = solar.direct(nodes, tris, to_sun, outer, self.divisions)
+        fe, E = S * fe, S * E
+        row = {"case": ctx.case + 1, "incident_W": float(E.sum()) / W, "absorbed_direct_W": float(alpha @ E) / W}
+        fe = alpha[:, None] * fe
+        if self.reflections and (alpha < 1.0).any():
+            key = ("solar", tris.tobytes(), group.tobytes(), alpha.tobytes(), self.patch_size, self.rays)
+            try:
+                if key not in ctx.memo:
+                    ctx.memo[key] = solar.Reflections(nodes, tris, group, alpha, patch_size=self.patch_size,
+                                                      max_patches=self.max_patches, rays=self.rays)
+            except cavity.ViewFactorError as e:
+                raise DiscretizationError(f"solar_load: {e}") from None
+            H, lost = ctx.memo[key].solve(E)
+            unit = solar.face_weights(nodes, tris)
+            fe = fe + (alpha * H)[:, None] * unit
+            row.update(absorbed_reflected_W=float((alpha * H) @ unit.sum(axis=1)) / W, reflected_to_space_W=lost / W,
+                       patches=ctx.memo[key].stats["patches"])
+        else:
+            row.update(absorbed_reflected_W=0.0, reflected_to_space_W=float((1.0 - alpha) @ E) / W)
+        ctx.reports.setdefault("solar", []).append(row)
+        if self.flux > 0 and not E.any():
+            ctx.note("solar_load: the light does not reach any selected face (it comes from behind them or they are in the "
+                     "shade); check the direction and, on shells, the side")
+        for i, s in enumerate(self.selections):
+            on = group == i
+            f = np.bincount(tris[on].ravel(), fe[on].ravel(), minlength=len(nodes))
+            ctx.add_load(f, f"solar {s}", curve=curve_json(self.curve))
 
 
 @feature("uniform_temperature", "load", "Uniform temperature")
@@ -182,9 +293,10 @@ class UniformTemperature(Feature):
 
     def discretize(self, ctx: Context) -> None:
         dT = np.zeros(len(ctx.mesh.nodes))
-        e = ctx.mesh.elements[ctx.elements_of(self.parts)]             # a hex mesh: -1 = padding
-        dT[np.unique(e[e >= 0])] = self.T - self.T_ref
+        dT[ctx.part_nodes(self.parts)] = self.T - self.T_ref
         ctx.add_temperature_change(dT, curve=curve_json(self.curve), T_ref=self.T_ref)
+
+    apply_shell = discretize
 
 
 @feature("temperature_expression", "load", "Temperature as a function of position")
@@ -207,8 +319,7 @@ class TemperatureExpression(Feature):
             raise SchemaError(f"temperature_expression: {e}") from None
 
     def discretize(self, ctx: Context) -> None:
-        e = ctx.mesh.elements[ctx.elements_of(self.parts)]             # a hex mesh: -1 = padding
-        on = np.unique(e[e >= 0])
+        on = ctx.part_nodes(self.parts)
         try:
             T = node_field(self.expression, ctx.mesh.nodes[on])
         except ExpressionError as err:
@@ -216,6 +327,8 @@ class TemperatureExpression(Feature):
         dT = np.zeros(len(ctx.mesh.nodes))
         dT[on] = T - self.T_ref
         ctx.add_temperature_change(dT, curve=curve_json(self.curve), T_ref=self.T_ref)
+
+    apply_shell = discretize
 
 
 @feature("temperature_field", "load", "Temperature from a heat analysis")
@@ -260,3 +373,5 @@ class TemperatureField(Feature):
                                           "(more than one output time)")
             follow = (times, ctx.on_mesh(res.T[:, :, k]) - self.T_ref)
         ctx.add_temperature_change(T - self.T_ref, curve=curve_json(self.curve), follow=follow, T_ref=self.T_ref)
+
+    apply_shell = discretize

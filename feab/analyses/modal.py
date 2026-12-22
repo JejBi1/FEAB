@@ -98,6 +98,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     # a compression prestress brings K + K_G near singular: the larger shift keeps the factor well conditioned
     # (measured: at 98-99 % of the critical load the 1e-9 shift lost the Sturm count, 1e-6 keeps it)
     modes = _eigen.modal_modes(K, M, nf, indptr, indices, dK, dM, want, free_body=free_body, stressed=stressed,
+                               rigid_motions=st.rigid_motions(),
                                retries=FREE_RETRIES, dense_limit=DENSE_LIMIT, budget_gb=budget_gb, threads=threads)
     lam, vecs, rigid, plan = modes.lam, modes.vecs, modes.rigid, modes.plan
     info.update(modes.info)
@@ -113,5 +114,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         info["bolt_mass_t"] = float(sum(m.get("mass_t", 0.0) for m in dm.info.get("constraints", {}).get("beams", [])))
     info.update({"dof": int(dm.ndof), "free_dof": int(nf), "plan": plan, "rigid_modes": int(rigid.sum()),
                  "times_s": {a: round(b, 3) for a, b in t.items()}, **dm.info})
-    return ModalResults(freq, lam, shapes.reshape(n, 3, -1), gamma, gamma ** 2, total, rigid, info, dm.arrays.get("state_T"))
+    base = {k: v for k in buckling.STATE if (v := dm.arrays.get(k)) is not None} if stressed else {}
+    return ModalResults(freq, lam, shapes.reshape(n, 3, -1), gamma, gamma ** 2, total, rigid, info, dm.arrays.get("state_T"),
+                        prestress=base)
 

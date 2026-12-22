@@ -361,10 +361,21 @@ Nastavení:
   ponechá číslo; výběr s pravidlem `sphere` nebo `box` pak vezme oblast (oblast zatížení nebo podpory bez úpravy CAD).
   Pravidla plane / box / sphere se vyhodnocují na jednom místě, `feab/mesh/rules.py`, pro síťovač i pro
   `feab.discrete.point_rules`.
+- Trhliny (`MeshSettings.cracks`: {start, end, direction, length, midside}, `feab/mesh/crack.py`): rovinný pás délky `length` za
+  přímým čelem `start` - `end` se změní na šev. Geometrie tam musí mít stěny (těleso rozdělené rovinou trhliny). Uzly pásu se
+  zdvojí kromě uzlů na čele, rozhraní se změní na dvě vnější plochy se stejným číslem stěny. Uzly uprostřed hran, které
+  začínají na čele, se posunou na `midside` délky hrany: 0,25 = čtvrtinové uzly, přetvoření jako 1 / sqrt(r) [4, 5]; 0,5 = bez
+  posunu. Čtyřstěny se čela dotýkají vlastní hranou nebo rohem, takže nevznikají zhroucené stěny s uzly ke sjednocení.
+  det J = 0 v rozích na čele bere kontrola kvality jako správný jen u těchto sítí.
 - Výměna geometrie (`replace_geometry`): tabulky ploch starého a nového náhledu se spárují (`match_faces`:
   nejbližší těžiště do 5 % velikosti modelu, normála do asi 25 st., plocha do dvojnásobku, plochu žádanou dvakrát
   dostane bližší); čísla ploch ve výběrech a otiscích se přečíslují, plochy bez páru se odeberou a ohlásí. Čísla
-  křivek a bodů se nepřečíslují.
+  křivek a bodů se nepřečíslují. Výběr, kterému nezbyla žádná plocha, dostane číslo 0, které geometrie nemá: nevybírá nic,
+  zatímco prázdný seznam by znamenal všechny vnější plochy a zatížení by šlo na celý díl.
+- Soubor přepsaný na místě: projekt si pamatuje obsah souboru, ke kterému čísla ploch patří (`Project.faces_key`;
+  výběry a otisky, jejichž plochy byly zvoleny na jiné geometrii, mají vlastní otisk v `Project.faces_keys`).
+  `replace_geometry` s tímtéž souborem se porovná s náhledem původního obsahu, dokud je v pracovní složce; bez něj ohlásí,
+  že čísla nelze ověřit. Do té doby hlásí kontrola nastavení `geometry_changed`.
 ### Kontroly
 - Jiný typ prvku než tet10: návratový kód 3. Žádné těleso: návratový kód 2.
 - Povrchový trojúhelník, který nepatří žádnému čtyřstěnu: chyba.
@@ -377,12 +388,17 @@ Rychlé testy používají `tests/helpers.box_mesh` (strukturovanou síť tet10 
 
 - `tests/test_imprint.py`: kruh r = 5 na stěně krychle: uzly sítě na kružnici, plocha oblasti pi r^2 na 1e-3 (bez otisku
   odchylka > 5 %), číslo plochy beze změny; plocha obdélníkové oblasti přesně na 1e-9.
+- `tests/test_crack_mesh.py`: šev zdvojí uzly pásu a čelo nechá spojené, obě líce míří ven, uzly leží ve čtvrtině, odmítnutí.
+  Přesnost K: `modules/feab-fracture`.
 - `tests/test_replace_geometry.py`: výběr a otisk sledují horní plochu kvádru, který se přečísloval a zvýšil; plocha,
-  která zmizela, vyprázdní svůj výběr; `match_faces` odmítne otočenou normálu a pětinásobnou plochu.
+  která zmizela, vyprázdní svůj výběr; `match_faces` odmítne otočenou normálu a pětinásobnou plochu;
+  soubor STEP přepsaný na místě s jiným pořadím těles; výběr bez ploch nevybírá nic.
 ### Zdroje
 1. C. Geuzaine, J.-F. Remacle: Gmsh: A 3-D finite element mesh generator with built-in pre- and post-processing facilities. International Journal for Numerical Methods in Engineering 79 (11), 1309-1331, 2009.
 2. C. Marot, J. Pellerin, J.-F. Remacle: One machine, one minute, three billion tetrahedra. International Journal for Numerical Methods in Engineering, 2019, doi:10.1002/nme.5987. (ročník a strany neověřeny)
 3. Referenční příručka Gmsh. https://gmsh.info/doc/texinfo/gmsh.html
+4. R. D. Henshell, K. G. Shaw: Crack tip finite elements are unnecessary. International Journal for Numerical Methods in Engineering 9, 495-507, 1975.
+5. R. S. Barsoum: On the use of isoparametric finite elements in linear fracture mechanics. International Journal for Numerical Methods in Engineering 10, 25-37, 1976.
 
 ## local_refinement
 

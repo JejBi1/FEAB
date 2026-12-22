@@ -82,7 +82,7 @@ def test_every_layer_of_the_order_exists_and_every_package_is_in_it():
     """A new package under feab/ must be given its place in ORDER, else its imports are not checked."""
     packages = {p.name if p.is_dir() else p.stem for p in (ROOT / "feab").iterdir()
                 if (p.is_dir() and (p / "__init__.py").exists()) or (p.is_file() and p.suffix == ".py")}
-    packages -= {"__init__", "__main__", "plugins", "__pycache__"}              # the entry stub and the plugin loader stand outside
+    packages -= {"__init__", "__main__", "plugins", "modules", "__pycache__"}   # the entry stub, the plugin loader and the modules stand outside
     assert packages == set(ORDER), f"not in ORDER: {sorted(packages - set(ORDER))}; in ORDER but missing: {sorted(set(ORDER) - packages)}"
 
 

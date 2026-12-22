@@ -105,6 +105,8 @@ def _cord(c: _Cards, cid: int, ex, ez) -> None:
 def write_shell_bdf(dm, path: str | Path, sol: str = "static", modes: int = 10, title: str = "",
                     grid_forces: bool = False) -> dict:
     check_solution(sol, modes)
+    if np.any(dm.arrays.get("dT", 0.0)):
+        raise BdfError("temperatures of shells are not written yet: the deck would give other stresses than FEAB")
     if len(dm.nodes) >= 10 ** 8:
         raise BdfError("more than 99 999 999 nodes do not fit into the 8-character id fields")
     tris, n = dm.arrays["shell_tris"], len(dm.nodes)

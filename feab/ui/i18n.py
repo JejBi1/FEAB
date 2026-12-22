@@ -20,6 +20,8 @@ import json
 import os
 from pathlib import Path
 
+from feab import modules
+
 LANGUAGES = {"en": "English", "cs": "Čeština"}
 
 CS = {
@@ -39,7 +41,7 @@ CS = {
     "Duplicated {name}": "Duplikováno {name}",
     "Removed {name}": "Odstraněno {name}",
     "Filter...": "Filtrovat...",
-    "numbers separated by commas": "čísla oddělená čárkou",
+    "numbers separated by commas or semicolons": "čísla oddělená čárkou nebo středníkem",
     "names separated by commas": "názvy oddělené čárkou",
     "numbers, ranges: 3, 5, 8-12": "čísla, rozsahy: 3, 5, 8-12",
     "STEP": "STEP", "Selection": "Výběr", "CSYS": "Souř. sys.",
@@ -153,9 +155,9 @@ CS = {
     "Plasticity (Neuber / Glinka)": "Plasticita (Neuber / Glinka)",
     "Load Combinations (EN 1990)": "Kombinace zatížení (EN 1990)",
     "Envelope": "Obálka",
-    "ECSS Margins of Safety": "Rezervy bezpečnosti ECSS",
+    
     "Bolt Assessment (VDI 2230)": "Posouzení šroubů (VDI 2230)",
-    "Bolt Margins (ECSS)": "Rezervy šroubů (ECSS)",
+    
     "Weld Assessment (EN 1993)": "Posouzení svarů (EN 1993)",
     "Steel Check (EN 1993-1-1)": "Posouzení prutů (EN 1993-1-1)",
     "Sine Assessment": "Sinusové vyhodnocení",
@@ -164,6 +166,42 @@ CS = {
     "Mesh Convergence": "Konvergence sítě",
     "Refine Hot Spots": "Zjemnit horká místa",
     "Parametric Study": "Parametrická studie",
+    "{item}: the changes are not applied, they wait in the form":
+        "{item}: změny nejsou použity, čekají ve formuláři",
+    "These changes are not applied yet.":
+        "Tyto změny ještě nejsou použity.",
+    "the changes in the panel Properties are not applied: the solve does not use them":
+        "změny v panelu Vlastnosti nejsou použity: výpočet s nimi nepočítá",
+    "The results of {names} are not saved. Save them to a results file?":
+        "Výsledky {names} nejsou uložené. Uložit je do souboru výsledků?",
+    "stresses of {part} alone, the picture shows the mean at the interface":
+        "napětí samotného dílu {part}, obrázek ukazuje na styku průměr",
+    "link {role!r} of {analysis!r}":
+        "vazba {role!r} analýzy {analysis!r}",
+    "cancelled":
+        "zrušeno",
+    "Running. The progress and the button Cancel are at the bottom of the main window.":
+        "Počítá se. Průběh a tlačítko Zrušit jsou dole v hlavním okně.",
+    "Another job is running, wait for its end.":
+        "Běží jiná úloha, počkejte na její konec.",
+    "Default material":
+        "Výchozí materiál",
+    "The material of every part without a material of its own":
+        "Materiál každého dílu, který nemá vlastní",
+    "The default material. A part has its own material on its page.":
+        "Výchozí materiál. Vlastní materiál dílu je na jeho stránce.",
+    "Export CalculiX input...":
+        "Exportovat vstup CalculiX...",
+    "Import CalculiX result...":
+        "Načíst výsledek CalculiX...",
+    "The CalculiX input file to write (relative = the folder of the project).":
+        "Vstupní soubor CalculiX, který se zapíše (relativně = složka projektu).",
+    "The CalculiX result file (.frd, the .dat beside it). It replaces the result of the analysis.":
+        "Soubor výsledků CalculiX (.frd, vedle něj .dat). Nahradí výsledek analýzy.",
+    "Check the nodes":
+        "Zkontrolovat uzly",
+    "Compare the coordinates of the file with the mesh of the analysis.":
+        "Porovnat souřadnice v souboru se sítí analýzy.",
     "No parameters required — click Run.": "Bez parametrů — klikněte na Spustit.",
     "All standards": "Všechny normy", "EN and others": "EN a ostatní", "ČSN (Czech steels with states)": "ČSN (oceli se stavy)",
     "ČSN: each steel with its states of heat treatment (.1 normalized, .3 soft annealed, .6 quenched and tempered ...)":
@@ -194,8 +232,9 @@ CS = {
     "Hot Spots": "Horká místa",
     "Reproducibility Info": "Reprodukovatelnost a verze",
     "Solver Memory Budget...": "Paměťový limit řešiče...",
-    "Export Nastran BDF...": "Exportovat Nastran BDF...",
-    "Compare Nastran OP2...": "Porovnat Nastran OP2...",
+    
+    
+    
     "&Edit": "&Úpravy",
     "&Undo": "&Zpět",
     "&Redo": "&Znovu",
@@ -304,7 +343,7 @@ CS = {
         "Špičková napětí u podpor, ostrých vnitřních rohů a osamělých sil jsou singularity: rostou se zjemněním sítě. "
         "Bezpečnost posuzujte podle napětí mimo ně (horká místa / zjemněná síť).",
     "{analysis}: {kind}, {n} case(s)": "{analysis}: {kind}, stavů: {n}", "EQUILIBRIUM CHECK FAILED in {cases}": "KONTROLA ROVNOVÁHY SELHALA: {cases}",
-    "equilibrium ok": "rovnováha v pořádku", "stress above Re in {n} row(s)": "napětí nad Re v řádcích: {n}",
+    "equilibrium ok": "rovnováha v pořádku", "equilibrium not checked": "rovnováha nekontrolována", "stress above Re in {n} row(s)": "napětí nad Re v řádcích: {n}",
     "{n} warning(s)": "varování: {n}",
     # check, report, material, animation and plot dialogs
     "Check of the setup: {analysis}": "Kontrola nastavení: {analysis}",
@@ -340,8 +379,8 @@ CS = {
     "Iterations": "Iterace", "Cutbacks": "Zkrácení kroku", "maximum": "maximum", "minimum": "minimum",
     # the ribbon (labels, group captions, why a tool is greyed)
     "Tools": "Nástroje", "Hot spots": "Horká místa", "Path": "Dráha", "Section force": "Řezová síla", "Refine": "Zjemnit",
-    "Error": "Chyba", "Convergence": "Konvergence", "Assess": "Posudky", "Margins": "Rezervy", "Plasticity": "Plasticita",
-    "EN 1990": "EN 1990", "Bolts": "Šrouby", "Welds": "Svary", "Steel": "Ocel", "Bolt margins": "Rezervy šroubů", "Cross-section": "Průřez", "Sine": "Sinus", "Output": "Výstup",
+    "Error": "Chyba", "Convergence": "Konvergence", "Assess": "Posudky", "Plasticity": "Plasticita",
+    "EN 1990": "EN 1990", "Bolts": "Šrouby", "Welds": "Svary", "Steel": "Ocel", "Cross-section": "Průřez", "Sine": "Sinus", "Output": "Výstup",
     "Animation": "Animace", "CSV": "CSV", "VTU": "VTU", "PNG": "PNG",
     "Needs a {kinds} result (this one: {kind})": "Potřebuje výsledek {kinds} (tento: {kind})",
     "Wait for the running job": "Počkejte na dokončení běžící úlohy",
@@ -362,16 +401,23 @@ CS = {
     "&Icon size": "&Velikost ikon", "Small": "Malé", "Medium": "Střední", "Large": "Velké",
     # the calculator window: ribbon groups and labels, the result for people
     "Sections and beams": "Průřezy a nosníky", "Stability": "Stabilita", "Joints": "Spoje", "Plates": "Desky",
-    "Dynamics": "Dynamika", "Machine parts": "Strojní součásti", "Beam": "Nosník", "Continuous beam": "Spojitý nosník",
+    "Dynamics": "Dynamika", "Beam": "Nosník", "Continuous beam": "Spojitý nosník",
     "Curved bar": "Zakřivený prut", "Ring": "Prstenec", "Torsion": "Krut", "Column": "Vzpěr", "Bolted joint": "Šroubový spoj",
-    "Bolt group": "Skupina šroubů", "Bonded joint": "Lepený spoj", "Press fit": "Lisovaný spoj", "Snap-fit": "Zaklapávací spoj",
-    "Plate": "Deska", "Frequencies": "Frekvence", "Damping": "Tlumení", "Friction": "Tření", "Springs": "Pružiny",
+    "Bolt group": "Skupina šroubů", 
+    "Plate": "Deska", "Frequencies": "Frekvence", "Damping": "Tlumení", 
     "Example": "Příklad", "Fill the form with a worked example": "Vyplnit formulář řešeným příkladem",
     "Quantity": "Veličina", "Value": "Hodnota", "Unit": "Jednotka", "Utilization": "Využití", "Demand": "Účinek",
     "Limit": "Mez", "Note": "Poznámka", "Checks": "Posudky", "Curves": "Průběhy", "Notes": "Poznámky",
     "Not calculated": "Nespočítáno", "Self-check failed": "Samokontrola selhala", "Calculated": "Spočítáno",
     "Calculated, but the self-check failed": "Spočítáno, ale samokontrola selhala",
-    "highest utilization {u} %": "nejvyšší využití {u} %", "no": "ne", "Position": "Poloha", "Adaptive": "Adaptivně", "Crack": "Trhlina",
+    "highest utilization {u} %": "nejvyšší využití {u} %", "no": "ne", "Position": "Poloha", "Adaptive": "Adaptivně", 
+    # the optional modules (feab/ui/modules_dialog.py)
+    "&Optional modules...": "&Volitelné moduly...", "Optional modules": "Volitelné moduly",
+    "Modules add tools, loads, analyses and calculators. A change applies from the next start of FEAB.":
+        "Moduly přidávají nástroje, zatížení, analýzy a kalkulačky. Změna platí od příštího spuštění FEAB.",
+    "No optional module is installed.": "Žádný volitelný modul není nainstalovaný.",
+    "The choice is given by the environment variable {name}.": "Volbu určuje proměnná prostředí {name}.",
+    "The choice cannot be saved: {error}": "Volbu nelze uložit: {error}",
     # the start page
     "Finite elements: one model, linked analyses": "Metoda konečných prvků: jeden model, propojené analýzy", "Open project...": "Otevřít projekt...", "Import STEP...": "Importovat STEP...", "Recent": "Naposledy otevřené", "Examples: open one, it is solved at once": "Ukázky: otevřete jednu, hned se vyřeší", "Start page": "Úvodní stránka",
     # section picker (feab/ui/section_picker.py) and the column titles of the small tables of the forms
@@ -408,8 +454,8 @@ CS = {
 }
 
 # form field names (the schema's own names) and enum values shown in Czech; the raw name stays in the tooltip
-FIELDS_CS = {'ambient': 'Okolní teplota', 'amplitude': 'Amplituda', 'angular_acceleration': 'Úhlové zrychlení', 'axes': 'Osy', 'axial': 'Osová', 'axis': 'Osa', 'axis_point': 'Bod na ose', 'base_case': 'Výchozí zatěžovací stav', 'base_material': 'Základní materiál', 'base_state': 'Výchozí stav', 'basis': 'Modální báze', 'beams': 'Pruty', 'behavior': 'Chování', 'blocks': 'Bloky', 'bolt_class': 'Třída pevnosti šroubu', 'case': 'Zatěžovací stav', 'cg_tol': 'Tolerance těžiště', 'clamp_min': 'Mez sevření', 'clamp_phi': 'Úhel sevření', 'closed': 'Uzavřený', 'closed_blocks': 'Uzavřené bloky', 'combination': 'Kombinace', 'connection': 'Spoj', 'cp_candidates': 'Kandidáti roviny', 'cp_criterion': 'Kritérium kritické roviny', 'cp_directions': 'Směry v rovině', 'cp_planes': 'Počet rovin', 'cp_ratio': 'Poměr kritické roviny', 'creep_max_increment': 'Největší přírůstek tečení', 'creep_time': 'Doba tečení', 'creep_tol': 'Tolerance tečení', 'csys': 'Souřadný systém', 'curve': 'Časová křivka', 'cutoff_Hz': 'Mezní frekvence', 'damping': 'Tlumení', 'density': 'Hustota', 'desired_iterations': 'Žádaný počet iterací', 'direction': 'Směr', 'duration': 'Trvání', 'edges': 'Hrany', 'emissivity': 'Emisivita', 'en_estimate': 'Odhad deformačních parametrů', 'en_mean_stress': 'Vliv středního napětí', 'end_time': 'Konečný čas', 'equilibrium_tol': 'Tolerance rovnováhy', 'equivalent': 'Ekvivalentní napětí', 'exposure_s': 'Doba zatížení', 'expression': 'Výraz', 'failure_criterion': 'Kritérium porušení', 'fatigue': 'Únava', 'filler': 'Přídavný materiál', 'filter_radius': 'Poloměr filtru', 'fittings': 'Prvky', 'fixed': 'Pevné', 'fixed_increments': 'Pevné přírůstky', 'fluid_density': 'Hustota kapaliny', 'follow_source_time': 'Sledovat čas zdroje', 'force': 'Síla', 'frames': 'Snímky', 'free_modes': 'Volné tvary', 'gradient': 'Gradient', 'gravity': 'Tíže', 'head': 'Hlava', 'head_type': 'Typ hlavy', 'high': 'Horní', 'imperfection': 'Imperfekce', 'imperfection_amplitude': 'Amplituda imperfekce', 'imperfection_mode': 'Tvar imperfekce', 'include_preload': 'Včetně předpětí', 'inertia': 'Setrvačnost', 'initial_increment': 'Počáteční přírůstek', 'initial_temperature': 'Počáteční teplota', 'interference': 'Přesah', 'iterations': 'Iterace', 'joint': 'Spojení', 'k_normal': 'Normálová tuhost', 'k_peak': 'Součinitel špičky', 'k_random': 'Součinitel náhodného kmitání', 'k_tangential': 'Tečná tuhost', 'keep_boundary': 'Ponechat okraj', 'keep_files': 'Ponechat soubory', 'kind': 'Druh', 'life_model': 'Model životnosti', 'limit_load': 'Mezní zatížení', 'lines': 'Čáry', 'load_case': 'Zatěžovací stav', 'load_factor_max': 'Největší součinitel zatížení', 'location': 'Umístění', 'low': 'Dolní', 'marin': 'Marinovy součinitele', 'mass': 'Hmotnost', 'mass_tol': 'Tolerance hmotnosti', 'master': 'Řídicí plocha', 'material_temperature': 'Teplota materiálu', 'max_displacement': 'Největší posuv', 'max_increment': 'Největší přírůstek', 'max_increments': 'Nejvíce přírůstků', 'max_iterations': 'Nejvíce iterací', 'max_patches': 'Nejvíce plošek', 'max_steps': 'Nejvíce kroků', 'max_substeps': 'Nejvíce podkroků', 'mean': 'Střední', 'mean_stress': 'Střední napětí', 'member': 'Prut', 'members': 'Pruty', 'method': 'Metoda', 'min_increment': 'Nejmenší přírůstek', 'modes': 'Počet tvarů', 'moment': 'Moment', 'move': 'Posun', 'name': 'Název', 'nlgeom': 'Velké deformace', 'node': 'Uzel', 'notch': 'Vrub', 'nut': 'Matice', 'open_root': 'Otevřený kořen', 'origin': 'Počátek', 'output_interval': 'Interval výstupu', 'parts': 'Díly', 'patch_size': 'Velikost plošky', 'penalty': 'Penalta', 'per_area': 'Na plochu', 'phase_deg': 'Fáze', 'pitch': 'Stoupání', 'plasticity': 'Plasticita', 'point': 'Bod', 'points': 'Body', 'preload': 'Předpětí', 'preload_case': 'Stav předpětí', 'psd': 'Spektrální hustota (PSD)', 'quantities': 'Veličiny', 'radial': 'Radiální', 'rayleigh_a': 'Rayleigh a', 'rayleigh_b': 'Rayleigh b', 'rays': 'Paprsky', 'refine': 'Zjemnění', 'residual_tol': 'Tolerance rezidua', 'root_contact': 'Kontakt v kořeni', 'root_mu': 'Tření v kořeni', 'root_stiffness': 'Tuhost kořene', 'samples': 'Vzorky', 'saved_states': 'Uložené stavy', 'scale': 'Měřítko', 'sectors': 'Výseče', 'segments': 'Úseky', 'selection': 'Výběr', 'selections': 'Výběry', 'sequence': 'Posloupnost', 'output_times': 'Časy výstupu', 'rigid_faces': 'Tuhé plochy', 'sequence_memory': 'Paměť posloupnosti', 'shank': 'Dřík', 'shape': 'Tvar', 'slave': 'Podřízená plocha', 'slip_F_Q': 'Prokluz F_Q', 'solver': 'Řešič', 'source': 'Zdroj', 'space_temperature': 'Teplota prostoru', 'spacing': 'Rozteč', 'spectral_method': 'Spektrální metoda', 'speed': 'Otáčky', 'springs': 'Pružiny', 'srs': 'Spektrum odezvy (SRS)', 'stiffness': 'Tuhost', 'surface_point': 'Bod na povrchu', 'surface_pressure': 'Povrchový tlak', 'table': 'Tabulka', 'tangential': 'Tečná', 'target_cg_x': 'Cílové těžiště x', 'target_cg_y': 'Cílové těžiště y', 'target_cg_z': 'Cílové těžiště z', 'target_mass': 'Cílová hmotnost', 'thickness': 'Tloušťka', 'threads': 'Vlákna', 'time': 'Čas', 'time_step': 'Časový krok', 'tolerance': 'Tolerance', 'torsion': 'Krut', 'type': 'Typ', 'value': 'Hodnota', 'volume_fraction': 'Objemový podíl', 'washer_head': 'Podložka pod hlavou', 'washer_nut': 'Podložka pod maticí', 'width': 'Šířka', 'worst': 'Nejhorší', 'x_min': 'x min', 'theta': 'theta', 'fu': 'f_u', 'fy': 'f_y', 'gamma_M0': 'gamma_M0', 'gamma_M2': 'gamma_M2'}
-ENUMS_CS = {'static': 'Statika', 'heat': 'Vedení tepla', 'transient_heat': 'Přechodné vedení tepla', 'transient': 'Přechodová dynamika', 'explicit_dynamics': 'Explicitní dynamika', 'modal': 'Vlastní kmitání', 'harmonic': 'Harmonická odezva', 'random_vibration': 'Náhodné kmitání', 'response_spectrum': 'Spektrum odezvy', 'frame_static': 'Statika rámu', 'frame_modal': 'Vlastní kmitání rámu', 'frame_buckling': 'Vzpěr rámu', 'buckling': 'Vzpěr', 'arc_length': 'Délka oblouku (velké deformace)', 'topology': 'Topologická optimalizace', 'nonlinear_static': 'Nelineární statika', 'nonlinear_dynamic': 'Nelineární dynamika', 'shell_static': 'Statika skořepin', 'shell_modal': 'Vlastní kmitání skořepin', 'twod_static': '2D statika', 'twod_modal': '2D vlastní kmitání', 'model_check': 'Kontrola modelu', 'fatigue': 'Únava'}
+FIELDS_CS = {'ambient': 'Okolní teplota', 'amplitude': 'Amplituda', 'angular_acceleration': 'Úhlové zrychlení', 'axes': 'Osy', 'axial': 'Osová', 'axis': 'Osa', 'axis_point': 'Bod na ose', 'base_case': 'Výchozí zatěžovací stav', 'base_material': 'Základní materiál', 'base_state': 'Výchozí stav', 'basis': 'Modální báze', 'beams': 'Pruty', 'behavior': 'Chování', 'blocks': 'Bloky', 'bolt_class': 'Třída pevnosti šroubu', 'case': 'Zatěžovací stav', 'cg_tol': 'Tolerance těžiště', 'clamp_min': 'Mez sevření', 'clamp_phi': 'Úhel sevření', 'closed': 'Uzavřený', 'combination': 'Kombinace', 'connection': 'Spoj', 'creep_max_increment': 'Největší přírůstek tečení', 'creep_time': 'Doba tečení', 'creep_tol': 'Tolerance tečení', 'csys': 'Souřadný systém', 'curve': 'Časová křivka', 'cutoff_Hz': 'Mezní frekvence', 'damping': 'Tlumení', 'density': 'Hustota', 'desired_iterations': 'Žádaný počet iterací', 'direction': 'Směr', 'duration': 'Trvání', 'edges': 'Hrany', 'emissivity': 'Emisivita', 'end_time': 'Konečný čas', 'equilibrium_tol': 'Tolerance rovnováhy', 'equivalent': 'Ekvivalentní napětí', 'expression': 'Výraz', 'failure_criterion': 'Kritérium porušení', 'fatigue': 'Únava', 'filler': 'Přídavný materiál', 'filter_radius': 'Poloměr filtru', 'fittings': 'Prvky', 'fixed': 'Pevné', 'fixed_increments': 'Pevné přírůstky', 'fluid_density': 'Hustota kapaliny', 'follow_source_time': 'Sledovat čas zdroje', 'force': 'Síla', 'frames': 'Snímky', 'free_modes': 'Volné tvary', 'gradient': 'Gradient', 'gravity': 'Tíže', 'head': 'Hlava', 'head_type': 'Typ hlavy', 'high': 'Horní', 'imperfection': 'Imperfekce', 'imperfection_amplitude': 'Amplituda imperfekce', 'imperfection_mode': 'Tvar imperfekce', 'include_preload': 'Včetně předpětí', 'inertia': 'Setrvačnost', 'initial_increment': 'Počáteční přírůstek', 'initial_temperature': 'Počáteční teplota', 'interference': 'Přesah', 'iterations': 'Iterace', 'joint': 'Spojení', 'k_normal': 'Normálová tuhost', 'k_peak': 'Součinitel špičky', 'k_random': 'Součinitel náhodného kmitání', 'k_tangential': 'Tečná tuhost', 'keep_boundary': 'Ponechat okraj', 'keep_files': 'Ponechat soubory', 'kind': 'Druh', 'limit_load': 'Mezní zatížení', 'lines': 'Čáry', 'load_case': 'Zatěžovací stav', 'load_factor_max': 'Největší součinitel zatížení', 'location': 'Umístění', 'low': 'Dolní', 'mass': 'Hmotnost', 'mass_tol': 'Tolerance hmotnosti', 'master': 'Řídicí plocha', 'material_temperature': 'Teplota materiálu', 'max_displacement': 'Největší posuv', 'max_increment': 'Největší přírůstek', 'max_increments': 'Nejvíce přírůstků', 'max_iterations': 'Nejvíce iterací', 'max_patches': 'Nejvíce plošek', 'max_steps': 'Nejvíce kroků', 'max_substeps': 'Nejvíce podkroků', 'mean': 'Střední', 'mean_stress': 'Střední napětí', 'member': 'Prut', 'members': 'Pruty', 'method': 'Metoda', 'min_increment': 'Nejmenší přírůstek', 'modes': 'Počet tvarů', 'moment': 'Moment', 'move': 'Posun', 'name': 'Název', 'nlgeom': 'Velké deformace', 'node': 'Uzel', 'notch': 'Vrub', 'nut': 'Matice', 'open_root': 'Otevřený kořen', 'origin': 'Počátek', 'output_interval': 'Interval výstupu', 'parts': 'Díly', 'patch_size': 'Velikost plošky', 'penalty': 'Penalta', 'per_area': 'Na plochu', 'phase_deg': 'Fáze', 'pitch': 'Stoupání', 'plasticity': 'Plasticita', 'point': 'Bod', 'points': 'Body', 'preload': 'Předpětí', 'preload_case': 'Stav předpětí', 'psd': 'Spektrální hustota (PSD)', 'quantities': 'Veličiny', 'radial': 'Radiální', 'rayleigh_a': 'Rayleigh a', 'rayleigh_b': 'Rayleigh b', 'rays': 'Paprsky', 'refine': 'Zjemnění', 'residual_tol': 'Tolerance rezidua', 'root_contact': 'Kontakt v kořeni', 'root_mu': 'Tření v kořeni', 'root_stiffness': 'Tuhost kořene', 'samples': 'Vzorky', 'saved_states': 'Uložené stavy', 'scale': 'Měřítko', 'sectors': 'Výseče', 'segments': 'Úseky', 'selection': 'Výběr', 'selections': 'Výběry', 'sequence': 'Posloupnost', 'output_times': 'Časy výstupu', 'rigid_faces': 'Tuhé plochy', 'shank': 'Dřík', 'shape': 'Tvar', 'slave': 'Podřízená plocha', 'slip_F_Q': 'Prokluz F_Q', 'solver': 'Řešič', 'source': 'Zdroj', 'space_temperature': 'Teplota prostoru', 'spacing': 'Rozteč', 'speed': 'Otáčky', 'springs': 'Pružiny', 'srs': 'Spektrum odezvy (SRS)', 'stiffness': 'Tuhost', 'surface_point': 'Bod na povrchu', 'surface_pressure': 'Povrchový tlak', 'table': 'Tabulka', 'tangential': 'Tečná', 'target_cg_x': 'Cílové těžiště x', 'target_cg_y': 'Cílové těžiště y', 'target_cg_z': 'Cílové těžiště z', 'target_mass': 'Cílová hmotnost', 'thickness': 'Tloušťka', 'threads': 'Vlákna', 'time': 'Čas', 'time_step': 'Časový krok', 'tolerance': 'Tolerance', 'torsion': 'Krut', 'type': 'Typ', 'value': 'Hodnota', 'volume_fraction': 'Objemový podíl', 'washer_head': 'Podložka pod hlavou', 'washer_nut': 'Podložka pod maticí', 'width': 'Šířka', 'worst': 'Nejhorší', 'x_min': 'x min', 'theta': 'theta', 'fu': 'f_u', 'fy': 'f_y', 'gamma_M0': 'gamma_M0', 'gamma_M2': 'gamma_M2'}
+ENUMS_CS = {'static': 'Statika', 'heat': 'Vedení tepla', 'transient_heat': 'Přechodné vedení tepla', 'transient': 'Přechodová dynamika', 'explicit_dynamics': 'Explicitní dynamika', 'modal': 'Vlastní kmitání', 'harmonic': 'Harmonická odezva', 'random_vibration': 'Náhodné kmitání', 'response_spectrum': 'Spektrum odezvy', 'frame_static': 'Statika rámu', 'frame_modal': 'Vlastní kmitání rámu', 'frame_buckling': 'Vzpěr rámu', 'buckling': 'Vzpěr', 'arc_length': 'Délka oblouku (velké deformace)', 'topology': 'Topologická optimalizace', 'nonlinear_static': 'Nelineární statika', 'nonlinear_dynamic': 'Nelineární dynamika', 'shell_static': 'Statika skořepin', 'shell_modal': 'Vlastní kmitání skořepin', 'twod_static': '2D statika', 'twod_modal': '2D vlastní kmitání', 'model_check': 'Kontrola modelu'}
 ROLES_CS = {'base_state': 'výchozí stav', 'basis': 'modální báze', 'source': 'zdroj', 'temperature': 'teplota', 'prestress': 'předpětí'}
 CATALOGS = {"cs": CS}
 _lang = "en"
@@ -427,21 +473,21 @@ def choose(setting: str | None = None) -> str:
 
 @functools.lru_cache(maxsize=None)
 def help_catalog(lang: str) -> dict[str, str]:
-    """The translated help texts of the forms ({} for English or without the file)."""
+    """The translated help texts of the forms and the texts of the optional modules ({} for English or without the file)."""
     path = Path(__file__).parent / "data" / f"{lang}.json"
     if lang == "en" or not path.is_file():
         return {}
-    return json.loads(path.read_text(encoding="utf-8"))
+    return {**modules.catalog(lang), **json.loads(path.read_text(encoding="utf-8"))}
 
 
 def field_title(name: str) -> str:
     """The label of a form field without a schema title: Czech words for the field name, a symbol (F, M, mu) as it is."""
-    return FIELDS_CS.get(name, name) if _lang == "cs" else name
+    return FIELDS_CS.get(name) or modules.fields("cs").get(name, name) if _lang == "cs" else name
 
 
 def enum_title(value) -> str:
     """The label of an enum value: 'Statika (static)' in Czech for the known ones, the value itself otherwise."""
-    t = ENUMS_CS.get(value) if _lang == "cs" and isinstance(value, str) else None
+    t = (ENUMS_CS.get(value) or modules.enums("cs").get(value)) if _lang == "cs" and isinstance(value, str) else None
     return f"{t} ({value})" if t else str(value)
 
 

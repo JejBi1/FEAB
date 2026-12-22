@@ -11,8 +11,10 @@ analysis, click it in the tree (the **Inspector**, **Apply**). The theory of eac
 ![Model and analysis cards in the schematic](../images/en/window_schematic.png)
 
 In the **Analysis Schematic** phase the card **Model** is on the left: the geometry, the materials and one row per mesh.
-Prepare the model first (a click on **Geometry** imports a STEP file, on **Materials** adds a material, on a mesh opens its
-settings; the same is in the context menu of the card with **Add mesh...** and **Mesh all**). Then attach an analysis to a
+Prepare the model first: a click on **Geometry** shows the model without results and opens the geometry settings, on
+**Materials** opens the first material (the others are beside it in the tree), on a mesh its settings. When the geometry or
+the material is missing, the click offers the STEP import or a new material. The actions are also in the context menu of
+the card (**Add mesh...**, **Mesh all**). Then attach an analysis to a
 mesh: right-click the mesh row > **Add analysis on the mesh ...**. A dashed line runs from a mesh to every analysis that
 uses it; drag a mesh row onto an analysis card (or the context menu of the card > **Use the mesh**) to change its mesh.
 
@@ -43,6 +45,17 @@ Roles: `base_state` (prestress from `static` for `modal`, `buckling`, the respon
 6. Solve the statics. The heat analysis is solved first by itself.
 
 Uniform heating without a heat analysis: the load `uniform_temperature` (`T`, `T_ref`, `parts`).
+
+**Sunlight and infrared (two bands)**: the load `solar_load` gives the absorbed sunlight (`selections`, `absorptivity`,
+`direction` in which the light travels, `flux`), with shadows and optional `reflections`. The supports `radiation` or
+`cavity_radiation` give the infrared band with their own `emissivity`. Hot case and cold case: two load cases or two
+analyses.
+
+**A spacecraft on an orbit**: the load `orbit_load` gives the Sun with the eclipse, the albedo and the infrared of the planet on
+the outer faces (`selections`, `absorptivity`, `emissivity`, the table `points` in the axes of the model, `period`).
+`transient_heat` follows the orbit, `heat` takes the mean of a revolution. Add the support `radiation` with an ambient of
+-270 degC. The load and the import of the table from a report of GMAT (menu Tools > Model Setup > Import GMAT Orbit) come with the
+optional module `feab-space`.
 
 **Temperature-dependent material**: in the material dialog the group **Temperature dependence** > **Temperature table**:
 rows of T and any of E, nu, alpha, k, cp, Re, Rm. Linear between the rows, constant beyond the ends. Where an analysis type
@@ -123,7 +136,8 @@ point is solved by `arc_length` (example **Limit point**).
 
 1. **Assembly** phase > **Connection** > `bolt` (see above), solve the `static`.
 2. **Results** phase > **Bolts** = the assessment by VDI 2230 (thread, class, preload of the model, forces from the mesh).
-3. Margins by ECSS-E-HB-32-23: **Tools > Assessments > Bolt Margins (ECSS)** (separation, slip, yield, ultimate).
+3. Margins by ECSS-E-HB-32-23 (module `feab-space`): **Tools > Assessments > Bolt Margins (ECSS)** (separation, slip, yield,
+   ultimate).
 
 **Welds** (a `static` with a `weld` connection):
 
@@ -137,6 +151,8 @@ The weld root is open by default (`open_root`): the parts are bonded only in a s
 An analytic check without FE: the calculators **Bolted joint**, **Bolt group**, **Welds** ([chapter 4](04_calculators_materials.md)).
 
 ## Fatigue
+
+The analysis type `fatigue` and the load `load_history` come with the optional module `feab-fatigue`.
 
 1. A `static` with load cases (for example unit forces).
 2. Analysis `fatigue`, link the `static` as `source`.
@@ -156,7 +172,7 @@ Typical mistake: fatigue from a singular peak (a fixed edge, a sharp corner). As
 
 ## Cracks (`crack_assessment`)
 
-Crack assessment in the style of BS 7910 Option 1 FAD with Paris growth. On a solved `static`, tet10 mesh.
+Crack assessment in the style of BS 7910 Option 1 FAD with Paris growth (optional module `feab-fracture`). On a solved `static`, tet10 mesh.
 
 1. **Results** phase > **Crack** (dialog **Crack Assessment (BS 7910 FAD, Paris)**).
 2. `start` = the point on the surface where the crack starts, `end` = the point on the opposite surface (the stress
@@ -179,6 +195,14 @@ lists them.
    surface normal), `shell_force`, `shell_moment`, `shell_acceleration`.
 5. Layered (composite) plates: **Tools > Model Setup > Shell Layup (PCOMP)...**; failure criterion `failure_criterion`
    (`tsai_wu`, `tsai_hill`, `max_stress`).
+
+**Temperatures and vibration of shells**
+
+6. Heat: `heat` and `transient_heat` take the same surface parts (material `k`). `convection` and `radiation` have `side`:
+   `top` (the side of the normal), `bottom` or `both`. A panel in space usually needs `both`.
+7. Thermal stress: in `shell_static` add the load `temperature_field` (`source` = the heat analysis).
+8. Vibration: solve `shell_modal`, add `harmonic`, `random_vibration` or `response_spectrum` and link it to `shell_modal`
+   (role `basis`). The von Mises stress is the larger one of the two surfaces. A probe shows the stress of the top surface.
 
 Shells with solids in one model: surface parts beside solids, joined by shared nodes. Beams join with the setting `beams` = 1.
 
@@ -266,6 +290,8 @@ Overview of the remaining boundary conditions in **Supports**, **Loads** and **C
 | Temperature as a function of position | `temperature_expression` | Spatially varying temperature given by a formula `expression` (e.g. `20 + 0.5*z`). |
 | Thermal contact conductance | `contact_conductance` | Heat transfer across a contact pair `slave`–`master` with conductance `h`. |
 | Radiation between faces (cavity) | `cavity_radiation` | View-factor radiation inside a closed or open cavity (`selections`, `emissivity`). |
+| Sunlight (solar band) | `solar_load` | Absorbed sunlight with shadows and reflections (`selections`, `absorptivity`, `direction`, `flux`). |
+| Orbital heating | `orbit_load` | The Sun with the eclipse, albedo and infrared of the planet (`selections`, `absorptivity`, `emissivity`, `points`, `period`). |
 | Tied (bonded) contact | `tied` | Bonds two faces with non-conforming meshes (`slave`, `master`, `tolerance`). |
 | Cyclic symmetry | `cyclic_symmetry` | Solves one sector of a rotationally periodic structure (`low`, `high`, `sectors`). |
 | Submodel boundary | `submodel_boundary` | Maps displacements from a global analysis (`source`, `case`) onto cut faces of a submodel. |

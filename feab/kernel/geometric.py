@@ -36,7 +36,7 @@ def _rotate(app, aqq, apq, arp, arq):
 @nb.njit(cache=True)
 def _extreme_principal(sxx, syy, szz, sxy, sxz, syz):
     """(smallest, largest) principal stress of a symmetric tensor by cyclic Jacobi rotations: no array, and exact to rounding
-    also for a double principal stress (uniaxial, equibiaxial), where the closed form of the cubic (`rainflow.principal`)
+    also for a double principal stress (uniaxial, equibiaxial), where the closed form of the cubic
     loses half of the digits."""
     a, b, c = sxx, syy, szz
     d01, d02, d12 = sxy, sxz, syz

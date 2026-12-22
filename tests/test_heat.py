@@ -239,3 +239,30 @@ def test_contact_conductance_refusals():
                          {"kind": "contact_conductance", "slave": "F1", "master": "F3", "h": 10.0}], {"C": []})
     with pytest.raises(DiscretizationError, match="share mesh nodes"):
         run(heat, p, box_mesh((10, 10, 10), (1, 1, 1)))
+
+
+@pytest.mark.parametrize("slave_is_large", [False, True])
+def test_contact_conductance_only_where_the_faces_lie_over_each_other(slave_is_large):
+    """A foot 10 x 10 on a panel 20 x 20: h x 100 mm^2, whichever side is the slave (the panel beside the foot is not coupled)."""
+    from feab.kernel.heat import gap_conductance
+    from tests.test_cavity_radiation import Surf, rect
+    s = Surf()
+    s.add(rect([0, 0, 0], [20, 0, 0], [0, 20, 0], 4, 4), 0)
+    s.add(rect([5, 5, 0.1], [10, 0, 0], [0, 10, 0], 2, 2, flip=True), 1)
+    nodes, tris, grp = s.arrays()
+    slave, master = tris[grp == (0 if slave_is_large else 1)], tris[grp == (1 if slave_is_large else 0)]
+    conn, v, w, (coupled, area) = gap_conductance(nodes, slave, master, 2.0)
+    assert w.sum() == pytest.approx(200.0, rel=1e-9) and coupled == pytest.approx(100.0, rel=1e-9)
+    assert area == pytest.approx(400.0 if slave_is_large else 100.0, rel=1e-9)
+
+
+def test_contact_conductance_of_faces_apart_is_an_error_and_a_partial_one_a_warning():
+    from tests.helpers import two_blocks
+    p, m = _two_block_project("heat", 5000.0), two_blocks((1, 1, 1), (1, 1, 1))
+    upper = np.arange(len(m.nodes)) >= len(m.nodes) // 2
+    m.nodes[upper, 0] += 5.0
+    info = run(heat, p, m).info
+    assert any("50 % of the slave area" in w for w in info["warnings"])
+    m.nodes[upper, 0] += 10.0
+    with pytest.raises(DiscretizationError, match="no master face"):
+        run(heat, p, m)

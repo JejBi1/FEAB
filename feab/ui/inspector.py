@@ -19,6 +19,7 @@ from typing import Any, Callable
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
+from feab import modules
 from feab.app.session import CommandError, Session
 from feab.model import (DEFAULT_MESH, CoordinateSystem, Geometry, MeshSettings, SchemaError, Selection, describe, dump, load,
                         load_feature)
@@ -30,6 +31,38 @@ FEATURE_KINDS = ("support", "load", "connection", "probe")
 GROUP_HINT = {"materials": "material", "selections": "selection", "coordinate_systems": "csys", "meshes": "mesh", "analyses": "analysis", "supports": "support",
               "loads": "load", "connections": "connection", "probes": "probe"}
 ERRORS = (CommandError, SchemaError, ValueError, KeyError, IndexError)
+
+
+def _features(project: dict, kind: str, key: tuple) -> list:
+    """The list of features (as data) that holds the feature with this key; empty when its analysis or case is gone."""
+    a = next((a for a in project.get("analyses") or [] if a["name"] == key[0]), {})
+    if kind == "load":
+        a = next((c for c in a.get("cases") or [] if c["name"] == key[1]), {})
+    return a.get(kind + "s") or []
+
+
+def _moved_key(kind: str, key: Any, adding: bool, gone_kind: str, gone: Any, new_name: str | None, before: dict,
+               after: dict) -> tuple[str, Any] | None:
+    """(kind, key) of an item after the item (gone_kind, gone) was deleted or renamed; None = it is that item or went with it."""
+    if not adding and (kind, key) == (gone_kind, gone):
+        return None
+    if not isinstance(key, tuple) or not key:
+        return kind, key
+    if new_name is not None:
+        if gone_kind == "analysis" and key[0] == gone:                    # the features of an analysis
+            return kind, (new_name, *key[1:])
+        if gone_kind == "case" and kind == "load" and key[:2] == gone:     # the loads of a load case
+            return kind, (key[0], new_name, *key[2:])
+        return kind, key
+    if kind not in FEATURE_KINDS:
+        return kind, key
+    j, left = 0, _features(after, kind, key)                              # what is left is the old list without the deleted ones
+    for i, f in enumerate(_features(before, kind, key)):
+        same = j < len(left) and left[j] == f
+        if i == key[-1]:
+            return (kind, (*key[:-1], j)) if same else None
+        j += same
+    return None
 
 
 class Inspector(QWidget):
@@ -68,6 +101,8 @@ class Inspector(QWidget):
         kl.addWidget(self.cmb_kind, 1)
         self.row_kind.hide()
         self._new_context: tuple[str, str, dict | None] = ("", "", None)
+        self._start: dict = {}                           # the values of the form when it was opened or applied
+        self._drafts: dict[tuple, tuple[str, dict]] = {}       # (kind, key, adding) -> (title, values) left without Apply
         self.cmb_kind.currentIndexChanged.connect(lambda _i: self._kind_changed())
         lay.addWidget(self.row_kind)
         self.scroll = QScrollArea(self)
@@ -138,11 +173,65 @@ class Inspector(QWidget):
                            nodes=[n.name for n in fr.nodes] if fr else [], members=[m.name for m in fr.members] if fr else [],
                            csys=[c.name for c in p.coordinate_systems])
 
+    # -- edits that were not applied
+    def is_dirty(self) -> bool:
+        """The open form holds other values than when it was opened (or last applied)."""
+        return self.form is not None and self._apply is not None and self.form.quiet_values() != self._start
+
+    def _remember(self) -> None:
+        """Another page opens: keep the values of the form that were not applied, they come back with its item."""
+        if self.current is None or self.adding and self.current[0] in FEATURE_KINDS:
+            return
+        if self.is_dirty():
+            self._drafts[(*self.current, self.adding)] = (self.lbl_title.text(), self.form.quiet_values())
+            self.status.emit(i18n.tr("{item}: the changes are not applied, they wait in the form", item=self.lbl_title.text()))
+
+    def _restore(self) -> None:
+        self._start = {} if self.form is None else self.form.quiet_values()
+        draft = self._drafts.pop((*self.current, self.adding), None) if self.current is not None else None
+        if draft is not None and self.form is not None:
+            self.form.set_values(draft[1])
+            self._message("These changes are not applied yet.", ok=False)
+
+    def unapplied(self) -> list[str]:
+        """The titles of the items with changes that were not applied."""
+        return [t for t, _v in self._drafts.values()] + ([self.lbl_title.text()] if self.is_dirty() else [])
+
+    def item_gone(self, kind: str, key: Any, new_name: str | None, before: dict, after: dict) -> None:
+        """An item was deleted, or renamed to `new_name`: close its page and drop its changes that were not applied. Those of
+        the other items stay, under their new keys (a deleted item moves the later features up, also when it took features
+        with it; a renamed analysis or load case renames theirs). `before`, `after` = the project as data."""
+        def moved(k: str, at: Any, adding: bool) -> tuple[str, Any] | None:
+            return _moved_key(k, at, adding, kind, key, new_name, before, after)
+        self._remember()
+        was_open = None if self.current is None or self.adding else (*self.current, False)
+        self._drafts = {(*to, adding): v for (k, at, adding), v in self._drafts.items()
+                        if (to := moved(k, at, adding)) is not None}
+        if was_open is None:
+            return
+        at = moved(*was_open)
+        if at is None:
+            self.current = None
+            self.clear()
+        elif at != self.current:                          # the open page has its item's old key: open it again
+            self.current = None
+            self.show_item(*at)
+        else:
+            self._drafts.pop((*at, False), None)          # the page stays open with its changes
+
+    def forget(self) -> None:
+        """Close the page and drop every edit that was not applied (another project, an undo, a deleted item)."""
+        self._drafts.clear()
+        self.current = None
+        self.clear()
+
     def show_item(self, kind: str, key: Any) -> None:
         """Show an item of the project for editing (kind, key as the model tree gives them)."""
+        self._remember()
         self.current, self.adding = (kind, key), False
         try:
             getattr(self, f"_edit_{kind}", self._edit_none)(kind, key)
+            self._restore()
         except ERRORS as e:                              # the item is gone (deleted meanwhile)
             self.clear(f"{kind}: {e}")
 
@@ -150,6 +239,7 @@ class Inspector(QWidget):
         """Show the form of a new item. kind: material | selection | mesh | analysis | support | load | connection | probe (key = the
         analysis of a feature; the active analysis when empty). `initial` = values to start with (for example the picked faces)."""
         kind = GROUP_HINT.get(kind, kind)
+        self._remember()
         self.current, self.adding = (kind, key), True
         try:
             if kind in FEATURE_KINDS:
@@ -159,6 +249,10 @@ class Inspector(QWidget):
                 getattr(self, f"_new_{kind}")(kind, key, initial)
             else:
                 self._edit_none(kind, key)
+            if initial is None:
+                self._restore()
+            else:
+                self._start = {} if self.form is None else self.form.quiet_values()
         except ERRORS as e:
             self.clear(f"{kind}: {e}")
 
@@ -192,6 +286,18 @@ class Inspector(QWidget):
             return "update", "geometry", ""
         self._set_page(build(), "Geometry", "A STEP file must exist (a relative path is read from the folder of the project).", apply)
 
+    def _edit_parts(self, kind: str, key: Any) -> None:
+        def build():
+            now = self.session.project_data().default_material
+            schema = {"properties": {"material": {"type": "string", "default": "", "nullable": True, "title": "Default material",
+                                                  "description": "The material of every part without a material of its own"}}}
+            return SchemaForm(schema, initial={"material": now}, context=self.context())
+
+        def apply():
+            self.session.run("assign_material", part="*", material=self.form.values(omit_none=False)["material"] or "")
+            return "update", "parts", key
+        self._set_page(build(), "Parts", "The default material. A part has its own material on its page.", apply)
+
     def _edit_part(self, kind: str, key: Any) -> None:
         def build():
             p = self.session.project_data()                 # a snapshot read when the page is built (again after an apply)
@@ -204,8 +310,8 @@ class Inspector(QWidget):
 
         def apply():
             v = self.form.values(omit_none=False)
-            if v["material"]:
-                self.session.run("assign_material", part=key, material=v["material"])
+            if v["material"] or key in self.session.project_data().assignment:       # an empty one takes it away
+                self.session.run("assign_material", part=key, material=v["material"] or "")
             if v["shell_thickness"] > 0 or key in self.session.project_data().shell_thickness:
                 self.session.run("set_shell_thickness", part=key, thickness=v["shell_thickness"], offset=v["shell_offset"])
             return "update", "part", key
@@ -351,7 +457,10 @@ class Inspector(QWidget):
 
     def _edit_analysis(self, kind: str, key: Any) -> None:
         a = self.session.project_data().analysis(key)
-        meta = self.analysis_types()["types"][a.type]
+        meta = self.analysis_types()["types"].get(a.type)
+        if meta is None:                                     # the type of a missing optional module
+            self._inactive_page(i18n.tr("Analysis {name} ({type})", name=key, type=a.type), a.type)
+            return
 
         def build():
             p = self.session.project_data()
@@ -386,6 +495,10 @@ class Inspector(QWidget):
             return "add", "analysis", v["name"]
         self._set_page(build(), "New analysis", "The settings come after it is added.", apply)
 
+    def _inactive_page(self, title: str, kind: str) -> None:
+        """A part of the project whose optional module is missing: shown with the reason, not editable (it can be removed)."""
+        self._set_page(None, title, modules.missing_text(repr(kind), self.session.project_data().modules.get(kind, "")), None)
+
     # -- features
     def _feature_state(self, kind: str, key: Any) -> tuple[str, str, int, Any]:
         """(analysis, case, index, feature) of a support / load / connection / probe item."""
@@ -397,6 +510,9 @@ class Inspector(QWidget):
     def _edit_feature(self, kind: str, key: Any) -> None:
         analysis, case, index, f = self._feature_state(kind, key)
         domain = "probe" if kind == "probe" else kind
+        if f.KIND not in self._fschemas:                     # a feature of a missing optional module
+            self._inactive_page(f"{f.KIND} ({i18n.tr(kind)})", f.KIND)
+            return
 
         def build():
             cur = self._feature_state(kind, key)[3]
@@ -413,14 +529,21 @@ class Inspector(QWidget):
     _edit_support = _edit_load = _edit_connection = _edit_probe = _edit_feature
 
     def _kinds_for(self, analysis: str, domain: str) -> list[str]:
-        a = self.session.project_data().analysis(analysis)
+        p = self.session.project_data()
+        a = p.analysis(analysis)
         atypes = self.analysis_types()["types"]
-        meta = atypes[a.type]
+        meta = atypes.get(a.type)
+        if meta is None:
+            return []
+        src = a.links.get(meta.get("shell_basis", ""))             # a response on a shell_modal basis takes shell features
+        on_shell = any(x.name == src and x.type == "shell_modal" for x in p.analyses)
+        physics = "shell" if on_shell else meta["physics"]         # as feab.analyses.physics_of, without loading the solver
         all_exc = {e for t in atypes.values() for e in t["excitations"]}
         if domain == "probe":
             return ["probe"]
         return [k for k, s in self._fschemas.items()
-                if s["x-domain"] == domain and s["x-physics"] == meta["physics"] and (k in meta["excitations"] or k not in all_exc)]
+                if s["x-domain"] == domain and (s["x-physics"] == physics or k in meta["extra_features"] or k in meta["excitations"])
+                and (k in meta["excitations"] or k not in all_exc)]
 
     def _new_feature(self, domain: str, analysis: str, initial: dict | None) -> None:
         kinds = self._kinds_for(analysis, domain)
@@ -493,6 +616,7 @@ class Inspector(QWidget):
             self._message(str(e), ok=False)
             self.error.emit(str(e))
             return False
+        self._start = {} if self.form is None else self.form.quiet_values()
         self._message("Added." if action == "add" else "Applied.", ok=True)
         self.status.emit(f"{action}: {kind} {key if not isinstance(key, tuple) else ''}".strip())
         self.modified.emit(action, kind, key)
@@ -504,6 +628,7 @@ class Inspector(QWidget):
         """Show the values of the project again (or the empty form of a new item)."""
         if self.current is None:
             return
+        self._start = {} if self.form is None else self.form.quiet_values()       # not kept as an unapplied edit
         if self.adding:
             self.show_new(*self.current)
         else:

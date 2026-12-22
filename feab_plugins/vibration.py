@@ -50,6 +50,8 @@ class SineBase(Feature):
     def discretize(self, ctx: Context) -> None:
         ctx.add_excitation("sine", {"direction": _direction(self.direction), "g": self.g, "table": [list(p) for p in self.table]})
 
+    apply_shell = discretize
+
 
 @feature("random_base", "load", "Random base excitation (PSD)")
 class RandomBase(Feature):
@@ -65,6 +67,8 @@ class RandomBase(Feature):
     def discretize(self, ctx: Context) -> None:
         ctx.add_excitation("psd", {"direction": _direction(self.direction), "table": [list(p) for p in self.psd]})
 
+    apply_shell = discretize
+
 
 @feature("shock_base", "load", "Shock response spectrum of the base")
 class ShockBase(Feature):
@@ -79,3 +83,5 @@ class ShockBase(Feature):
 
     def discretize(self, ctx: Context) -> None:
         ctx.add_excitation("srs", {"direction": _direction(self.direction), "table": [list(p) for p in self.srs]})
+
+    apply_shell = discretize

@@ -1,6 +1,7 @@
 """Temperature-dependent materials beyond statics and heat (`feab.analyses._temperature`): modal and buckling from a heated
 base state, the response analyses over a heated modal basis, the setting material_temperature (modal, shells, 2D modal),
-2D statics with twod_temperature, transient / explicit dynamics at T_ref, margins, welds and fatigue with Re(T), Rm(T),
+2D statics with twod_temperature, transient / explicit dynamics at T_ref, welds and fatigue with Re(T), Rm(T) (margins:
+modules/feab-space/tests/test_margins.py),
 the ZZ estimate with the C of the solution, explicit transient heat with k(T), cp(T), kinematic hardening per temperature
 in the CalculiX deck, the warnings (result and check_setup) and an empty table = the former model."""
 import json
@@ -227,15 +228,9 @@ def held_bar_session(tmp_path, tab):
     return s
 
 
-def test_margins_with_Re_of_T_and_the_zz_estimate(tmp_path):
+def test_zz_estimate_with_the_C_of_a_heated_solution(tmp_path):
     s = held_bar_session(tmp_path, [{"T": 20, "Re": 300.0, "Rm": 500.0, "E": 210000.0}, {"T": 420, "Re": 100.0, "Rm": 200.0,
                                                                                          "E": 170000.0}])
-    out = s.run("margins", analysis="A", FOSY=1.0, FOSU=1.0)
-    row = out["cases"]["Hot"][0]
-    vm = 200000 * 1.2e-5 * 100                                          # E(120) alpha dT
-    assert row["Re"] == pytest.approx(250.0) and row["T_degC"] == pytest.approx(120.0)
-    assert row["MoS_yield"] == pytest.approx(250.0 / vm - 1, rel=1e-6)
-    assert row["MoS_ultimate"] == pytest.approx(425.0 / vm - 1, rel=1e-6)
     zz = s.run("error_estimate", analysis="A")                         # a uniform stress: no error with the C of the solution
     assert zz["cases"]["Hot"]["eta"] < 1e-6
     s.close()
@@ -250,26 +245,6 @@ def test_weld_strengths_at_the_weld_temperature():
     fu, fy, warn = strengths(p, W, "W", np.array([20.0, 320.0, 170.0]))
     assert (fu, fy) == pytest.approx((350.0, 200.0)) and "Re(T)" in warn[0]
     assert strengths(p, W, "W")[:2] == pytest.approx((500.0, 300.0))
-
-
-def test_fatigue_estimate_from_Rm_of_T():
-    from feab.analyses import _sn, fatigue
-    from feab.discrete import DiscreteModel
-    m = box_mesh((10, 10, 10), (1, 1, 1))
-    n = len(m.nodes)
-    data = {"S": {**STEEL, "temperature_table": TAB}}
-    dm = DiscreteModel(m.nodes, m.tets, np.zeros(len(m.tets), np.int32), np.zeros((1, 6, 6)), np.zeros(len(m.tets)),
-                       np.zeros(3 * n, bool), np.zeros(3 * n), np.zeros((3 * n, 1)), ["c"], {},
-                       {"materials": ["S"], "material_data": data}, 3, {"src_T": np.full(n, 320.0)})
-    node, mat, sn, curves = fatigue._pairs(dm, 1.0)
-    warn = fatigue._at_temperature(dm, node, mat, sn, curves, 1.0, True)
-    est = _sn.sn_of({**STEEL, "Rm": 350.0})                         # the estimate of Rm(320) = 350
-    assert np.allclose(sn["Rm"], 350.0) and np.allclose(sn["SD"], est.SD) and np.allclose(sn["k"], est.k)
-    assert any("Rm(T)" in w for w in warn)
-    dm.arrays.pop("src_T")
-    node, mat, sn, curves = fatigue._pairs(dm, 1.0)
-    assert any("no node temperatures" in w for w in fatigue._at_temperature(dm, node, mat, sn, curves, 1.0, True))
-    assert np.allclose(sn["Rm"], 500.0)
 
 
 # ------------------------------------------------------------------------------------------------ explicit heat

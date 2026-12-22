@@ -54,10 +54,12 @@ Analytic calculations without a mesh: a quick estimate before FE and a check of 
 | Helical and disc springs | `helical_spring` | Helical compression/extension springs and Belleville disc springs. |
 | Shaft strength and fatigue | `shaft` | Static and fatigue check of a stepped shaft with notches (DIN 743). |
 | Rolling bearing life | `rolling_bearing` | Basic and modified rating life in hours and revolutions (ISO 281). |
-| Fatigue life | `fatigue_life` | Miner damage, S-N curve and rainflow counting from a history or spectrum. |
+| Fatigue life | `fatigue_life` | Miner damage, S-N curve and rainflow counting from a history or spectrum (module `feab-fatigue`). |
 | Hardness conversion | `hardness` | Conversion between HV, HB, HRC, HRB and estimated tensile strength Rm (ISO 18265). |
 
-Methods and standards of each calculator: [docs/methods/en/analytic.md](../../methods/en/analytic.md).
+Methods and standards of each calculator: [docs/methods/en/analytic.md](../../methods/en/analytic.md). The calculators of machine
+parts (`press_fit`, `bonded_lap`, `snap_fit`, `key_spline`, `pin`, `rivet`, `flange`, `shaft`, `rolling_bearing`, `critical_speed`,
+`helical_spring`, `friction`, `hardness`) come with the optional module `feab-machine`: [methods](../../../modules/feab-machine/docs/en.md).
 
 ### Procedure
 
@@ -133,7 +135,8 @@ Example: **ČSN 12 050.1** = C45 normalized, **ČSN 12 050.6** = C45 quenched an
   minimum values of the equivalent EN grade (EN 10025, EN 10083, EN 10088 ...) for the stated size.
 - Many ČSN values apply to forgings of large sections (d ≤ 150 to 800 mm), so they are lower than for small bars. The
   size is in the table of states and in the source.
-- E, ν, ρ, α, λ, c<sub>p</sub> are the values of the same kind of steel of the library (the source says which).
+- E, ν, ρ, α, λ, c<sub>p</sub> are the values of the same kind of steel of the library; manganese (Hadfield), ferritic chromium
+  cast and duplex steels have their own values (the source says which).
 - The values come from public sources (previews of the ČSN 42 material sheets, extracts of Strojnické tabulky, sheets of
   producers and suppliers, course material of VUT, ČVUT, ŽU). For an assessment, check them in the material sheet or
   the certificate of the supplier.

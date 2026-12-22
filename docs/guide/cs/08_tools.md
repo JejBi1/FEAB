@@ -25,7 +25,7 @@ Stejné nástroje jsou příkazy MCP a příkazové řádky (název příkazu je
 
 **Zpracování výsledků**: Horká místa, Dráha a linearizace napětí, Řezová síla, Odhad chyby (Zienkiewicz-Zhu), Plasticita (Neuber / Glinka), Kombinace zatížení (EN 1990), Obálka
 
-**Posudky**: Rezervy bezpečnosti ECSS, Posouzení šroubů (VDI 2230), Rezervy šroubů (ECSS), Posouzení svarů (EN 1993), Posouzení prutů (EN 1993-1-1), Posouzení trhliny (BS 7910 FAD, Paris), Sinusové vyhodnocení
+**Posudky**: Posouzení šroubů (VDI 2230), Posouzení svarů (EN 1993), Posouzení prutů (EN 1993-1-1), Sinusové vyhodnocení
 
 **Ověření a studie**: Křížová kontrola (CalculiX), Ověřovací brána (NAFEMS), Reprodukovatelnost a verze, Konvergence sítě, Zjemnit horká místa, Adaptivní zjemnění (ZZ), Parametrická studie
 
@@ -369,48 +369,6 @@ Extrém, jeho uzel a rozhodující stav, seznam rozhodujících stavů s počtem
 
 ## Posudky
 
-### Rezervy bezpečnosti ECSS
-
-Příkaz: `margins`
-
-*Rezervy bezpečnosti podle ECSS-E-ST-32-10 (kosmický průmysl): MoS vůči mezi kluzu a pevnosti pro každý díl.*
-
-#### K čemu
-Posudek dílů podle evropské kosmické normy. Pro každý díl a zatěžovací stav:
-
-- MoS_yield = Re / (FOSY · KM · KP · KQ · σ_vM) − 1
-- MoS_ultimate = Rm / (FOSU · KM · KP · KQ · σ_vM) − 1
-
-Kladná rezerva = vyhovuje, záporná = nevyhovuje.
-
-#### Co potřebuje
-Vyřešenou statiku. Materiál každého dílu musí mít **Re** a **Rm** (materiál z knihovny je má).
-
-#### Pole
-- **FOSY**, **FOSU** = součinitele bezpečnosti k mezi kluzu a pevnosti (ECSS letový hardware 1,1 a 1,25; zkušební
-  kusy a jiné obory podle zadání).
-- **KM** model, **KP** projekt, **KQ** kvalifikace: další součinitele nejistoty, 1 = žádný.
-- **Zatěžovací stavy**: prázdné = všechny stavy a kombinace.
-
-#### Výsledek
-Tabulka dílů: rozhodující stav, největší von Mises, MoS k mezi kluzu a pevnosti a nejmenší rezerva.
-
-#### Pozor
-Rezerva se počítá z největšího napětí dílu, tedy i ze singularity u podpory. Zkontrolujte místo maxima (**Horká místa**).
-Teplotně závislé materiály berou Re(T), Rm(T) v každém uzlu.
-
-#### Pole formuláře
-
-| Pole | Význam | Výchozí |
-|---|---|---|
-| Analýza * (`analysis`) | Analýza, která se vyhodnotí. Musí být vyřešená a její výsledek aktuální. |  |
-| Zatěžovací stavy (`cases`) | Názvy zatěžovacích stavů nebo kombinací oddělené čárkou (prázdné = všechny). |  |
-| FOSY (`FOSY`) | Součinitel bezpečnosti k mezi kluzu (ECSS-E-ST-32-10: 1,1 pro letový hardware). | 1.1 |
-| FOSU (`FOSU`) | Součinitel bezpečnosti k mezi pevnosti (ECSS-E-ST-32-10: 1,25 pro letový hardware). | 1.25 |
-| KM (`KM`) | Součinitel modelu (nejistota výpočtového modelu; 1 = žádná). | 1.0 |
-| KP (`KP`) | Součinitel projektu (rezerva požadovaná projektem; 1 = žádná). | 1.0 |
-| KQ (`KQ`) | Kvalifikační součinitel (1 = žádný). | 1.0 |
-
 ### Posouzení šroubů (VDI 2230)
 
 Příkaz: `assess_bolts`
@@ -436,39 +394,6 @@ v MCP / příkazové řádce.
 |---|---|---|
 | Analýza * (`analysis`) | Analýza, která se vyhodnotí. Musí být vyřešená a její výsledek aktuální. |  |
 | Zatěžovací stavy (`cases`) | Názvy zatěžovacích stavů nebo kombinací oddělené čárkou (prázdné = všechny). |  |
-
-### Rezervy šroubů (ECSS)
-
-Příkaz: `bolt_margins`
-
-*Rezervy šroubů podle ECSS-E-HB-32-23: rozevření spoje, mez kluzu a pevnost šroubu, prokluz.*
-
-#### K čemu
-Posudek šroubů v kosmickém stylu s rozptylem předpětí a součiniteli bezpečnosti.
-
-#### Co potřebuje
-Statiku se šrouby (jako **Posouzení šroubů**).
-
-#### Pole
-- **Rozptyl předpětí**: přesnost utahování (0,25 = ±25 % momentový klíč; 0,1 úhlové utažení).
-- **FOSY**, **FOSU**, **FOS rozevření**, **FOS prokluz**: součinitele bezpečnosti.
-- **Součinitel tření**: > 0 zapne posudek prokluzu.
-
-#### Výsledek
-Pro každý šroub a stav rezervy (MoS) a rozhodující, nejmenší rezerva šroubu a vyhověl / nevyhověl.
-
-#### Pole formuláře
-
-| Pole | Význam | Výchozí |
-|---|---|---|
-| Analýza * (`analysis`) | Analýza, která se vyhodnotí. Musí být vyřešená a její výsledek aktuální. |  |
-| Zatěžovací stavy (`cases`) | Názvy zatěžovacích stavů nebo kombinací oddělené čárkou (prázdné = všechny). |  |
-| Rozptyl předpětí (`scatter`) | Rozptyl předpětí podle způsobu utahování (0,25 = ±25 %, momentový klíč). | 0.25 |
-| FOSY (`FOSY`) | Součinitel bezpečnosti k mezi kluzu (ECSS-E-ST-32-10: 1,1 pro letový hardware). | 1.1 |
-| FOSU (`FOSU`) | Součinitel bezpečnosti k mezi pevnosti (ECSS-E-ST-32-10: 1,25 pro letový hardware). | 1.25 |
-| FOS rozevření (`FOS_sep`) | Součinitel bezpečnosti proti rozevření spoje. | 1.2 |
-| FOS prokluz (`FOS_slip`) | Součinitel bezpečnosti proti prokluzu. | 1.1 |
-| Součinitel tření (`mu`) | Tření v rovině spoje pro rezervu proti prokluzu. 0 = bez posudku prokluzu. | 0.0 |
 
 ### Posouzení svarů (EN 1993)
 
@@ -527,68 +452,6 @@ Vzpěrné délky jsou rovny délce prutu (součinitel 1). Jiné součinitele a s
 | Zatěžovací stavy (`cases`) | Názvy zatěžovacích stavů nebo kombinací oddělené čárkou (prázdné = všechny). |  |
 | gamma_M0 (`gamma_M0`) | Dílčí součinitel únosnosti průřezu (EN 1993-1-1, 6.1; národní příloha). | 1.0 |
 | gamma_M1 (`gamma_M1`) | Dílčí součinitel únosnosti prutu při ztrátě stability (EN 1993-1-1, 6.1; národní příloha). | 1.0 |
-
-### Posouzení trhliny (BS 7910 FAD, Paris)
-
-Příkaz: `crack_assessment`
-
-*Posouzení trhliny podle BS 7910 (diagram FAD, úroveň 1) a růst trhliny podle Parise – kritická velikost a životnost.*
-
-#### K čemu
-Zjistíte, zda daná trhlina vyhoví, jaká je kritická velikost a kolik cyklů zbývá do porušení.
-
-#### Co potřebuje
-Vyřešenou statiku se sítí tet10. Napětí se vezme na dráze přes stěnu (jako **Dráha a linearizace napětí**).
-
-#### Postup
-1. **Počáteční bod** = bod na povrchu, kde trhlina začíná; **Koncový bod** = bod na protějším povrchu stěny.
-2. **Těleso s trhlinou** a **Tvar trhliny** (deska: povrchová, vnitřní, rohová, průchozí, okrajová; válec; tyč; díra).
-3. Rozměry trhliny **a** (hloubka) a **c** (polovina délky).
-4. Materiál: **Lomová houževnatost K_mat** [MPa√m], Re a Rm (0 = z materiálu), Parisův zákon **C**, **m**, práh **dK_th**.
-5. Cyklus: **Zatěžovací stav** a **Stav minima** (nebo **Součinitel rozkmitu**).
-6. **Požadovaná životnost** v blocích (0 = bez kontroly).
-
-#### Výsledek
-K_r, L_r a bod v diagramu FAD, součinitel zatížení k čáře FAD, kritická velikost, životnost v cyklech a blocích a
-průběh růstu a, c.
-
-#### Pozor
-Všechna napětí se berou jako primární. Výchozí C a m (1,65e-8, 3) jsou z BS 7910 pro ocel na vzduchu; pro jiné
-prostředí volte podle normy.
-
-#### Pole formuláře
-
-| Pole | Význam | Výchozí |
-|---|---|---|
-| Analýza * (`analysis`) | Analýza, která se vyhodnotí. Musí být vyřešená a její výsledek aktuální. |  |
-| Počáteční bod * (`start`) | Bod na povrchu, kde trhlina začíná. | [0.0, 0.0, 0.0] mm |
-| Koncový bod * (`end`) | Bod na protějším povrchu stěny. | [0.0, 0.0, 10.0] mm |
-| Těleso s trhlinou (`geometry`) | deska, válec (trubka, nádoba), plná kruhová tyč nebo deska s dírou. (`plate` = Deska, `cylinder` = Válec (trubka, nádoba), `bar` = Kruhová tyč, `hole` = Deska s dírou) | `plate` |
-| Tvar trhliny (`crack`) | Deska: povrchová, vnitřní, rohová, průchozí, okrajová; válec: povrchová, průchozí; tyč: povrchová, obvodová; díra: průchozí. (`surface` = Povrchová (poloeliptická), `embedded` = Vnitřní, `corner` = Rohová, `through` = Průchozí stěnou, `edge` = Okrajová, `circumferential` = Obvodová (po celém obvodu)) | `surface` |
-| Hloubka trhliny a (`a`) | Hloubka trhliny a (vnitřní trhlina: poloviční výška). | 2.0 mm |
-| Poloviční délka c (`c`) | Poloviční délka c trhliny podél povrchu. | 10.0 mm |
-| Šířka desky (`width`) | Šířka desky (0 = široká deska). | 0.0 mm |
-| Povrch s trhlinou (`location`) | Válec: povrch v počátečním bodě. (`inside` = Uvnitř, `outside` = Vně) | `inside` |
-| Orientace (`orientation`) | Válec: trhlina podél osy (obvodové napětí), nebo kolem osy (osové napětí). (`axial` = Podélná, `circumferential` = Obvodová) | `axial` |
-| Vnitřní poloměr Ri (`Ri`) | Válec: vnitřní poloměr. | 0.0 mm |
-| Průměr tyče D (`D`) | Průměr tyče (0 = délka dráhy). | 0.0 mm |
-| Poloměr díry (`hole_radius`) | Deska s dírou: poloměr díry. | 0.0 mm |
-| Trhliny u díry (`cracks`) | Díra: trhlina na jedné, nebo na obou stranách. (`1`, `2`) | 1 |
-| Hloubka středu d (`d`) | Vnitřní trhlina: hloubka jejího středu pod počátečním povrchem (0 = střed stěny). | 0.0 mm |
-| Bráněný ohyb (`bending_restrained`) | Okrajová trhlina: ohyb průřezu je bráněn (výchozí: volný ohyb). | False |
-| U paty svaru (`weld_toe`) | Povrchová trhlina u paty svaru: součinitel M_k podle Bownesse a Leeho. | False |
-| Délka přípoje L (`weld_L`) | Pata svaru: délka přípoje L od paty k patě. | 0.0 mm |
-| Zatěžovací stav (`case`) | Zatěžovací stav, který se vyhodnotí. |  |
-| Stav minima (`case_min`) | Stav s nejmenším napětím cyklu (prázdné = součinitel rozkmitu × stav). |  |
-| Součinitel rozkmitu (`range_factor`) | Rozkmit napětí / napětí stavu. | 1.0 |
-| Houževnatost K_mat * (`K_mat`) | Lomová houževnatost materiálu. | 100.0 MPa sqrt(m) |
-| Re (`Re`) | Mez kluzu (0 = z materiálu). | 0.0 MPa |
-| Rm (`Rm`) | Mez pevnosti (0 = z materiálu). | 0.0 MPa |
-| Paris C (`C`) | Součinitel C Parisova zákona (da/dN v mm/cyklus, dK v MPa sqrt(m)). | 1.65e-08 |
-| Paris m (`m`) | Exponent m Parisova zákona. | 3.0 |
-| Práh dK_th (`dK_th`) | Prahový rozkmit součinitele intenzity napětí: pod ním trhlina neroste. | 2.0 MPa sqrt(m) |
-| Cyklů v bloku (`cycles_per_block`) | Počet cyklů zatížení v jednom bloku (např. jeden let, jeden den). | 1.0 |
-| Požadovaná životnost (`design_blocks`) | Požadovaná životnost v blocích (0 = bez kontroly). | 0.0 |
 
 ### Sinusové vyhodnocení
 
@@ -698,7 +561,8 @@ Příkaz: `convergence`
 Průkaz, že výsledek nezávisí na síti (požadavek většiny norem a zákazníků na zprávu).
 
 #### Postup
-1. **Veličina**: největší von Mises, nebo frekvence tvaru (**Tvar**).
+1. **Veličina**: největší von Mises v **Zatěžovacím stavu** (analýza s více stavy ho potřebuje), nebo frekvence
+   tvaru (**Tvar**).
 2. **Počet sítí**: 3 a více dá GCI. **Poměr zjemnění** 1,3 až 2.
 3. **Zjemnění**: globální (celá síť), nebo lokální (jen koule zjemnění a velikosti ploch – rychlejší).
 4. **Spustit**. Projekt a výsledky se potom vrátí do původního stavu.
@@ -719,6 +583,7 @@ Běh trvá několik řešení.
 | Počet sítí (`levels`) | Kolik sítí se vyřeší (první je současná síť). 3 a více dá GCI. | 3 |
 | Poměr zjemnění (`ratio`) | Každá síť je tolikrát jemnější než předchozí (1,3 až 2). | 1.5 |
 | Zjemnění (`refine`) | global = všechny velikosti prvků sítě; local = jen koule zjemnění a velikosti na plochách. (`global` = Globální (celá síť), `local` = Lokální (koule, velikosti ploch)) | `global` |
+| Zatěžovací stav (`case`) | Veličina von Mises: zatěžovací stav, jehož největší napětí se sleduje (analýza s více stavy ho potřebuje). |  |
 | Tvar (`mode`) | Veličina frekvence: číslo pružného vlastního tvaru. | 1 |
 
 ### Zjemnit horká místa

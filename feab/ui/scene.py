@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from feab import modules
 from feab.app.results_api import extrema
 from feab.model import selection_names
 
@@ -233,6 +234,7 @@ STYLES: dict[str, tuple[str, tuple[float, float, float]]] = {
     "convection": ("Convection", (0.25, 0.85, 0.55)),
     "radiation": ("Radiation", (0.80, 0.35, 0.65)),
     "cavity_radiation": ("Cavity radiation", (0.80, 0.35, 0.65)),
+    "solar_load": ("Sunlight", (0.98, 0.75, 0.10)),
     "force": ("Force", (0.92, 0.22, 0.20)),
     "shell_force": ("Force", (0.92, 0.22, 0.20)),
     "twod_force": ("Force", (0.92, 0.22, 0.20)),
@@ -347,7 +349,7 @@ class _Marks:
 
 
 def _marker(f, role: str) -> dict:
-    label, color = STYLES.get(f.KIND, (getattr(f, "TITLE", "") or f.KIND, GREY))
+    label, color = STYLES.get(f.KIND) or modules.styles().get(f.KIND, (getattr(f, "TITLE", "") or f.KIND, GREY))
     return {"kind": f.KIND, "role": role, "label": label, "color": color, "selection": "",
             "triangles": np.zeros((0, 3), np.int64), "arrows": [], "points": np.zeros((0, 3)), "lines": []}
 
@@ -458,4 +460,8 @@ def probe_text(out: dict, limit: int = 4) -> str:
     head = ", ".join(f"{v:.4g}" for v in out["point"])
     parts = [f"{name} = {val:.4g}" + (f" {units[name]}" if units.get(name) and "[" not in name else "") for name, val in list(vals.items())[:limit]]
     t = out.get("time_s")
+    side = out.get("located") or {}
+    if side.get("stresses") and side.get("part"):          # the picture draws one value per node: the mean of the parts there
+        from feab.ui.i18n import tr
+        parts.append(tr("stresses of {part} alone, the picture shows the mean at the interface", part=side["part"]))
     return f"({head}) " + "; ".join(parts) + (f" [{case}]" if len(out["values"]) > 1 else "") + (f" t={t:.4g} s" if t is not None else "")

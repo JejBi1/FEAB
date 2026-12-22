@@ -71,7 +71,8 @@ def schedule(s: dict) -> tuple[float, int, np.ndarray]:
 def curve_factor(c: dict, t: float) -> float:
     """Factor a(t) of a load-time curve (JSON of `feab_plugins.structural.Curve`).
 
-    table: linear between the (time, factor) points, the end values hold outside the table.
+    table: linear between the (time, factor) points, the end values hold outside the table; a `period`
+    repeats it.
     ramp: 0 until `start`, linear to 1 at start + duration, then 1.
     half_sine: sin(pi (t - start) / duration) during the pulse, 0 before and after.
     sine: sin(2 pi frequency (t - start)) from `start` on, during `duration` (0 = no end), 0 outside.
@@ -81,6 +82,8 @@ def curve_factor(c: dict, t: float) -> float:
     d = float(c.get("duration", 0.0))
     if shape == "table":
         p = np.asarray(c["points"], float)
+        if c.get("period"):
+            t = t % float(c["period"])
         return float(np.interp(t, p[:, 0], p[:, 1]))
     if shape == "ramp":
         return min(max(s / d, 0.0), 1.0)

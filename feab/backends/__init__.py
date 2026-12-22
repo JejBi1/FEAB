@@ -1,7 +1,7 @@
 """Backends: external finite element programs that FEAB drives through files (not linked).
 
 `calculix` writes a CalculiX input deck from a `DiscreteModel`, runs the ccx executable as a separate process and
-reads its output files (the Nastran cross-check is the optional module `feab-nastran` in `modules/`, it uses the helpers
+reads its output files (the cross-checks with other programs are optional modules in `modules/`, they use the helpers
 here). FEAB imports no code of these programs (licence separation, see docs/methods/en/solvers.md).
 """
 from __future__ import annotations

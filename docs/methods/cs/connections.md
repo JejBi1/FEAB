@@ -232,7 +232,7 @@ Síť dává geometrii spoje. Výsledky MKP dávají zatížení každého stavu
 - Informační řádek každého stavu: Phi_FE, Phi_K (n = 1), n_FE a se zadaným n také Phi_n = n Phi_K.
 - Únava: bez `pairs` řádek únavy každého stavu použije rozkmit stav - nula (řádek `fatigue` kalkulátoru nebo
   `fe_fatigue`). S `pairs` = [[case_a, case_b, cycles]] (case_b "" = nula): sigma_a = |F_SA(a) - F_SA(b)| / (2 A_s)
-  pro každou dvojici a Minerův součet D = sum n / N(S_D sigma_a) na Wöhlerově křivce šroubu: sigma_ASV =
+  + |M_b(a) - M_b(b)| / (2 W_s) (větší z obou konců, rozdíl vektorů `M_ends`; stav předpětí má moment 0) pro každou dvojici a Minerův součet D = sum n / N(S_D sigma_a) na Wöhlerově křivce šroubu: sigma_ASV =
   0,85 (150 / d + 45) při N_D = 2e6, sklon k = 3 nad sigma_ASV a k2 = 5 pod ní (VDI 2230 R9 [1], Haibach). Řádek
   `fatigue_pairs`: D <= 1.
 
@@ -293,8 +293,8 @@ Síť dává geometrii spoje. Výsledky MKP dávají zatížení každého stavu
   neposuzuje, bez case_a nebo s počtem cyklů <= 0: chyba.
 - Varování: součet vrstev se liší od svěrné délky MKP o více než 1 %; mezera podél osy; šroub MKP bez předpětí;
   `preload` / `preload_value` zadané jako přepsání (předpětí MKP se pak pro F_M nepoužije).
-- Řádek únavy dvojic se počítá jen pro ocelové šrouby ISO 898-1 (sigma_ASV). Používá mez sigma_ASV závitu válcovaného
-  před tepelným zpracováním také pro `rolled` "after" a jen osovou sílu (bez ohybu, jako řádek únavy VDI).
+- Řádek únavy dvojic se počítá jen pro ocelové šrouby ISO 898-1 (sigma_ASV). Závit válcovaný po tepelném zpracování
+  (`rolled` "after") má mez podle střední síly každé dvojice.
 
 ### Ověření
 - `tests/test_bolt_assessment.py`: dvě slepené ocelové desky 40 x 40 x 10, M10 8.8, F_V = 10 kN, F_A = 4 kN,
@@ -418,45 +418,6 @@ ukazatel rozevření spojeného styku.
 2. FEA Studio (místní referenční implementace): `fea_core/joints/evaluate.py` (`step_forces`: síla rovinou spoje, buňka šroubu podle nejbližší osy); není to publikace.
 3. NASA-STD-5020B (2021) Requirements for Threaded Fastening Systems in Spaceflight Hardware: oddělení (rozevření) předepjatých spojů při mezních zatíženích jako návrhová kontrola. (neověřeno)
 
-## bolt_ecss
-
-### Účel
-Rezervy bezpečnosti šroubových spojů kosmického prostředku ve tvaru ECSS-E-HB-32-23: rozevření sevřených dílů,
-mez kluzu a pevnosti šroubu a prokluz, pro každý FE šroub a zatěžovací stav (příkaz relace `bolt_margins`).
-
-### Metoda
-- Síly v každém stavu z rozdělení MKP podle [bolt_assessment](#bolt_assessment): F_SA (přírůstek síly ve šroubu),
-  F_PA = F_A - F_SA (odlehčení sevřených dílů), F_Q (příčná síla přes rovinu spoje).
-- Předpětí: předpětí MKP F_V je jmenovité; F_V,max = (1 + Gamma) F_V, F_V,min = (1 - Gamma) F_V - F_Z - dF_th (Gamma
-  rozptyl metody utahování, F_Z ztráta sednutím podle VDI 2230, pokud není zadaná, dF_th teplotní ztráta).
-- Kd = KM KP KQ. MoS_sep = F_V,min / (FOS_sep Kd F_PA) - 1 (F_PA > 0); MoS_y = Rp0,2 A_s / (F_V,max + FOSY Kd F_SA+) - 1;
-  MoS_u = Rm A_s / (F_V,max + FOSU Kd F_SA+) - 1; MoS_slip = mu q_F (F_V,min - Kd F_PA+) / (FOS_slip Kd F_Q) - 1 (mu > 0).
-  Předpětí se součiniteli nenásobí (není to vnější zatížení).
-
-### Proč tato volba
-- Lineární MKP dá rozdělení sil ve spoji (součinitel zatížení Phi z tuhosti skutečných dílů); rezervy příručky pak
-  potřebují jen rozsah předpětí a součinitele, což jsou data projektu (vstupy).
-- Samotné rozevření (nelineární otevření) modeluje `nonlinear_static` s kontaktem a předepnutými šrouby
-  ([analýzy: nonlinear_static](analyses.md#nonlinear_static)); tato rezerva je návrhová kontrola lineárního výpočtu.
-
-### Vnitřní postup
-- `feab/post/bolt_ecss.py` (numerika), příkaz relace `bolt_margins` spustí `bolt_assessment.assess` pro síly a vezme d,
-  třídu a A_s každého šroubu z jeho nosníku (`info["constraints"]["beams"]`), Rp0,2 a Rm podle ISO 898-1 / 3506-1.
-- Síly pod 1e-6 F_V se počítají jako nula (zaokrouhlení stavu předpětí).
-- Výchozí hodnoty (nahradit hodnotami projektu): rozptyl 0,25, FOSY 1,1, FOSU 1,25, FOS_sep 1,2, FOS_slip 1,1.
-
-### Kontroly
-- Šroub bez předpětí, F_V,min <= 0, součinitel menší než 1, rozptyl mimo 0 ... 1: `CommandError`.
-
-### Ověření
-- `tests/test_bolt_assessment.py::test_ecss_bolt_margins_by_hand`: dvě desky s M10 8.8, F_V 10 kN, F_A 4 kN, F_Q 500 N:
-  čtyři rezervy ručně ze sil MKP na 1e-12; stav předpětí nemá rezervu rozevření ani prokluzu.
-
-### Zdroje
-1. ECSS-E-HB-32-23A: Space engineering - Threaded fasteners handbook. ESA-ESTEC, 2010. (neověřeno)
-2. VDI 2230 Part 1: Systematic calculation of highly stressed bolted joints. VDI, 2015 (ztráta sednutím F_Z).
-3. NASA-STD-5020B: Requirements for threaded fastening systems in spaceflight hardware. NASA, 2021. (neověřeno)
-
 ## tied
 
 ### Účel
@@ -544,6 +505,12 @@ a nemá vlastní síť. Příkaz relace `assess_welds(analysis, cases, pairs)` p
   (f_n - f_o) / (sqrt 2 a), tau_par = f_l / a. Je to `feab.analytic.welds.throat` s x = n a svarem na straně o.
   Oboustranný koutový svar jsou dvě čáry (na každé straně jedna).
 - Tupý svar (plný průvar, a = tloušťka spoje): sigma_perp = f_n / a, tau_perp = f_o / a, tau_par = f_l / a.
+- Síla uzlu se rozdělí mezi úseky podle délky, kterou sousední plochy styku zabírají na čáře.
+- Ohyb účinného průřezu: uzlové síly buňky mají moment kolem její osy m = součet ((x - c) x F) . e / L_s, sigma_bend = 6 |m| / a^2.
+  Počítá se u tupého svaru a u spoje s jednou otevřenou čarou koutového svaru (nic jiného moment nepřenese; EN 1993-1-8 4.12 takový
+  spoj nedoporučuje): kontroly berou |sigma_perp| + sigma_bend, rozkmit |d sigma_perp| + |d sigma_bend|. Více čar nese moment dvojicí
+  sil f_n; zbytek v pásu je jen ve výpisu (`m_N_mm_mm`).
+- beta_w patří ke třídě oceli: bere se podle meze kluzu při 20 °C, také když je f_u za tepla.
 - Kontroly v úseku: koutový svar: sqrt(sigma_perp^2 + 3 (tau_perp^2 + tau_par^2)) <= f_u / (beta_w gamma_M2) a
   sigma_perp <= 0,9 f_u / gamma_M2 (EN 1993-1-8 4.5.3.2 [1], beta_w z tabulky 4.1). Tupý svar: totéž srovnávací napětí
   <= f_y / gamma_M0 (4.7.1: únosnost slabšího dílu). f_u a f_y: pole `fu` a `fy`, jinak nižší Rm a Re obou dílů.

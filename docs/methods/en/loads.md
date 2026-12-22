@@ -446,7 +446,7 @@ repeat in every sector (nodal diameter 0) on 1/N of the model.
 ### Method
 The nodes of the high cut face, turned back by the sector angle 2 pi / N about the axis, are projected onto the low cut
 face: the nearest point of its tri6 faces by a Gauss-Newton iteration in the local coordinates (`kernel/surface.py`,
-8 nearest faces, the step clamped into the triangle). Each component of a high node follows the turned displacement of the
+8 nearest faces and every other one that can be nearer, each step to the minimum over the triangle). Each component of a high node follows the turned displacement of the
 low face there: u_h = R sum N_i u_i, R = the rotation by the sector angle (Rodrigues). The equations are eliminated like
 the rigid faces. A node on the axis lies on both faces: u = R u leaves only the axial motion, so its two components normal
 to the axis are held (`Context.fix_local`).
