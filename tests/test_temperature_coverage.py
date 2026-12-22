@@ -247,26 +247,6 @@ def test_weld_strengths_at_the_weld_temperature():
     assert strengths(p, W, "W")[:2] == pytest.approx((500.0, 300.0))
 
 
-def test_fatigue_estimate_from_Rm_of_T():
-    from feab.analyses import _sn, fatigue
-    from feab.discrete import DiscreteModel
-    m = box_mesh((10, 10, 10), (1, 1, 1))
-    n = len(m.nodes)
-    data = {"S": {**STEEL, "temperature_table": TAB}}
-    dm = DiscreteModel(m.nodes, m.tets, np.zeros(len(m.tets), np.int32), np.zeros((1, 6, 6)), np.zeros(len(m.tets)),
-                       np.zeros(3 * n, bool), np.zeros(3 * n), np.zeros((3 * n, 1)), ["c"], {},
-                       {"materials": ["S"], "material_data": data}, 3, {"src_T": np.full(n, 320.0)})
-    node, mat, sn, curves = fatigue._pairs(dm, 1.0)
-    warn = fatigue._at_temperature(dm, node, mat, sn, curves, 1.0, True)
-    est = _sn.sn_of({**STEEL, "Rm": 350.0})                         # the estimate of Rm(320) = 350
-    assert np.allclose(sn["Rm"], 350.0) and np.allclose(sn["SD"], est.SD) and np.allclose(sn["k"], est.k)
-    assert any("Rm(T)" in w for w in warn)
-    dm.arrays.pop("src_T")
-    node, mat, sn, curves = fatigue._pairs(dm, 1.0)
-    assert any("no node temperatures" in w for w in fatigue._at_temperature(dm, node, mat, sn, curves, 1.0, True))
-    assert np.allclose(sn["Rm"], 500.0)
-
-
 # ------------------------------------------------------------------------------------------------ explicit heat
 def test_explicit_transient_heat_with_k_and_cp_of_T_agrees_with_implicit():
     """Bar held at 20 degC at one end, a heat input at the other: forward Euler (stable step of the largest k, smallest cp)

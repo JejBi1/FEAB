@@ -54,7 +54,7 @@ Analytic calculations without a mesh: a quick estimate before FE and a check of 
 | Helical and disc springs | `helical_spring` | Helical compression/extension springs and Belleville disc springs. |
 | Shaft strength and fatigue | `shaft` | Static and fatigue check of a stepped shaft with notches (DIN 743). |
 | Rolling bearing life | `rolling_bearing` | Basic and modified rating life in hours and revolutions (ISO 281). |
-| Fatigue life | `fatigue_life` | Miner damage, S-N curve and rainflow counting from a history or spectrum. |
+| Fatigue life | `fatigue_life` | Miner damage, S-N curve and rainflow counting from a history or spectrum (module `feab-fatigue`). |
 | Hardness conversion | `hardness` | Conversion between HV, HB, HRC, HRB and estimated tensile strength Rm (ISO 18265). |
 
 Methods and standards of each calculator: [docs/methods/en/analytic.md](../../methods/en/analytic.md).

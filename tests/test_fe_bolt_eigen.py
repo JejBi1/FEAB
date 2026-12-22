@@ -216,7 +216,7 @@ def test_the_response_analyses_and_the_time_integrations_take_the_bolts(plates):
         a = Analysis("R", type=kind, supports=list(p.analyses[0].supports), connections=list(p.analyses[0].connections))
         dm = build(p, m, a, "structural", None, {}, False)
         assert "con_dep" in dm.arrays and dm.info["constraints"]["beams"][0]["name"] == "M10"
-    a = Analysis("R", type="fatigue", supports=list(p.analyses[0].supports), connections=list(p.analyses[0].connections))
+    a = Analysis("R", type="arc_length", supports=list(p.analyses[0].supports), connections=list(p.analyses[0].connections))
     with pytest.raises(DiscretizationError, match="cannot take constraint equations"):
         build(p, m, a, "structural", None, {}, False)
 

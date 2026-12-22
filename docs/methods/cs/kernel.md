@@ -259,7 +259,7 @@ Pokrytí (kde je teplota známa, tabulky se vyhodnotí; jinak varuje výsledek i
   `reference_temperature`), `nonlinear.py` (`plastic_temperatures`), `feab/app/results_api.py` (`node_temperatures`,
   `safety_rows`), `feab/post/plasticity.py` (`at_temperature`), `feab/analyses/_temperature.py` (`at_nodes`, `uniform`,
   `settle`, `coverage`), `buckling.attach`, `modal.attach`, `_response.attach`, `_twod.by_temperature`, `heat.Conduction`
-  (`bounds`, `explicit`), `fatigue._at_temperature`, `feab_space/margins.py` modulu feab-space (`part_margins` s `at_nodes`),
+  (`bounds`, `explicit`), `feab_fatigue/analysis.py` modulu feab-fatigue (`_at_temperature`), `feab_space/margins.py` modulu feab-space (`part_margins` s `at_nodes`),
   `weld_assessment.strengths`, `bolt_assessment.CaseState`, `feab/app/checks.py` (kód `temperature_table`).
 - Nepokryto (s varováním): předepsané teploty s časovou křivkou a explicitní schéma s radiací k(T) / cp(T) odmítnou (chyba);
   více teplotních polí se šrouby, pružinami nebo kombinacemi zatížení (chyba); pole v nestacionární / explicitní dynamice

@@ -16,11 +16,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
 from feab.analytic.checks import Row, check_item
-from feab.analytic.registry import calculator
+from feab.analytic.registry import add_texts, calculator
 from feab.model.schema import SchemaError, field
 
 RELIABILITY = {50.0: 1.0, 90.0: 0.897, 95.0: 0.868, 99.0: 0.814, 99.9: 0.753, 99.99: 0.702}   # Shigley table 6-5
@@ -252,3 +253,6 @@ class FatigueLifeCalc:
                 "validity": {"theory": "uniaxial nominal or local elastic stress, high-cycle fatigue (N > 1e4), "
                                        "linear damage accumulation without sequence effects",
                              "sn_curve": "estimate from Rm (scatter 50 %)" if self.sigma_W is None else "given sigma_W"}}
+
+
+add_texts(Path(__file__).with_name("calculators.json"))

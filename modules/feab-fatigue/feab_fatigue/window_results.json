@@ -1,0 +1,29 @@
+{
+ "fatigue_life": {
+  "sigma_W": "Fatigue limit of the material σ_W",
+  "K_total": "Total reduction factor K",
+  "S_D": "Component fatigue strength S_D",
+  "N_D": "Knee cycles N_D",
+  "k": "S-N slope k",
+  "k2": "Slope below the knee k_2",
+  "cycles_per_repetition": "Cycles per repetition",
+  "D_repetition": "Damage per repetition D_1",
+  "D": "Damage sum D",
+  "life_repetitions": "Life in repetitions",
+  "life_cycles": "Life in cycles N_f",
+  "safety": "Safety factor on the amplitude j",
+  "bins": "Damage by load level",
+  "S_a": "Stress amplitude σ_a",
+  "S_m": "Mean stress σ_m",
+  "n": "Cycles n_i",
+  "S_ar": "Equivalent amplitude σ_ar",
+  "N": "Cycles to failure N_i",
+  "haigh": "Haigh diagram",
+  "x": "Mean stress σ_m / cycles N",
+  "sn_curve": "S-N curve",
+  "rainflow": "Rainflow cycles",
+  "range": "Stress range Δσ",
+  "mean": "Mean stress σ_m",
+  "count": "Cycle count"
+ }
+}

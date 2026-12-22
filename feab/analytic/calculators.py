@@ -311,7 +311,6 @@ from feab.analytic import frequencies, plates, torsion, vessels  # noqa: E402,F4
 from feab.analytic import bonded, machine, springs  # noqa: E402,F401  (bonded_lap, snap_fit, friction, damping, helical_spring)
 from feab.analytic import mech_joints  # noqa: E402,F401  (key_spline, pin, rivet)
 from feab.analytic import flange  # noqa: E402,F401  (flange)
-from feab.analytic import fatigue_life  # noqa: E402,F401  (fatigue_life)
 from feab.analytic import hardness  # noqa: E402,F401  (hardness)
 from feab.analytic import shaft_din743  # noqa: E402,F401  (shaft)
 from feab.analytic import critical_speed  # noqa: E402,F401  (critical_speed)

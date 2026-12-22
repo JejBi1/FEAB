@@ -9,12 +9,11 @@ SINE = {"direction": [0, 0, 1], "g": 1.0}
 FEATURES = {"sine_base": SINE, "random_base": {"direction": [0, 0, 1], "psd": [[20, 0.01], [2000, 0.01]]},
             "shock_base": {"direction": [0, 0, 1], "srs": [[100, 10], [1000, 50]]},
             "base_acceleration_history": {"direction": [0, 0, 1], "table": [[0, 0], [0.01, 1]]},
-            "load_history": {"load_case": "Load", "points": [[0, 0], [1, 1]]},
             "initial_velocity": {"v": [0, 0, -1000], "parts": ["Block"]}}
 
 
 def test_every_excitation_feature_has_an_analysis_type():
-    assert excitation_kinds() == set(FEATURES)
+    assert excitation_kinds() >= set(FEATURES)                 # a module can bring its own
     assert excitations_of("harmonic") == {"sine_base"} and excitations_of("random_vibration") == {"random_base"}
     assert excitations_of("response_spectrum") == {"shock_base"}
     assert users_of("base_acceleration_history") == ["transient", "explicit_dynamics"]
@@ -37,7 +36,7 @@ def test_add_load_refuses_an_excitation_the_type_does_not_use(tmp_path, atype, k
 def test_the_accepting_types_take_their_excitation(tmp_path):
     s = Session(workdir=tmp_path, in_process=True)
     for atype in TYPES:
-        for kind in excitations_of(atype):
+        for kind in excitations_of(atype) & set(FEATURES):               # those of a module: its own tests
             name = f"{atype}_{kind}"
             s.run("add_analysis", name=name, type=atype)
             s.run("add_load", analysis=name, case="C", kind=kind, **FEATURES[kind])

@@ -5,10 +5,10 @@ import math
 import numpy as np
 import pytest
 
-from feab.analyses.fatigue import block_factors
-from feab.kernel import critical_plane as cpk
-from feab.kernel import rainflow as rf
-from tests.test_fatigue import channel, fatigue, n_cycles, tension_session
+from feab_fatigue.analysis import block_factors
+from feab_fatigue import critical_plane as cpk
+from feab_fatigue import rainflow as rf
+from test_fatigue import channel, fatigue, n_cycles, tension_session
 
 S3 = math.sqrt(3.0)
 

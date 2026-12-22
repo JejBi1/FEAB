@@ -137,11 +137,6 @@ def test_remove_feature_by_index_name_and_case():
 
 def test_remove_case_that_is_named_elsewhere():
     s = model()
-    s.run("add_analysis", name="Hist", type="fatigue")
-    s.run("link_analysis", analysis="Hist", role="source", source="Static")
-    s.run("add_load", analysis="Hist", case="Hist", kind="load_history", load_case="Down", points=[[0, 0], [1, 1]])
-    with pytest.raises(CommandError, match="analysis 'Hist': load load_history.*field load_case"):
-        s.run("remove_feature", analysis="Static", domain="case", in_case="Down")
     s.run("add_analysis", name="NL", type="nonlinear_static", sequence="Down*0.5, Side*1")
     s.run("add_load", analysis="NL", case="Down", kind="force", selection="Tip", F=[0, -1, 0])
     s.run("add_load", analysis="NL", case="Side", kind="force", selection="Tip", F=[1, 0, 0])
@@ -241,11 +236,7 @@ def test_rename_connection_probe_and_case():
     with pytest.raises(CommandError, match="0 connection"):
         s.run("rename", kind="connection", analysis="Static", name="C1", new_name="X")
     s.run("rename", kind="feature", analysis="Static", name="Seat", new_name="Seat2")
-    s.run("add_analysis", name="Hist", type="fatigue")
-    s.run("link_analysis", analysis="Hist", role="source", source="Static")
-    s.run("add_load", analysis="Hist", case="Hist", kind="load_history", load_case="Down", points=[[0, 0], [1, 1]])
-    out = s.run("rename", kind="case", analysis="Static", name="Down", new_name="Gravity")
-    assert s.project.analysis("Hist").cases[0].loads[0].load_case == "Gravity" and len(out["references"]) == 1
+    s.run("rename", kind="case", analysis="Static", name="Down", new_name="Gravity")
     assert [c.name for c in s.project.analysis("Static").cases] == ["Gravity", "Side"]
     with pytest.raises(CommandError, match="is used"):
         s.run("rename", kind="case", analysis="Static", name="Side", new_name="Gravity")

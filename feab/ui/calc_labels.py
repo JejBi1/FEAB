@@ -1,7 +1,11 @@
 """Readable names of the results of the analytic calculators (English; the Czech text is in feab/ui/data/cs.json).
 
 A result path is a chain of keys ("reactions / R_A"); the table joins the names of its parts. A key "kind.part"
-names a part of one calculator only, a key "part" the part of every calculator."""
+names a part of one calculator only, a key "part" the part of every calculator. A calculator of an optional module brings its
+names with it (`feab.modules.Calculator`)."""
+from __future__ import annotations
+
+from feab import modules
 
 RESULT_TITLES: dict[str, str] = {
     "reactions": "Support reactions",
@@ -399,32 +403,6 @@ RESULT_TITLES: dict[str, str] = {
     "flange.S_T": "Tangential flange stress S_T",
     "flange.J": "Rigidity index J",
     "flange.N_min": "Minimum gasket width N_min",
-    # fatigue_life
-    "fatigue_life.sigma_W": "Fatigue limit of the material σ_W",
-    "fatigue_life.K_total": "Total reduction factor K",
-    "fatigue_life.S_D": "Component fatigue strength S_D",
-    "fatigue_life.N_D": "Knee cycles N_D",
-    "fatigue_life.k": "S-N slope k",
-    "fatigue_life.k2": "Slope below the knee k_2",
-    "fatigue_life.cycles_per_repetition": "Cycles per repetition",
-    "fatigue_life.D_repetition": "Damage per repetition D_1",
-    "fatigue_life.D": "Damage sum D",
-    "fatigue_life.life_repetitions": "Life in repetitions",
-    "fatigue_life.life_cycles": "Life in cycles N_f",
-    "fatigue_life.safety": "Safety factor on the amplitude j",
-    "fatigue_life.bins": "Damage by load level",
-    "fatigue_life.S_a": "Stress amplitude σ_a",
-    "fatigue_life.S_m": "Mean stress σ_m",
-    "fatigue_life.n": "Cycles n_i",
-    "fatigue_life.S_ar": "Equivalent amplitude σ_ar",
-    "fatigue_life.N": "Cycles to failure N_i",
-    "fatigue_life.haigh": "Haigh diagram",
-    "fatigue_life.x": "Mean stress σ_m / cycles N",
-    "fatigue_life.sn_curve": "S-N curve",
-    "fatigue_life.rainflow": "Rainflow cycles",
-    "fatigue_life.range": "Stress range Δσ",
-    "fatigue_life.mean": "Mean stress σ_m",
-    "fatigue_life.count": "Cycle count",
     # hardness
     "hardness.HV": "Vickers hardness HV",
     "hardness.Rm": "Tensile strength R_m",
@@ -553,4 +531,5 @@ RESULT_TITLES: dict[str, str] = {
 
 def result_title(kind: str, part: str) -> str:
     """The English name of one part of a result path ('' = none: the table shows the key as a symbol)."""
-    return RESULT_TITLES.get(f"{kind}.{part}") or RESULT_TITLES.get(part, "")
+    view = modules.calculators().get(kind)
+    return RESULT_TITLES.get(f"{kind}.{part}") or (view.results.get(part, "") if view else "") or RESULT_TITLES.get(part, "")

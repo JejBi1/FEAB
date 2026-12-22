@@ -195,5 +195,9 @@
    }
   }
  ],
- "frame": null
+ "frame": null,
+ "modules": {
+  "fatigue": "feab-fatigue",
+  "load_history": "feab-fatigue"
+ }
 }

@@ -147,6 +147,8 @@ Analytická kontrola bez MKP: kalkulačky **Šroubový spoj**, **Skupina šroub�
 
 ## Únava
 
+Typ analýzy `fatigue` a zatížení `load_history` přináší volitelný modul `feab-fatigue`.
+
 1. `static` se zatěžovacími stavy (například jednotkové síly).
 2. Analýza `fatigue`, propojte `static` jako `source`.
 3. Zatížení `load_history` = kanál na každý stav statiky: `load_case`, `shape` `table` (body (čas, součinitel)) nebo `sine`

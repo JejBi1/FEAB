@@ -196,7 +196,7 @@ def test_no_mechanism_and_the_mass_counts_once(mesh):
 
 def test_a_linked_analysis_gets_the_same_split_mesh(runs, mesh):
     p = project(True)
-    p.analyses.append(Analysis("F", type="fatigue", links={"source": "S"}))
+    p.analyses.append(Analysis("B", type="buckling", links={"base_state": "S"}))
     dm = build(p, mesh, p.analyses[1], "structural", None, None, False)
     assert len(dm.nodes) == len(runs[True][0].nodes)
     assert np.array_equal(dm.arrays["split_alias"], runs[True][0].arrays["split_alias"])

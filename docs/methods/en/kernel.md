@@ -264,7 +264,7 @@ Coverage (where the temperature is known the tables are evaluated; otherwise the
   `reference_temperature`), `nonlinear.py` (`plastic_temperatures`), `feab/app/results_api.py` (`node_temperatures`,
   `safety_rows`), `feab/post/plasticity.py` (`at_temperature`), `feab/analyses/_temperature.py` (`at_nodes`, `uniform`,
   `settle`, `coverage`), `buckling.attach`, `modal.attach`, `_response.attach`, `_twod.by_temperature`, `heat.Conduction`
-  (`bounds`, `explicit`), `fatigue._at_temperature`, `feab_space/margins.py` of the module feab-space (`part_margins` with `at_nodes`),
+  (`bounds`, `explicit`), `feab_fatigue/analysis.py` of the module feab-fatigue (`_at_temperature`), `feab_space/margins.py` of the module feab-space (`part_margins` with `at_nodes`),
   `weld_assessment.strengths`, `bolt_assessment.CaseState`, `feab/app/checks.py` (code `temperature_table`).
 - Not covered (warned): prescribed temperatures with a time curve and the explicit scheme with radiation refuse k(T) /
   cp(T) (an error); several temperature fields with bolts, springs or load combinations (an error); the field of a

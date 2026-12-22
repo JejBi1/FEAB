@@ -9,17 +9,14 @@ import math
 import numpy as np
 import pytest
 from scipy.optimize import brentq
-from scipy.stats import norm
 
 import feab.analytic.bearing_iso281  # noqa: F401
 import feab.analytic.critical_speed  # noqa: F401
-import feab.analytic.fatigue_life  # noqa: F401
 import feab.analytic.flange  # noqa: F401
 import feab.analytic.hardness  # noqa: F401
 import feab.analytic.mech_joints  # noqa: F401
 from feab.analytic.bearing_iso281 import A1, DGBB
 from feab.analytic.critical_speed import LAMBDA1
-from feab.analytic.fatigue_life import RELIABILITY
 from feab.analytic.flange import fvf_integral, k_factors
 from feab.analytic.hardness import TABLE
 from feab.analytic.mech_joints import KEYS
@@ -153,20 +150,6 @@ def test_flange_factors_against_published_values():
     F, V, f = fvf_integral(2.689, 0.238)                    # h/h0 printed to 3 digits: V and f within that rounding
     assert F == pytest.approx(0.884, abs=6e-4) and V == pytest.approx(0.299, abs=0.0015) and f == pytest.approx(4.381, abs=0.003)
     assert fvf_integral(2.0, 0.4725) == pytest.approx((0.8318, 0.2352, 1.3239), abs=2e-4)
-
-
-def test_critical_speed_lambdas_are_the_roots_of_the_frequency_equations():
-    """Blevins table 8-1: the first roots of sin(l) = 0 (pinned-pinned), cos(l) cosh(l) = 1 (clamped-clamped) and
-    cos(l) cosh(l) = -1 (clamped-free)."""
-    assert LAMBDA1["simply_supported"] == math.pi
-    assert LAMBDA1["clamped"] == pytest.approx(brentq(lambda x: math.cos(x) * math.cosh(x) - 1, 4, 5), abs=1e-9)
-    assert LAMBDA1["overhung"] == pytest.approx(brentq(lambda x: math.cos(x) * math.cosh(x) + 1, 1, 2), abs=1e-9)
-
-
-def test_reliability_factors_of_shigley_table_6_5():
-    """Shigley (10th ed.) table 6-5 is k_e = 1 - 0.08 z_a with the standard normal variate z_a of the reliability."""
-    for R, ke in RELIABILITY.items():
-        assert ke == pytest.approx(1 - 0.08 * (norm.ppf(R / 100) if R > 50 else 0.0), abs=5.1e-4), R
 
 
 def test_loose_ring_flange_pressure_vessel_engineering_sample_5():
@@ -343,3 +326,11 @@ def test_rolling_bearing_types_catalogue_examples():
     assert r["P"] == pytest.approx(4670, abs=5)
     r = run("rolling_bearing", type="spherical_roller", C=505e3, C0=700e3, e=0.3, Y1=2.4, Fr=45e3, Fa=8e3, n=500.0)
     assert r["P"] == pytest.approx(64200)
+
+
+def test_critical_speed_lambdas_are_the_roots_of_the_frequency_equations():
+    """Blevins table 8-1: the first roots of sin(l) = 0 (pinned-pinned), cos(l) cosh(l) = 1 (clamped-clamped) and
+    cos(l) cosh(l) = -1 (clamped-free)."""
+    assert LAMBDA1["simply_supported"] == math.pi
+    assert LAMBDA1["clamped"] == pytest.approx(brentq(lambda x: math.cos(x) * math.cosh(x) - 1, 4, 5), abs=1e-9)
+    assert LAMBDA1["overhung"] == pytest.approx(brentq(lambda x: math.cos(x) * math.cosh(x) + 1, 1, 2), abs=1e-9)

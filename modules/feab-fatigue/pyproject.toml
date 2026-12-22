@@ -1,0 +1,19 @@
+[project]
+name = "feab-fatigue"
+version = "0.1.0.dev0"
+description = "Optional FEAB module: fatigue of an FE result (S-N, strain-life, critical plane, spectral) and the calculator of the fatigue life"
+license = "GPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = ["feab", "numpy"]
+
+[project.entry-points."feab.modules"]
+fatigue = "feab_fatigue:MODULE"
+
+[tool.setuptools.packages.find]
+include = ["feab_fatigue*"]
+
+[tool.setuptools.package-data]
+feab_fatigue = ["*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

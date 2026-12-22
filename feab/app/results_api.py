@@ -98,8 +98,7 @@ PRINCIPAL_TINY = 1e-140        # a deviator below this [MPa] (its square underfl
 def principal_stresses(S6: np.ndarray) -> np.ndarray:
     """(n, 3) principal stresses S1 >= S2 >= S3 of stresses (n, 6) in the FEAB order.
 
-    Closed form of the cubic (trigonometric, Smith 1961; the scalar one of the kernels is `feab.kernel.rainflow.principal`),
-    vectorized: ~15 times faster than `eigvalsh`. Where two principal stresses are (nearly) equal the acos loses digits
+    Closed form of the cubic (trigonometric, Smith 1961), vectorized: ~15 times faster than `eigvalsh`. Where two principal stresses are (nearly) equal the acos loses digits
     (its slope grows as 1 / sqrt(1 - r^2)); those rows are solved by `eigvalsh`, so every row is exact to ~1e-13 of the
     stress magnitude."""
     S6 = np.asarray(S6, float)

@@ -11,7 +11,7 @@ from feab.app.session import CommandError, Session, command
 from feab.model import SchemaError, Selection, dump, selection_names
 
 # analyses that need no load (what they compute does not come from the loads)
-NO_LOAD_TYPES = frozenset({"modal", "buckling", "model_check", "fatigue", "shell_modal", "twod_modal", "frame_modal"})
+NO_LOAD_TYPES = frozenset({"modal", "buckling", "model_check", "shell_modal", "twod_modal", "frame_modal"})
 EXCITATION_ONLY = frozenset({"harmonic", "random_vibration", "response_spectrum"})      # driven by a base excitation feature only
 FREE_BODY_OK = frozenset({"frame_modal"})                      # solved without supports (REQUIRES_SUPPORT is not set there)
 NEEDS_DENSITY = frozenset({"modal", "harmonic", "random_vibration", "response_spectrum", "transient", "explicit_dynamics",

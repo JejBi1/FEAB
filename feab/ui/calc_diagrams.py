@@ -6,462 +6,35 @@
 Qt SVG (Tiny 1.2 subset) animates only `<animateTransform>` (translate / rotate / scale, `values` evenly spaced in time:
 keyTimes are ignored, one animation per element) and `<animateColor>`; `<animate>`, `<set>`, clip paths, masks, filters
 and markers are not drawn. So every motion here is a transform of a group sampled from a function of time
-(`_TS`, every 0.05 s of a 3 s loop): load arrows push in, structures deflect by a scale of their deflected shape with
+(`calc_draw.TIMES`, every 0.05 s of a 3 s loop): load arrows push in, structures deflect by a scale of their deflected shape with
 `vector-effect="non-scaling-stroke"` (the line width stays), springs scale along their axis, masses translate.
-Labels are symbols only, so the pictures serve every language.
+Labels are symbols only, so the pictures serve every language. A calculator of an optional module brings its picture with it
+(`feab.modules.Calculator`), drawn with the same primitives (`feab.ui.calc_draw`).
 """
 from __future__ import annotations
 
 import math
 import re
 from collections.abc import Callable, Iterable
-from html import escape
 
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
-from feab.ui.theme import palette
+from feab import modules
+from feab.ui import calc_draw
+from feab.ui.calc_draw import (
+    DUR, H, NSS, Pen as _C, Pt, W, annulus as _annulus, arc_arrow as _arc_arrow, arrow as _arrow, arrow_head as _head,
+    axes as _axes, circle as _circle, circle_path as _circle_d, defl_from_moment as _defl_from_moment, dim_h as _dim_h,
+    dim_v as _dim_v, dim_v_out as _dim_v_out, double_arrow as _dbl_arrow, env, fmt as _n, ground_line as _ground, grow as _grow,
+    hatch_rect as _hatch_rect, line as _line, load_row as _q_row, move as _move, normalized as _normalized, num3 as _num3,
+    path as _path, pin_support as _pin, place_labels as _place_labels, points as _poly, polygon as _polygon,
+    quantity as _quantity, ramp as _ramp, rect as _rect, roller_support as _roller, scale_from as _scale,
+    schema_unit as _schema_unit, smooth as _smooth, spaced as _linspace, spring_path as _spring_path, text as _t, turn as _turn,
+    ucolor as _ucolor, value_at as _pick, wall_line as _wall)
 
-W, H = 400, 170                  # the viewBox
-DUR = 3.0                        # s, one loop of every animation
-_STEP = 0.05                     # s between the sampled values of an animation
-_TS = [i * _STEP for i in range(round(DUR / _STEP) + 1)]
 STILL_T = 1.5                    # s: the moment drawn by `render_diagram` (loads fully applied)
 _STILL = {"snap_fit": 0.95, "damping": 2.95, "natural_frequency": 0.25}
-
-Pt = tuple[float, float]
-
-
-# ---------------------------------------------------------------------------------------------------------- colours
-class _C:
-    """The colours of one theme: structure, muted (dimensions, hatching), accent (supports, results), load, background;
-    and the values of the form (`v`, empty for the default picture) that set the proportions."""
-
-    def __init__(self, theme_name: str, values: dict | None = None):
-        self.v = values if isinstance(values, dict) else {}
-        pal = palette(theme_name)
-        dark = _luma(pal["input"]) < 0.4
-        self.bg = pal["input"]
-        self.border = pal["border"]
-        self.fg = pal["text"]
-        self.mut = pal["muted"]
-        self.acc = _mix(pal["sel_bg"], "#ffffff", 0.3) if dark else pal["sel_bg"]
-        self.load = "#f05252" if dark else "#dc2626"
-        self.soft = 0.22 if dark else 0.14         # fill-opacity of the soft fills
-
-    def num(self, path: str, default: float, lo: float = -math.inf, hi: float = math.inf) -> float:
-        """The size or count at `path` of the values clamped to lo..hi; `default` when it is missing, 0 (an empty form)
-        or not a number."""
-        v = _pick(self.v, path)
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v == 0:
-            return default
-        return min(hi, max(lo, float(v)))
-
-    def word(self, path: str, choices: Iterable[str], default: str) -> str:
-        v = _pick(self.v, path)
-        return v if isinstance(v, str) and v in choices else default
-
-
-def _rgb(h: str) -> tuple[int, int, int]:
-    h = h.lstrip("#")
-    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
-
-
-def _luma(h: str) -> float:
-    r, g, b = _rgb(h)
-    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
-
-
-def _mix(a: str, b: str, f: float) -> str:
-    """Colour `a` moved by the fraction `f` toward `b`."""
-    ra, ga, ba = _rgb(a)
-    rb, gb, bb = _rgb(b)
-    return "#{:02x}{:02x}{:02x}".format(*(round(x + (y - x) * f) for x, y in ((ra, rb), (ga, gb), (ba, bb))))
-
-
-# ------------------------------------------------------------------------------------------------- time functions
-def _smooth(u: float) -> float:
-    u = min(1.0, max(0.0, u))
-    return u * u * (3.0 - 2.0 * u)
-
-
-def _ramp(t: float, a: float = 0.3, b: float = 1.1, c: float = 2.1, d: float = 2.9) -> float:
-    """0 before a, rises smoothly to 1 at b, holds, falls back to 0 between c and d."""
-    if t <= b:
-        return _smooth((t - a) / (b - a))
-    return 1.0 - _smooth((t - c) / (d - c))
-
-
-def env(t: float) -> float:
-    """The load envelope shared by the static calculators: off, applied (1.1 ... 2.1 s), released."""
-    return _ramp(t)
-
-
-def _n(v: float) -> str:
-    s = f"{v:.2f}".rstrip("0").rstrip(".")
-    return "0" if s in ("-0", "") else s
-
-
-def _values(fn: Callable[[float], Iterable[float] | float]) -> str:
-    out = []
-    for t in _TS:
-        v = fn(t)
-        out.append(_n(v) if isinstance(v, (int, float)) else ",".join(_n(x) for x in v))
-    return ";".join(out)
-
-
-def _anim(kind: str, fn) -> str:
-    return (f'<animateTransform attributeName="transform" type="{kind}" values="{_values(fn)}" '
-            f'dur="{_n(DUR)}s" repeatCount="indefinite"/>')
-
-
-def _move(fn: Callable[[float], Pt], body: str) -> str:
-    """`body` translated by fn(t) = (dx, dy)."""
-    return f"<g>{_anim('translate', fn)}{body}</g>"
-
-
-def _turn(fn: Callable[[float], float], cx: float, cy: float, body: str) -> str:
-    """`body` rotated by fn(t) degrees (clockwise on screen) about (cx, cy)."""
-    rot = (f'<animateTransform attributeName="transform" type="rotate" '
-           f'values="{";".join(f"{_n(fn(t))} {_n(cx)} {_n(cy)}" for t in _TS)}" dur="{_n(DUR)}s" repeatCount="indefinite"/>')
-    return f"<g>{rot}{body}</g>"
-
-
-def _scale(fn: Callable[[float], Pt], px: float, py: float, body: str) -> str:
-    """`body` scaled by fn(t) = (sx, sy) about the point (px, py); a zero factor is kept just above zero."""
-    def safe(t: float) -> Pt:
-        sx, sy = fn(t)
-        return (sx if abs(sx) > 0.002 else 0.002), (sy if abs(sy) > 0.002 else 0.002)
-    return (f'<g transform="translate({_n(px)},{_n(py)})"><g>{_anim("scale", safe)}'
-            f'<g transform="translate({_n(-px)},{_n(-py)})">{body}</g></g></g>')
-
-
-def _grow(fn: Callable[[float], float], px: float, py: float, body: str) -> str:
-    """`body` scaled uniformly by fn(t) about (px, py): an arrow or a diagram growing out of its base."""
-    return _scale(lambda t: (fn(t), fn(t)), px, py, body)
-
-
-# ------------------------------------------------------------------------------------------------------ primitives
-NSS = ' vector-effect="non-scaling-stroke"'
-
-
-def _line(x1, y1, x2, y2, col, w=1.5, dash="", extra="") -> str:
-    d = f' stroke-dasharray="{dash}"' if dash else ""
-    return (f'<line x1="{_n(x1)}" y1="{_n(y1)}" x2="{_n(x2)}" y2="{_n(y2)}" stroke="{col}" stroke-width="{_n(w)}"'
-            f' stroke-linecap="round"{d}{extra}/>')
-
-
-def _path(d: str, col, w=1.5, fill="none", fop: float | None = None, dash="", extra="") -> str:
-    f = f' fill-opacity="{_n(fop)}"' if fop is not None else ""
-    ds = f' stroke-dasharray="{dash}"' if dash else ""
-    sw = f' stroke="{col}" stroke-width="{_n(w)}"' if col != "none" else ' stroke="none"'
-    return f'<path d="{d}" fill="{fill}"{f}{sw}{ds} stroke-linejoin="round" stroke-linecap="round"{extra}/>'
-
-
-def _poly(pts: Iterable[Pt], closed: bool = False) -> str:
-    pts = list(pts)
-    d = "M" + " L".join(f"{_n(x)},{_n(y)}" for x, y in pts)
-    return d + (" Z" if closed else "")
-
-
-def _polygon(pts: Iterable[Pt], fill, stroke="none", w=1.0, fop: float | None = None) -> str:
-    f = f' fill-opacity="{_n(fop)}"' if fop is not None else ""
-    s = f' stroke="{stroke}" stroke-width="{_n(w)}" stroke-linejoin="round"' if stroke != "none" else ""
-    return f'<polygon points="{" ".join(f"{_n(x)},{_n(y)}" for x, y in pts)}" fill="{fill}"{f}{s}/>'
-
-
-def _circle(cx, cy, r, stroke="none", fill="none", w=1.5, fop: float | None = None, dash="", extra="") -> str:
-    f = f' fill-opacity="{_n(fop)}"' if fop is not None else ""
-    ds = f' stroke-dasharray="{dash}"' if dash else ""
-    return (f'<circle cx="{_n(cx)}" cy="{_n(cy)}" r="{_n(r)}" fill="{fill}"{f} stroke="{stroke}" '
-            f'stroke-width="{_n(w)}"{ds}{extra}/>')
-
-
-def _rect(x, y, w, h, stroke, fill="none", sw=1.6, fop: float | None = None, rx=0.0) -> str:
-    f = f' fill-opacity="{_n(fop)}"' if fop is not None else ""
-    r = f' rx="{_n(rx)}"' if rx else ""
-    return (f'<rect x="{_n(x)}" y="{_n(y)}" width="{_n(w)}" height="{_n(h)}"{r} fill="{fill}"{f} '
-            f'stroke="{stroke}" stroke-width="{_n(sw)}" stroke-linejoin="round"/>')
-
-
-def _head(x2, y2, ux, uy, col, hl=8.0, hw=3.6) -> str:
-    bx, by = x2 - ux * hl, y2 - uy * hl
-    return _polygon([(x2, y2), (bx - uy * hw, by + ux * hw), (bx + uy * hw, by - ux * hw)], col)
-
-
-def _arrow(x1, y1, x2, y2, col, w=2.0, hl=8.0, hw=3.6) -> str:
-    """A straight arrow with its tip at (x2, y2), the head a polygon (Qt draws no markers)."""
-    dx, dy = x2 - x1, y2 - y1
-    ln = math.hypot(dx, dy) or 1.0
-    ux, uy = dx / ln, dy / ln
-    return _line(x1, y1, x2 - ux * (hl - 1.0), y2 - uy * (hl - 1.0), col, w) + _head(x2, y2, ux, uy, col, hl, hw)
-
-
-def _arc_arrow(cx, cy, r, a1, a2, col, w=2.0, hl=8.0, hw=3.6) -> str:
-    """A circular arc arrow from angle a1 to a2 (degrees, mathematical sense: counter-clockwise on screen when a2 > a1);
-    the head at a2."""
-    pts = []
-    n = max(8, int(abs(a2 - a1) / 6))
-    for i in range(n + 1):
-        a = math.radians(a1 + (a2 - a1) * i / n)
-        pts.append((cx + r * math.cos(a), cy - r * math.sin(a)))
-    # shorten the arc under the head
-    sgn = 1.0 if a2 > a1 else -1.0
-    a_end = math.radians(a2)
-    tx, ty = -math.sin(a_end) * sgn, -math.cos(a_end) * sgn        # tangent of motion on screen
-    cut = math.degrees((hl - 1.0) / r)
-    pts_s = []
-    for i in range(n + 1):
-        a = a1 + (a2 - cut * sgn - a1) * i / n
-        pts_s.append((cx + r * math.cos(math.radians(a)), cy - r * math.sin(math.radians(a))))
-    return _path(_poly(pts_s), col, w) + _head(pts[-1][0], pts[-1][1], tx, ty, col, hl, hw)
-
-
-def _t(x, y, s: str, col, size=12.0, anchor="middle", italic=True, bold=False, tail: str = "") -> str:
-    """A label; "F_M" puts M as a subscript, `tail` (" = 12 kN") follows upright. While a live picture is drawn the first
-    label of a symbol in `_LIVE` gets its value as the tail and stays inside the picture."""
-    if _LIVE is not None and s in _LIVE:
-        s, tail = _LIVE.pop(s)
-        if not s and not tail:                  # its value is written at a place of its own
-            return ""
-    if tail:
-        half = 0.3 * size * (len(s.replace("_", "")) + len(tail))          # about half the width of the text
-        lo, hi = 4 + half * {"start": 0, "middle": 1, "end": 2}[anchor], W - 4 - half * {"start": 2, "middle": 1, "end": 0}[anchor]
-        x = min(max(x, lo), max(lo, hi))
-        if _PLACE is not None and not bold:      # a live value: placed clear of the other values at the end, on a halo
-            _PLACE.append(dict(x=x, y=y, s=s, col=col, size=size, anchor=anchor, italic=italic, tail=tail))
-            return f"\x00{len(_PLACE) - 1}\x00"
-    return _text(x, y, s, col, size, anchor, italic, bold, tail)
-
-
-def _text(x, y, s: str, col, size=12.0, anchor="middle", italic=True, bold=False, tail: str = "") -> str:
-    main, _, sub = s.partition("_")
-    st = ' font-style="italic"' if italic else ""
-    bw = ' font-weight="bold"' if bold else ""
-    body = escape(main)
-    if sub:
-        body += f'<tspan font-size="{_n(size * 0.72)}" dy="{_n(size * 0.28)}">{escape(sub)}</tspan>'
-    if tail:
-        body += f'<tspan font-style="normal" dy="{_n(-size * 0.28 if sub else 0)}">{escape(tail)}</tspan>'
-    return (f'<text x="{_n(x)}" y="{_n(y)}" fill="{col}" font-size="{_n(size)}" text-anchor="{anchor}"{st}{bw}>'
-            f'{body}</text>')
-
-
-def _hatch_rect(x, y, w, h, col, step=6.0, sw=0.9, flip=False) -> str:
-    """45° hatching inside a rectangle (computed: Qt does not clip)."""
-    out = []
-    s = step
-    while s < w + h:
-        if not flip:            # lines going up to the right: x + (y+h - py) = x + s
-            xa, ya = x + max(0.0, s - h), y + h - min(s, h)
-            xb, yb = x + min(s, w), y + h - max(0.0, s - w)
-        else:                   # lines going down to the right
-            xa, ya = x + max(0.0, s - h), y + min(s, h)
-            xb, yb = x + min(s, w), y + max(0.0, s - w)
-        out.append(_line(xa, ya, xb, yb, col, sw))
-        s += step
-    return "".join(out)
-
-
-def _ground(x1, x2, y, c: _C, below=True) -> str:
-    """A ground line with short hatching under it (above when `below` is False)."""
-    out = [_line(x1, y, x2, y, c.mut, 1.4)]
-    x = x1 + 4.0
-    d = 5.0 if below else -5.0
-    while x <= x2 + 0.1:
-        out.append(_line(x, y, x - 5.0, y + d, c.mut, 1.0))
-        x += 6.0
-    return "".join(out)
-
-
-def _wall(x, y1, y2, c: _C, side=-1) -> str:
-    """A fixed clamp: a vertical support line with hatching on `side` (-1 left, +1 right)."""
-    out = [_line(x, y1, x, y2, c.acc, 2.2)]
-    y = y1 + 3.0
-    while y <= y2:
-        out.append(_line(x, y, x + side * 6.0, y + 6.0, c.mut, 1.0))
-        y += 6.0
-    return "".join(out)
-
-
-def _pin(x, y, c: _C) -> str:
-    """A pinned support with its hinge at (x, y)."""
-    return (_polygon([(x, y), (x - 10, y + 15), (x + 10, y + 15)], c.acc, c.acc, 1.6, fop=c.soft)
-            + _circle(x, y, 2.6, c.acc, c.bg, 1.5) + _ground(x - 15, x + 15, y + 16.5, c))
-
-
-def _roller(x, y, c: _C) -> str:
-    """A roller support with its hinge at (x, y)."""
-    return (_polygon([(x, y), (x - 9, y + 11), (x + 9, y + 11)], c.acc, c.acc, 1.6, fop=c.soft)
-            + _circle(x, y, 2.4, c.acc, c.bg, 1.4)
-            + _circle(x - 5, y + 14, 2.3, c.acc, "none", 1.3) + _circle(x + 5, y + 14, 2.3, c.acc, "none", 1.3)
-            + _ground(x - 14, x + 14, y + 17.5, c))
-
-
-def _dim_h(x1, x2, y, label, c: _C, size=12.0, ext: tuple[float, float] | None = None, above=True) -> str:
-    """A horizontal dimension with arrow heads and the label above (or below) its middle; `ext` = (y_from, y_to) draws
-    the extension lines."""
-    out = []
-    if ext:
-        out += [_line(x1, ext[0], x1, ext[1], c.mut, 0.8), _line(x2, ext[0], x2, ext[1], c.mut, 0.8)]
-    out.append(_line(x1 + 5, y, x2 - 5, y, c.mut, 1.0))
-    out.append(_head(x1, y, -1, 0, c.mut, 6, 2.6) + _head(x2, y, 1, 0, c.mut, 6, 2.6))
-    out.append(_t((x1 + x2) / 2, y - 4 if above else y + size, label, c.mut, size))
-    return "".join(out)
-
-
-def _dim_v(x, y1, y2, label, c: _C, size=12.0, ext: tuple[float, float] | None = None, side=-1) -> str:
-    out = []
-    if ext:
-        out += [_line(ext[0], y1, ext[1], y1, c.mut, 0.8), _line(ext[0], y2, ext[1], y2, c.mut, 0.8)]
-    out.append(_line(x, y1 + 5, x, y2 - 5, c.mut, 1.0))
-    out.append(_head(x, y1, 0, -1, c.mut, 6, 2.6) + _head(x, y2, 0, 1, c.mut, 6, 2.6))
-    out.append(_t(x + side * 5, (y1 + y2) / 2 + size * 0.35, label, c.mut, size, "end" if side < 0 else "start"))
-    return "".join(out)
-
-
-def _q_row(xs: list[float], y_top: float, y_tip: float, defl: Callable[[float], float], c: _C, lift=9.0) -> str:
-    """A distributed load: arrows at `xs` from y_top to y_tip with a line over them; they push in with `env` and follow
-    the deflection defl(x) (px at the full load) of the structure under them."""
-    out = []
-    for x in xs:
-        out.append(_move(lambda t, x=x: (0.0, defl(x) * env(t) - lift * (1 - env(t))),
-                         _arrow(x, y_top, x, y_tip, c.load, 1.5, 6.5, 3.0)))
-    top = _path(_poly([(x, y_top + defl(x)) for x in _linspace(xs[0], xs[-1], 40)]), c.load, 1.6, extra=NSS)
-    out.append(_move(lambda t: (0.0, -lift * (1 - env(t))), _scale(lambda t: (1.0, env(t)), 0.0, y_top, top)))
-    return "".join(out)
-
-
-def _linspace(a: float, b: float, n: int) -> list[float]:
-    return [a + (b - a) * i / (n - 1) for i in range(n)]
-
-
-def _defl_from_moment(xs: list[float], m: list[float]) -> list[float]:
-    """Deflection (down positive) of a beam simply supported at xs[0] and xs[-1] with the moment line m (sagging
-    positive): w'' = -m, integrated twice, w(0) = w(L) = 0."""
-    th, w = [0.0], [0.0]
-    for i in range(1, len(xs)):
-        h = xs[i] - xs[i - 1]
-        th.append(th[-1] - 0.5 * (m[i] + m[i - 1]) * h)
-    for i in range(1, len(xs)):
-        h = xs[i] - xs[i - 1]
-        w.append(w[-1] + 0.5 * (th[i] + th[i - 1]) * h)
-    span = xs[-1] - xs[0]
-    return [wi - w[-1] * (x - xs[0]) / span for x, wi in zip(xs, w)]
-
-
-def _normalized(v: list[float], amp: float) -> list[float]:
-    big = max(abs(x) for x in v) or 1.0
-    return [amp * x / big for x in v]
-
-
-# ----------------------------------------------------------------------------- live pictures: the input and the result
-_LIVE: dict[str, tuple[str, str]] | None = None     # while a live picture is drawn: {drawn symbol: (symbol, " = value")}
-_PLACE: list[dict] | None = None    # while a live picture is drawn: the value labels, placed at the end (`_place_labels`)
-_GLYPH = {**dict.fromkeys("il.,:;!|' ", 0.3), **dict.fromkeys("fjrtI()[]-/", 0.38), **dict.fromkeys("mwMW", 0.86),
-          **dict.fromkeys("ABCDEFGHKNOPQRSTUVXYZ", 0.66)}    # width / font size of a glyph (the rest about 0.56)
-
-
-def _label_box(x: float, y: float, s: str, size: float, anchor: str, tail: str) -> tuple[float, float, float, float]:
-    """(x0, y0, x1, y1) of a label of `_t`, estimated from the glyph widths of Segoe UI / Helvetica."""
-    main, _, sub = s.partition("_")
-    w = size * (sum(_GLYPH.get(ch, 0.56) for ch in main + tail) + 0.72 * sum(_GLYPH.get(ch, 0.56) for ch in sub))
-    x0 = x - w * {"start": 0.0, "middle": 0.5, "end": 1.0}[anchor]
-    return x0, y - 0.78 * size, x0 + w, y + (0.5 if sub else 0.24) * size
-
-
-def _overlap(a, b, gap: float = 1.0) -> bool:
-    return a[0] < b[2] + gap and b[0] < a[2] + gap and a[1] < b[3] + gap and b[1] < a[3] + gap
-
-
-def _place_labels(svg: str, labels: list[dict], fixed: list, bg: str) -> tuple[str, list]:
-    """The value labels of a live picture written where their placeholders are, each moved by the smallest step (up or
-    down first, then sideways) that keeps it clear of the labels placed before it, of `fixed` (the result badge) and of
-    the frame, on a halo of the background so the lines under it stay readable. Returns the SVG and the boxes."""
-    steps = sorted({(dx, dy) for dx in range(-48, 49, 4) for dy in range(-24, 25, 3)},
-                   key=lambda d: (abs(d[1]) / 3 + abs(d[0]) / 2, abs(d[0]), d[1]))
-    boxes, placed = [], list(fixed)
-    for lb in labels:
-        x, y = lb["x"], lb["y"]
-        for dx, dy in steps:
-            b = _label_box(x + dx, y + dy, lb["s"], lb["size"], lb["anchor"], lb["tail"])
-            if b[0] >= 2 and b[1] >= 2 and b[2] <= W - 2 and b[3] <= H - 2 and not any(_overlap(b, o) for o in placed):
-                x, y = x + dx, y + dy
-                break
-        b = _label_box(x, y, lb["s"], lb["size"], lb["anchor"], lb["tail"])
-        placed.append(b)
-        boxes.append(b)
-        lb["svg"] = (_rect(b[0] - 1.5, b[1], b[2] - b[0] + 3, b[3] - b[1], "none", bg, 0, fop=0.82, rx=2.5)
-                     + _text(x, y, lb["s"], lb["col"], lb["size"], lb["anchor"], lb["italic"], False, lb["tail"]))
-    return re.sub(r"\x00(\d+)\x00", lambda m: labels[int(m.group(1))]["svg"], svg), boxes
-_SCALE = {"N": ((1e6, "MN"), (1e3, "kN")), "N mm": ((1e9, "MN m"), (1e6, "kN m"), (1e3, "N m")), "mm": ((1e3, "m"),),
-          "N/mm": ((1e3, "kN/mm"),), "Hz": ((1e3, "kHz"),)}
-_UNIT = {"mm^2": "mm²", "mm^3": "mm³", "mm^4": "mm⁴", "t/mm^3": "t/mm³", "1/min": "min⁻¹", "deg": "°", "-": ""}
-_OK, _WARN, _BAD = "#2ea05a", "#d69614", "#d23c32"     # utilization < 0.8, < 1, >= 1 (as `calc_result`)
-
-
-def _pick(d, path: str):
-    """The value at 'a.b[0].c' or 'loads[kind=force].value' (the first item whose key has that value); None if absent."""
-    for part in path.split("."):
-        m = re.fullmatch(r"(\w+)(?:\[(\w+)(?:=([\w-]+))?\])?", part)
-        if not m or not isinstance(d, dict):
-            return None
-        d = d.get(m[1])
-        if m[2] is not None:
-            if not isinstance(d, list):
-                return None
-            if m[3] is None:
-                d = d[int(m[2])] if m[2].isdigit() and int(m[2]) < len(d) else None
-            else:
-                d = next((x for x in d if isinstance(x, dict) and str(x.get(m[2])) == m[3]), None)
-    return d
-
-
-def _schema_unit(schema: dict, path: str) -> str:
-    """The unit of the field at `path` in the schema of a calculator (an item of a list without its own: the list's)."""
-    s, unit = schema if isinstance(schema, dict) else {}, ""
-    for part in path.split("."):
-        s = (s.get("properties") or {}).get(part.split("[")[0]) or {}
-        unit = str(s.get("unit") or "")
-        if "[" in part:
-            s = s.get("items") or {}
-            unit = str(s.get("unit") or unit)
-    return unit
-
-
-def _num3(v: float) -> str:
-    """Three significant digits, no exponent between 1e-4 and 1e6."""
-    if v == 0 or not math.isfinite(v):
-        return "0" if v == 0 else str(v)
-    e = math.floor(math.log10(abs(v)))
-    if e >= 6 or e < -4:
-        m, _, x = f"{v:.2e}".partition("e")
-        return f"{m.rstrip('0').rstrip('.')}e{int(x)}"
-    out = f"{round(v, 2 - e):.{max(0, 2 - e)}f}"
-    out = out.rstrip("0").rstrip(".") if "." in out else out
-    return "0" if out == "-0" else out
-
-
-def _quantity(v, unit: str) -> str | None:
-    """'12 kN' of 12000 N (3 significant digits, a readable multiple); a short text as it is; None for anything else."""
-    if isinstance(v, str):
-        return v[:16] if v.strip() else None
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
-        return None
-    v = float(v)
-    if unit == "t" and abs(v) < 1:
-        v, unit = v * 1e3, "kg"
-    for f, u in _SCALE.get(unit, ()):
-        if abs(v) >= f:
-            v, unit = v / f, u
-            break
-    unit = _UNIT.get(unit, unit)
-    return f"{_num3(v)}{'' if unit in ('', '°') else ' '}{unit}"
-
-
-def _ucolor(u: float) -> str:
-    return _OK if u < 0.8 else _WARN if u < 1.0 else _BAD
 
 
 def _beam_fe(loads: list[tuple[str, float, float, float]], left: str, right: str, inner: Iterable[float],
@@ -1285,23 +858,6 @@ def _plate(c: _C) -> str:
     return "".join(out)
 
 
-def _spring_path(x0: float, x1: float, ytop: float, ybot: float, n: int, front: bool) -> str:
-    """A helical spring seen from the side between ytop and ybot: the front halves of the coils (or the back ones)."""
-    pitch = (ybot - ytop) / (n + 1)
-    segs = []
-    y = ybot - pitch / 2
-    for _ in range(n):
-        if front:       # right -> left, going up
-            segs.append(f"M{_n(x1)},{_n(y)} L{_n(x0)},{_n(y - pitch / 2)}")
-        else:           # left -> right
-            segs.append(f"M{_n(x0)},{_n(y - pitch / 2)} L{_n(x1)},{_n(y - pitch)}")
-        y -= pitch
-    if front:
-        segs.append(f"M{_n(x0)},{_n(ybot)} L{_n(x1)},{_n(ybot - pitch / 2)}")
-        segs.append(f"M{_n(x0)},{_n(ytop + pitch / 2)} L{_n(x1)},{_n(ytop)}")
-    return " ".join(segs)
-
-
 def _helical_spring(c: _C) -> str:
     x0, x1, yb, yt = 82.0, 142.0, 142.0, 36.0
     s_max = 30.0
@@ -1515,42 +1071,6 @@ def _friction(c: _C) -> str:
     out.append(_t(dx, dy - 15 + 30, "β", c.mut, 12))
     out.append(_t(dx + r + 8, dy - r + 2, "μ", c.mut, 12, "start"))
     return "".join(out)
-
-
-def _circle_d(cx: float, cy: float, r: float) -> str:
-    """Path data of a full circle (two arcs), for compound paths."""
-    return (f"M{_n(cx - r)},{_n(cy)} A{_n(r)},{_n(r)} 0 1 0 {_n(cx + r)},{_n(cy)} "
-            f"A{_n(r)},{_n(r)} 0 1 0 {_n(cx - r)},{_n(cy)} Z")
-
-
-def _annulus(cx: float, cy: float, r1: float, r2: float, col, fill, w=1.5, fop: float | None = None) -> str:
-    return _path(_circle_d(cx, cy, r2) + " " + _circle_d(cx, cy, r1), col, w, fill, fop, extra=' fill-rule="evenodd"')
-
-
-def _dbl_arrow(x1, y1, x2, y2, col, w=1.5, hl=5.5, hw=2.6) -> str:
-    """A line with a head at both ends (a stress along it)."""
-    dx, dy = x2 - x1, y2 - y1
-    ln = math.hypot(dx, dy) or 1.0
-    ux, uy = dx / ln, dy / ln
-    return (_line(x1 + ux * (hl - 1), y1 + uy * (hl - 1), x2 - ux * (hl - 1), y2 - uy * (hl - 1), col, w)
-            + _head(x2, y2, ux, uy, col, hl, hw) + _head(x1, y1, -ux, -uy, col, hl, hw))
-
-
-def _dim_v_out(x, y1, y2, label, c: _C, size=11.0, ext: tuple[float, float] | None = None) -> str:
-    """A small vertical dimension with the arrows outside (too short for inside arrows), the label to the right."""
-    out = []
-    if ext:
-        out += [_line(ext[0], y1, ext[1], y1, c.mut, 0.8), _line(ext[0], y2, ext[1], y2, c.mut, 0.8)]
-    out.append(_line(x, y1 - 10, x, y1 - 5, c.mut, 1.0) + _head(x, y1, 0, 1, c.mut, 6, 2.6))
-    out.append(_line(x, y2 + 10, x, y2 + 5, c.mut, 1.0) + _head(x, y2, 0, -1, c.mut, 6, 2.6))
-    out.append(_t(x + 5, (y1 + y2) / 2 + size * 0.35, label, c.mut, size, "start"))
-    return "".join(out)
-
-
-def _axes(x0, y0, x1, y1, c: _C, xlab: str, ylab: str, size=12.0) -> str:
-    """Graph axes from the origin (x0, y0) to x1 (right) and y1 (up) with their labels."""
-    return (_arrow(x0, y0, x1, y0, c.mut, 1.0, 6, 2.6) + _arrow(x0, y0, x0, y1, c.mut, 1.0, 6, 2.6)
-            + _t(x1 - 2, y0 + 15, xlab, c.mut, size, "end") + _t(x0 - 5, y1 + 8, ylab, c.mut, size, "end"))
 
 
 def _key_spline(c: _C) -> str:
@@ -1787,41 +1307,6 @@ def _flange(c: _C) -> str:
     return "".join(out)
 
 
-def _fatigue_life(c: _C) -> str:
-    # S-N curve on log axes: slope k down to the knee N_D, then the fatigue limit (Haibach dashed)
-    gx, gy = 40.0, 140.0
-    x3, xD, xe = 46.0, 148.0, 222.0                    # N = 10³, N_D, the end of the axis
-    y3, yD = 34.0, 104.0
-    out = [_axes(gx, gy, 236, 16, c, "N", "σ_a")]
-    out.append(_path(_poly([(x3, y3), (xD, yD), (xe - 6, yD)]), c.acc, 2.2))
-    out.append(_path(_poly([(xD, yD), (xe - 6, yD + 10)]), c.acc, 1.2, dash="4,3"))
-    out.append(_line(xD, yD, xD, gy, c.mut, 0.8, "3,3") + _t(xD, gy + 15, "N_D", c.mut, 12))
-    out.append(_line(gx, yD, xD, yD, c.mut, 0.8, "3,3") + _t(gx - 5, yD + 4, "σ_D", c.mut, 12, "end"))
-    out.append(_t((x3 + xD) / 2 + 8, (y3 + yD) / 2 - 8, "k", c.acc, 13, "start"))
-    # the working amplitude: the counted cycles run along its level until they meet the curve (D = 1)
-    ya = 84.0
-    xi = x3 + (ya - y3) / (yD - y3) * (xD - x3)
-    out.append(_line(gx, ya, xi, ya, c.mut, 0.9, "3,3") + _circle(xi, ya, 3.0, c.acc, c.bg, 1.4))
-    life = lambda t: min(1.0, max(0.0, (t - 0.3) / 2.3)) if t <= 2.6 else 1.0 - _smooth((t - 2.6) / 0.35)  # noqa: E731
-    out.append(_move(lambda t: ((xi - gx) * life(t), 0.0), _circle(gx, ya, 4.0, c.load, c.load)))
-    # the stress history: a constant amplitude σ_a about the mean σ_m, drawn as the cycles count
-    tx0, tx1, tm, ta = 262.0, 344.0, 76.0, 24.0
-    out.append(_axes(tx0, 124, 352, 34, c, "t", "σ"))
-    ts = _linspace(0.0, 1.0, 200)
-    out.append(_path(_poly([(tx0 + (tx1 - tx0) * u, tm - ta * math.sin(2 * math.pi * 6 * u)) for u in ts]), c.load, 1.8))
-    cover = _rect(tx0 + 1, tm - ta - 3, tx1 - tx0 + 3, 2 * ta + 6, "none", c.bg, 0)
-    out.append(_scale(lambda t: (max(0.0, 1.0 - life(t)), 1.0), tx1 + 4, 0.0, cover))
-    out.append(_line(tx0, tm, tx1, tm, c.mut, 0.9, "4,3") + _t(tx0 - 5, tm + 4, "σ_m", c.mut, 11, "end"))
-    out.append(_dim_v(352, tm - ta, tm, "σ_a", c, size=11, side=1))
-    # the damage sum fills up
-    bx, bt, bb = 380.0, 30.0, 130.0
-    out.append(_rect(bx, bt, 12, bb - bt, c.mut, sw=1.2))
-    out.append(_scale(lambda t: (1.0, max(0.01, life(t))), 0.0, bb, _rect(bx, bt, 12, bb - bt, c.acc, c.acc, 1.0, fop=0.55)))
-    out.append(_t(bx + 6, bt - 6, "D", c.acc, 13) + _t(bx + 6, bb + 14, "0", c.mut, 10, italic=False))
-    out.append(_line(bx - 4, bt, bx, bt, c.mut, 1.0))
-    return "".join(out)
-
-
 def _hardness(c: _C) -> str:
     cx, ys = 120.0, 100.0                              # axis of the indenter, surface of the specimen
     depth, gap = 5.0, 22.0
@@ -2037,13 +1522,29 @@ _DRAW: dict[str, Callable[[_C], str]] = {
     "pin": _clevis_pin,
     "rivet": _rivet,
     "flange": _flange,
-    "fatigue_life": _fatigue_life,
     "hardness": _hardness,
     "shaft": _shaft,
     "critical_speed": _critical_speed,
     "rolling_bearing": _rolling_bearing,
 }
-KINDS = tuple(_DRAW)
+
+
+def kinds() -> tuple[str, ...]:
+    """The calculators that have a schematic."""
+    return (*_DRAW, *(k for k, v in modules.calculators().items() if v.draw))
+
+
+def _drawing(kind: str) -> Callable[[_C], str]:
+    view = modules.calculators().get(kind)
+    return _DRAW.get(kind) or (view.drawing() if view and view.draw else _generic)
+
+
+def labels(kind: str) -> tuple[tuple, ...]:
+    """The live labels of a schematic (`_LABELS`)."""
+    view = modules.calculators().get(kind)
+    return _LABELS.get(kind) or (view.labels if view else ())
+
+
 
 # The live labels: (drawn symbol, field path[, unit, (x, y, anchor) for a label of its own, shown symbol]). A drawn symbol
 # gets the value of its field ("F" -> "F = 12 kN", the unit of the schema unless one is given, "@field" = the unit is the
@@ -2074,7 +1575,6 @@ _LABELS: dict[str, tuple[tuple, ...]] = {
     "pin": (("F", "F"), ("d", "d")),
     "rivet": (("F", "F"), ("d_0", "d0"), ("t", "t1"), ("p_1", "p1")),
     "flange": (("P", "P"), ("C", "C"), ("n", "n_bolts", "", (8, 160, "start"))),
-    "fatigue_life": (("σ_a", "sigma_a"), ("σ_m", "sigma_m"), ("R_m", "Rm", "", (392, 160, "end"))),
     "hardness": (("", "value", "@scale", (8, 160, "start")),),
     "shaft": (("D", "D"), ("d", "d"), ("r", "r"), ("T", "T_m")),
     "critical_speed": (("L", "L"), ("n", "n"), ("m", "discs[0].m")),
@@ -2091,18 +1591,17 @@ _GOV: dict[str, tuple[tuple[str, str], ...]] = {
     "damping": (("Q", "Q"),), "friction": (("efficiency", "η"), ("T_raise", "T")),
     "helical_spring": (("tau_k", "τ_k"), ("sigma", "σ")), "key_spline": (("p_hub", "p_hub"),),
     "pin": (("sigma_b", "σ_b"),), "rivet": (("F_v_Ed", "F_v,Ed"),), "flange": (("seating.S_H", "S_H"),),
-    "fatigue_life": (("D", "D"),), "hardness": (("Rm", "R_m"),), "shaft": (("S_D", "S_D"),),
+    "hardness": (("Rm", "R_m"),), "shaft": (("S_D", "S_D"),),
     "critical_speed": (("n_cr", "n_cr"),), "rolling_bearing": (("L_nmh", "L_nm,h"),),
 }
 _MOVED = {"ring": ("R",), "torsion_section": ("T",), "weld": ("M",)}     # drawn symbols whose label is elsewhere
 LAST_LABEL_BOXES: list = []        # the boxes of the result badge and the value labels of the last live picture (tests)
-_RPOS: dict[str, tuple[float, float, str]] = {k: (392.0, 16.0, "end") for k in ("rivet", "flange")}  # else top left
 
 
 def _live_labels(kind: str, values: dict, schema: dict) -> tuple[dict, list]:
     """{drawn symbol: (symbol, " = value")} for `_t` and [((x, y, anchor), symbol, text)] of the labels of their own."""
     live, extra = {}, []
-    for drawn, path, unit, at, shown in (e + ("", None, None)[len(e) - 2:] for e in _LABELS.get(kind, ())):
+    for drawn, path, unit, at, shown in (e + ("", None, None)[len(e) - 2:] for e in labels(kind)):
         if unit.startswith("@"):
             unit = str(_pick(values, unit[1:]) or "")
         v = _pick(values, path)
@@ -2125,7 +1624,8 @@ def _governing(kind: str, out: dict) -> tuple[str, str] | None:
     else the first of `_GOV` that is there."""
     from feab.ui.calc_result import symbol, unit_of
     res, checks = out.get("results"), [c for c in out.get("checks") or [] if isinstance(c, dict)]
-    cands = list(_GOV.get(kind, ()))
+    view = modules.calculators().get(kind)
+    cands = list(_GOV.get(kind) or (view.governing if view else ()))
     us = [c for c in checks if isinstance(c.get("utilization"), (int, float))]
     if us:
         key = str(max(us, key=lambda c: c["utilization"]).get("key") or "")
@@ -2151,7 +1651,8 @@ def _result_badge(kind: str, out: dict, u: float | None, c: _C) -> str:
         lines.append(("u", _num3(u)))
     if not lines:
         return ""
-    x, y, anchor = _RPOS.get(kind, (8.0, 16.0, "start"))
+    view = modules.calculators().get(kind)
+    x, y, anchor = (392.0, 16.0, "end") if view and view.badge_right else (8.0, 16.0, "start")
     col = _ucolor(u) if u is not None else c.acc
     wid = max(6.6 * (len(sym.replace("_", "")) + len(q) + 3) for sym, q in lines)
     bx = x - 3 if anchor == "start" else x - wid + 3
@@ -2163,7 +1664,7 @@ def _result_badge(kind: str, out: dict, u: float | None, c: _C) -> str:
 
 def _svg(kind: str, theme_name: str, values: dict | None = None, result: dict | None = None,
          schema: dict | None = None) -> str:
-    global _LIVE, _PLACE, LAST_LABEL_BOXES
+    global LAST_LABEL_BOXES
     c = _C(theme_name, values)
     tail = ""
     if result:
@@ -2173,23 +1674,23 @@ def _svg(kind: str, theme_name: str, values: dict | None = None, result: dict | 
         if u is not None:
             c.fg = _ucolor(u)                    # the structure is the critical part
         tail = _result_badge(kind, result, u, c)
-    extra = []
+    extra, places = [], None
     if values:
         if schema is None:
             from feab.analytic import registry
             schema = registry.kinds().get(kind) or {}
-        _LIVE, extra = _live_labels(kind, values, schema)
-        _PLACE = []
+        calc_draw.live, extra = _live_labels(kind, values, schema)
+        places = calc_draw.places = []
     try:
-        body = _DRAW.get(kind, _generic)(c)
+        body = _drawing(kind)(c)
         body += "".join(_t(x, y, sym, c.mut, 11, anchor, tail=t) for (x, y, anchor), sym, t in extra)
-        if _PLACE:
+        if places:
             badge = [(float(a), float(b), float(a) + float(w), float(b) + float(h)) for a, b, w, h in
                      re.findall(r'<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)"', tail)]
-            body, LAST_LABEL_BOXES = _place_labels(body, _PLACE, badge, c.bg)
+            body, LAST_LABEL_BOXES = _place_labels(body, places, badge, c.bg)
             LAST_LABEL_BOXES = badge + LAST_LABEL_BOXES
     finally:
-        _LIVE = _PLACE = None
+        calc_draw.live = calc_draw.places = None
     body += tail
     return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" '
             f'font-family="Segoe UI, Helvetica, Arial, sans-serif">'
@@ -2218,7 +1719,8 @@ def diagram_svg(kind: str, theme_name: str = "dark", values: dict | None = None,
 
 def still_time(kind: str) -> float:
     """The moment (s) of the animation that `render_diagram` draws: the loads applied."""
-    return _STILL.get(kind, STILL_T)
+    view = modules.calculators().get(kind)
+    return _STILL.get(kind) or (view.still if view else 0.0) or STILL_T
 
 
 def render_diagram(kind: str, theme_name: str = "dark", width: int = 440, height: int = 120) -> QPixmap:

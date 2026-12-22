@@ -14,10 +14,11 @@ from pathlib import Path
 import numpy as np
 
 from feab.analytic.checks import Row
-from feab.analytic.titles import title
+from feab.analytic.titles import FIELD_TITLES, title
 from feab.model.schema import SchemaError, describe, load
 
 CALCULATORS: dict[str, type] = {}
+_ADDED_EXAMPLES: dict[str, dict] = {}                      # of the calculators of optional modules (`add_texts`)
 
 
 def calculator(kind: str, title: str):
@@ -56,9 +57,22 @@ def kinds() -> dict[str, dict]:
 
 
 @functools.lru_cache(maxsize=1)
-def examples() -> dict[str, dict]:
-    """Worked example inputs of the calculators (`data/examples.json`, each one calculates without errors: a test)."""
+def _own_examples() -> dict[str, dict]:
     return json.loads((Path(__file__).parent / "data" / "examples.json").read_text(encoding="utf-8"))
+
+
+def examples() -> dict[str, dict]:
+    """Worked example inputs of the calculators (`data/examples.json` and those of the optional modules; each one calculates
+    without errors: a test)."""
+    return {**_own_examples(), **_ADDED_EXAMPLES}
+
+
+def add_texts(file: Path) -> None:
+    """The texts of the calculators of an optional module: a JSON file {kind: {"titles": {field path: English name}, "example":
+    {field: value}}}; the paths as in `feab.analytic.titles`."""
+    for kind, d in json.loads(file.read_text(encoding="utf-8")).items():
+        FIELD_TITLES.update({f"{kind}.{path}": text for path, text in d["titles"].items()})
+        _ADDED_EXAMPLES[kind] = d["example"]
 
 
 def _put_titles(kind: str, props: dict, prefix: str) -> None:

@@ -29,9 +29,9 @@ import math
 import numba as nb
 import numpy as np
 
-from feab.kernel import critical_plane as cpk
-from feab.kernel import rainflow as rf
-from feab.kernel import strain_life as enk
+from feab_fatigue import critical_plane as cpk
+from feab_fatigue import rainflow as rf
+from feab_fatigue import strain_life as enk
 
 CRIT_FATEMI_SOCIE = cpk.CRIT_FATEMI_SOCIE
 CRIT_BROWN_MILLER = cpk.CRIT_BROWN_MILLER

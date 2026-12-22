@@ -1,6 +1,8 @@
 """Texts of the report in Czech and English (option `lang`). A key missing in a language falls back to English."""
 from __future__ import annotations
 
+from feab import modules
+
 LANGS = ("cs", "en")
 
 TEXT: dict[str, dict[str, str]] = {
@@ -240,13 +242,13 @@ TYPE_NAMES: dict[str, dict[str, str]] = {
            "transient": "Transient dynamics", "explicit_dynamics": "Explicit dynamics", "modal": "Modal (natural frequencies)",
            "harmonic": "Harmonic response", "random_vibration": "Random vibration", "response_spectrum": "Response spectrum",
            "buckling": "Linear buckling", "nonlinear_static": "Nonlinear statics", "nonlinear_dynamic": "Nonlinear dynamics", "model_check": "Model checks",
-           "fatigue": "Fatigue", "frame_static": "Frame statics", "frame_modal": "Frame modal", "frame_buckling": "Frame buckling",
+           "frame_static": "Frame statics", "frame_modal": "Frame modal", "frame_buckling": "Frame buckling",
            "shell_static": "Shell statics", "shell_modal": "Shell modal", "twod_static": "2D statics", "twod_modal": "2D modal"},
     "cs": {"static": "Lineární statika", "heat": "Ustálené vedení tepla", "transient_heat": "Neustálené vedení tepla",
            "transient": "Přechodová dynamika", "explicit_dynamics": "Explicitní dynamika", "modal": "Modální (vlastní frekvence)",
            "harmonic": "Harmonická odezva", "random_vibration": "Náhodné vibrace", "response_spectrum": "Odezvové spektrum",
            "buckling": "Lineární vzpěr", "nonlinear_static": "Nelineární statika", "nonlinear_dynamic": "Nelineární dynamika", "model_check": "Kontroly modelu",
-           "fatigue": "Únava", "frame_static": "Statika rámu", "frame_modal": "Modální analýza rámu", "frame_buckling": "Vzpěr rámu",
+           "frame_static": "Statika rámu", "frame_modal": "Modální analýza rámu", "frame_buckling": "Vzpěr rámu",
            "shell_static": "Statika skořepin", "shell_modal": "Modální analýza skořepin", "twod_static": "Statika 2D",
            "twod_modal": "Modální analýza 2D"},
 }
@@ -258,4 +260,4 @@ def tr(lang: str, key: str) -> str:
 
 
 def type_name(lang: str, kind: str) -> str:
-    return TYPE_NAMES.get(lang, {}).get(kind) or TYPE_NAMES["en"].get(kind) or kind
+    return TYPE_NAMES.get(lang, {}).get(kind) or modules.enums(lang).get(kind) or TYPE_NAMES["en"].get(kind) or kind

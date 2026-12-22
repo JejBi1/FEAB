@@ -6,9 +6,9 @@ from collections import Counter
 import numpy as np
 import pytest
 
-from feab.analyses import _sn
+from feab_fatigue import sn as _sn
 from feab.app import CommandError, Session
-from feab.kernel import rainflow as rf
+from feab_fatigue import rainflow as rf
 from tests.helpers import box_mesh
 
 E, NU = 210000.0, 0.3

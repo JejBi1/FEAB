@@ -11,6 +11,7 @@ from PySide6.QtGui import QColor, QImage, QPainter  # noqa: E402
 from PySide6.QtSvg import QSvgRenderer  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
+from feab import modules  # noqa: E402
 from feab.analytic import registry  # noqa: E402
 from feab.ui import calc_diagrams as cd  # noqa: E402
 
@@ -28,11 +29,11 @@ def _frame(renderer: QSvgRenderer, t: float) -> QImage:
 
 
 def test_every_calculator_has_its_own_diagram():
-    assert set(registry.kinds()) <= set(cd.KINDS)
+    assert set(registry.kinds()) <= set(cd.kinds())
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
-@pytest.mark.parametrize("kind", cd.KINDS)
+@pytest.mark.parametrize("kind", cd.kinds())
 def test_diagram_is_valid_animated_svg(kind, theme):
     svg = cd.diagram_svg(kind, theme)
     assert svg.startswith("<svg") and svg.count("<svg") == 1 and svg.rstrip().endswith("</svg>")
@@ -53,7 +54,7 @@ def test_unknown_kind_gets_a_generic_picture():
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_render_diagram_still_fits_the_requested_size(theme):
-    for kind in (*cd.KINDS, "no_such_calculator"):
+    for kind in (*cd.kinds(), "no_such_calculator"):
         pm = cd.render_diagram(kind, theme)
         assert (pm.width(), pm.height()) == (440, 120) and not pm.isNull()
         img = pm.toImage()
@@ -64,15 +65,11 @@ def test_render_diagram_still_fits_the_requested_size(theme):
     assert (big.width(), big.height()) == (800, 340)
 
 
-MACHINE_ELEMENTS = ("key_spline", "pin", "rivet", "flange", "fatigue_life", "hardness", "shaft", "critical_speed",
-                    "rolling_bearing")
-
-
 @pytest.mark.parametrize("theme", ["light", "dark"])
-@pytest.mark.parametrize("kind", MACHINE_ELEMENTS)
-def test_machine_element_diagrams_are_their_own_and_move_through_the_loop(kind, theme):
+@pytest.mark.parametrize("kind", sorted(modules.calculators()))
+def test_diagrams_of_the_modules_are_their_own_and_move_through_the_loop(kind, theme):
     svg = cd.diagram_svg(kind, theme)
-    assert kind in cd.KINDS and svg != cd.diagram_svg("no_such_calculator", theme)
+    assert kind in cd.kinds() and svg != cd.diagram_svg("no_such_calculator", theme)
     renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
     assert renderer.isValid() and renderer.animated()
     # unloaded, loaded and released moments all differ from the still

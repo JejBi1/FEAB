@@ -1,7 +1,7 @@
 """The start page of the window: new / open / import STEP, the recent projects and a gallery of solved examples.
 
 `load_gallery(folder)` reads `examples/gallery/index.json` (made by `examples/gallery/make_gallery.py`): the entries whose
-project file exists, with the title and text in the language of the window. `StartPage` shows them as cards (picture,
+project file exists and whose optional modules are here, with the title and text in the language of the window. `StartPage` shows them as cards (picture,
 title, text, tags); a click asks the window to open a copy of the example and solve it (`exampleChosen(name)`)."""
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QScrollArea,
                                QToolButton, QVBoxLayout, QWidget)
 
+from feab import modules
 from feab.ui import i18n
 
 GALLERY = Path(__file__).resolve().parents[2] / "examples" / "gallery"
@@ -31,6 +32,9 @@ def load_gallery(folder: Path = GALLERY, lang: str | None = None) -> list[dict]:
     for e in json.loads(index.read_text(encoding="utf-8")):
         f = folder / e["file"]
         if not f.is_file():
+            continue
+        needs = json.loads(f.read_text(encoding="utf-8")).get("modules", {}).values()
+        if not set(needs) <= {m.name for m in modules.active()}:
             continue
         img = folder / e.get("image", "")
         out.append({"name": e["name"], "file": f, "image": img if img.is_file() else None, "analysis": e.get("analysis", ""),
