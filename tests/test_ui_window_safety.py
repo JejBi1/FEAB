@@ -153,7 +153,7 @@ def test_deleting_in_the_schematic_asks(win, asked):
 
 
 def test_a_tool_follows_the_chosen_analysis(win):
-    win.open_tool_dialog("margins")
+    win.open_tool_dialog("hotspots")
     win.open_tool_dialog("convergence")
     dlg = win._open_windows[-1]
     assert dlg.form.values()["case"] == "Bend"
@@ -248,9 +248,9 @@ def test_a_cut_takes_every_part_of_the_picture(win):
     assert left == [], left
 
 
-def test_the_tools_of_a_missing_module_are_not_offered(win):
-    """margins and bolt_margins come with feab-space: without it the ribbon has no button that would open a missing command."""
-    win._commands_meta = {k: v for k, v in win._commands_meta.items() if k not in ("margins", "bolt_margins")}
+def test_a_missing_command_is_not_offered(win):
+    """The ribbon has no button that would open a command which is not there (a module that failed to load)."""
+    win._commands_meta = {k: v for k, v in win._commands_meta.items() if k not in ("hotspots", "steel_check")}
     win._populate_rail("results")
-    assert "margins" not in win.ribbon.buttons and "bolt_margins" not in win.ribbon.buttons
+    assert "hotspots" not in win.ribbon.buttons and "steel_check" not in win.ribbon.buttons
     assert "assess_bolts" in win.ribbon.buttons

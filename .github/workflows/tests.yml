@@ -1,6 +1,7 @@
 # Tests of FEAB on every push and pull request.
 #
-# - tests: the fast suite (pytest default, without the `slow` tests) and ruff, on Linux and Windows.
+# - tests: the fast suite (pytest default, without the `slow` tests) and ruff, on Linux and Windows: first FEAB alone, then the
+#          optional modules of the folder modules/ are installed and their tests run, with the tests of the core that look at them.
 # - ui:    the window tests (every click within its time budget, the 3D view, the schematic), on Linux and Windows.
 # The runners have no GPU. VTK needs OpenGL 3.2, so it gets software OpenGL from Mesa (llvmpipe): on Linux the Mesa of the
 # system under a virtual X display, on Windows the Mesa build of mesa-dist-win put beside python.exe (Windows looks for
@@ -63,9 +64,18 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -c .github/constraints.txt -e ".[ui,mcp,direct,dev]" ruff
       - name: Ruff
-        run: python -m ruff check feab feab_plugins tests
-      - name: Fast tests
+        run: python -m ruff check feab feab_plugins tests modules
+      - name: Fast tests of FEAB alone
         run: python -m pytest -q -p no:cacheprovider --durations=15
+      - name: Install the optional modules
+        shell: bash                     # PowerShell does not expand modules/*/
+        run: for m in modules/*/; do python -m pip install -c .github/constraints.txt -e "$m"; done
+      - name: Fast tests of the modules, and of FEAB with them
+        shell: bash
+        run: |
+          python -m pytest -q -p no:cacheprovider --durations=15 modules/*/tests tests/test_module_interface.py \
+            tests/test_architecture.py tests/test_layers.py tests/test_docs*.py tests/test_tool_help.py tests/test_mcp.py \
+            tests/test_schema.py tests/test_session*.py tests/test_analytic_calculators.py tests/test_calc_*.py
 
   ui:
     name: window tests (${{ matrix.os }})
