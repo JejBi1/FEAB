@@ -135,7 +135,8 @@ Example: **ČSN 12 050.1** = C45 normalized, **ČSN 12 050.6** = C45 quenched an
   minimum values of the equivalent EN grade (EN 10025, EN 10083, EN 10088 ...) for the stated size.
 - Many ČSN values apply to forgings of large sections (d ≤ 150 to 800 mm), so they are lower than for small bars. The
   size is in the table of states and in the source.
-- E, ν, ρ, α, λ, c<sub>p</sub> are the values of the same kind of steel of the library (the source says which).
+- E, ν, ρ, α, λ, c<sub>p</sub> are the values of the same kind of steel of the library; manganese (Hadfield), ferritic chromium
+  cast and duplex steels have their own values (the source says which).
 - The values come from public sources (previews of the ČSN 42 material sheets, extracts of Strojnické tabulky, sheets of
   producers and suppliers, course material of VUT, ČVUT, ŽU). For an assessment, check them in the material sheet or
   the certificate of the supplier.

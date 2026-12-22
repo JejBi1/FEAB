@@ -26,6 +26,8 @@ NOTCHES = ("plain", "shoulder", "groove", "hole", "key_seat", "interference_fit"
 # (C_r/t, C_r/d, C_extra, extra power of r/t) of alpha = 1 + 1 / sqrt(a r/t + b r/d (1 + 2 r/d)^2 + c (r/t)^k d/D)
 ALPHA = {"shoulder": ((0.62, 7.0, 0.0, 0), (0.62, 11.6, 0.2, 3), (3.4, 38.0, 1.0, 2)),
          "groove": ((0.22, 2.74, 0.0, 0), (0.2, 5.5, 0.0, 0), (0.7, 20.6, 0.0, 0))}
+# transverse hole, u = 2 r / d (DIN 743-2, up to 0.3): alpha = A + B u + C sqrt(u) on the stresses of the net section
+ALPHA_HOLE = ((3.0, -1.0, 0.0), (3.0, 1.4, -2.8), (2.023, 0.0, -1.125))
 G_COEF = {"shoulder": (2.3, 1.15), "groove": (2.0, 1.0), "hole": (2.3, 1.15), "alpha": (2.3, 1.15)}  # G' = c (1 + phi) / r
 TESTED = {"key_seat": (3.0, 0.38, lambda b: 0.56 * b + 0.1), "interference_fit": (2.7, 0.43, lambda b: 0.65 * b)}
 D_BK = 40.0
@@ -59,6 +61,11 @@ def form_factors(kind: str, d: float, D: float, r: float) -> np.ndarray:
                      for a, b, c, k in ALPHA[kind]])
 
 
+def hole_form_factors(u: float) -> np.ndarray:
+    """alpha (zd, b, t) of a transverse hole of the diameter u d, for the nominal stresses of the net section."""
+    return np.array([a + b * u + c * math.sqrt(u) for a, b, c in ALPHA_HOLE])
+
+
 @calculator("shaft", "Shaft strength and fatigue (DIN 743)")
 class ShaftCalc(NeedsFields):
     """Strength of a solid or hollow round shaft at one cross-section after DIN 743 (2012): nominal stresses of tension,
@@ -74,9 +81,9 @@ class ShaftCalc(NeedsFields):
     D: float | None = sfield(None, unit="mm", min=0.0, help="shoulder, groove: larger diameter")
     r: float | None = sfield(None, unit="mm", min=0.0, help="shoulder, groove: fillet or groove radius; alpha: notch radius")
     d_hole: float | None = sfield(None, unit="mm", min=0.0, help="hole: diameter of the transverse hole")
-    alpha_sigma: float | None = sfield(None, min=1.0, help="form factor of bending (hole, alpha; overrides the formula of a shoulder or groove)")
-    alpha_zd: float | None = sfield(None, min=1.0, help="form factor of tension (None = the bending one)")
-    alpha_tau: float | None = sfield(None, min=1.0, help="form factor of torsion (hole, alpha; overrides the formula)")
+    alpha_sigma: float | None = sfield(None, min=1.0, help="form factor of bending (alpha; overrides the formula of a shoulder, groove or hole; hole: for the net section)")
+    alpha_zd: float | None = sfield(None, min=1.0, help="form factor of tension (None = the bending one, hole: the formula)")
+    alpha_tau: float | None = sfield(None, min=1.0, help="form factor of torsion (alpha; overrides the formula; hole: for the net section)")
     beta_sigma: float | None = sfield(None, min=1.0, help="beta: notch factor of bending and tension at the diameter d")
     beta_tau: float | None = sfield(None, min=1.0, help="beta: notch factor of torsion at the diameter d")
     material: str = sfield("quenched_tempered", choices=("quenched_tempered", "structural", "none"),
@@ -105,10 +112,13 @@ class ShaftCalc(NeedsFields):
                 raise SchemaError(f"{n}: need D > d")
             a = form_factors(n, d, self.D, self.r)
             r = self.r
+        elif n == "hole":
+            a, r = hole_form_factors(self.d_hole / d), self.d_hole / 2
         else:
-            self._need("d_hole", "alpha_sigma", "alpha_tau") if n == "hole" else self._need("r", "alpha_sigma", "alpha_tau")
-            a, r = np.ones(3), self.d_hole / 2 if n == "hole" else self.r
-        for i, v in ((1, self.alpha_sigma), (0, self.alpha_zd or self.alpha_sigma), (2, self.alpha_tau)):
+            self._need("r", "alpha_sigma", "alpha_tau")
+            a, r = np.ones(3), self.r
+        zd = self.alpha_zd or (None if n == "hole" else self.alpha_sigma)       # a hole: tension is well above bending
+        for i, v in ((1, self.alpha_sigma), (0, zd), (2, self.alpha_tau)):
             if v is not None:
                 a[i] = v
         return a, r
@@ -125,9 +135,18 @@ class ShaftCalc(NeedsFields):
         q = di / d
         A, Wb = math.pi / 4 * d * d * (1 - q * q), math.pi / 32 * d ** 3 * (1 - q ** 4)
         W = np.array([A, Wb, 2 * Wb])
+        res, warns = {}, []
+        if n == "hole":                                 # net section: the strip d_0 wide over the diameter is missing
+            self._need("d_hole")
+            u, dW = self.d_hole / d, self.d_hole * (d ** 3 - di ** 3) / (6 * d)
+            W = W - [self.d_hole * (d - di), dW, dW]
+            if u >= 1 or W.min() <= 0:
+                raise SchemaError(f"d_hole = {self.d_hole:g} mm leaves no net section of the shaft d = {d:g} mm")
+            if u > 0.3:
+                warns.append(f"d_hole / d = {u:.3g}: the alpha formulas of DIN 743-2 for a transverse hole end at 0.3")
+            res.update({"A_net": W[0], "W_b_net": W[1], "W_t_net": W[2]})
         sm = np.array([self.F_m, self.Mb_m, self.T_m]) / W
         sa = np.array([self.F_a, self.Mb_a, self.T_a]) / W
-        res, warns = {}, []
         alpha = np.ones(3)
         if n in ("plain", "beta"):
             beta = np.ones(3) if n == "plain" else np.array([*[self._req("beta_sigma")] * 2, self._req("beta_tau")])
@@ -188,6 +207,7 @@ class ShaftCalc(NeedsFields):
                     "S_D": S_D, "S_F": S_F})
         units = {k: "MPa" for k in res if k.startswith(("sigma", "tau", "R_"))}
         units.update({"G_sigma": "1/mm", "G_tau": "1/mm", "S_D": "-", "S_F": "-"})
+        units.update({k: u_ for k, u_ in (("A_net", "mm^2"), ("W_b_net", "mm^3"), ("W_t_net", "mm^3")) if k in res})
         units.update({k: "-" for k in res if k not in units})
         # self-check: each permissible amplitude lies on the boundary of the Haigh diagram of the part
         checks = []
@@ -204,7 +224,8 @@ class ShaftCalc(NeedsFields):
         if n in TESTED:
             warns.append("key seat / interference fit: the notch factors are test values of DIN 743-2 for d_BK = 40 mm")
         return {"results": res, "units": units, "warnings": warns, "checks": rows, "self_check": checks,
-                "method": ["sigma = F / A, M_b / W_b, T / W_t (W_b = pi d^3 / 32 (1 - (d_i/d)^4), W_t = 2 W_b)",
+                "method": ["sigma = F / A, M_b / W_b, T / W_t (W_b = pi d^3 / 32 (1 - (d_i/d)^4), W_t = 2 W_b); transverse hole: "
+                           "net section A - d_0 (d - d_i), W_b and W_t less d_0 (d^3 - d_i^3) / (6 d)",
                            "beta = alpha / n, n = 1 + sqrt(G' mm) 10^-(0.33 + sigma_S(d) / 712 MPa) (DIN 743-2); key seat "
                            "and interference fit beta(d_BK = 40) converted with K3(d_BK) / K3(d)",
                            "K = (beta / K2(d) + 1 / K_F - 1) / K_V, K_F,sigma = 1 - 0.22 lg Rz (lg(sigma_B(d) / 20) - 1), "
@@ -219,8 +240,8 @@ class ShaftCalc(NeedsFields):
                 "validity": {"theory": "DIN 743 (2012), infinite life (no Zeitfestigkeit), nominal stresses of a round "
                                        "shaft, one notch per section, steel; d_eff = d unless given",
                              "simplifications": "shoulder alpha and G' reproduce DIN 743 Beiblatt 1 and Decker / ZN743; the "
-                                                "groove formulas are not verified against a published example; transverse hole "
-                                                "and other notches need alpha; K1 only for quenched and tempered and "
+                                                "groove formulas are not verified against a published example; the hole "
+                                                "in the direction of the bending load; other notches need alpha; K1 only for quenched and tempered and "
                                                 "structural steels; no shoulder with an undercut"}}
 
     def _req(self, name):

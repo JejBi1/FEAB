@@ -50,6 +50,10 @@ def test_a_transverse_load_takes_the_larger_embedding():
     """N16: two layers, one inner interface, roughness 10-40: 3 + 2 x 3 + 2 = 11 um axially, 3 + 2 x 4.5 + 2.5 = 14.5 with shear."""
     assert joint()["results"]["f_Z"] == pytest.approx(0.011)
     assert joint(F_Q=3000.0)["results"]["f_Z"] == pytest.approx(0.0145)
+    # the whole table of VDI 2230 (schweizer-fn.de, read 22. 12. 2026): thread, bearing face, interface in um
+    from feab.analytic.bolt_vdi2230 import EMBEDDING, EMBEDDING_SHEAR
+    assert EMBEDDING == {"<10": (3, 2.5, 1.5), "10-40": (3, 3, 2), "40-160": (3, 4, 3)}
+    assert EMBEDDING_SHEAR == {"<10": (3, 3, 2), "10-40": (3, 4.5, 2.5), "40-160": (3, 6.5, 3.5)}
 
 
 # ---------------------------------------------------------------------------------------------------- beams, columns, curved bars

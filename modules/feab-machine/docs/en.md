@@ -649,7 +649,8 @@ interference fit, a notch with a given form factor, or given notch factors.
 ### Method
 The three components tension-compression (zd), bending (b) and torsion (t) are computed side by side [1, 2]:
 - Nominal stresses: sigma_zd = F / A, sigma_b = M_b / W_b, tau_t = T / W_t, W_b = pi d^3 / 32 (1 - (d_i / d)^4), W_t = 2 W_b;
-  mean and amplitude separately.
+  mean and amplitude separately. At a transverse hole the net section [9]: A - d_0 (d - d_i), W_b and W_t each less
+  d_0 (d^3 - d_i^3) / (6 d), so for a solid shaft W_b = pi d^3 / 32 - d_0 d^2 / 6.
 - Size of the material: sigma_B(d) = K1(d_eff) R_m, sigma_S(d) = K1(d_eff) R_e, the fatigue strengths of the material
   sigma_W(d) = K1 sigma_W(d_B). K1 for quenched and tempered steel: 1 up to 16 mm, R_m 1 - 0.26 lg(d_eff / 16 mm), R_e
   1 - 0.34 lg(d_eff / 16 mm) (new in the 2012 edition [8]) up to 300 mm.
@@ -662,7 +663,9 @@ The three components tension-compression (zd), bending (b) and torsion (t) are c
   - Groove: tension (0.22, 2.74), bending (0.2, 5.5), torsion (0.7, 20.6), c = 0.
   - Relative stress gradient G' = 2.3 (1 + phi) / r (shoulder; groove 2.0), torsion 1.15 / r (groove 1.0),
     phi = 1 / (4 sqrt(t / r) + 2) for t / d <= 0.25 or D / d <= 1.5, else 0.
-  - Transverse hole and a notch with a given alpha: alpha given, G' = 2.3 / r and 1.15 / r (hole: r = d_0 / 2).
+  - Transverse hole (r = d_0 / 2, u = d_0 / d up to 0.3) [9]: alpha = 3 - u in tension, 3 + 1.4 u - 2.8 sqrt(u) in bending,
+    2.023 - 1.125 sqrt(u) in torsion, all for the stresses of the net section; G' = 2.3 / r and 1.15 / r.
+  - Notch with a given alpha: G' = 2.3 / r and 1.15 / r.
 - Key seat and interference fit: test values at d_BK = 40 mm [2]: key seat beta_sigma = 3 (sigma_B(d) / 1000 MPa)^0.38,
   beta_tau = 0.56 beta_sigma + 0.1; interference fit beta_sigma = 2.7 (sigma_B(d) / 1000 MPa)^0.43, beta_tau = 0.65
   beta_sigma; converted to d by beta(d) = beta(d_BK) K3(d_BK) / K3(d), K3(d) = 1 - 0.2 lg beta(d_BK) lg(d / 7.5 mm) / lg 20.
@@ -686,12 +689,12 @@ model; the notch factor from alpha and G' covers shoulders and grooves of any si
 
 ### Internal procedure
 - `feab_machine/shaft_din743.py`, `ShaftCalc`; the components are numpy arrays (zd, b, t).
-- `alpha_sigma`, `alpha_zd`, `alpha_tau` override the formula values of a shoulder or groove (a value from a chart or an
+- `alpha_sigma`, `alpha_zd`, `alpha_tau` override the formula values of a shoulder, groove or hole (a value from a chart or an
   FE analysis); the geometry then gives only G'.
 - A mean stress beyond the yield line of the part (sigma_ADK <= 0) is refused.
 - Rows: `fatigue` S_min <= S_D, `yield` S_min <= S_F (utilization S_min / S).
 - Warnings: estimated fatigue strengths, K_V taken as given, test values of key seat and interference fit, D / d > 2 or
-  r / d < 0.02 (range of the alpha formulas).
+  r / d < 0.02 and d_0 / d > 0.3 (range of the alpha formulas).
 - Not included: finite life (Zeitfestigkeit), notch superposition (shoulder with an undercut), case-hardened and nitrided
   steels' own K1 curves (give the strengths of the part and `material = none`), the d_eff of hollow blanks (give `d_eff`).
 
@@ -716,9 +719,11 @@ min(sigma_WK - psi sigma_m, sigma_FK - sigma_m) - sigma_ADK = 0 at the limit mea
 - Load case 2 by hand; the yield branch of load case 2 (torsion) and of load case 1; sigma_FK = K1(R_e) 1.2 1.05 R_e;
   S_F by hand.
 - The shoulder formulas by hand; groove alpha > shoulder alpha, a larger fillet lowers alpha; G' of the hole.
+- Transverse hole: the net section by hand (solid, hollow), the bending modulus against a numerical integration of the
+  section, alpha at the ends of the chart of [9] (u = 0.3: 2.70 / 1.89 / 1.41).
 - Key seat beta(d_BK) and its K3 conversion; plain shaft K = 1 / K2; K2F of the solid, hollow and hardened shaft
   (tables 3 and 4 of [1]: 1.2 / 1.1 / 1.1 bending, 1.2 / 1.0 / 1.1 torsion, hollow and hardened 1.0), gamma_F = 1 when hardened.
-- Refusals: missing D, d_i >= d, R_e >= R_m, hole without alpha, beta without values, load case 3, mean stress above the yield.
+- Refusals: missing D, d_i >= d, R_e >= R_m, hole without d_0 or too large, beta without values, load case 3, mean stress above the yield.
 
 ### Sources
 1. DIN 743-1:2012-12 Tragfähigkeitsberechnung von Wellen und Achsen - Teil 1: Grundlagen. Beuth, Berlin.
@@ -740,6 +745,9 @@ min(sigma_WK - psi sigma_m, sigma_FK - sigma_m) - sigma_ADK = 0 at the limit mea
    (values as quoted from the text).
 8. MESYS AG: Calculation Basis DIN 743, mesys.ch/doc/DIN743_CalculationBasis.pdf (K1 table of the 2012 edition, load
    cases); foreword of DIN 743-2:2012 ("the decrease ... for the yield strength of tempering steels has been added").
+9. S. Voigt: Übung Maschinenelemente, Achsen und Wellen: Tragfähigkeitsnachweis nach DIN 743, Hochschule Anhalt, sheet 24
+   (hs-anhalt.de, read 22. 12. 2026): alpha formulas and chart of the transverse hole, nominal bending stress of the net
+   section. The net moduli of tension and torsion follow the same way (not printed there).
 
 ## critical_speed
 
