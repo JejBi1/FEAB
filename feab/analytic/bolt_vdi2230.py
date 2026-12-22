@@ -22,7 +22,7 @@ from feab.analytic import fasteners as fs
 from feab.analytic.checks import Row, check_item
 from feab.model.schema import SchemaError, field
 
-EMBEDDING = {"<10": (3.0, 2.5, 1.5), "10-40": (3.0, 3.0, 2.0), "40-160": (3.0, 4.0, 3.0)}  # um: thread, bearing face, interface
+EMBEDDING = {"<10": (3.0, 2.5, 1.5), "10-40": (3.0, 3.0, 2.0), "40-160": (3.0, 4.0, 3.0)}  # um: thread, bearing face, interface (table 5)
 # the same with a transverse load on the joint (the column "tension / compression and bending with shear" of the table)
 EMBEDDING_SHEAR = {"<10": (3.0, 3.0, 2.0), "10-40": (3.0, 4.5, 2.5), "40-160": (3.0, 6.5, 3.5)}
 K_TAU = 0.5                       # reduction of the torsional stress in service (VDI 2230, R8)

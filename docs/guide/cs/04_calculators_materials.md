@@ -134,7 +134,8 @@ Příklad: **ČSN 12 050.1** = C45 normalizačně žíhaná, **ČSN 12 050.6** =
   minimální hodnoty ekvivalentní jakosti podle EN (EN 10025, EN 10083, EN 10088 ...) pro uvedený rozměr.
 - Mnoho hodnot ČSN je pro výkovky velkých průřezů (d ≤ 150 až 800 mm), proto jsou nižší než u malých tyčí. Rozměr je
   v tabulce stavů a ve zdroji.
-- E, ν, ρ, α, λ, c<sub>p</sub> jsou hodnoty stejného druhu oceli z knihovny (zdroj to uvádí).
+- E, ν, ρ, α, λ, c<sub>p</sub> jsou hodnoty stejného druhu oceli z knihovny; manganová (Hadfieldova), feritická
+  chromová litá a dvoufázová ocel mají vlastní hodnoty (zdroj to uvádí).
 - Hodnoty pocházejí z veřejných zdrojů (náhledy materiálových listů ČSN 42, výňatky ze Strojnických tabulek, listy
   výrobců a dodavatelů, skripta VUT, ČVUT, ŽU). Pro posudek je ověřte v materiálovém listu nebo v atestu dodavatele.
 - Jakosti, pro které se nepodařilo dohledat zaručené minimum (jen typické hodnoty, nebo jen maximum po žíhání naměkko,

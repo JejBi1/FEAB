@@ -15,6 +15,7 @@ Beiblatt 1:2000-10, examples 4.1 and 4.3. The rest by hand from the DIN 743 form
 """
 import math
 
+import numpy as np
 import pytest
 
 import feab_machine.shaft_din743  # noqa: F401
@@ -86,6 +87,29 @@ def test_form_factors_and_gradient():
     assert r["alpha_b"] == pytest.approx(form_factors("shoulder", 50.0, 60.0, 3.0)[1])
     r = run(d=40.0, notch="hole", d_hole=4.0, alpha_sigma=2.6, alpha_tau=1.8, Rm=800.0, Re=600.0, Mb_a=2e5)["results"]
     assert r["G_sigma"] == pytest.approx(2.3 / 2.0) and r["G_tau"] == pytest.approx(1.15 / 2.0)
+
+
+def test_transverse_hole_net_section():
+    """DIN 743-2 (Hochschule Anhalt, Übung Achsen und Wellen, sheet 24): alpha = A + B u + C sqrt(u), u = 2 r / d, with
+    sigma_bn = M_b / (pi d^3 / 32 - r d^2 / 3); the gross section was used before."""
+    f = dict(d=40.0, notch="hole", d_hole=8.0, Rm=800.0, Re=600.0, Mb_a=2e5, T_a=1e5, F_a=1e4)
+    r = run(**f)["results"]
+    assert r["sigma_b_a"] == pytest.approx(2e5 / (math.pi / 32 * 40 ** 3 - 4 * 40 ** 2 / 3), rel=1e-12)
+    assert r["sigma_zd_a"] == pytest.approx(1e4 / (math.pi / 4 * 40 ** 2 - 8 * 40), rel=1e-12)
+    assert r["tau_t_a"] == pytest.approx(1e5 / (math.pi / 16 * 40 ** 3 - 4 * 40 ** 2 / 3), rel=1e-12)
+    assert (r["alpha_zd"], r["alpha_b"], r["alpha_t"]) == pytest.approx((2.8, 3 + 0.28 - 2.8 * 0.2 ** 0.5, 2.023 - 1.125 * 0.2 ** 0.5))
+    chart = run(**{**f, "d_hole": 12.0})["results"]                # read at the right end of the chart of the sheet
+    assert (chart["alpha_zd"], chart["alpha_b"], chart["alpha_t"]) == pytest.approx((2.7, 1.9, 1.42), abs=0.02)
+    # hollow: the bending modulus by a numerical integration over the height (strips less the hole)
+    z = (np.arange(200000) + 0.5) / 200000 * 20.0
+    w = 2 * np.sqrt(400 - z * z) - 2 * np.sqrt(np.maximum(100 - z * z, 0)) - 8.0 * (z > 10)
+    h = run(**{**f, "d_i": 20.0})["results"]
+    assert h["W_b_net"] == pytest.approx(2 * float((w * z * z).sum()) * 1e-4 / 20.0, rel=5e-3)
+    given = run(**{**f, "alpha_sigma": 2.0})["results"]            # a given bending factor does not lower the one of tension
+    assert given["alpha_b"] == 2.0 and given["alpha_zd"] == pytest.approx(2.8)
+    assert any("0.3" in w_ for w_ in run(**{**f, "d_hole": 16.0})["warnings"])
+    with pytest.raises(SchemaError):
+        calculate("shaft", {**f, "d_hole": 30.0})
 
 
 def test_key_seat_and_plain():

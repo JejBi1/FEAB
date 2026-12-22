@@ -415,7 +415,7 @@ VDI 2230 Part 1:2015 [1], concentric clamping and loading:
 - Assembly preload F_M,zul = A_0 nu R_p0.2 / sqrt(1 + 3 [3/2 d_2/d_0 (P / (pi d_2) + 1.155 mu_G)]^2);
   torque M_A = F_M (0.16 P + 0.58 d_2 mu_G + mu_K D_Km / 2), D_Km = (d_W + d_h) / 2.
 - f_Z of the table by roughness: thread + bearing faces + inner interfaces; with a transverse load F_Q the larger values of
-  the table (roughness 10 to 40 um: 3 + 2 x 4.5 + 2.5 um instead of 3 + 2 x 3 + 2). (values from memory, not verified in the standard)
+  the table (roughness 10 to 40 um: 3 + 2 x 4.5 + 2.5 um instead of 3 + 2 x 3 + 2). (All values of the table checked against [15].)
 - Embedding F_Z = f_Z / (delta_S + delta_P). Thermal preload change for every temperature case:
   dF_Vth = (alpha_S dT_S l_K - sum alpha_i t_i dT_P) / (delta_S + delta_P), positive = loss.
 - Residual clamp force F_KR,min = F_M,max / alpha_A - F_PA - F_Z - dF_Vth (largest loss); F_S,max = F_M,max + F_SA + largest gain.
@@ -505,7 +505,8 @@ VDI 2230 Part 1:2015 [1], concentric clamping and loading:
 - Defaults from the tables (see `fastener_data`): pitch ISO 261, d_W of the head / nut, d_h ISO 273 medium.
 - D_A not given: y = D_A,Gr / d_W is solved as a self-consistent fixed point (wide plate). This is not a VDI rule; the result says so in `validity`.
 - `d_W_nut` None with a tapped joint: the ESV cone goes into the threaded part (w = 2); a value makes the end face a bearing face, as in VDI annex B1.
-- Embedding table (um): roughness < 10, 10-40, 40-160 gives thread 3, 3, 3; bearing face 2.5, 3, 4; interface 1.5, 2, 3.
+- Embedding table (um): roughness < 10, 10-40, 40-160 gives thread 3, 3, 3; bearing face 2.5, 3, 4; interface 1.5, 2, 3;
+  with a transverse load 3, 3, 3; 3, 4.5, 6.5; 2, 2.5, 3.5.
 - Load introduction factor n: give exactly one of `n` (0 ... 1), `load_introduction_table` (joint type SV1 ... SV6, h,
   l_A >= 0, a_k >= 0 in mm) or `load_introduction = "classic"` (n = 1). With none of them, the input is refused (no default).
   The result gives `n`, `n_origin` (input, table with the type, h, l_A/h, a_k/h, the clipping and the four corner values,
@@ -595,6 +596,8 @@ for a given torque M_A(F_M,max) equals the torque (1e-12).
     The 2012 edition was not read; that it has the same rule is not verified.
 14. ISO/TR 16224:2012 Technical aspects of nut design (abstract read: https://knowledge.bsigroup.com/products/technical-aspects-of-nut-design;
     text not read). VDI 2230-1:2015, 5.5.5 about standard nuts: no public quotation found, not verified.
+15. schweizer-fn.de, Schraubenverbindung (https://www.schweizer-fn.de/maschinenelemente/schraube/schraubenverbindung.php): the whole embedding table quoted from VDI 2230;
+    dswerk.de/schraubenverbindungen-vdi-2230 quotes the row below 10 um as table 5 of VDI 2230-1:2015 (22. 12. 2026).
 
 ## bolt_group
 

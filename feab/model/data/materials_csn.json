@@ -3,6 +3,41 @@
   "groups_after": {
     "Tool steel": "Stainless steel"
   },
+  "physical_sets": {
+    "Hadfield": {
+      "props": {
+        "E": 190000,
+        "nu": 0.3,
+        "rho": 7.9e-09,
+        "alpha": 1.82e-05,
+        "k": 13,
+        "cp": 500
+      },
+      "source": "austenitic manganese steel 1.3401 X120Mn12: data sheet BÖHLER K700 (20 degC, alpha 20-100 degC); nu typical"
+    },
+    "Cr ferritic cast": {
+      "props": {
+        "E": 200000,
+        "nu": 0.28,
+        "rho": 7.6e-09,
+        "alpha": 1e-05,
+        "k": 18,
+        "cp": 490
+      },
+      "source": "ferritic heat resisting chromium cast steel, values of 1.4740 GX40CrSi17: makeitfrom.com (range of alpha not stated; rho 7.7 for 17 % Cr and 7.6 for 24 % Cr: steelnumber.com)"
+    },
+    "duplex": {
+      "props": {
+        "E": 200000,
+        "nu": 0.3,
+        "rho": 7.8e-09,
+        "alpha": 1.3e-05,
+        "k": 15,
+        "cp": 500
+      },
+      "source": "austenitic-ferritic stainless steel, values of 1.4462: data sheet Outokumpu Forta (20 degC, alpha 20-100 degC); nu typical"
+    }
+  },
   "state_codes": {
     ".0": {
       "cs": "tepelně nezpracováno (stav po tváření za tepla)",
@@ -4835,10 +4870,10 @@
     {
       "csn": "17 618",
       "group": "Engineering steel",
-      "physical": "1.4301",
+      "physical": "Hadfield",
       "standards": {
         "EN": "X120Mn12",
-        "W.Nr.": "1.3401 (neověřeno ze staženého zdroje)",
+        "W.Nr.": "1.3401",
         "DIN (old)": "X120Mn12",
         "ASTM / AISI": "(ASTM A128, neověřeno)"
       },
@@ -7208,7 +7243,7 @@
     {
       "csn": "42 2904",
       "group": "Cast iron and cast steel",
-      "physical": "1.4301",
+      "physical": "1.4021",
       "standards": {},
       "kind": "cast steel, stainless",
       "use": {
@@ -7268,7 +7303,7 @@
     {
       "csn": "42 2905",
       "group": "Cast iron and cast steel",
-      "physical": "1.4301",
+      "physical": "1.4021",
       "standards": {},
       "kind": "cast steel, stainless",
       "use": {
@@ -7329,7 +7364,7 @@
     {
       "csn": "42 2906",
       "group": "Cast iron and cast steel",
-      "physical": "1.4301",
+      "physical": "1.4021",
       "standards": {
         "EN": "GX20Cr14 (≈)",
         "W.Nr.": "1.4027",
@@ -7414,7 +7449,7 @@
     {
       "csn": "42 2911",
       "group": "Cast iron and cast steel",
-      "physical": "1.4301",
+      "physical": "Cr ferritic cast",
       "standards": {
         "EN": "GX40CrSi17 (≈)",
         "W.Nr.": "1.4740"
@@ -7458,7 +7493,7 @@
     {
       "csn": "42 2912",
       "group": "Cast iron and cast steel",
-      "physical": "1.4301",
+      "physical": "Cr ferritic cast",
       "standards": {},
       "kind": "cast steel, high-alloy (heat/wear resistant)",
       "use": {
@@ -7496,7 +7531,7 @@
     {
       "csn": "42 2913",
       "group": "Cast iron and cast steel",
-      "physical": "1.4301",
+      "physical": "Cr ferritic cast",
       "standards": {
         "EN": "GX40CrSi23 (≈)",
         "W.Nr.": "1.4745"
@@ -7538,7 +7573,7 @@
     {
       "csn": "42 2914",
       "group": "Cast iron and cast steel",
-      "physical": "1.4301",
+      "physical": "Cr ferritic cast",
       "standards": {},
       "kind": "cast steel, high-alloy (heat/wear resistant)",
       "use": {
@@ -7576,7 +7611,7 @@
     {
       "csn": "42 2916",
       "group": "Cast iron and cast steel",
-      "physical": "1.4301",
+      "physical": "1.4021",
       "standards": {},
       "kind": "cast steel, stainless",
       "use": {
@@ -7617,7 +7652,7 @@
     {
       "csn": "42 2917",
       "group": "Cast iron and cast steel",
-      "physical": "1.4301",
+      "physical": "1.4021",
       "standards": {},
       "kind": "cast steel, stainless",
       "use": {
@@ -7657,7 +7692,7 @@
     {
       "csn": "42 2920",
       "group": "Cast iron and cast steel",
-      "physical": "1.4301",
+      "physical": "Hadfield",
       "standards": {},
       "kind": "cast steel, high-alloy (heat/wear resistant)",
       "use": {
@@ -7698,7 +7733,7 @@
     {
       "csn": "42 2921",
       "group": "Cast iron and cast steel",
-      "physical": "1.4301",
+      "physical": "Hadfield",
       "standards": {},
       "kind": "cast steel, high-alloy (heat/wear resistant)",
       "use": {
@@ -7969,7 +8004,7 @@
     {
       "csn": "42 2938",
       "group": "Cast iron and cast steel",
-      "physical": "1.4301",
+      "physical": "duplex",
       "standards": {},
       "kind": "cast steel, stainless",
       "use": {
@@ -8134,7 +8169,7 @@
     {
       "csn": "42 2943",
       "group": "Cast iron and cast steel",
-      "physical": "1.4301",
+      "physical": "duplex",
       "standards": {},
       "kind": "cast steel, stainless",
       "use": {
@@ -8376,7 +8411,7 @@
     {
       "csn": "42 2953",
       "group": "Cast iron and cast steel",
-      "physical": "1.4301",
+      "physical": "duplex",
       "standards": {},
       "kind": "cast steel, stainless",
       "use": {

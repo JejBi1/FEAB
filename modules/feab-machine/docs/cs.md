@@ -648,7 +648,8 @@ tvarovým součinitelem nebo zadané vrubové součinitele.
 ### Metoda
 Tři složky tah-tlak (zd), ohyb (b) a krut (t) se počítají vedle sebe [1, 2]:
 - Jmenovitá napětí: sigma_zd = F / A, sigma_b = M_b / W_b, tau_t = T / W_t, W_b = pi d^3 / 32 (1 - (d_i / d)^4), W_t = 2 W_b;
-  střední hodnota a amplituda zvlášť.
+  střední hodnota a amplituda zvlášť. U příčného otvoru oslabený průřez [9]: A - d_0 (d - d_i), W_b i W_t menší o
+  d_0 (d^3 - d_i^3) / (6 d), u plné hřídele tedy W_b = pi d^3 / 32 - d_0 d^2 / 6.
 - Velikost materiálu: sigma_B(d) = K1(d_eff) R_m, sigma_S(d) = K1(d_eff) R_e, meze únavy materiálu
   sigma_W(d) = K1 sigma_W(d_B). K1 pro zušlechtěnou ocel: 1 do 16 mm, R_m 1 - 0,26 lg(d_eff / 16 mm), R_e
   1 - 0,34 lg(d_eff / 16 mm) (nové ve vydání 2012 [8]) do 300 mm.
@@ -661,7 +662,9 @@ Tři složky tah-tlak (zd), ohyb (b) a krut (t) se počítají vedle sebe [1, 2]
   - Drážka: tah (0,22; 2,74), ohyb (0,2; 5,5), krut (0,7; 20,6), c = 0.
   - Poměrný spád napětí G' = 2,3 (1 + phi) / r (osazení; drážka 2,0), krut 1,15 / r (drážka 1,0),
     phi = 1 / (4 sqrt(t / r) + 2) pro t / d <= 0,25 nebo D / d <= 1,5, jinak 0.
-  - Příčný otvor a vrub se zadaným alfa: alfa zadané, G' = 2,3 / r a 1,15 / r (otvor: r = d_0 / 2).
+  - Příčný otvor (r = d_0 / 2, u = d_0 / d do 0,3) [9]: alfa = 3 - u v tahu, 3 + 1,4 u - 2,8 sqrt(u) v ohybu,
+    2,023 - 1,125 sqrt(u) v krutu, vše pro napětí oslabeného průřezu; G' = 2,3 / r a 1,15 / r.
+  - Vrub se zadaným alfa: G' = 2,3 / r a 1,15 / r.
 - Drážka pro pero a nalisování: zkušební hodnoty při d_BK = 40 mm [2]: pero beta_sigma = 3 (sigma_B(d) / 1000 MPa)^0,38,
   beta_tau = 0,56 beta_sigma + 0,1; nalisování beta_sigma = 2,7 (sigma_B(d) / 1000 MPa)^0,43, beta_tau = 0,65 beta_sigma;
   přepočet na d: beta(d) = beta(d_BK) K3(d_BK) / K3(d), K3(d) = 1 - 0,2 lg beta(d_BK) lg(d / 7,5 mm) / lg 20.
@@ -685,12 +688,12 @@ vrubový součinitel z alfa a G' pokryje osazení a drážky libovolné velikost
 
 ### Vnitřní postup
 - `feab_machine/shaft_din743.py`, `ShaftCalc`; složky jsou pole numpy (zd, b, t).
-- `alpha_sigma`, `alpha_zd`, `alpha_tau` nahradí hodnoty ze vzorců osazení nebo drážky (hodnota z grafu nebo z MKP);
+- `alpha_sigma`, `alpha_zd`, `alpha_tau` nahradí hodnoty ze vzorců osazení, drážky nebo otvoru (hodnota z grafu nebo z MKP);
   geometrie pak dává jen G'.
 - Střední napětí za přímkou kluzu součásti (sigma_ADK <= 0) kalkulačka odmítne.
 - Řádky: `fatigue` S_min <= S_D, `yield` S_min <= S_F (využití S_min / S).
 - Varování: odhadnuté meze únavy, K_V převzaté jak je zadané, zkušební hodnoty pera a nalisování, D / d > 2 nebo
-  r / d < 0,02 (rozsah vzorců alfa).
+  r / d < 0,02 a d_0 / d > 0,3 (rozsah vzorců alfa).
 - Nezahrnuto: časovaná pevnost, skládání vrubů (osazení se zápichem), vlastní křivky K1 cementačních a nitridačních
   ocelí (zadejte pevnosti dílu a `material = none`), d_eff dutých polotovarů (zadejte `d_eff`).
 
@@ -714,9 +717,11 @@ min(sigma_WK - psi sigma_m, sigma_FK - sigma_m) - sigma_ADK = 0 při mezním st�
   konstrukční oceli při d_eff = 122 mm.
 - Zatěžovací případ 2 ručně; větev kluzu v případu 2 (krut) a v případu 1; sigma_FK = K1(R_e) 1,2 1,05 R_e; S_F ručně.
 - Vzorce osazení ručně; alfa drážky > alfa osazení, větší zaoblení alfa snižuje; G' otvoru.
+- Příčný otvor: oslabený průřez ručně (plná i dutá hřídel), ohybový modul proti číselné integraci průřezu, alfa na konci
+  grafu v [9] (u = 0,3: 2,70 / 1,89 / 1,41).
 - beta(d_BK) drážky pro pero a přepočet K3; hladká hřídel K = 1 / K2; K2F plné, duté a povrchově zpevněné
   hřídele (tabulky 3 a 4 v [1]: ohyb 1,2 / 1,1 / 1,1, krut 1,2 / 1,0 / 1,1, dutá zpevněná 1,0), gamma_F = 1 při zpevnění.
-- Odmítnutí: chybí D, d_i >= d, R_e >= R_m, otvor bez alfa, beta bez hodnot, zatěžovací případ 3, střední napětí nad
+- Odmítnutí: chybí D, d_i >= d, R_e >= R_m, otvor bez d_0 nebo příliš velký, beta bez hodnot, zatěžovací případ 3, střední napětí nad
   mezí kluzu.
 
 ### Zdroje
@@ -739,6 +744,9 @@ min(sigma_WK - psi sigma_m, sigma_FK - sigma_m) - sigma_ADK = 0 při mezním st�
    (hodnoty podle citace textu).
 8. MESYS AG: Calculation Basis DIN 743, mesys.ch/doc/DIN743_CalculationBasis.pdf (tabulka K1 vydání 2012, zatěžovací
    případy); předmluva DIN 743-2:2012 (doplněn pokles K1 meze kluzu zušlechtěných ocelí).
+9. S. Voigt: Übung Maschinenelemente, Achsen und Wellen: Tragfähigkeitsnachweis nach DIN 743, Hochschule Anhalt, list 24
+   (hs-anhalt.de, čteno 22. 12. 2026): vzorce alfa a graf příčného otvoru, jmenovité napětí v ohybu z oslabeného
+   průřezu. Oslabené průřezy pro tah a krut jsou odvozeny stejně (v podkladu nejsou vytištěny).
 
 ## critical_speed
 

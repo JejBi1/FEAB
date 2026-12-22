@@ -415,7 +415,7 @@ VDI 2230 část 1:2015 [1], centrické sevření a zatížení:
 - Montážní předpětí F_M,zul = A_0 nu R_p0.2 / sqrt(1 + 3 [3/2 d_2/d_0 (P / (pi d_2) + 1,155 mu_G)]^2);
   moment M_A = F_M (0,16 P + 0,58 d_2 mu_G + mu_K D_Km / 2), D_Km = (d_W + d_h) / 2.
 - f_Z z tabulky podle drsnosti: závit + dosedací plochy + vnitřní styky; s příčným zatížením F_Q platí větší hodnoty
-  tabulky (drsnost 10 až 40 um: 3 + 2 x 4,5 + 2,5 um místo 3 + 2 x 3 + 2). (hodnoty zpaměti, neověřeno proti normě)
+  tabulky (drsnost 10 až 40 um: 3 + 2 x 4,5 + 2,5 um místo 3 + 2 x 3 + 2). (Všechny hodnoty tabulky ověřeny podle [15].)
 - Sedání F_Z = f_Z / (delta_S + delta_P). Teplotní změna předpětí pro každý teplotní stav:
   dF_Vth = (alpha_S dT_S l_K - suma alpha_i t_i dT_P) / (delta_S + delta_P), kladná = ztráta.
 - Zbytková svěrná síla F_KR,min = F_M,max / alpha_A - F_PA - F_Z - dF_Vth (největší ztráta); F_S,max = F_M,max + F_SA + největší nárůst.
@@ -503,7 +503,8 @@ VDI 2230 část 1:2015 [1], centrické sevření a zatížení:
 - Výchozí hodnoty z tabulek (viz `fastener_data`): stoupání ISO 261, d_W hlavy / matice, d_h ISO 273 střední.
 - D_A nezadáno: y = D_A,Gr / d_W se řeší jako samosouhlasný pevný bod (široká deska). To není pravidlo VDI; výsledek to uvádí ve `validity`.
 - `d_W_nut` None u spoje se závitem v díře: kužel ESV jde do dílu se závitem (w = 2); zadaná hodnota udělá z čela dosedací plochu jako v příloze B1 VDI.
-- Tabulka sedání (um): drsnost < 10, 10-40, 40-160 dává závit 3, 3, 3; dosedací plocha 2,5, 3, 4; spára 1,5, 2, 3.
+- Tabulka sedání (um): drsnost < 10, 10-40, 40-160 dává závit 3, 3, 3; dosedací plocha 2,5, 3, 4; spára 1,5, 2, 3;
+  s příčnou silou 3, 3, 3; 3, 4,5, 6,5; 2, 2,5, 3,5.
 - Součinitel zavedení síly n: zadejte právě jedno z `n` (0 ... 1), `load_introduction_table` (typ spoje SV1 ... SV6, h,
   l_A >= 0, a_k >= 0 v mm) nebo `load_introduction = "classic"` (n = 1). Bez nich program vstup odmítne (žádná výchozí hodnota).
   Výsledek uvádí `n`, `n_origin` (zadáno, tabulka s typem, h, l_A/h, a_k/h, oříznutím a čtyřmi rohovými hodnotami,
@@ -593,6 +594,8 @@ pro zadaný moment se M_A(F_M,max) rovná zadanému momentu (1e-12).
     Vydání 2012 nepřečteno; že má stejné pravidlo, není ověřeno.
 14. ISO/TR 16224:2012 Technical aspects of nut design (přečten abstrakt: https://knowledge.bsigroup.com/products/technical-aspects-of-nut-design;
     text nepřečten). VDI 2230-1:2015, 5.5.5 o normalizovaných maticích: veřejná citace nenalezena, neověřeno.
+15. schweizer-fn.de, Schraubenverbindung (https://www.schweizer-fn.de/maschinenelemente/schraube/schraubenverbindung.php): celá tabulka sedání citovaná z VDI 2230;
+    dswerk.de/schraubenverbindungen-vdi-2230 cituje řádek pod 10 um jako tabulku 5 z VDI 2230-1:2015 (22. 12. 2026).
 
 ## bolt_group
 
