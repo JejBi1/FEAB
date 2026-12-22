@@ -292,7 +292,7 @@ def test_bolt_without_preload_adds_no_case_and_other_analyses_refuse_it():
     p.analyses[0].connections[0].preload = None
     r = static.solve(build(p, m, p.analyses[0]))
     assert r.case_names == ["Tension"] and r.info["bolts"]["preload_case"] is None
-    a = dc.replace(p.analyses[0], type="fatigue")          # a post-processing type: no constraint elimination
+    a = dc.replace(p.analyses[0], type="arc_length")       # a type without the constraint elimination
     with pytest.raises(DiscretizationError, match="cannot take constraint equations"):
         build(p, m, a, require_support=False)
 

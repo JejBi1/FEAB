@@ -219,11 +219,6 @@ def test_links_that_need_one_discrete_model_are_refused_across_meshes(tmp_path):
     s.run("link_analysis", analysis="H", role="basis", source="Modal")
     with pytest.raises(CommandError, match="eigenvectors"):
         s.run("solve", analysis="H")
-    _tension(s, "Static", "default")
-    s.run("add_analysis", name="Fat", type="fatigue", mesh="fine")
-    s.run("link_analysis", analysis="Fat", role="source", source="Static")
-    with pytest.raises(CommandError, match="mesh of its source"):
-        s.run("solve", analysis="Fat")
 
 
 # ------------------------------------------------------------------------------------------------ GCI arithmetic

@@ -13,6 +13,7 @@ import json
 from PySide6.QtCore import QByteArray, QSize, Qt, QTimer
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget)
 
+from feab import modules
 from feab.app.session import CommandError
 from feab.model import SchemaError
 from feab.ui import calc_diagrams, i18n, theme
@@ -36,7 +37,7 @@ GROUPS: list[tuple[str, list[tuple[str, str, str]]]] = [
     ("Dynamics", [("natural_frequency", "Frequencies", "sine"), ("damping", "Damping", "damping"),
                   ("critical_speed", "Critical speed", "rotor")]),
     ("Machine parts", [("friction", "Friction", "friction"), ("helical_spring", "Springs", "spring"), ("shaft", "Shaft", "shaft"),
-                       ("rolling_bearing", "Bearings", "bearing"), ("fatigue_life", "Fatigue life", "sn")]),
+                       ("rolling_bearing", "Bearings", "bearing")]),
     ("Materials", [("hardness", "Hardness", "hardness")]),
 ]
 DIAGRAM_SIZE = QSize(400, 170)
@@ -44,9 +45,13 @@ REDRAW_MS = 250                     # the schematic follows the form this long a
 
 
 def ribbon_groups(kinds: dict) -> list[tuple[str, list[tuple[str, str, str]]]]:
-    """`GROUPS` of the registered calculators, the others in a group 'Other' (a calculator is never hidden)."""
-    listed = {k for _c, items in GROUPS for k, _l, _i in items}
-    out = [(c, [x for x in items if x[0] in kinds]) for c, items in GROUPS]
+    """`GROUPS` of the registered calculators with those of the optional modules, the others in a group 'Other' (a calculator is
+    never hidden)."""
+    groups = {c: list(items) for c, items in GROUPS}
+    for k, view in modules.calculators().items():
+        groups.setdefault(view.group, []).append((k, view.label, view.icon))
+    listed = {k for items in groups.values() for k, _l, _i in items}
+    out = [(c, [x for x in items if x[0] in kinds]) for c, items in groups.items()]
     rest = [(k, str(kinds[k].get("title") or k), "calc") for k in sorted(kinds) if k not in listed]
     return [g for g in out if g[1]] + ([("Other", rest)] if rest else [])
 

@@ -87,35 +87,6 @@ def test_dynamic_reactions_hold_the_loads_on_the_held_nodes():
     assert abs(total[0]) == pytest.approx(200) and r[0] == pytest.approx(-total[0], rel=0.02)
 
 
-def test_fatigue_takes_the_stress_of_each_material_at_an_interface(tmp_path):
-    """N6: aluminium against steel, heated: the damage comes from the own stress of the aluminium, not from the mean of both."""
-    from feab.kernel.recovery import von_mises
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 20, 10, 10], [20, 0, 0, 20, 10, 10]])
-    s.run("set_mesh", size=5.0)
-    s.run("add_material", name="Alu", E=70000.0, nu=0.33, alpha=23e-6, Rm=320.0, fatigue_SD=60.0, fatigue_ND=1e6, fatigue_k=6.0)
-    s.run("add_material", name="Steel", E=210000.0, nu=0.3, alpha=12e-6, Rm=1200.0, fatigue_SD=500.0, fatigue_ND=1e6, fatigue_k=6.0)
-    parts = s.run("mesh")["parts"]
-    s.run("assign_material", part=parts[0], material="Alu")
-    s.run("assign_material", part=parts[1], material="Steel")
-    s.run("add_analysis", name="A")
-    for i, n in enumerate("xyz"):
-        s.run("add_selection", name=n, plane={"point": [0, 0, 0], "normal": [float(i == j) for j in range(3)], "tol": 1e-6})
-        s.run("add_support", analysis="A", kind="displacement", selection=n, **{"u" + n: 0.0})
-    s.run("add_load", analysis="A", case="T", kind="uniform_temperature", T=80.0, T_ref=20.0)
-    s.run("add_analysis", name="F", type="fatigue", equivalent="signed_von_mises", mean_stress="none")
-    s.run("link_analysis", analysis="F", role="source", source="A")
-    s.run("add_load", analysis="F", case="C", kind="load_history", load_case="T", shape="sine", amplitude=1.0, mean=0.0, cycles=10,
-          duration=1.0)
-    s.run("solve", analysis="F")
-    m, res = s.mesh_object(), s.results("A")
-    alu = np.unique(m.tets[m.tet_part == 0])
-    own = von_mises(res.part_stress(0)[alu]).max()
-    assert own > 1.05 * res.vm[alu, 0].max()                                     # the interface governs, the mean is lower
-    assert s.results("F").summary()["cases"]["C"]["min_safety"] == pytest.approx(60.0 / own, rel=0.02)
-    s.close()
-
-
 # ---------------------------------------------------------------------------------------------------- session: faces, checks
 def test_replace_geometry_after_a_second_set_geometry(tmp_path):
     """D1: the faces were chosen on the second geometry; replacing it by the same one keeps them."""

@@ -127,8 +127,7 @@ def test_a_selection_that_is_not_in_the_project_is_kept_visible():
 
 
 def test_case_field_is_a_combo_of_the_cases_that_also_takes_a_new_name():
-    from feab.model.schema import features
-    form = SchemaForm(describe(features()["load_history"]), cases=["Down", "Side"])
+    form = SchemaForm({"properties": {"load_case": {"type": "string", "default": ""}}}, cases=["Down", "Side"])
     ed = form.field_editor("load_case")
     assert [ed.combo.itemText(i) for i in range(ed.combo.count())] == ["", "Down", "Side"] and ed.combo.currentText() == ""
     assert ed.combo.isEditable()                                          # the case may belong to the source analysis or be new

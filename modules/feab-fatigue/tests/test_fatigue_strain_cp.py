@@ -8,12 +8,12 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq, minimize, minimize_scalar
 
-from feab.analyses import _en
-from feab.analyses.fatigue import block_factors
-from feab.kernel import critical_plane as cpk
-from feab.kernel import strain_critical_plane as eck
-from feab.kernel import strain_life as enk
-from tests.test_fatigue import channel, fatigue, tension_session
+from feab_fatigue import en as _en
+from feab_fatigue.analysis import block_factors
+from feab_fatigue import critical_plane as cpk
+from feab_fatigue import strain_critical_plane as eck
+from feab_fatigue import strain_life as enk
+from test_fatigue import channel, fatigue, tension_session
 
 E, NU = 210000.0, 0.3
 SF, B, EF, C = 1000.0, -0.1, 0.5, -0.6

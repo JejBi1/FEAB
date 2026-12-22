@@ -15,19 +15,19 @@ Link role `source`:
   stress (the process has zero mean).
 
   Options of the load history mode:
-  - `equivalent` critical_plane: multiaxial critical-plane method (`feab.kernel.critical_plane`): Findley
+  - `equivalent` critical_plane: multiaxial critical-plane method (`feab_fatigue.critical_plane`): Findley
     (`cp_criterion` findley, k from `cp_ratio` s = f_-1 / t_-1) or the normal stress on the plane (`cp_criterion`
     normal, with the mean-stress correction); plane search over `cp_planes` normals of a hemisphere + refinement; the
     shear is projected onto `cp_directions` directions of the plane. Extra fields: the critical plane normal plane_nx,
     plane_ny, plane_nz.
-  - `life_model` strain_life: epsilon-N (`feab.kernel.strain_life`) on the equivalent stress history: notch rule
+  - `life_model` strain_life: epsilon-N (`feab_fatigue.strain_life`) on the equivalent stress history: notch rule
     `notch` (neuber, glinka, none) with the cyclic Ramberg-Osgood curve, Coffin-Manson-Basquin with the mean-stress
     correction `en_mean_stress` (swt, morrow, none); material parameters en_* (or an ESTIMATE by the uniform material law,
     `en_estimate`). The field amplitude_MPa is replaced by strain_amplitude (local strain amplitude).
     `sequence_memory` 1 (default): the local notch stress-strain path along the turning points with Masing branches and
     the memory rule, every closed loop takes its own local mean stress; 0: every rainflow cycle on its own (as before).
   - `equivalent` critical_plane with `life_model` strain_life and `cp_criterion` fatemi_socie or brown_miller: the
-    strain-based critical-plane criteria (`feab.kernel.strain_critical_plane`): local strain tensor from the notch rule
+    strain-based critical-plane criteria (`feab_fatigue.strain_critical_plane`): local strain tensor from the notch rule
     on the equivalent von Mises amplitude (proportional assumption, J2 plastic strain), plane of the largest shear
     strain amplitude, Fatemi-Socie or Brown-Miller life equation; extra material fields en_tau_f, en_b0, en_gamma_f,
     en_c0 (missing = ESTIMATE from the axial parameters), en_k_fs, en_sigma_y, en_bm_s. strain_amplitude = the
@@ -44,7 +44,7 @@ import time
 
 import numpy as np
 
-from feab.analyses import _sn
+from feab_fatigue import sn as _sn
 from feab.discrete import DiscreteModel
 from feab.post import FatigueResults
 
@@ -53,6 +53,8 @@ INPUTS = {"source": "static | random_vibration"}
 EXCITATIONS = frozenset({"load_history"})
 REQUIRES_SUPPORT = False
 MATERIAL_DATA = True            # the session copies the material fields (S-N curves, Rm, Re) into dm.info["material_data"]
+GROUP = ("fatigue", "Fatigue")
+NO_LOADS = True
 TEMPERATURE_OWN = True          # Re(T), Rm(T) at the node temperatures of the source (`_source_temperatures`)
 SETTINGS: dict[str, float | str | None] = {"blocks": 1e6, "closed_blocks": 1.0, "equivalent": "signed_von_mises",
                                            "mean_stress": "goodman", "refine": 1.0, "marin": 1.0, "exposure_s": 0.0,
@@ -180,7 +182,7 @@ def _split_sides(dm: DiscreteModel, node: np.ndarray, mat: np.ndarray) -> tuple[
 
 def _sign_warning(F, S, eq, cname: str) -> str | None:
     """A combined history whose signed equivalent stress loses a part of its range (a shear reversal under several cases)."""
-    from feab.kernel import rainflow as rf
+    from feab_fatigue import rainflow as rf
     own, full = np.zeros(len(S)), np.zeros(len(S))
     rf.range_loss(F, S, eq, own, full)
     bad = (own < 0.9 * full) & (full > 0.2 * full.max(initial=0.0))
@@ -309,7 +311,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
 
 
 def _history(dm, s, node, row, mat, sn, names, info) -> FatigueResults:
-    from feab.kernel import rainflow as rf
+    from feab_fatigue import rainflow as rf
     blocks, closed = float(s["blocks"]), bool(float(s["closed_blocks"]))
     refine = int(float(s["refine"]))
     if not blocks > 0 or refine < 1:
@@ -397,7 +399,7 @@ CHUNK = 20000           # (node, material) pairs per kernel call: small output b
 
 
 def _cp_setup(s) -> dict:
-    from feab.kernel import critical_plane as cpk
+    from feab_fatigue import critical_plane as cpk
     m, nd, nc = int(float(s["cp_planes"])), int(float(s["cp_directions"])), int(float(s["cp_candidates"]))
     if not (m >= 10 and nd >= 4 and nc >= 1):
         raise FatigueError("cp_planes must be at least 10, cp_directions at least 4 and cp_candidates at least 1")
@@ -427,15 +429,15 @@ def _chunked(node, D, sf, amp, normals: bool, call) -> np.ndarray:
 
 
 def _cp_run(F, Sc, node, x, mean, sn, blocks, closed, D, sf, amp) -> np.ndarray:
-    from feab.kernel import critical_plane as cpk
+    from feab_fatigue import critical_plane as cpk
     return _chunked(node, D, sf, amp, True, lambda nd, c, o: cpk.critical_plane_nodes(
         F, Sc, nd, x["planes"], x["candidates"], x["spacing_rad"], x["crit"], x["k"], x["lambda"], mean,
         *(c(sn[f]) for f in ("SD", "ND", "k", "k2", "Rm")), blocks, closed, x["directions"], *o))
 
 
 def _en_setup(dm, s, mat, names, info, node=None) -> dict:
-    from feab.analyses import _en
-    from feab.kernel import strain_life as enk
+    from feab_fatigue import en as _en
+    from feab_fatigue import strain_life as enk
     data = dm.info["material_data"]
     try:
         par = [_en.en_of(data[nm], str(s["en_estimate"])) for nm in names]
@@ -467,7 +469,7 @@ def _en_setup(dm, s, mat, names, info, node=None) -> dict:
 
 
 def _en_run(F, Sc, node, eq, x, blocks, closed, D, sf, amp) -> None:
-    from feab.kernel import strain_life as enk
+    from feab_fatigue import strain_life as enk
     _chunked(node, D, sf, amp, False, lambda nd, c, o: enk.strain_life_nodes(
         F, Sc, nd, eq, x["mean"], x["notch"], *(c(x[f]) for f in ("E", "K", "n", "sigma_f", "b", "eps_f", "c")), blocks,
         closed, x["memory"], *o))
@@ -475,7 +477,7 @@ def _en_run(F, Sc, node, eq, x, blocks, closed, D, sf, amp) -> None:
 
 def _ecp_setup(dm, s, mat, names, info) -> dict:
     """Material arrays of the strain-based critical-plane criteria (after _cp_setup and _en_setup)."""
-    from feab.analyses import _en
+    from feab_fatigue import en as _en
     data = dm.info["material_data"]
     en = info["en_parameters"]
     try:
@@ -509,7 +511,7 @@ def _ecp_setup(dm, s, mat, names, info) -> dict:
 
 
 def _ecp_run(F, Sc, node, x, blocks, closed, D, sf, amp) -> np.ndarray:
-    from feab.kernel import strain_critical_plane as eck
+    from feab_fatigue import strain_critical_plane as eck
     keys = ("E", "nu", "K", "n")
     keys2 = ("sigma_f", "b", "eps_f", "c", "tau_f", "b0", "gamma_f", "c0", "k_fs", "sigma_y", "S")
     return _chunked(node, D, sf, amp, True, lambda nd, c, o: eck.strain_plane_nodes(

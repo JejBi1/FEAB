@@ -152,6 +152,8 @@ An analytic check without FE: the calculators **Bolted joint**, **Bolt group**, 
 
 ## Fatigue
 
+The analysis type `fatigue` and the load `load_history` come with the optional module `feab-fatigue`.
+
 1. A `static` with load cases (for example unit forces).
 2. Analysis `fatigue`, link the `static` as `source`.
 3. Loads `load_history` = one channel per case of the statics: `load_case`, `shape` `table` (points (time, factor)) or

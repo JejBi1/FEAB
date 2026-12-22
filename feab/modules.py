@@ -18,8 +18,9 @@ plugins, analyses with `feab.analyses`, the window texts with the window), in ev
   GROUP = (key, title) of the picker, and NO_LOADS = True when the type needs no load;
 - `calculators`: Python modules whose `@calculator` classes become calculators;
 - `window`: a Python module without Qt that describes the tools for the window: TOOLS (a tuple of `Tool`), STYLES {feature
-  kind: (label, colour)}, CATALOGS {language: {English text: translation}}, ENUMS {language: {value: name}}, CALCULATORS
-  (the ribbon of the calculators, `feab.ui.calc_labels`); each of them optional.
+  kind: (label, colour)}, CATALOGS {language: {English text: translation}}, ENUMS {language: {value: name}}
+  (analysis types), FIELDS {language: {field or setting: label}}, CALCULATORS {kind: `Calculator`}; each of them optional. The names of the fields and the worked example of a calculator are no part of
+  the window: `feab.analytic.registry.add_texts`.
 
 A module that cannot be imported, or was made for another version of this interface, is left out with a warning. The user
 switches a module off with `set_disabled` (window: menu Tools > Optional modules); that holds for the window, the MCP server
@@ -95,6 +96,27 @@ class Tool:
     help: Mapping[str, tuple[str, str]] = field(default_factory=dict)      # language -> (summary, Markdown text)
     long: bool = False                         # solves or reads much: runs in the background
     needs_analysis: bool = True
+
+
+@dataclass(frozen=True)
+class Calculator:
+    """How the window shows a calculator: its button (group of the ribbon, short label, icon), the names of its results and its
+    schematic. The rows of `labels` and `governing` are those of `feab.ui.calc_diagrams` (`_LABELS`, `_GOV`)."""
+
+    group: str
+    label: str
+    icon: str
+    results: Mapping[str, str] = field(default_factory=dict)              # result key -> readable name
+    draw: str = ""                             # "python.module:function"; it draws with `feab.ui.calc_draw`, called with the Pen
+    labels: tuple[tuple, ...] = ()             # live values: (drawn symbol, field path[, unit, place, shown symbol])
+    governing: tuple[tuple[str, str], ...] = ()                           # (result path, symbol) of the result in the corner
+    badge_right: bool = False                  # the result in the right upper corner (else the left one)
+    still: float = 0.0                         # s, the moment of the still picture (0 = the loads applied)
+
+    def drawing(self) -> Callable[[Any], str]:
+        """The function that draws the schematic."""
+        name, _, fn = self.draw.partition(":")
+        return getattr(importlib.import_module(name), fn)
 
 
 def prop(tp: str, default: Any, title: str, description: str = "", **kw: Any) -> dict[str, Any]:
@@ -251,6 +273,18 @@ def catalog(lang: str) -> dict[str, str]:
 def enums(lang: str) -> dict[str, str]:
     """Names of the values (analysis types ...) that the active modules bring."""
     return {k: v for w in _windows() for k, v in getattr(w, "ENUMS", {}).get(lang, {}).items()}
+
+
+@functools.cache
+def fields(lang: str) -> dict[str, str]:
+    """Labels of the fields (settings, features) of the active modules that have no title of their own."""
+    return {k: v for w in _windows() for k, v in getattr(w, "FIELDS", {}).get(lang, {}).items()}
+
+
+@functools.cache
+def calculators() -> dict[str, Calculator]:
+    """How the window shows the calculators of the active modules, by kind."""
+    return {k: v for w in _windows() for k, v in getattr(w, "CALCULATORS", {}).items()}
 
 
 # ------------------------------------------------------------------------------------------------ what belongs to whom

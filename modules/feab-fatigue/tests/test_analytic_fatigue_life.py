@@ -1,4 +1,4 @@
-"""Fatigue life calculator (feab/analytic/fatigue_life.py).
+"""Fatigue life calculator (modules/feab-fatigue/feab_fatigue/fatigue_life.py).
 
 Sources: ASTM E1049-85 (reapproved 2017), 5.4.4 and figure 6 (rainflow example -2, 1, -3, 5, -1, 3, -4, 4, -2: ranges
 3 (0.5), 4 (1.5), 6 (0.5), 8 (1.0), 9 (0.5) cycles); Haibach, Betriebsfestigkeit, 3rd ed. 2006, 6.2 (Miner original,
@@ -10,8 +10,9 @@ import math
 
 import numpy as np
 import pytest
+from scipy.stats import norm
 
-import feab.analytic.fatigue_life as fat  # noqa: F401  (registers the calculator)
+import feab_fatigue.fatigue_life as fat  # noqa: F401  (registers the calculator)
 from feab.analytic.registry import calculate
 from feab.model.schema import SchemaError
 
@@ -98,3 +99,9 @@ def test_the_fkm_constants_follow_the_material_group():
     low = fat.FatigueLifeCalc(Rm=200.0, mean_stress="fkm")                            # steel below Rm 286 MPa: never negative
     assert low._M() == 0.0
     assert run(Rm=310.0, group="wrought aluminium", f_W=0.4, sigma_a=50.0)["results"]["sigma_W"] == pytest.approx(124.0)
+
+
+def test_reliability_factors_of_shigley_table_6_5():
+    """Shigley (10th ed.) table 6-5 is k_e = 1 - 0.08 z_a with the standard normal variate z_a of the reliability."""
+    for R, ke in fat.RELIABILITY.items():
+        assert ke == pytest.approx(1 - 0.08 * (norm.ppf(R / 100) if R > 50 else 0.0), abs=5.1e-4), R

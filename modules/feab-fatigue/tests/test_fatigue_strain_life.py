@@ -7,9 +7,9 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq
 
-from feab.analyses import _en
-from feab.kernel import strain_life as enk
-from tests.test_fatigue import channel, fatigue, tension_session
+from feab_fatigue import en as _en
+from feab_fatigue import strain_life as enk
+from test_fatigue import channel, fatigue, tension_session
 
 E = 210000.0
 SF, B, EF, C = 1000.0, -0.1, 0.5, -0.6

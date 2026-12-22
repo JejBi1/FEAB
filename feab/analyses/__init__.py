@@ -17,7 +17,6 @@ from feab.analyses import (explicit_dynamics, frame_buckling, frame_modal, frame
                            response_spectrum, static, transient, transient_heat)
 from feab.analyses import buckling
 from feab.analyses import model_check
-from feab.analyses import fatigue
 from feab.analyses import nonlinear_static
 from feab.analyses import nonlinear_dynamic
 from feab.analyses import shell_modal, shell_static
@@ -29,7 +28,7 @@ TYPES = {"static": static, "heat": heat, "transient_heat": transient_heat, "tran
          "explicit_dynamics": explicit_dynamics, "modal": modal, "harmonic": harmonic, "random_vibration": random_vibration,
          "response_spectrum": response_spectrum, "frame_static": frame_static, "frame_modal": frame_modal,
          "frame_buckling": frame_buckling, "buckling": buckling,
-         "model_check": model_check, "fatigue": fatigue,
+         "model_check": model_check,
          "nonlinear_static": nonlinear_static, "nonlinear_dynamic": nonlinear_dynamic, "shell_static": shell_static, "shell_modal": shell_modal,
          "twod_static": twod_static, "twod_modal": twod_modal, "topology": topology,
          "arc_length": arc_length}
@@ -68,8 +67,7 @@ GROUPS = {"statics_heat": ("Statics and heat", ("static", "heat", "transient_hea
           "frames": ("Frames and bars", ("frame_static", "frame_modal", "frame_buckling")),
           "shells": ("Shells", ("shell_static", "shell_modal")),
           "twod": ("2D sections", ("twod_static", "twod_modal")),
-          "checks": ("Model checks", ("model_check",)),
-          "fatigue": ("Fatigue", ("fatigue",))}
+          "checks": ("Model checks", ("model_check",))}
 for _kind, _mod in _ADDED.items():
     _key, _title = getattr(_mod, "GROUP", ("other", "Other"))
     GROUPS[_key] = (GROUPS.get(_key, (_title, ()))[0], (*GROUPS.get(_key, (_title, ()))[1], _kind))

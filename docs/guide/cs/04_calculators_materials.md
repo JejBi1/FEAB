@@ -54,7 +54,7 @@ Analytické výpočty bez sítě: rychlý odhad před MKP a kontrola MKP výsled
 | Pružiny | `helical_spring` | Válcové tlačné/tažné šroubovité pružiny a talířové pružiny. |
 | Pevnost a únava hřídele | `shaft` | Statický a únavový posudek osazeného hřídele s vruby (DIN 743). |
 | Trvanlivost valivého ložiska | `rolling_bearing` | Základní a modifikovaná trvanlivost v hodinách a otáčkách (ISO 281). |
-| Únavová životnost | `fatigue_life` | Poškození podle Minera, Wöhlerova křivka a rainflow z historie nebo spektra. |
+| Únavová životnost | `fatigue_life` | Poškození podle Minera, Wöhlerova křivka a rainflow z historie nebo spektra (modul `feab-fatigue`). |
 | Převod tvrdosti a pevnosti | `hardness` | Převod mezi HV, HB, HRC, HRB a odhadem meze pevnosti Rm (ISO 18265). |
 
 Metody a normy každé kalkulačky: [docs/methods/cs/analytic.md](../../methods/cs/analytic.md).

@@ -43,7 +43,7 @@ FEAB processes each analysis in clear steps:
 | `shell_static`, `shell_modal` | Solves thin shells, layered composites (`PCOMP`), and mixed shell-solid-beam models in the internal solver or CalculiX. |
 | `twod_static`, `twod_modal` | Solves 2D plane stress, plane strain, and axisymmetric models with `tri6` elements. |
 | `model_check` | Verifies mass properties, free-free rigid modes, strain energy, unit gravity reactions, and unit thermal expansion. |
-| `fatigue` | Evaluates high-cycle S-N, critical-plane, strain-life, and Dirlik spectral fatigue from linked results. |
+| `fatigue` | Evaluates high-cycle S-N, critical-plane, strain-life, and Dirlik spectral fatigue from linked results (optional module `feab-fatigue`). |
 
 ### Linked Analyses and Post-Processing
 
@@ -79,13 +79,14 @@ The installer creates `.venv`, installs launchers (`feab-cli`, `feab-ui`, `feab-
 
 ### Optional Modules
 
-Install the optional modules (solver cross-checks, spacecraft, fracture mechanics) into the environment when needed:
+Install the optional modules (solver cross-checks, spacecraft, fracture mechanics, fatigue) into the environment when needed:
 
 ```bash
 pip install -e modules/feab-nastran
 pip install -e modules/feab-ansys     # input for Ansys Mechanical APDL and the comparison of its results
 pip install -e modules/feab-space     # spacecraft: orbital heating, the orbit from GMAT, ECSS margins of safety
 pip install -e modules/feab-fracture   # J and K of a meshed crack, crack assessment (BS 7910, Paris)
+pip install -e modules/feab-fatigue    # fatigue of an FE result and the calculator of the fatigue life
 ```
 
 The menu **Tools > Optional modules** lists the installed modules and switches them off. A project that uses a missing module
@@ -153,7 +154,7 @@ For HTTP transport, run `python -m feab.mcp --transport streamable-http --port 8
 | `feab/ui/` | PySide6 + VTK desktop window, ribbon, schematic, dialogs, calculator window, themes, and Czech localization. |
 | `feab/report/` | HTML, PDF, and DOCX calculation report generators. |
 | `feab_plugins/` | Built-in load, support, mass, contact, bolt, weld, probe, and submodel feature plugins. |
-| `modules/` | Optional plugin packages (`feab-nastran`, `feab-ansys`, `feab-space`, `feab-fracture`). |
+| `modules/` | Optional plugin packages (`feab-nastran`, `feab-ansys`, `feab-space`, `feab-fracture`, `feab-fatigue`). |
 
 ## Tests and Verification
 

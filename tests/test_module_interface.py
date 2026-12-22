@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from feab import modules
+from feab.app.session import NODAL_RESULTS
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 ROOT = Path(__file__).resolve().parents[1]
@@ -30,7 +31,8 @@ ALLOWED = {
     "feab.analyses.random_vibration": "trapezoid_weights",
     "feab.analyses.shell_static": "offset_moments",
     "feab.analytic": "fasteners",
-    "feab.analytic.checks": "Row governing",
+    "feab.analytic.checks": "Row check_item governing",
+    "feab.analytic.registry": "add_texts calculator",
     "feab.app.evaluate": "path_results",
     "feab.app.results_api": "PartNodes STRESS_3D case_index node_temperatures view_and_mesh",
     "feab.app.session": "CommandError STATIC_RESULTS Session command on_snapshot",
@@ -40,22 +42,23 @@ ALLOWED = {
     "feab.backends.calculix.deck": "DeckError REAL fmt lines text",
     "feab.backends.calculix.shell": "groups",
     "feab.discrete": "Context DiscreteModel SIGMA_SB W W_M2 resolve_selection",
-    "feab.kernel": "integrate solar",
+    "feab.kernel": "integrate solar temperature",
     "feab.kernel.blocks": "BlockError BlockSet eigen_modes",
     "feab.kernel.constraints": "Constraints",
     "feab.kernel.elements": "TET_DN4 TET_EDGES TET_N4 TET_W4 TRI_DN6 TRI_N6 TRI_W6 iso_C",
     "feab.kernel.recovery": "von_mises",
-    "feab.kernel.temperature": "property_at",
+    "feab.kernel.temperature": "property_at result_temperatures",
     "feab.mesh.split": "model_mesh",
     "feab.mesh.transfer": "Locator",
     "feab.model.frame": "END_FORCES",
-    "feab.model.schema": "Feature SchemaError Vec3 feature field",
+    "feab.model.schema": "Feature SchemaError Vec3 dump feature field",
     "feab.model.units": "G",
-    "feab.post": "StaticResults reactions_and_balance support_reactions",
+    "feab.post": "FatigueResults StaticResults reactions_and_balance support_reactions",
     "feab.post.bolt_assessment": "BoltAssessmentError assess",
     "feab.post.path": "VOIGT",
     "feab.post.section": "cut resultant section_forces",
     "feab.post.sine": "loglog",
+    "feab.ui.calc_draw": "Pen axes circle dim_v line move path points rect scale_from smooth spaced text",
     "feab_plugins.common": "Curve curve_json",
     "feab_plugins.thermal": "SIDES_HELP absorbing_faces check_sides",
 }
@@ -102,7 +105,7 @@ def test_the_core_names_no_module():
     a module in the application and what is above it."""
     words = {p.name for p in (ROOT / "modules").iterdir() if p.is_dir()}
     words |= {w.replace("-", "_") for w in words}
-    parts = {w for m in modules.active() for w in (*modules.tools_of(m), *m.analyses)}
+    parts = {w for m in modules.active() for w in (*modules.tools_of(m), *m.analyses)} - set(NODAL_RESULTS)       # a kind of result: core
     bad = []
     for f in (f for top in CORE for f in (ROOT / top).rglob("*")):
         if f.suffix not in (".py", ".json") or f == ROOT / "feab" / "modules.py" or "__pycache__" in f.parts:

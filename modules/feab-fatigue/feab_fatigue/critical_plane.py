@@ -27,11 +27,11 @@ import math
 import numba as nb
 import numpy as np
 
-from feab.kernel import rainflow as rf
+from feab_fatigue import rainflow as rf
 
 CRIT_FINDLEY = 0
 CRIT_NORMAL = 1
-CRIT_FATEMI_SOCIE = 2   # strain-based criteria: kernel feab.kernel.strain_critical_plane
+CRIT_FATEMI_SOCIE = 2   # strain-based criteria: kernel feab_fatigue.strain_critical_plane
 CRIT_BROWN_MILLER = 3
 H_MIN = 1e-3            # rad: end of the pattern search of every candidate
 H_FINAL = 1e-5          # rad: end of the pattern search of the best plane

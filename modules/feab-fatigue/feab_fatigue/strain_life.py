@@ -33,7 +33,7 @@ import math
 import numba as nb
 import numpy as np
 
-from feab.kernel import rainflow as rf
+from feab_fatigue import rainflow as rf
 
 NOTCH_NONE = 0
 NOTCH_NEUBER = 1
