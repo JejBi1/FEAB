@@ -6,7 +6,7 @@ point / tip of c; the same row twice for a one-point solution; through-wall crac
 the `end` surface), columns = (membrane, bending): K = Y @ (sigma_m, sigma_b) in MPa sqrt(m), sqrt(pi a) included (a mm).
 sigma_m, sigma_b = the linearized membrane and bending stress of the wall (bar: of the diameter) with the bending taken at the
 cracked surface (the `start` of the path), tension positive. Lengths in mm, stresses in MPa. Sources and limits per geometry
-in the table `SOLUTIONS` and in docs/methods/en/results.md (crack_assessment):
+in the table `SOLUTIONS` and in docs/assessment_en.md (crack_assessment):
   plate  surface    Newman & Raju 1981 (NASA TM-85793 eq. 14-36), finite width, optional weld toe M_k (Bowness & Lee 2000)
          embedded   SSM 2018:18 tables K4-K5 (Le Delliou & Barthelet 2007), any depth d of the centre
          corner     Newman & Raju, NASA TM-85793 (1984) eq. 37-52
@@ -92,11 +92,11 @@ def _first(*msgs):
 # ---------------------------------------------------------------- tables
 @functools.lru_cache(maxsize=1)
 def _tables() -> dict:
-    """The tables of data/fracture_tables.json on ascending axes in the interpolation variables (t/Ri, a/l, a/c, ...):
+    """The tables of fracture_tables.json on ascending axes in the interpolation variables (t/Ri, a/l, a/c, ...):
     name -> (axes, F[..., point, f], valid mask). NaN cells (no value in the source) are filled along the last axis with the
     nearest value (embedded crack: a/d < 2a/t, which no real crack has; circumferential through crack below the shortest
     tabulated length) and marked in the mask."""
-    raw = json.loads((Path(__file__).parent / "data" / "fracture_tables.json").read_text(encoding="utf-8"))["tables"]
+    raw = json.loads((Path(__file__).parent / "fracture_tables.json").read_text(encoding="utf-8"))["tables"]
     inv = {"Ri / t", "l / a"}                                   # interpolated in the inverse (0 = infinite)
     out = {}
     for name, tb in raw.items():

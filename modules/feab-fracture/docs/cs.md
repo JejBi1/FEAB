@@ -2,7 +2,7 @@
 
 ## Účel
 J-integrál a součinitele intenzity napětí K_I, K_II, K_III podél rovného čela trhliny, která je součástí sítě vyřešené
-statické analýzy. Trhlinu, která v síti není, posuzuje příkaz `crack_assessment`.
+statické analýzy. Trhlinu, která v síti není, posuzuje příkaz `crack_assessment` ([assessment_cs.md](assessment_cs.md)).
 
 ## Použití
 `stress_intensity(analysis, start, end, direction, case="", points=11, radius=0, contours=5)`; MCP `feab_stress_intensity`;

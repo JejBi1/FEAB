@@ -135,14 +135,14 @@ Bolt section forces in the response and time-integration analyses: `feab_bolt_cu
 `F_clamp` is the clamp force of the joint interface (> 0 = compression). The static clamp force of every joint plane, the
 VDI 2230 estimate and the opening indicator are in `feab_summary` (`info.bolts.clamp`). The bolt fields `clamp_min`,
 `slip_F_Q`, `mu_T`, `q_F`, `k_peak`, `k_random` and `clamp_phi` set the required clamp force and the separation check.
-Crack assessment (BS 7910 Option 1 FAD, critical size, Paris growth) on a path through the wall of a static result:
+Crack assessment (BS 7910 Option 1 FAD, critical size, Paris growth; optional module `feab-fracture`) on a path through the wall of a static result:
 `feab_crack_assessment(analysis, start, end, K_mat, a, c, geometry, crack, ...)`, `start` = the cracked surface. `geometry`
 'plate' (crack 'surface', 'embedded' with `d`, 'corner', 'through', 'edge' with `bending_restrained`, default free to
 bend), 'cylinder' (`Ri`, `location` inside / outside, `orientation` axial / circumferential; 'surface', 'through'), 'bar'
 (`D`; 'surface', 'circumferential'), 'hole' (`hole_radius`, `cracks` 1 / 2, `width`; 'through'); `weld_toe` with `weld_L`
 adds M_k to a surface crack. A size outside the validity range of the solution is an error that names the limit; the
-result gives `source` and the growth history. Table of solutions: `docs/methods/en/results.md#crack_assessment`.
-A crack that is part of the mesh (optional module `feab-fracture`): `feab_stress_intensity(analysis, start, end, direction,
+result gives `source` and the growth history. Table of solutions: `modules/feab-fracture/docs/assessment_en.md`.
+A crack that is part of the mesh (the same module): `feab_stress_intensity(analysis, start, end, direction,
 case, points, radius, contours)` gives J and K_I, K_II, K_III along a straight crack front: `modules/feab-fracture/docs/en.md`.
 Units: mm, N, t, s, MPa; heat in degC, W, W/m^2, W/(m K), J/(kg K).
 

@@ -1,7 +1,7 @@
 [project]
 name = "feab-fracture"
 version = "0.1.0.dev0"
-description = "Optional FEAB module: J-integral and stress intensity factors K_I, K_II, K_III along a meshed crack front"
+description = "Optional FEAB module: J-integral and K_I, K_II, K_III along a meshed crack front, crack assessment by BS 7910 and Paris growth"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"
 dependencies = ["feab", "numpy"]

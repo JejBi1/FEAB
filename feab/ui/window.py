@@ -591,7 +591,7 @@ class MainWindow(QMainWindow):
                                     tool("en1990_combinations", "EN 1990", "combine"), tool("envelope", "Envelope", "envelope"),
                                     tool("assess_bolts", "Bolts", "bolt"), tool("assess_welds", "Welds", "weld"),
                                     tool("steel_check", "Members", "steel"),
-                                    tool("crack_assessment", "Crack", "crack"), tool("sine_assessment", "Sine", "sine"),
+                                    tool("sine_assessment", "Sine", "sine"),
                                     *(tool(t.command, *t.ribbon) for t in modules.tools().values() if t.ribbon)]),
                         ("Output", [Item("report", "Report", "report", self.run_report),
                                     Item("screenshot", "PNG", "camera", lambda: self.export_screenshot(), "Screenshot (PNG)..."),
@@ -1099,7 +1099,7 @@ class MainWindow(QMainWindow):
         own = {"Model Setup": ("set_frame", "set_shell_layup", "set_case_category", "add_combination", "remove_combination", "set_memory_budget"),
                "Post-processing": ("path_results", "section_force", "hotspots", "error_estimate", "plasticity_assessment",
                                    "en1990_combinations", "envelope"),
-               "Assessments": ("assess_bolts", "assess_welds", "steel_check", "crack_assessment", "sine_assessment"),
+               "Assessments": ("assess_bolts", "assess_welds", "steel_check", "sine_assessment"),
                "Verification & Study": ("cross_check", "verification", "reproducibility", "convergence", "refine_hot_spots", "adapt_mesh",
                                         "parametric_study", "export_calculix", "import_calculix")}[title]
         menu = tools.addMenu("&" + title.replace("&", "&&"))

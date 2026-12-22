@@ -11,7 +11,6 @@ from feab.kernel import critical_plane as cpk
 from feab.kernel import rainflow as rf
 from feab.kernel.heat import gap_conductance
 from feab.model.schema import SchemaError
-from feab.post.fracture import grow, stress_intensity
 from feab.post.steel_check import check_member
 from tests.helpers import frame_project, frame_solve
 from tests.test_cavity_radiation import Surf, factors, rect
@@ -158,21 +157,6 @@ def test_the_shear_of_a_round_tube_is_its_resultant():
         a = math.radians(deg)
         r = check_member(sec, 235.0, E, 81000.0, 1000.0, 0.0, (0, 0, 0), (0, 0, 0), (V * math.sin(a), V * math.cos(a)))
         assert r["utilization"]["shear"] == pytest.approx(1.2, rel=1e-6) and not r["ok"]
-
-
-# ---------------------------------------------------------------------------------------------------- fracture
-def test_a_crack_that_grows_only_at_the_surface_has_a_finite_life():
-    """N1: dK at the deepest point under the threshold, at the surface over it: integration of both points by small steps."""
-    a, c, t, sb, C, m, th = 7.0, 8.0, 10.0, 200.0, 1.65e-8, 3.0, 2.0
-    r = grow("surface", a, c, t, dsm=0.0, dsb=sb, dK_th=th, K_mat=300, Re=355, Rm=510, sm=0.0, sb=sb)
-    N, x, y = 0.0, a, c
-    while y < r["c"][-1]:                                                # to the size where the crack leaves the FAD
-        kA, kC = stress_intensity("surface", x, y, t, 0.0, sb)
-        va, vc = (C * k ** m if k > th else 0.0 for k in (kA, kC))
-        assert va or vc
-        dN = 0.002 * min(x / va if va else math.inf, y / vc if vc else math.inf)
-        x, y, N = x + va * dN, y + vc * dN, N + dN
-    assert r["end"] == "fad" and math.isfinite(r["life"]) and r["life"] == pytest.approx(N, rel=0.05)
 
 
 # ---------------------------------------------------------------------------------------------------- fatigue kernels

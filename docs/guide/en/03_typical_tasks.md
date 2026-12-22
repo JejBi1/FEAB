@@ -170,7 +170,7 @@ Typical mistake: fatigue from a singular peak (a fixed edge, a sharp corner). As
 
 ## Cracks (`crack_assessment`)
 
-Crack assessment in the style of BS 7910 Option 1 FAD with Paris growth. On a solved `static`, tet10 mesh.
+Crack assessment in the style of BS 7910 Option 1 FAD with Paris growth (optional module `feab-fracture`). On a solved `static`, tet10 mesh.
 
 1. **Results** phase > **Crack** (dialog **Crack Assessment (BS 7910 FAD, Paris)**).
 2. `start` = the point on the surface where the crack starts, `end` = the point on the opposite surface (the stress

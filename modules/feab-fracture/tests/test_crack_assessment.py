@@ -7,7 +7,7 @@ import pytest
 
 from feab.app import Session
 from feab.app.session import CommandError
-from feab.post.fracture import (SOLUTIONS, Flaw, FractureError, assess, critical_size, edge, fad, fad_parameters,
+from feab_fracture.assessment import (SOLUTIONS, Flaw, FractureError, assess, critical_size, edge, fad, fad_parameters,
                                  geometry_factors, grow, newman_raju, ref_stress, stress_intensity)
 from tests.helpers import box_mesh
 
@@ -391,7 +391,7 @@ def test_through_cracks_at_a_hole_against_bowie():
 def test_weld_toe_mk():
     """Bowness & Lee M_k (FITNET A.80-A.83): >= 1, large near the toe (about 2 at a/B = 0.01, a/2c = 0.05, L/B = 2;
     the 2D solution gives 2.56 there, BSEE TA&R 675), 1 for a deep crack, and it multiplies the plate solution."""
-    from feab.post.fracture_solutions import weld_toe_mk
+    from feab_fracture.solutions import weld_toe_mk
     mk = weld_toe_mk(0.2, 2.0, 20.0, 40.0)
     assert mk[0, 0] == pytest.approx(2.01, abs=0.02) and (mk >= 1).all()
     assert weld_toe_mk(12.0, 30.0, 20.0, 40.0)[0] == pytest.approx([1.0, 1.0])
@@ -399,3 +399,17 @@ def test_weld_toe_mk():
     assert welded == pytest.approx(plain * weld_toe_mk(1.0, 5.0, 20.0, 40.0))
     with pytest.raises(FractureError, match="a/2c"):
         stress_intensity("surface", 2.0, 1.5, 20.0, 100.0, 0.0, weld_L=40.0)
+
+
+def test_a_crack_that_grows_only_at_the_surface_has_a_finite_life():
+    """N1: dK at the deepest point under the threshold, at the surface over it: integration of both points by small steps."""
+    a, c, t, sb, C, m, th = 7.0, 8.0, 10.0, 200.0, 1.65e-8, 3.0, 2.0
+    r = grow("surface", a, c, t, dsm=0.0, dsb=sb, dK_th=th, K_mat=300, Re=355, Rm=510, sm=0.0, sb=sb)
+    N, x, y = 0.0, a, c
+    while y < r["c"][-1]:                                                # to the size where the crack leaves the FAD
+        kA, kC = stress_intensity("surface", x, y, t, 0.0, sb)
+        va, vc = (C * k ** m if k > th else 0.0 for k in (kA, kC))
+        assert va or vc
+        dN = 0.002 * min(x / va if va else math.inf, y / vc if vc else math.inf)
+        x, y, N = x + va * dN, y + vc * dN, N + dN
+    assert r["end"] == "fad" and math.isfinite(r["life"]) and r["life"] == pytest.approx(N, rel=0.05)

@@ -165,7 +165,7 @@ Typická chyba: únava ze singulární špičky (vetknutí, ostrý roh). Posuzuj
 
 ## Trhliny (`crack_assessment`)
 
-Posouzení trhliny ve stylu BS 7910 Option 1 FAD a růst podle Parise. Na vyřešené `static`, síť tet10.
+Posouzení trhliny ve stylu BS 7910 Option 1 FAD a růst podle Parise (volitelný modul `feab-fracture`). Na vyřešené `static`, síť tet10.
 
 1. Fáze **Výsledky** > **Trhlina** (dialog **Posouzení trhliny (BS 7910 FAD, Paris)**).
 2. `start` = bod na povrchu, kde trhlina začíná, `end` = bod na protějším povrchu (čára klasifikace napětí přes stěnu).

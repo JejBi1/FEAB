@@ -2,7 +2,7 @@
 
 Lengths in mm, stresses in MPa, K in MPa sqrt(m) (K = Y sigma sqrt(pi a[mm] / 1000)), Paris da/dN = C dK^m in mm/cycle.
 The crack geometries (plate, cylinder, bar, plate with a hole) and their K solutions, reference stresses, validity limits and
-sources are one registry in `feab.post.fracture_solutions` (`Flaw`, `SOLUTIONS`); here the assessment that is the same for
+sources are one registry in `feab_fracture.solutions` (`Flaw`, `SOLUTIONS`); here the assessment that is the same for
 all of them. The functions take the crack shape `crack`, the sizes a, c, the wall thickness t (bar: the diameter), the plate
 width W (0 = wide) and the other geometry as keywords of `Flaw` (geometry, Ri, location, orientation, hole_radius, cracks,
 d, bending_restrained, weld_L); a `Flaw` may be given instead of the shape.
@@ -17,7 +17,7 @@ import math
 
 import numpy as np
 
-from feab.post.fracture_solutions import (GEOMETRIES, HALF_PI, SOLUTIONS, SQM, Flaw, FractureError, edge_Y,
+from feab_fracture.solutions import (GEOMETRIES, HALF_PI, SOLUTIONS, SQM, Flaw, FractureError, edge_Y,
                                           newman_raju_Y)
 
 __all__ = ["GEOMETRIES", "SHAPES", "SOLUTIONS", "SQM", "Flaw", "FractureError", "assess", "critical_size", "edge", "fad",
