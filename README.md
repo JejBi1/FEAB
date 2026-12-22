@@ -85,7 +85,7 @@ Install the optional modules (solver cross-checks, spacecraft, fracture mechanic
 pip install -e modules/feab-nastran
 pip install -e modules/feab-ansys     # input for Ansys Mechanical APDL and the comparison of its results
 pip install -e modules/feab-space     # spacecraft: orbital heating, the orbit from GMAT, ECSS margins of safety
-pip install -e modules/feab-fracture   # J and K_I, K_II, K_III of a meshed crack
+pip install -e modules/feab-fracture   # J and K of a meshed crack, crack assessment (BS 7910, Paris)
 ```
 
 The menu **Tools > Optional modules** lists the installed modules and switches them off. A project that uses a missing module

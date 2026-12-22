@@ -2,7 +2,7 @@
 
 ## Purpose
 The J-integral and the stress intensity factors K_I, K_II, K_III along a straight crack front that is part of the mesh of a
-solved static analysis. A crack that is not meshed is assessed by `crack_assessment`.
+solved static analysis. A crack that is not meshed is assessed by `crack_assessment` ([assessment_en.md](assessment_en.md)).
 
 ## Use
 `stress_intensity(analysis, start, end, direction, case="", points=11, radius=0, contours=5)`; MCP `feab_stress_intensity`; in

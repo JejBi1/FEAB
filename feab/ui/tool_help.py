@@ -21,8 +21,7 @@ GROUPS: list[tuple[str, list[str]]] = [
     ("Model Setup", ["set_case_category", "add_combination", "remove_combination", "set_memory_budget"]),
     ("Post-processing", ["hotspots", "path_results", "section_force", "error_estimate", "plasticity_assessment",
                          "en1990_combinations", "envelope"]),
-    ("Assessments", ["assess_bolts", "assess_welds", "steel_check", "crack_assessment",
-                     "sine_assessment"]),
+    ("Assessments", ["assess_bolts", "assess_welds", "steel_check", "sine_assessment"]),
     ("Verification & Study", ["cross_check", "verification", "reproducibility", "convergence", "refine_hot_spots",
                               "adapt_mesh", "parametric_study"]),
 ]
@@ -413,53 +412,6 @@ Per member the governing check (6.2 section, 6.3.1 buckling, 6.3.2 LTB, 6.3.3 in
 ### Caution
 The buckling lengths are the member lengths (factor 1). Other factors and restrained members: the command
 `steel_check` (MCP, command line)."""),
-    },
-    "crack_assessment": {
-        "cs": ("Posouzení trhliny podle BS 7910 (diagram FAD, úroveň 1) a růst trhliny podle Parise – kritická velikost a životnost.",
-               """### K čemu
-Zjistíte, zda daná trhlina vyhoví, jaká je kritická velikost a kolik cyklů zbývá do porušení.
-
-### Co potřebuje
-Vyřešenou statiku se sítí tet10. Napětí se vezme na dráze přes stěnu (jako **Dráha a linearizace napětí**).
-
-### Postup
-1. **Počáteční bod** = bod na povrchu, kde trhlina začíná; **Koncový bod** = bod na protějším povrchu stěny.
-2. **Těleso s trhlinou** a **Tvar trhliny** (deska: povrchová, vnitřní, rohová, průchozí, okrajová; válec; tyč; díra).
-3. Rozměry trhliny **a** (hloubka) a **c** (polovina délky).
-4. Materiál: **Lomová houževnatost K_mat** [MPa√m], Re a Rm (0 = z materiálu), Parisův zákon **C**, **m**, práh **dK_th**.
-5. Cyklus: **Zatěžovací stav** a **Stav minima** (nebo **Součinitel rozkmitu**).
-6. **Požadovaná životnost** v blocích (0 = bez kontroly).
-
-### Výsledek
-K_r, L_r a bod v diagramu FAD, součinitel zatížení k čáře FAD, kritická velikost, životnost v cyklech a blocích a
-průběh růstu a, c.
-
-### Pozor
-Všechna napětí se berou jako primární. Výchozí C a m (1,65e-8, 3) jsou z BS 7910 pro ocel na vzduchu; pro jiné
-prostředí volte podle normy."""),
-        "en": ("Crack assessment by BS 7910 (FAD, option 1) and Paris crack growth: the critical size and the life.",
-               """### Purpose
-Find if a given crack is acceptable, its critical size and the number of cycles to failure.
-
-### Needs
-A solved static analysis with a tet10 mesh. The stress is taken on a path through the wall (as **Path & Stress
-Linearization**).
-
-### Steps
-1. **Start point** = point on the surface where the crack starts; **End point** = point on the opposite surface.
-2. **Cracked body** and **Crack shape** (plate: surface, embedded, corner, through, edge; cylinder; bar; hole).
-3. The crack size **a** (depth) and **c** (half length).
-4. Material: **Toughness K_mat** [MPa√m], Re and Rm (0 = from the material), Paris law **C**, **m**, threshold **dK_th**.
-5. The cycle: **Load case** and **Case of the minimum** (or **Range factor**).
-6. **Required life** in blocks (0 = no check).
-
-### Result
-K_r, L_r and the point in the FAD, the load factor to the FAD line, the critical size, the life in cycles and blocks
-and the growth history of a, c.
-
-### Caution
-All stresses are primary. The default C and m (1.65e-8, 3) are those of BS 7910 for steel in air; for another
-environment use the values of the standard."""),
     },
     "sine_assessment": {
         "cs": ("Vyhodnocení sinusových vibrací v sondě: rezonance, zesílení Q a rezerva vůči limitu v dB včetně notchingu vstupu.",

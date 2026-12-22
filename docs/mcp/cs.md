@@ -134,14 +134,14 @@ Vnitřní síly šroubů v analýzách odezvy a v časových integracích: `feab
 `F_clamp` je svěrná síla ve stykové ploše spoje (> 0 = tlak). Statická svěrná síla každé roviny spoje, odhad podle VDI 2230
 a ukazatel rozevření jsou ve `feab_summary` (`info.bolts.clamp`). Pole šroubu `clamp_min`, `slip_F_Q`, `mu_T`, `q_F`,
 `k_peak`, `k_random` a `clamp_phi` určují potřebnou svěrnou sílu a kontrolu oddělení.
-Posouzení trhliny (BS 7910 FAD varianta 1, kritická velikost, Parisův růst) na dráze přes stěnu statického výsledku:
+Posouzení trhliny (BS 7910 FAD varianta 1, kritická velikost, Parisův růst; volitelný modul `feab-fracture`) na dráze přes stěnu statického výsledku:
 `feab_crack_assessment(analysis, start, end, K_mat, a, c, geometry, crack, ...)`, `start` = povrch s trhlinou. `geometry`
 'plate' (trhlina 'surface', 'embedded' s `d`, 'corner', 'through', 'edge' s `bending_restrained`, výchozí volná
 v ohybu), 'cylinder' (`Ri`, `location` inside / outside, `orientation` axial / circumferential; 'surface', 'through'),
 'bar' (`D`; 'surface', 'circumferential'), 'hole' (`hole_radius`, `cracks` 1 / 2, `width`; 'through'); `weld_toe`
 s `weld_L` přidá povrchové trhlině M_k. Rozměr mimo oblast platnosti řešení je chyba, která mez pojmenuje; výsledek
-uvádí `source` a historii růstu. Tabulka řešení: `docs/methods/cs/results.md#crack_assessment`.
-Trhlina, která je v síti (volitelný modul `feab-fracture`): `feab_stress_intensity(analysis, start, end, direction, case, points,
+uvádí `source` a historii růstu. Tabulka řešení: `modules/feab-fracture/docs/assessment_cs.md`.
+Trhlina, která je v síti (stejný modul): `feab_stress_intensity(analysis, start, end, direction, case, points,
 radius, contours)` dá J a K_I, K_II, K_III podél rovného čela trhliny. Popis: `modules/feab-fracture/docs/cs.md`.
 Jednotky: mm, N, t, s, MPa; teplo ve °C, W, W/m^2, W/(m K), J/(kg K).
 

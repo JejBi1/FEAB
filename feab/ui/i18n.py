@@ -410,7 +410,7 @@ CS = {
     "Limit": "Mez", "Note": "Poznámka", "Checks": "Posudky", "Curves": "Průběhy", "Notes": "Poznámky",
     "Not calculated": "Nespočítáno", "Self-check failed": "Samokontrola selhala", "Calculated": "Spočítáno",
     "Calculated, but the self-check failed": "Spočítáno, ale samokontrola selhala",
-    "highest utilization {u} %": "nejvyšší využití {u} %", "no": "ne", "Position": "Poloha", "Adaptive": "Adaptivně", "Crack": "Trhlina",
+    "highest utilization {u} %": "nejvyšší využití {u} %", "no": "ne", "Position": "Poloha", "Adaptive": "Adaptivně", 
     # the optional modules (feab/ui/modules_dialog.py)
     "&Optional modules...": "&Volitelné moduly...", "Optional modules": "Volitelné moduly",
     "Modules add tools, loads, analyses and calculators. A change applies from the next start of FEAB.":
