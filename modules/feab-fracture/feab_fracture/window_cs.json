@@ -1,0 +1,15 @@
+{
+ "Contour radius": "Poloměr kontury",
+ "Contours": "Kontury",
+ "Contours between half the radius and the radius.": "Počet kontur mezi polovinou poloměru a celým poloměrem.",
+ "Direction in which the crack grows (a vector).": "Směr, kterým trhlina roste (vektor).",
+ "Front end": "Konec čela",
+ "Front start": "Začátek čela",
+ "Growth direction": "Směr růstu",
+ "Number of positions along the front.": "Počet poloh podél čela.",
+ "One end of the crack front (an edge of the geometry).": "Jeden konec čela trhliny (hrana geometrie).",
+ "Positions": "Počet poloh",
+ "Radius of the outermost contour (0 = 5 element lengths at the front).": "Poloměr vnější kontury (0 = 5 délek prvku na čele).",
+ "Stress Intensity (J, K) of a Meshed Crack": "Součinitel intenzity napětí (J, K) trhliny v síti",
+ "The other end of the crack front.": "Druhý konec čela trhliny."
+}

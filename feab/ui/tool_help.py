@@ -3,12 +3,16 @@
 One text per tool and language (Markdown): what the tool does, what it needs, the steps, how to read the result and what
 to look out for. The table of the fields is made from the schema of the dialog (titles and descriptions; Czech from
 `feab/ui/data/cs.json`), so it cannot get out of step with the form. The same texts make the chapter 8 of the user guide:
-`python -m feab.ui.tool_help` writes docs/guide/<lang>/08_tools.md (a test checks that the files are up to date).
+`python -m feab.ui.tool_help` writes docs/guide/<lang>/08_tools.md (a test checks that the files are up to date). The tools of
+the optional modules bring their texts with them (`feab.modules.Tool.help`); the help window shows them, the guide does not:
+the same command writes them to docs/tools_<lang>.md of the module.
 """
 from __future__ import annotations
 
 import re
 from pathlib import Path
+
+from feab import modules
 
 LANGS = ("cs", "en")
 
@@ -17,11 +21,22 @@ GROUPS: list[tuple[str, list[str]]] = [
     ("Model Setup", ["set_case_category", "add_combination", "remove_combination", "set_memory_budget"]),
     ("Post-processing", ["hotspots", "path_results", "section_force", "error_estimate", "plasticity_assessment",
                          "en1990_combinations", "envelope"]),
-    ("Assessments", ["margins", "assess_bolts", "bolt_margins", "assess_welds", "steel_check", "crack_assessment",
+    ("Assessments", ["assess_bolts", "assess_welds", "steel_check", "crack_assessment",
                      "sine_assessment"]),
     ("Verification & Study", ["cross_check", "verification", "reproducibility", "convergence", "refine_hot_spots",
                               "adapt_mesh", "parametric_study"]),
 ]
+
+
+def groups() -> list[tuple[str, list[str]]]:
+    """GROUPS with the tools of the active optional modules that have a help."""
+    return [(g, [*cmds, *(t.command for t in modules.tools().values() if t.menu == g and t.help)]) for g, cmds in GROUPS]
+
+
+def _texts(cmd: str) -> dict[str, tuple[str, str]]:
+    tool = modules.tools().get(cmd)
+    return dict(tool.help) if tool is not None else HELP.get(cmd, {})
+
 
 # cmd -> {lang: (summary, body)}; the body is Markdown with the sections of the template below
 HELP: dict[str, dict[str, tuple[str, str]]] = {
@@ -306,56 +321,6 @@ A solved static analysis with combinations or more load cases.
 ### Result
 The extreme, its node and governing case, the governing cases with the number of nodes they govern, and the range."""),
     },
-    "margins": {
-        "cs": ("Rezervy bezpečnosti podle ECSS-E-ST-32-10 (kosmický průmysl): MoS vůči mezi kluzu a pevnosti pro každý díl.",
-               """### K čemu
-Posudek dílů podle evropské kosmické normy. Pro každý díl a zatěžovací stav:
-
-- MoS_yield = Re / (FOSY · KM · KP · KQ · σ_vM) − 1
-- MoS_ultimate = Rm / (FOSU · KM · KP · KQ · σ_vM) − 1
-
-Kladná rezerva = vyhovuje, záporná = nevyhovuje.
-
-### Co potřebuje
-Vyřešenou statiku. Materiál každého dílu musí mít **Re** a **Rm** (materiál z knihovny je má).
-
-### Pole
-- **FOSY**, **FOSU** = součinitele bezpečnosti k mezi kluzu a pevnosti (ECSS letový hardware 1,1 a 1,25; zkušební
-  kusy a jiné obory podle zadání).
-- **KM** model, **KP** projekt, **KQ** kvalifikace: další součinitele nejistoty, 1 = žádný.
-- **Zatěžovací stavy**: prázdné = všechny stavy a kombinace.
-
-### Výsledek
-Tabulka dílů: rozhodující stav, největší von Mises, MoS k mezi kluzu a pevnosti a nejmenší rezerva.
-
-### Pozor
-Rezerva se počítá z největšího napětí dílu, tedy i ze singularity u podpory. Zkontrolujte místo maxima (**Horká místa**).
-Teplotně závislé materiály berou Re(T), Rm(T) v každém uzlu."""),
-        "en": ("Margins of safety by ECSS-E-ST-32-10 (space): MoS on yield and ultimate for each part.",
-               """### Purpose
-The assessment of parts by the European space standard. For each part and load case:
-
-- MoS_yield = Re / (FOSY · KM · KP · KQ · σ_vM) − 1
-- MoS_ultimate = Rm / (FOSU · KM · KP · KQ · σ_vM) − 1
-
-A positive margin = pass, a negative margin = fail.
-
-### Needs
-A solved static analysis. The material of each part must have **Re** and **Rm** (a library material has them).
-
-### Fields
-- **FOSY**, **FOSU** = factors of safety on yield and ultimate (ECSS flight hardware 1.1 and 1.25; test articles and
-  other fields as specified).
-- **KM** model, **KP** project, **KQ** qualification: more uncertainty factors, 1 = none.
-- **Load cases**: empty = all cases and combinations.
-
-### Result
-Table of the parts: governing case, largest von Mises, MoS on yield and ultimate and the smallest margin.
-
-### Caution
-The margin uses the largest stress of the part, also a singularity at a support. Check the place of the maximum
-(**Hot Spots**). Temperature-dependent materials use Re(T), Rm(T) in each node."""),
-    },
     "assess_bolts": {
         "cs": ("Posouzení každého šroubu modelu podle VDI 2230 se silami z MKP (provozní síla, příčná síla, ohyb).",
                """### K čemu
@@ -384,36 +349,6 @@ Per bolt and case the table of the VDI 2230 checks with utilization, the governi
 ### Caution
 The FE preload is the preload after embedding. For another meaning and more options use the command `assess_bolts`
 of MCP / the command line."""),
-    },
-    "bolt_margins": {
-        "cs": ("Rezervy šroubů podle ECSS-E-HB-32-23: rozevření spoje, mez kluzu a pevnost šroubu, prokluz.",
-               """### K čemu
-Posudek šroubů v kosmickém stylu s rozptylem předpětí a součiniteli bezpečnosti.
-
-### Co potřebuje
-Statiku se šrouby (jako **Posouzení šroubů**).
-
-### Pole
-- **Rozptyl předpětí**: přesnost utahování (0,25 = ±25 % momentový klíč; 0,1 úhlové utažení).
-- **FOSY**, **FOSU**, **FOS rozevření**, **FOS prokluz**: součinitele bezpečnosti.
-- **Součinitel tření**: > 0 zapne posudek prokluzu.
-
-### Výsledek
-Pro každý šroub a stav rezervy (MoS) a rozhodující, nejmenší rezerva šroubu a vyhověl / nevyhověl."""),
-        "en": ("Bolt margins by ECSS-E-HB-32-23: joint separation, bolt yield and ultimate, slip.",
-               """### Purpose
-A space-style assessment of the bolts with preload scatter and factors of safety.
-
-### Needs
-A static analysis with bolts (as **Bolt Assessment**).
-
-### Fields
-- **Preload scatter**: accuracy of the tightening (0.25 = ±25 % torque wrench; 0.1 angle-controlled).
-- **FOSY**, **FOSU**, **FOS separation**, **FOS slip**: factors of safety.
-- **Friction coefficient**: > 0 adds the slip check.
-
-### Result
-Per bolt and case the margins (MoS) and the governing one, the smallest margin of each bolt and pass / fail."""),
     },
     "assess_welds": {
         "cs": ("Posouzení svarů modelu podle EN 1993-1-8 (směrová metoda) z liniových sil v kontaktu svaru, volitelně únava.",
@@ -884,13 +819,13 @@ def _tr(text: str, lang: str) -> str:
 
 
 def _title(cmd: str, lang: str) -> str:
-    from feab.ui.tools_dialog import TOOL_TITLES
-    return _tr(TOOL_TITLES.get(cmd, cmd), lang).rstrip(".")
+    from feab.ui.tools_dialog import tool_title
+    return _tr(tool_title(cmd), lang).rstrip(".")
 
 
 def summary(cmd: str, lang: str = "en") -> str:
     """The one-sentence summary of a tool ('' for an unknown tool)."""
-    h = HELP.get(cmd, {})
+    h = _texts(cmd)
     return (h.get(lang) or h.get("en") or ("", ""))[0]
 
 
@@ -923,21 +858,17 @@ def fields_markdown(cmd: str, lang: str = "en") -> str:
     return "\n".join(rows)
 
 
-# commands of the optional modules -> the package that brings them
-MODULES = {"margins": "feab-space", "bolt_margins": "feab-space"}
-
-
 def _module_note(cmd: str, lang: str) -> str:
-    pkg = MODULES.get(cmd)
+    pkg = next((m.name for m in modules.active() if cmd in modules.tools_of(m)), "")
     if not pkg:
         return ""
-    return f" (jen s volitelným modulem `{pkg}`)" if lang == "cs" else f" (only with the optional module `{pkg}`)"
+    return f" (volitelný modul `{pkg}`)" if lang == "cs" else f" (optional module `{pkg}`)"
 
 
 def help_markdown(cmd: str, lang: str = "en", level: int = 2) -> str:
     """The whole help of a tool: title, summary, body and the table of the fields."""
     lang = lang if lang in LANGS else "en"
-    h = HELP.get(cmd, {}).get(lang) or HELP.get(cmd, {}).get("en")
+    h = _texts(cmd).get(lang) or _texts(cmd).get("en")
     head = "#" * level
     out = [f"{head} {_title(cmd, lang)}", "", f"{_HEAD[lang]['command']}: `{cmd}`{_module_note(cmd, lang)}", ""]
     if h:
@@ -949,11 +880,11 @@ def help_markdown(cmd: str, lang: str = "en", level: int = 2) -> str:
     return "\n".join(out)
 
 
-def intro_markdown(lang: str = "en") -> str:
+def intro_markdown(lang: str = "en", with_modules: bool = True) -> str:
     lang = lang if lang in LANGS else "en"
     title = "Nástroje: přehled" if lang == "cs" else "Tools: overview"
     lines = [f"## {title}", "", INTRO[lang], ""]
-    for group, cmds in GROUPS:
+    for group, cmds in groups() if with_modules else GROUPS:
         lines.append(f"**{_tr(group, lang)}**: " + ", ".join(_title(c, lang) for c in cmds))
         lines.append("")
     return "\n".join(lines)
@@ -976,7 +907,7 @@ GUIDE_HEAD = {
 def guide_markdown(lang: str) -> str:
     """Chapter 8 of the user guide in `lang`."""
     title, nav, note = GUIDE_HEAD[lang]
-    out = [title, "", nav, "", note, "", intro_markdown(lang)]
+    out = [title, "", nav, "", note, "", intro_markdown(lang, with_modules=False)]
     for group, cmds in GROUPS:
         out += [f"## {_tr(group, lang)}", ""]
         for c in cmds:
@@ -988,10 +919,34 @@ def guide_path(lang: str) -> Path:
     return Path(__file__).resolve().parents[2] / "docs" / "guide" / lang / "08_tools.md"
 
 
+MODULE_HEAD = {
+    "cs": ("# Nástroje modulu {name}",
+           "Vytvořeno z nápovědy modulu (`python -m feab.ui.tool_help`). Stejný text ukazuje tlačítko **Nápověda** v okně nástroje."),
+    "en": ("# Tools of the module {name}",
+           "Made from the help of the module (`python -m feab.ui.tool_help`). The button **Help** of the tool window shows the same text."),
+}
+
+
+def module_markdown(m: modules.Module, lang: str) -> str:
+    """The help of the tools of one active optional module ('' when its tools have none)."""
+    cmds = [c for c in modules.tools_of(m) if modules.tools()[c].help]
+    title, note = MODULE_HEAD[lang]
+    out = [title.format(name=m.name), "", note, "", *(help_markdown(c, lang) for c in cmds)]
+    return "\n".join(out).rstrip() + "\n" if cmds else ""
+
+
+def module_paths(m: modules.Module) -> dict[str, Path]:
+    """{language: docs/tools_<lang>.md} of an optional module, when its source folder is beside this FEAB."""
+    docs = Path(__file__).resolve().parents[2] / "modules" / m.name / "docs"
+    return {lang: docs / f"tools_{lang}.md" for lang in LANGS} if docs.is_dir() and module_markdown(m, "en") else {}
+
+
 def main() -> None:
-    for lang in LANGS:
-        p = guide_path(lang)
-        p.write_text(guide_markdown(lang), encoding="utf-8", newline="\n")
+    texts = {guide_path(lang): guide_markdown(lang) for lang in LANGS}
+    for m in modules.active():
+        texts.update({p: module_markdown(m, lang) for lang, p in module_paths(m).items()})
+    for p, text in texts.items():
+        p.write_text(text, encoding="utf-8", newline="\n")
         print(p)
 
 

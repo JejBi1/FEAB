@@ -7,13 +7,13 @@ requires-python = ">=3.11"
 dependencies = ["feab", "numpy", "scipy"]
 
 [project.entry-points."feab.modules"]
-space = "feab_space.commands"
-
-[project.entry-points."feab.features"]
-space = "feab_space.orbit_load"
+space = "feab_space:MODULE"
 
 [tool.setuptools.packages.find]
 include = ["feab_space*"]
+
+[tool.setuptools.package-data]
+feab_space = ["*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

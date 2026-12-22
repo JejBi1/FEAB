@@ -9,6 +9,7 @@ import os
 import tempfile
 from pathlib import Path
 
+from feab.modules import cache_root
 
 
 def usable_cpus() -> int:
@@ -18,24 +19,6 @@ def usable_cpus() -> int:
         return max(1, len(os.sched_getaffinity(0)))
     except (AttributeError, OSError):
         return os.cpu_count() or 1
-
-
-def cache_root() -> Path:
-    """LOCALAPPDATA on Windows, else XDG_CACHE_HOME or ~/.cache (kept between the jobs of a cluster user), else the
-    temporary folder."""
-    if os.environ.get("LOCALAPPDATA"):
-        return Path(os.environ["LOCALAPPDATA"])
-    if os.name != "nt":
-        xdg = os.environ.get("XDG_CACHE_HOME", "")
-        if not xdg:
-            try:                                          # no HOME and no passwd entry (a container, a batch job)
-                home = Path.home()
-                xdg = str(home / ".cache") if home.is_dir() else ""
-            except (RuntimeError, KeyError, OSError):
-                xdg = ""
-        if xdg:
-            return Path(xdg)
-    return Path(tempfile.gettempdir())
 
 
 if "NUMBA_CACHE_DIR" not in os.environ:

@@ -1,6 +1,5 @@
 """Heat from the surroundings of a spacecraft on an orbit: sunlight with the eclipse, albedo and infrared radiation of the
-planet (the feature `orbit_load`; FEAB registers it through the entry point group `feab.features` when the package
-feab-space is installed). The orbit is a table in the axes of the model; where it comes from (`import_gmat`, another
+planet (the feature `orbit_load`). The orbit is a table in the axes of the model; where it comes from (`import_gmat`, another
 program, a hand calculation) is not a matter of this feature. A project with an orbit load needs this module."""
 from __future__ import annotations
 
@@ -31,6 +30,8 @@ class OrbitLoad(Feature):
     radiation of the planet, with the shadows of the model. transient_heat follows the table (linear between its times); the
     steady heat analysis takes the mean over the table. The emission of the faces is a boundary condition of its own
     (radiation or cavity_radiation to space)."""
+
+    ON_FACES = True
 
     selections: list[str] = field(help="Selections of the outer faces")
     absorptivity: list[float] = field(unit="-", help="Solar absorptivity alpha per selection (one value = all)")

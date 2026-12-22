@@ -28,8 +28,10 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QHeaderView, QInputDialog, QMenu, QMessageBox, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
+from feab import modules
 from feab.app.session import CommandError, Session
 from feab.model import DEFAULT_MESH, SchemaError, dump, field_role
+from feab.model.schema import InactiveFeature
 from feab.ui.i18n import tr
 
 ROLE = Qt.ItemDataRole.UserRole
@@ -185,9 +187,13 @@ class ModelTree(QWidget):
 
     def _analysis(self, ait: QTreeWidgetItem, a, sel_names: set[str], state: str) -> None:
         name = a.name
+        p_modules = self.session.project_data().modules
 
         def check(f) -> tuple[str, str]:
-            """('ok' | 'error', the reason) of a feature: a selection it names must exist."""
+            """('ok' | 'error', the reason) of a feature: a selection it names must exist, its optional module
+            must be there."""
+            if isinstance(f, InactiveFeature):
+                return "error", "inactive: " + modules.missing_text(repr(f.KIND), p_modules.get(f.KIND, ""))
             bad = []
             for fld in f.__dataclass_fields__:
                 role, val = field_role(fld), getattr(f, fld)

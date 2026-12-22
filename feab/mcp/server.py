@@ -40,7 +40,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import ConfigDict, Field
 
-from feab import __version__
+from feab import __version__, modules
 from feab.mcp.tools import PREFIX, ToolSpec, schema_names, schema_of, to_text, tool_specs
 
 log = logging.getLogger("feab.mcp")
@@ -55,10 +55,15 @@ feab_solve, feab_convergence, feab_parametric_study, feab_adapt_mesh, feab_cross
 
 
 MUTATES_PROJECT = frozenset({"convergence", "parametric_study"})     # commands that change the project while they run (restored at the end)
-BACKGROUND = frozenset({"solve", "convergence", "parametric_study", "adapt_mesh", "cross_check", "verification",
-                        "compare_op2", "compare_ansys", "compare_abaqus"})              # commands that run as a background job (`Host._background`)
+BACKGROUND = frozenset({"solve", "convergence", "parametric_study", "adapt_mesh", "cross_check", "verification"})
+# commands that run as a background job (`Host._background`), with the long ones of the optional modules (`_in_background`)
 SOLVE_WAIT = float(os.environ.get("FEAB_MCP_SOLVE_WAIT", "20"))      # s a background command is waited for
 AUTOSAVE_AFTER = 60.0                          # s: a longer job saves the results beside the project file (`_autosave_path`)
+
+
+def _in_background(command: str) -> bool:
+    tool = modules.tools().get(command)
+    return command in BACKGROUND or (tool is not None and tool.long)
 
 
 class Host:
@@ -137,7 +142,7 @@ class Host:
             raise ToolError(f"busy: {self.running} is running" + (f" (job {j['id']}, {self.session.progress() or 'started'})"
                                                                   if j else "") + "; call again when it ends (feab_status shows it)")
         self.running, self.running_command = spec.name, spec.command
-        if spec.command in BACKGROUND:
+        if _in_background(spec.command):
             return self._background(spec, args)
         try:
             return self._run(spec, args)

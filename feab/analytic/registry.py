@@ -33,7 +33,9 @@ def calculator(kind: str, title: str):
 
 
 def _known() -> dict[str, type]:
+    from feab import modules
     from feab.analytic import calculators  # noqa: F401  (registers the built-in calculators)
+    modules.load("calculators")
     return CALCULATORS
 
 

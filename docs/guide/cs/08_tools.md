@@ -25,7 +25,7 @@ Stejné nástroje jsou příkazy MCP a příkazové řádky (název příkazu je
 
 **Zpracování výsledků**: Horká místa, Dráha a linearizace napětí, Řezová síla, Odhad chyby (Zienkiewicz-Zhu), Plasticita (Neuber / Glinka), Kombinace zatížení (EN 1990), Obálka
 
-**Posudky**: Rezervy bezpečnosti ECSS, Posouzení šroubů (VDI 2230), Rezervy šroubů (ECSS), Posouzení svarů (EN 1993), Posouzení prutů (EN 1993-1-1), Posouzení trhliny (BS 7910 FAD, Paris), Sinusové vyhodnocení
+**Posudky**: Posouzení šroubů (VDI 2230), Posouzení svarů (EN 1993), Posouzení prutů (EN 1993-1-1), Posouzení trhliny (BS 7910 FAD, Paris), Sinusové vyhodnocení
 
 **Ověření a studie**: Křížová kontrola (CalculiX), Ověřovací brána (NAFEMS), Reprodukovatelnost a verze, Konvergence sítě, Zjemnit horká místa, Adaptivní zjemnění (ZZ), Parametrická studie
 
@@ -369,48 +369,6 @@ Extrém, jeho uzel a rozhodující stav, seznam rozhodujících stavů s počtem
 
 ## Posudky
 
-### Rezervy bezpečnosti ECSS
-
-Příkaz: `margins` (jen s volitelným modulem `feab-space`)
-
-*Rezervy bezpečnosti podle ECSS-E-ST-32-10 (kosmický průmysl): MoS vůči mezi kluzu a pevnosti pro každý díl.*
-
-#### K čemu
-Posudek dílů podle evropské kosmické normy. Pro každý díl a zatěžovací stav:
-
-- MoS_yield = Re / (FOSY · KM · KP · KQ · σ_vM) − 1
-- MoS_ultimate = Rm / (FOSU · KM · KP · KQ · σ_vM) − 1
-
-Kladná rezerva = vyhovuje, záporná = nevyhovuje.
-
-#### Co potřebuje
-Vyřešenou statiku. Materiál každého dílu musí mít **Re** a **Rm** (materiál z knihovny je má).
-
-#### Pole
-- **FOSY**, **FOSU** = součinitele bezpečnosti k mezi kluzu a pevnosti (ECSS letový hardware 1,1 a 1,25; zkušební
-  kusy a jiné obory podle zadání).
-- **KM** model, **KP** projekt, **KQ** kvalifikace: další součinitele nejistoty, 1 = žádný.
-- **Zatěžovací stavy**: prázdné = všechny stavy a kombinace.
-
-#### Výsledek
-Tabulka dílů: rozhodující stav, největší von Mises, MoS k mezi kluzu a pevnosti a nejmenší rezerva.
-
-#### Pozor
-Rezerva se počítá z největšího napětí dílu, tedy i ze singularity u podpory. Zkontrolujte místo maxima (**Horká místa**).
-Teplotně závislé materiály berou Re(T), Rm(T) v každém uzlu.
-
-#### Pole formuláře
-
-| Pole | Význam | Výchozí |
-|---|---|---|
-| Analýza * (`analysis`) | Analýza, která se vyhodnotí. Musí být vyřešená a její výsledek aktuální. |  |
-| Zatěžovací stavy (`cases`) | Názvy zatěžovacích stavů nebo kombinací oddělené čárkou (prázdné = všechny). |  |
-| FOSY (`FOSY`) | Součinitel bezpečnosti k mezi kluzu (ECSS-E-ST-32-10: 1,1 pro letový hardware). | 1.1 |
-| FOSU (`FOSU`) | Součinitel bezpečnosti k mezi pevnosti (ECSS-E-ST-32-10: 1,25 pro letový hardware). | 1.25 |
-| KM (`KM`) | Součinitel modelu (nejistota výpočtového modelu; 1 = žádná). | 1.0 |
-| KP (`KP`) | Součinitel projektu (rezerva požadovaná projektem; 1 = žádná). | 1.0 |
-| KQ (`KQ`) | Kvalifikační součinitel (1 = žádný). | 1.0 |
-
 ### Posouzení šroubů (VDI 2230)
 
 Příkaz: `assess_bolts`
@@ -436,39 +394,6 @@ v MCP / příkazové řádce.
 |---|---|---|
 | Analýza * (`analysis`) | Analýza, která se vyhodnotí. Musí být vyřešená a její výsledek aktuální. |  |
 | Zatěžovací stavy (`cases`) | Názvy zatěžovacích stavů nebo kombinací oddělené čárkou (prázdné = všechny). |  |
-
-### Rezervy šroubů (ECSS)
-
-Příkaz: `bolt_margins` (jen s volitelným modulem `feab-space`)
-
-*Rezervy šroubů podle ECSS-E-HB-32-23: rozevření spoje, mez kluzu a pevnost šroubu, prokluz.*
-
-#### K čemu
-Posudek šroubů v kosmickém stylu s rozptylem předpětí a součiniteli bezpečnosti.
-
-#### Co potřebuje
-Statiku se šrouby (jako **Posouzení šroubů**).
-
-#### Pole
-- **Rozptyl předpětí**: přesnost utahování (0,25 = ±25 % momentový klíč; 0,1 úhlové utažení).
-- **FOSY**, **FOSU**, **FOS rozevření**, **FOS prokluz**: součinitele bezpečnosti.
-- **Součinitel tření**: > 0 zapne posudek prokluzu.
-
-#### Výsledek
-Pro každý šroub a stav rezervy (MoS) a rozhodující, nejmenší rezerva šroubu a vyhověl / nevyhověl.
-
-#### Pole formuláře
-
-| Pole | Význam | Výchozí |
-|---|---|---|
-| Analýza * (`analysis`) | Analýza, která se vyhodnotí. Musí být vyřešená a její výsledek aktuální. |  |
-| Zatěžovací stavy (`cases`) | Názvy zatěžovacích stavů nebo kombinací oddělené čárkou (prázdné = všechny). |  |
-| Rozptyl předpětí (`scatter`) | Rozptyl předpětí podle způsobu utahování (0,25 = ±25 %, momentový klíč). | 0.25 |
-| FOSY (`FOSY`) | Součinitel bezpečnosti k mezi kluzu (ECSS-E-ST-32-10: 1,1 pro letový hardware). | 1.1 |
-| FOSU (`FOSU`) | Součinitel bezpečnosti k mezi pevnosti (ECSS-E-ST-32-10: 1,25 pro letový hardware). | 1.25 |
-| FOS rozevření (`FOS_sep`) | Součinitel bezpečnosti proti rozevření spoje. | 1.2 |
-| FOS prokluz (`FOS_slip`) | Součinitel bezpečnosti proti prokluzu. | 1.1 |
-| Součinitel tření (`mu`) | Tření v rovině spoje pro rezervu proti prokluzu. 0 = bez posudku prokluzu. | 0.0 |
 
 ### Posouzení svarů (EN 1993)
 

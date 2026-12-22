@@ -1,0 +1,8 @@
+{
+ "Compare Ansys Results...": "Porovnat s výsledky Ansysu...",
+ "Export Ansys APDL...": "Exportovat pro Ansys APDL...",
+ "Folder": "Složka",
+ "Number of modes of a modal analysis (0 = as in the analysis).": "Počet tvarů modální analýzy (0 = jako v analýze).",
+ "The folder where Ansys wrote the files feab_*.txt.": "Složka, kam Ansys zapsal soubory feab_*.txt.",
+ "The input file of Ansys Mechanical APDL to write (relative = the folder of the project).": "Vstupní soubor Ansys Mechanical APDL, který se zapíše (relativní cesta = složka projektu)."
+}

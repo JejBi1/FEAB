@@ -7,10 +7,13 @@ requires-python = ">=3.11"
 dependencies = ["feab", "pyNastran"]
 
 [project.entry-points."feab.modules"]
-nastran = "feab_nastran.commands"
+nastran = "feab_nastran:MODULE"
 
 [tool.setuptools.packages.find]
 include = ["feab_nastran*"]
+
+[tool.setuptools.package-data]
+feab_nastran = ["*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from feab import modules
 from feab.app.session import CommandError, Session, command
 from feab.model import SchemaError, Selection, dump, selection_names
 
@@ -19,7 +20,7 @@ SUPPORT_HOLDS = ("fixed", "displacement", "temperature", "shell_support", "shell
                  "cylindrical_support", "elastic_support", "compression_only_support")                                                       # supports that hold a face
 LOCAL_SUPPORTS = ("remote_support", "cylindrical_support", "elastic_support", "compression_only_support")      # their directions are not global: no mechanism guess
 LOAD_ON_FACES = ("force", "pressure", "remote_force", "hydrostatic_pressure", "bearing_load", "shell_force", "shell_moment", "shell_pressure", "twod_pressure", "twod_force", "heat_flux",
-                 "heat_flow", "solar_load", "orbit_load")
+                 "heat_flow", "solar_load")            # and the kinds with ON_FACES = True
 THERMAL_STRAIN_LOADS = ("uniform_temperature", "temperature_expression", "temperature_field", "twod_temperature",
                         "member_temperature")
 
@@ -243,8 +244,10 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
     a = p.analysis(analysis)
     mod = TYPES.get(a.type)
     out = _Items()
+    for why in p.inactive(a):
+        out.error("inactive", f"analysis '{a.name}'", why)
     if mod is None:
-        out.error("unknown_type", f"analysis '{a.name}'", f"the analysis type {a.type!r} is unknown")
+        out.error("unknown_type", f"analysis '{a.name}'", modules.missing_text(f"the analysis type {a.type!r}", p.modules.get(a.type, "")))
         return out.rows
     physics = physics_of(p, a)
     solves_project = bool(getattr(mod, "SOLVES_PROJECT", False))
@@ -401,7 +404,7 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
     exc = getattr(mod, "EXCITATIONS", frozenset())
     if a.type in EXCITATION_ONLY and not any(ld.KIND in exc for c in a.cases for ld in c.loads):
         out.error("no_excitation", where, f"no excitation: {a.type} needs a {' / '.join(sorted(exc))} load in a load case")
-    elif a.type not in NO_LOAD_TYPES:
+    elif a.type not in NO_LOAD_TYPES and not getattr(mod, "NO_LOADS", False):
         load_count = sum(len(c.loads) for c in a.cases)
         if not a.cases or load_count == 0:
             out.warn("no_load", where, "no loads: the result of this analysis is zero" if physics != "thermal" else
@@ -433,7 +436,7 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
                     out.warn("support_overlap", _label("support", f2), f"{f2.KIND} and {f1.KIND} hold the same faces "
                                                                           f"({', '.join(map(str, sorted(a1 & a2)))}): over-constrained")
         for role, case, _, f in a.feature_slots():
-            if role != "load" or f.KIND not in LOAD_ON_FACES:
+            if role != "load" or not (f.KIND in LOAD_ON_FACES or f.ON_FACES):
                 continue
             for s in selection_names(f):
                 fs = faces.faces(sel_by_name[s]) if s in sel_by_name else None

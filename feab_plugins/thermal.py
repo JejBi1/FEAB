@@ -218,7 +218,7 @@ class SolarLoad(Feature):
     """Sunlight absorbed by the selected faces: a parallel beam of the flux S in a direction, alpha S cos(theta) on every
     lit point, with shadows of all outer faces of the model and (optionally) diffuse reflections between the selected
     faces. alpha is the SOLAR absorptivity; the infrared emissivity is given in radiation / cavity_radiation: together a
-    two-band (solar + infrared) radiation model. Not included: albedo and infrared of a planet (orbit_load)."""
+    two-band (solar + infrared) radiation model. Not included: albedo and infrared of a planet."""
 
     selections: list[str] = field(help="Selections of faces that absorb (and reflect) sunlight; the other faces only cast shadows")
     absorptivity: list[float] = field(unit="-", help="Solar absorptivity alpha per selection (one value = all)")

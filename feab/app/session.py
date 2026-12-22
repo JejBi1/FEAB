@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from feab import plugins
+from feab import modules, plugins
 from feab.mesh import Mesh, MeshError, generate, mesh_key
 from feab.model import (DEFAULT_MESH, Analysis, Frame, Geometry, LoadCase, Material, MeshSettings, Project, SchemaError, Selection,
                         dump, load, load_feature)
@@ -37,7 +37,7 @@ from feab.model.project import material_data
 # fields of the project in the result key of a mesh analysis (`_result_key`); every field not named here is in it as well
 KEYED_FIELDS = frozenset({"geometry", "mesh", "meshes", "ignored_parts",                              # through the mesh key
                           "materials", "assignment", "default_material", "selections", "analyses"})  # by themselves
-VIEW_ONLY_FIELDS = frozenset({"version", "hidden_parts", "faces_key", "faces_keys"})
+VIEW_ONLY_FIELDS = frozenset({"version", "hidden_parts", "faces_key", "faces_keys", "modules"})
 
 
 class CommandError(RuntimeError):
@@ -564,10 +564,25 @@ class Session:
         a.settings.update(settings)
         return dict(a.settings)
 
+    def _type_of(self, a: Analysis):
+        """The module of the type of an analysis (`feab.analyses.TYPES`); CommandError for a type that is not here."""
+        from feab.analyses import TYPES
+        mod = TYPES.get(a.type)
+        if mod is None:
+            raise CommandError(f"analysis {a.name!r}: " + modules.missing_text(f"the type {a.type!r}", self.project.modules.get(a.type, "")))
+        return mod
+
+    def _active_type_of(self, a: Analysis):
+        """`_type_of` for a solve: every feature of the analysis must be active too."""
+        mod = self._type_of(a)
+        why = self.project.inactive(a)
+        if why:
+            raise CommandError(f"analysis {a.name!r} cannot be solved: {'; '.join(why)}")
+        return mod
+
     def _check_link_type(self, a, role: str, source: str) -> None:
         """The source of a link must be of a type the input names (`INPUTS`: "modal", "static | random_vibration")."""
-        from feab.analyses import TYPES
-        want = getattr(TYPES[a.type], "INPUTS", {}).get(role)
+        want = getattr(self._type_of(a), "INPUTS", {}).get(role)
         got = self.project.analysis(source).type
         if want is not None and got not in [w.strip() for w in want.split("|")]:
             raise CommandError(f"{a.name!r}: input {role!r} needs a {want} analysis, {source!r} is {got}")
@@ -576,7 +591,6 @@ class Session:
     def link_analysis(self, analysis: str, role: str, source: str) -> dict:
         """Link an input of an analysis to another analysis (for example role 'basis' -> a modal analysis); an empty source
         takes the link away."""
-        from feab.analyses import TYPES
         a = self.project.analysis(analysis)
         if not source:
             if role not in a.links:
@@ -584,7 +598,7 @@ class Session:
             a.links.pop(role)
             return dict(a.links)
         self.project.analysis(source)
-        roles = getattr(TYPES[a.type], "INPUTS", {})
+        roles = getattr(self._type_of(a), "INPUTS", {})
         if role not in roles:
             raise CommandError(f"{a.type} has no input {role!r} (inputs: {', '.join(roles) or 'none'})")
         self._check_link_type(a, role, source)
@@ -654,19 +668,18 @@ class Session:
             raise CommandError(f"analysis {a.name!r} ({a.type}), case {case!r}: the {kind} excitation is not used by this "
                                f"analysis type; it belongs to {', '.join(users_of(kind))}")
 
-    @staticmethod
-    def _check_settings(a: Analysis, settings: dict) -> None:
-        from feab.analyses import TYPES
-        known = TYPES[a.type].SETTINGS
+    def _check_settings(self, a: Analysis, settings: dict) -> None:
+        mod = self._type_of(a)
+        known = mod.SETTINGS
         bad = sorted(set(settings) - set(known))
         if bad:
             raise CommandError(f"{a.type} has no setting(s) {', '.join(bad)} (known: {', '.join(known) or 'none'})")
-        choices = getattr(TYPES[a.type], "CHOICES", {})
+        choices = getattr(mod, "CHOICES", {})
         for k, v in settings.items():
             if k in choices:
                 if v not in choices[k]:
                     raise CommandError(f"setting {k}: {v!r} is not one of {', '.join(choices[k])}")
-            elif k in getattr(TYPES[a.type], "TEXT_SETTINGS", ()):
+            elif k in getattr(mod, "TEXT_SETTINGS", ()):
                 if not isinstance(v, str):
                     raise CommandError(f"setting {k}: a text is required, got {v!r}")
             elif isinstance(v, bool) or not isinstance(v, (int, float)):
@@ -850,7 +863,7 @@ class Session:
             deps[src] = self._result_key(p.analysis(src), (*_seen, a.name), memo)
         if self.solves_project(a):                        # frame types: the frame model instead of the mesh
             key = _hash({"frame": dump(p.frame), "materials": [material_data(m) for m in p.materials], "analysis": dump(a),
-                         "budget": self.memory_budget_gb, "inputs": deps})
+                         "budget": self.memory_budget_gb, "inputs": deps, **self._module_digests(a)})
         else:
             mk = memo.get(("m", a.mesh))
             if mk is None:
@@ -870,9 +883,16 @@ class Session:
                 named = _texts([dump(p.materials), what])
                 if used := [c for c in systems if c["name"] in named]:
                     what["coordinate_systems"] = used
-            key = _hash({**what, "budget": self.memory_budget_gb, "inputs": deps})
+            key = _hash({**what, "budget": self.memory_budget_gb, "inputs": deps, **self._module_digests(a)})
         memo[("r", a.name)] = key
         return key
+
+    @staticmethod
+    def _module_digests(a: Analysis) -> dict:
+        """{"modules": {name: hash of its code}} of the optional modules that take part in an analysis (its type, its features),
+        {} when none does: a changed module makes the results that it had a hand in old, and no others."""
+        used = {modules.analysis_owner(a.type), *(modules.owner(type(f).__module__) for _, _, _, f in a.feature_slots())} - {""}
+        return {"modules": {name: modules.digest(name) for name in sorted(used)}} if used else {}
 
     @staticmethod
     def solves_project(a: Analysis) -> bool:
@@ -929,15 +949,12 @@ class Session:
         return self._results[analysis][1].summary()
 
     def _solve_one(self, analysis: str) -> None:
-        from feab.analyses import TYPES
         a = self.project.analysis(analysis)
         key = self._result_key(a)
         if analysis in self._results and self._results[analysis][0] == key:
             return
         self.check_stop()
-        mod = TYPES.get(a.type)
-        if mod is None:
-            raise CommandError(f"analysis {analysis!r}: unknown type {a.type!r}")
+        mod = self._active_type_of(a)
         for c in a.cases:                                  # a project file can hold an excitation that add_load refuses
             for ld in c.loads:
                 self._check_excitation(a, ld.KIND, c.name)
@@ -1034,7 +1051,8 @@ class Session:
         if w is None or w.poll() is not None:
             self.workdir.mkdir(parents=True, exist_ok=True)         # the folder of a closed session is made again
             root = str(Path(__file__).resolve().parents[2])
-            env = dict(os.environ, PYTHONPATH=root + os.pathsep + os.environ.get("PYTHONPATH", ""), PYTHONIOENCODING="utf-8")
+            env = dict(os.environ, PYTHONPATH=root + os.pathsep + os.environ.get("PYTHONPATH", ""), PYTHONIOENCODING="utf-8",
+                       **modules.environment())
             with open(self.workdir / "worker.log", "w", encoding="utf-8") as log:
                 w = self._worker = subprocess.Popen([sys.executable, "-m", "feab.analyses.worker"], stdin=subprocess.PIPE,
                                                     stdout=subprocess.PIPE, stderr=log, env=env, text=True, encoding="utf-8",
@@ -1101,8 +1119,7 @@ class Session:
     def _discrete(self, a: Analysis):
         """The discrete model of a mesh analysis with its settings, the inherited supports and the attached results of its
         sources (sources solved)."""
-        from feab.analyses import TYPES
-        mod = TYPES[a.type]
+        mod = self._active_type_of(a)
         return self._built(a, mod, None, {**mod.SETTINGS, **a.settings})
 
     def discrete_model(self, analysis: str, solve: bool = False) -> tuple:
