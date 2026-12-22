@@ -307,12 +307,5 @@ class RingCalc(_CurvedStiffness):
 
 
 from feab.analytic import joint_calculators  # noqa: E402,F401  (registers bolt_joint, bolt_group, weld)
-from feab.analytic import frequencies, plates, torsion, vessels  # noqa: E402,F401  (natural_frequency, plate, torsion_section, press_fit)
-from feab.analytic import bonded, machine, springs  # noqa: E402,F401  (bonded_lap, snap_fit, friction, damping, helical_spring)
-from feab.analytic import mech_joints  # noqa: E402,F401  (key_spline, pin, rivet)
-from feab.analytic import flange  # noqa: E402,F401  (flange)
-from feab.analytic import hardness  # noqa: E402,F401  (hardness)
-from feab.analytic import shaft_din743  # noqa: E402,F401  (shaft)
-from feab.analytic import critical_speed  # noqa: E402,F401  (critical_speed)
-from feab.analytic import bearing_iso281  # noqa: E402,F401  (rolling_bearing)
+from feab.analytic import damping, frequencies, plates, torsion  # noqa: E402,F401  (damping, natural_frequency, plate, torsion_section)
 from feab.analytic import beam_torsion  # noqa: E402,F401  (beam_torsion)

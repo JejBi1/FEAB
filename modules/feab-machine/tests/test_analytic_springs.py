@@ -4,7 +4,8 @@ import math
 
 import pytest
 
-from feab.analytic import registry, springs
+from feab.analytic import registry
+from feab_machine import springs
 
 
 def test_compression_rate_stress_and_surge():

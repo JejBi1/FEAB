@@ -401,10 +401,10 @@ CS = {
     "&Icon size": "&Velikost ikon", "Small": "Malé", "Medium": "Střední", "Large": "Velké",
     # the calculator window: ribbon groups and labels, the result for people
     "Sections and beams": "Průřezy a nosníky", "Stability": "Stabilita", "Joints": "Spoje", "Plates": "Desky",
-    "Dynamics": "Dynamika", "Machine parts": "Strojní součásti", "Beam": "Nosník", "Continuous beam": "Spojitý nosník",
+    "Dynamics": "Dynamika", "Beam": "Nosník", "Continuous beam": "Spojitý nosník",
     "Curved bar": "Zakřivený prut", "Ring": "Prstenec", "Torsion": "Krut", "Column": "Vzpěr", "Bolted joint": "Šroubový spoj",
-    "Bolt group": "Skupina šroubů", "Bonded joint": "Lepený spoj", "Press fit": "Lisovaný spoj", "Snap-fit": "Zaklapávací spoj",
-    "Plate": "Deska", "Frequencies": "Frekvence", "Damping": "Tlumení", "Friction": "Tření", "Springs": "Pružiny",
+    "Bolt group": "Skupina šroubů", 
+    "Plate": "Deska", "Frequencies": "Frekvence", "Damping": "Tlumení", 
     "Example": "Příklad", "Fill the form with a worked example": "Vyplnit formulář řešeným příkladem",
     "Quantity": "Veličina", "Value": "Hodnota", "Unit": "Jednotka", "Utilization": "Využití", "Demand": "Účinek",
     "Limit": "Mez", "Note": "Poznámka", "Checks": "Posudky", "Curves": "Průběhy", "Notes": "Poznámky",

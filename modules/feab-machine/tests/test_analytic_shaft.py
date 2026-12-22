@@ -1,4 +1,4 @@
-"""Shaft calculator after DIN 743 (feab/analytic/shaft_din743.py).
+"""Shaft calculator after DIN 743 (modules/feab-machine/feab_machine/shaft_din743.py).
 
 Reference: the worked example "Festigkeitsnachweis Getriebewelle" of dswerk.de, "Wellenberechnung DIN 743: Schritt für
 Schritt mit Beispielen" (2026, after DIN 743-1/-2:2012): 42CrMo4 quenched and tempered, sigma_B = 1100, sigma_S = 900,
@@ -17,9 +17,9 @@ import math
 
 import pytest
 
-import feab.analytic.shaft_din743  # noqa: F401
+import feab_machine.shaft_din743  # noqa: F401
 from feab.analytic.registry import calculate
-from feab.analytic.shaft_din743 import form_factors, k3
+from feab_machine.shaft_din743 import form_factors, k3
 from feab.model.schema import SchemaError
 
 EX = dict(d=50.0, D=60.0, r=3.0, notch="shoulder", alpha_sigma=1.65, alpha_tau=1.32, Rm=1100.0, Re=900.0, sigma_bW=550.0,

@@ -81,5 +81,7 @@
  "corner": "rohová",
  "cylinder": "válec",
  "embedded": "vnitřní",
- "plate, cylinder (pipe, vessel), solid round bar or plate with a hole.": "deska, válec (trubka, nádoba), plná kruhová tyč nebo deska s dírou."
+ "hole": "otvor",
+ "plate, cylinder (pipe, vessel), solid round bar or plate with a hole.": "deska, válec (trubka, nádoba), plná kruhová tyč nebo deska s dírou.",
+ "width": "šířka"
 }

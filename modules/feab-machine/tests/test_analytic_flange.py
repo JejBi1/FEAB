@@ -1,4 +1,4 @@
-"""Bolted flange of ASME BPVC VIII-1 Mandatory Appendix 2 (feab/analytic/flange.py).
+"""Bolted flange of ASME BPVC VIII-1 Mandatory Appendix 2 (modules/feab-machine/feab_machine/flange.py).
 
 Sources: ASME BPVC Section VIII Division 1 (2021), Mandatory Appendix 2: 2-3 (loads and lever arms, table 2-6), 2-5 (bolt
 loads, b = b0 / 0.5 sqrt(25.4 b0)), 2-7 (table 2-7.1 stress formulas; the T, U, Y, Z equations of figure 2-7.1; table 2-7.6
@@ -10,7 +10,7 @@ import math
 
 import pytest
 
-import feab.analytic.flange as fl  # noqa: F401  (registers the calculator)
+import feab_machine.flange as fl  # noqa: F401  (registers the calculator)
 from feab.analytic.registry import calculate
 from feab.model.schema import SchemaError
 

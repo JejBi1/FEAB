@@ -30,8 +30,8 @@ ALLOWED = {
     "feab.analyses.model_check": "mass_properties",
     "feab.analyses.random_vibration": "trapezoid_weights",
     "feab.analyses.shell_static": "offset_moments",
-    "feab.analytic": "fasteners",
-    "feab.analytic.checks": "Row check_item governing",
+    "feab.analytic": "bolt_en1993 fasteners",
+    "feab.analytic.checks": "NeedsFields Row check_item governing",
     "feab.analytic.registry": "add_texts calculator",
     "feab.app.evaluate": "path_results",
     "feab.app.results_api": "PartNodes STRESS_3D case_index node_temperatures view_and_mesh",
@@ -58,7 +58,9 @@ ALLOWED = {
     "feab.post.path": "VOIGT",
     "feab.post.section": "cut resultant section_forces",
     "feab.post.sine": "loglog",
-    "feab.ui.calc_draw": "Pen axes circle dim_v line move path points rect scale_from smooth spaced text",
+    "feab.ui.calc_draw": "DUR NSS Pen Pt annulus arc_arrow arrow arrow_head axes circle circle_path dim_h dim_v dim_v_out double_arrow "
+        "env fmt ground_line grow hatch_rect line move path pin_support points polygon ramp rect roller_support "
+        "scale_from smooth spaced spring_path text turn wall_line",
     "feab_plugins.common": "Curve curve_json",
     "feab_plugins.thermal": "SIDES_HELP absorbing_faces check_sides",
 }

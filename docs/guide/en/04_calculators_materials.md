@@ -57,7 +57,9 @@ Analytic calculations without a mesh: a quick estimate before FE and a check of 
 | Fatigue life | `fatigue_life` | Miner damage, S-N curve and rainflow counting from a history or spectrum (module `feab-fatigue`). |
 | Hardness conversion | `hardness` | Conversion between HV, HB, HRC, HRB and estimated tensile strength Rm (ISO 18265). |
 
-Methods and standards of each calculator: [docs/methods/en/analytic.md](../../methods/en/analytic.md).
+Methods and standards of each calculator: [docs/methods/en/analytic.md](../../methods/en/analytic.md). The calculators of machine
+parts (`press_fit`, `bonded_lap`, `snap_fit`, `key_spline`, `pin`, `rivet`, `flange`, `shaft`, `rolling_bearing`, `critical_speed`,
+`helical_spring`, `friction`, `hardness`) come with the optional module `feab-machine`: [methods](../../../modules/feab-machine/docs/en.md).
 
 ### Procedure
 
