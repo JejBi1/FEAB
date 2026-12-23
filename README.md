@@ -89,7 +89,7 @@ bash installer/install_linux.sh
 ```
 
 The installer creates `.venv`, installs launchers (`feab-cli`, `feab-ui`, `feab-mcp`), and checks system libraries for Gmsh and CalculiX.
-An offline setup for Linux (`sh FEAB-Setup-<version>-<commit>-linux-x86_64.run`, glibc 2.34 or newer) can be built from the source.
+An offline setup for Linux (`sh FEAB-Setup-<version>-<commit>-linux-x86_64.run` from [Releases](https://github.com/JejBi1/FEAB/releases), glibc 2.34 or newer) installs for the current user without internet, Python or administrator rights; it can also be built from the source.
 
 ### Build the Setups
 

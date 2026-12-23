@@ -30,7 +30,7 @@ import numpy as np
 from feab.discrete import DiscreteModel
 from feab.post.sine import loglog
 from feab_nastran import extras
-from feab_nastran.bdf import SPC_SID, BdfError, _Cards, check_model, model_cards, text
+from feab_nastran.bdf import LABEL_CHARS, SPC_SID, BdfError, _Cards, check_model, model_cards, text
 from feab.model.units import G
 
 METHOD_SID, FREQ_SID, SDAMP_SID, LOADSET_SID = 1, 2, 3, 4
@@ -120,13 +120,13 @@ def write_frequency_bdf(dm: DiscreteModel, path: str | Path, frequencies, title:
         head.append(f"MPC = {extras.MPC_SID}")
     if random:                                               # one subcase per column, the RANDOM set of its case
         for j, col in enumerate(cols):
-            label = text(f"{dm.case_names[col['case']]} psd {j + 1}")
+            label = text(f"{dm.case_names[col['case']]} psd {j + 1}", LABEL_CHARS)
             head += [f"SUBCASE {j + 1}", f"  LABEL = {label}", f"  DLOAD = {DLOAD_SID0 + j}",
                      f"  RANDOM = {RANDOM_SID0 + col['case']}"]
     else:
         for k, case in enumerate(dm.case_names):
             if any(c["case"] == k for c in cols):
-                head += [f"SUBCASE {k + 1}", f"  LABEL = {text(case) or f'case {k + 1}'}", f"  DLOAD = {DLOAD_SID0 + k}"]
+                head += [f"SUBCASE {k + 1}", f"  LABEL = {text(case, LABEL_CHARS) or f'case {k + 1}'}", f"  DLOAD = {DLOAD_SID0 + k}"]
     c = _Cards()
     c.lines += head + ["BEGIN BULK"]
     c.comment("written by FEAB (GPL-3.0-or-later); units mm, t, s, N, MPa")

@@ -131,14 +131,32 @@ def test_git_is_not_taken_from_the_working_folder(tmp_path, monkeypatch):
     empty.mkdir()
     calls = []
     monkeypatch.setattr(environment.subprocess, "run",
-                        lambda cmd, **kw: calls.append(cmd) or SimpleNamespace(returncode=1, stdout=""))
+                        lambda cmd, **kw: calls.append((cmd, kw)) or SimpleNamespace(returncode=1, stdout=""))
     monkeypatch.chdir(cwd)
     monkeypatch.setenv("PATH", os.pathsep.join(["", ".", str(empty)]))
     assert environment._git_commit() is None and calls == []      # no git in PATH: no commit, nothing run
     git = _program(tmp_path / "bin", f"git{EXE}")
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     environment._git_commit()
-    assert calls and all(Path(c[0]).is_absolute() and Path(c[0]).resolve() == git.resolve() for c in calls)
+    assert calls and all(Path(c[0]).is_absolute() and Path(c[0]).resolve() == git.resolve() for c, _ in calls)
+    assert all(Path(kw["cwd"]) == ROOT for _, kw in calls)     # started in the FEAB folder, not in the current one
+
+
+def test_the_version_of_calculix_is_asked_outside_the_working_folder(tmp_path, monkeypatch):
+    """`ccx -v` starts in the folder of ccx: the current folder (a project, the folder of an MCP client) comes before
+    PATH in the DLL search of a Windows program."""
+    from feab.backends.calculix import run
+    exe = _program(tmp_path / "ccx", f"ccx{EXE}")
+    seen = []
+    monkeypatch.setattr(run.subprocess, "run",
+                        lambda cmd, **kw: seen.append(kw) or SimpleNamespace(stdout=" Version 2.23\n", stderr=""))
+    monkeypatch.chdir(_program(tmp_path / "project", "x.txt").parent)
+    run._version.cache_clear()
+    try:
+        assert run.version_info(exe)["version"] == "2.23"
+    finally:
+        run._version.cache_clear()
+    assert len(seen) == 1 and Path(seen[0]["cwd"]) == exe.parent
 
 
 # ------------------------------------------------------------------------------------------------ caches (S6)

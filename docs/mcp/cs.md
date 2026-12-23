@@ -193,7 +193,8 @@ Jednotky: mm, N, t, s, MPa; teplo ve °C, W, W/m^2, W/(m K), J/(kg K).
      systému ani složka programu (jeho Python, nainstalovaný FEAB): to server oznámí na stderr. `FEAB MCP.bat` ponechá
      složku klienta;
   4. složky z `--allow-dir <složka>` (lze zadat vícekrát) a z proměnné `FEAB_MCP_ALLOW_DIRS`
-     (složky oddělené `;` ve Windows, `:` v Linuxu).
+     (složky oddělené `;` ve Windows, `:` v Linuxu). Zadávejte jen úzké složky: kořen disku nebo domovská složka
+     dovolí nástrojům zapisovat kamkoli v nich.
 
   Cestu mimo tyto složky server odmítne chybou, která je vyjmenuje. Platí to i pro výchozí názvy (`<projekt>.feabres`,
   `<projekt>.feabpack.zip`, automatické uložení výsledků po dlouhé úloze); jen `feab_save` bez cesty zapíše otevřený
@@ -224,7 +225,10 @@ Jednotky: mm, N, t, s, MPa; teplo ve °C, W, W/m^2, W/(m K), J/(kg K).
   `\`, `<>:"|?*`, tečka nebo mezera na konci, dva názvy lišící se jen velikostí písmen), FEAB odmítne dřív, než cokoli
   rozbalí.
 - Názvy (materiálů, výběrů, analýz, zatěžovacích stavů, ...) nesmějí obsahovat konec řádku, tabulátor ani jiný řídicí
-  znak a mají nejvýše 256 znaků; deck řešiče uvádí název na jednom řádku komentáře, zkrácený na 120 znaků.
+  znak a mají nejvýše 256 znaků. Deck řešiče název nikdy nepoužije jako jméno množiny ani materiálu (ty jsou číslované);
+  název uvádí jen jako jeden řádek textu ASCII v komentáři nebo v řádku titulku (CalculiX `*HEADING`, Nastran `TITLE`
+  a `LABEL`, APDL `/TITLE`), zkrácený na pevnou délku (CalculiX 120 znaků, Nastran 64 a `LABEL` podúlohy 62, titulek
+  APDL 70), takže řádek zůstane ve sloupcích, které řešič čte, a název nemůže začít kartu ani příkaz.
 - stdio nepotřebuje token: se serverem mluví jen klient, který ho spustil.
 - HTTP vždy potřebuje token, také na místní adrese (127.0.0.1, ::1, localhost): k místnímu portu se mohou připojit
   jiné programy a jiní uživatelé tohoto počítače. Každý požadavek musí poslat `Authorization: Bearer <token>`; jinak je odpověď 401.

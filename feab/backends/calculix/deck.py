@@ -16,8 +16,9 @@ What is written (all from the one DiscreteModel, so both solvers see the same mo
 - procedures: `static` = one *STATIC step per load case (OP=NEW, so the steps are independent), `modal` = one
   *FREQUENCY step. Equation solver SPOOLES (the one of the FEA Studio build `ccx_spooles`).
 
-User text (titles, case and material names) only appears in comment lines and goes through `text()`: ASCII, one line,
-no leading '*', so a name cannot start a new card.
+User text (titles, case and material names) appears only in comment lines and on the title line of *HEADING, and goes
+through `text()`: ASCII, one line, no leading '*', so a name cannot start a new card. Sets and materials get numbered
+names (EG<n>, M<n>), never user names.
 """
 from __future__ import annotations
 

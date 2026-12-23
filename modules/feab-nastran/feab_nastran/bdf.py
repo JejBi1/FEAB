@@ -24,7 +24,8 @@ Format: fixed small field (8 characters) for the cards with integers only (CTETR
 (16 characters) for the cards with reals (GRID*, MAT1*, FORCE*, SPC*, TEMP*), so a real keeps 10 significant digits.
 Every continuation has an explicit marker in columns 73-80 and 1-8. User text (title, case and material names) only
 appears in TITLE / LABEL lines and in '$' comments and goes through `text()`: printable ASCII, one line, at most 64
-characters, so a name cannot start a new card or a new case control command.
+characters (a subcase LABEL 62, a comment 70: each line stays within the 72 columns Nastran reads), so a name cannot
+start a new card or a new case control command.
 """
 from __future__ import annotations
 
@@ -47,6 +48,9 @@ _CTRL = re.compile(r"[^\x20-\x7e]")
 
 class BdfError(ValueError):
     """The model has something the bulk data file cannot express (yet)."""
+
+
+LABEL_CHARS = 62     # "  LABEL = " + 62 characters = 72 columns, the columns of a case control line Nastran reads
 
 
 def text(s, limit: int = 64) -> str:
@@ -203,7 +207,7 @@ def start(dm: DiscreteModel, sol: str, modes: int, title: str, spc: bool, mpc: b
     load_sid, temp_sid = {}, {}
     if sol == "static":
         for k, case in enumerate(dm.case_names):
-            head += [f"SUBCASE {k + 1}", f"  LABEL = {text(case) or f'case {k + 1}'}"]
+            head += [f"SUBCASE {k + 1}", f"  LABEL = {text(case, LABEL_CHARS) or f'case {k + 1}'}"]
             load_sid[k] = LOAD_SID0 + k
             head.append(f"  LOAD = {load_sid[k]}")
             if thermal:

@@ -212,6 +212,17 @@ def test_user_text_cannot_start_a_card_or_a_command(tmp_path):
     assert nastran.text("a\nb$c") == "a b c" and len(nastran.text("x" * 200)) == 64
 
 
+def test_the_case_control_lines_fit_in_72_columns(tmp_path):
+    """Nastran reads columns 1-72 of a case control line: a long title or case name is cut to fit."""
+    p = project([{"kind": "fixed", "selection": "F5"}], {"L" * 200: [{"kind": "force", "selection": "F6", "F": [0, -1, 0]}]})
+    dm = static_dm(p, box_mesh((1, 1, 4), (1, 1, 2)))
+    nastran.write_bdf(dm, tmp_path / "x.bdf", title="T" * 200)
+    lines = (tmp_path / "x.bdf").read_text(encoding="ascii").splitlines()
+    head = lines[:next(i for i, ln in enumerate(lines) if ln.strip() == "BEGIN BULK")]
+    assert max(map(len, head)) <= 72
+    assert any(ln == "  LABEL = " + "L" * 62 for ln in head) and any(ln == "TITLE = " + "T" * 64 for ln in head)
+
+
 def test_bdf_refuses_what_it_cannot_express(tmp_path):
     dm = cantilever((1, 1, 2))
     dm.Ctab = dm.Ctab.copy()

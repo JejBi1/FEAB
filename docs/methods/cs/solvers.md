@@ -298,8 +298,8 @@ Reakce podpory = RF - F na jejích stupních volnosti. RF je K u ve všech uzlec
 1. `run.find_ccx`: proměnná prostředí FEAB_CCX, jinak sestavení FEA Studia `tools/calculix/**/ccx_spooles[.exe]`
    ve složce FEAB nebo v nainstalovaném FEA Studiu, jinak `ccx_2.23` nebo `ccx` v PATH (`feab.backends.which`: jen
    položky PATH s plnou cestou, nikdy pracovní složka; na Windows jen `.exe` a `.com`).
-2. `deck.write_deck` zapíše vstup do pracovní složky. Text uživatele (názvy) jde jen do řádků komentáře:
-   ASCII, jeden řádek, bez '*' na začátku, ani za mezerami (` *INCLUDE` by byla karta). Čísla mají 13 platných číslic v nejvýše 20 znacích (ccx čte 20 znaků).
+2. `deck.write_deck` zapíše vstup do pracovní složky. Text uživatele (názvy) jde jen do řádků komentáře a do
+   řádku titulku `*HEADING`; množiny a materiály mají číslovaná jména. Text je ASCII, jeden řádek, bez '*' na začátku, ani za mezerami (` *INCLUDE` by byla karta). Čísla mají 13 platných číslic v nejvýše 20 znacích (ccx čte 20 znaků).
 3. `run.run_ccx` spustí `ccx -i feab` bez okna, s časovým limitem a kontrolou zrušení, a výstup zapíše do `feab.log`.
    OMP_NUM_THREADS, CCX_NPROC_STIFFNESS a CCX_NPROC_RESULTS dostanou počet vláken.
    SPOOLES dostane více než jedno vlákno jen tehdy, když `ccx -v` vypíše obě značky kontrolované vícevláknové faktorizace sestavení FEA Studia.

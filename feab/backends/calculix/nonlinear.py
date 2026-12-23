@@ -30,7 +30,8 @@ Deck (in addition to the linear deck of `deck.py`, the same nodes, elements and 
 - outputs only at the end of a step (`FREQUENCY=99999`; ccx always writes the last increment of a step): `*NODE PRINT`
   U, RF (.dat, 7 significant digits) and `*EL FILE` S, PEEQ (.frd, nodal values extrapolated and averaged by ccx).
 
-User text (case and material names) only in comment lines through `deck.text`.
+User text (titles, case, material and contact names) appears only in comment lines and on the title line of *HEADING,
+through `deck.text`.
 """
 from __future__ import annotations
 

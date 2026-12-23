@@ -46,7 +46,7 @@ def find_ccx() -> Path | None:
 def _version(exe: str, mtime_ns: int) -> str:     # noqa: V107 - the modification time is part of the cache key: a new build is asked again
     try:
         r = subprocess.run([exe, "-v"], capture_output=True, text=True, encoding="latin-1", timeout=60,
-                           creationflags=NO_WINDOW)
+                           creationflags=NO_WINDOW, cwd=Path(exe).parent)   # not the current folder (DLL search order)
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return (r.stdout or "") + (r.stderr or "")

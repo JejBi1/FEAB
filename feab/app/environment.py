@@ -32,9 +32,9 @@ def _git_commit() -> str | None:
         return None
     try:
         r = subprocess.run([str(git), "-C", str(root), "rev-parse", "--short=12", "HEAD"], capture_output=True,
-                           text=True, timeout=10)
+                           text=True, timeout=10, cwd=root)             # started in the FEAB folder, not the current one
         dirty = subprocess.run([str(git), "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
-                               capture_output=True, text=True, timeout=10).stdout.strip()
+                               capture_output=True, text=True, timeout=10, cwd=root).stdout.strip()
         return (r.stdout.strip() + (" (modified)" if dirty else "")) if r.returncode == 0 and r.stdout.strip() else None
     except (OSError, subprocess.SubprocessError):
         return None

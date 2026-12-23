@@ -194,7 +194,8 @@ Units: mm, N, t, s, MPa; heat in degC, W, W/m^2, W/(m K), J/(kg K).
      folder of the system or of the program (its Python, an installed FEAB): then the server says so on stderr.
      `FEAB MCP.bat` keeps the folder of the client;
   4. the folders of `--allow-dir <folder>` (give it more than once) and of the variable `FEAB_MCP_ALLOW_DIRS`
-     (folders separated by `;` on Windows, `:` on Linux).
+     (folders separated by `;` on Windows, `:` on Linux). Give only narrow folders: the root of a drive or the home
+     folder lets the tools write anywhere in it.
 
   A path outside these folders is refused with an error that names them. This holds for the default names too
   (`<project>.feabres`, `<project>.feabpack.zip`, the automatic save of the results after a long job); only `feab_save`
@@ -224,7 +225,10 @@ Units: mm, N, t, s, MPa; heat in degC, W, W/m^2, W/(m K), J/(kg K).
   entry names would lie outside its folder or name another file on Windows (a drive, `..`, `\`, `<>:"|?*`, a dot or a
   blank at the end, two names that differ only in case) is refused before anything is unpacked.
 - Names (materials, selections, analyses, load cases, ...) hold no line break, tab or other control character and have at
-  most 256 characters; a solver deck shows a name on one comment line, cut to 120 characters.
+  most 256 characters. A solver deck never uses a name as the name of a set or a material (these are numbered); it holds
+  a name only as one line of ASCII text in a comment or a title line (CalculiX `*HEADING`, Nastran `TITLE` and `LABEL`,
+  APDL `/TITLE`), cut to a fixed length (CalculiX 120 characters, Nastran 64 and a subcase `LABEL` 62, the APDL title 70)
+  that keeps the line within the columns the solver reads, so a name cannot start a card or a command.
 - stdio needs no token: only the client that started the server talks to it.
 - HTTP always needs a token, also on loopback (127.0.0.1, ::1, localhost): other programs and other users of this
   computer can connect to a loopback port. Each request must send `Authorization: Bearer <token>`; else the answer is 401.
