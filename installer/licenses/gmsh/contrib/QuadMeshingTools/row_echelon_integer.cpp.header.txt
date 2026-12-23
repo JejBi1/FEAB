@@ -1,0 +1,8 @@
+The licence in the comment at lines 1-6 of contrib/QuadMeshingTools/row_echelon_integer.cpp (the source of Gmsh 4.15.2):
+
+/* Author: John Burkardt
+ * Link:
+ * https://people.sc.fsu.edu/~jburkardt/cpp_src/row_echelon_integer/row_echelon_integer.html
+ * License: The computer code and data files made available on this web page are
+ * distributed under the GNU LGPL license.
+ *          https://www.gnu.org/licenses/lgpl-3.0.en.html */

@@ -23,11 +23,11 @@ factorization needs ... GB").
 
 1. **At home: pack.** In the window **File > Pack for Another Computer...**. It writes `project.feabpack.zip`: the
    project and its STEP files (also those of named meshes) with relative paths. The project at home is not changed.
-   Without the window: `python -m feab pack project.feab.json`.
+   Without the window: `python -I -m feab pack project.feab.json`.
 2. **On the server: solve.**
 
    ```
-   python -m feab run project.feabpack.zip --save-results
+   python -I -m feab run project.feabpack.zip --save-results
    ```
 
    The ZIP is unpacked into the folder `project/` beside it (another version of the project there stays, `project_2/` is used) and every analysis is solved (`--analysis Name` picks one).
@@ -46,7 +46,7 @@ factorization needs ... GB").
   report, MCP and the command line do not count; Windows and Linux line ends neither). A file of another version is
   refused: its results could have another layout. The window asks whether to load it anyway; the command has
   `other_version=true`. Put the package ZIP of the same commit as at home on the server (`installer/Package FEAB.bat`).
-  `python -m feab version` prints the version and the digest.
+  `python -I -m feab version` prints the version and the digest.
 - **Inputs.** A result is taken only when it belongs to the open project: the mesh (its settings and the content of the
   STEP file, not where it lies), the materials, the selections, the analysis and the analyses it takes inputs from.
   Results of a project changed since packing are not loaded; the window lists them as "not taken". The memory of the
@@ -80,8 +80,9 @@ Queue scripts are in `examples/remote/`:
 
 The script copies the ZIP into a new private folder (`mktemp -d`, only you can open it) on the local scratch of the
 node, solves it with 85 % of the memory of the job and copies `project.feabres` (named after the ZIP) and the output
-`feab_run.json` beside the ZIP. Python runs isolated (`-I`), so files of other users on the node take no part. Set the
-resources (cores, memory, time) in the header of the script. The variable `FEAB` is the FEAB folder (default `~/FEAB`;
+`feab_run.json` beside the ZIP. Python runs isolated (`-I`), so files of other users on the node take no part. Copy the
+script out of `examples/remote` and set the resources (cores, memory, time) in the header of the copy: an update
+of FEAB replaces the files in `examples`. The variable `FEAB` is the FEAB folder (default `~/FEAB`;
 the ZIP installation with `.venv` or the folder of the Linux setup).
 
 ## Typical mistakes

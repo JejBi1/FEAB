@@ -34,4 +34,6 @@ welds and bolts, fatigue, cracks, shells, frames, 2D / axisymmetry, hex20 meshes
 - Názvy nabídek, tlačítek a polí jsou ty, které okno ukazuje (česky `feab/ui/i18n.py`). Názvy polí formulářů
   (`selection`, `size`, `modes` ...) jsou psané jako v programu.
 - Obě jazykové verze mají stejné soubory, stejné oddíly a stejná fakta. Změnu v jednom jazyce udělejte i ve druhém.
-- Styl psaní: zásady ASD-STE100 (krátké jednoznačné věty, činný 
+- Styl psaní: zásady ASD-STE100 (krátké jednoznačné věty, činný rod, rozkazovací způsob v postupech, jeden pokyn na krok,
+  jednotná terminologie).
+- Jednotky: mm, N, MPa, t, s; teplo ve °C, W, W/m², W/(m K), J/(kg K).

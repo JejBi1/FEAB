@@ -44,9 +44,15 @@ APP_PNG = Path("feab/ui/data/app.png")                    # icon of the Linux me
 LAUNCHERS = {   # -I (isolated): feab comes from the .venv (editable install), never from the working folder
     "FEAB.bat": 'start "" "%~dp0.venv\\Scripts\\pythonw.exe" -I -m feab.ui %*',
     "FEAB MCP.bat": '"%~dp0.venv\\Scripts\\python.exe" -I -m feab.mcp %*',
-    "FEAB shell.bat": 'cmd /k ""%~dp0.venv\\Scripts\\activate.bat""',
+    # the console does not run programs of its current folder (a python.exe or python.bat planted in a project folder);
+    # the .venv is activated by quoted lines of its own, not by its activate.bat (a & or ^ in the folder name breaks that)
+    "FEAB shell.bat": 'set "NoDefaultCurrentDirectoryInExePath=1"\r\nset "VIRTUAL_ENV=%~dp0.venv"\r\n'
+                      'set "PATH=%~dp0.venv\\Scripts;%PATH%"\r\nset "PROMPT=(.venv) $P$G"\r\n'
+                      'cmd /k echo FEAB: python -I -m feab --help',
 }
-HEAD = "@echo off\r\nrem FEAB launcher (written by installer/install.py)\r\nset \"PYTHONHOME=\"\r\nset \"PYTHONPATH=\"\r\ncd /d \"%~dp0\"\r\n"
+# setlocal: called from an open console, a launcher leaves its PATH, variables and folder as they were
+HEAD = ("@echo off\r\nsetlocal\r\nrem FEAB launcher (written by installer/install.py)\r\nset \"PYTHONHOME=\"\r\n"
+        "set \"PYTHONPATH=\"\r\ncd /d \"%~dp0\"\r\n")
 POSIX_LAUNCHERS = {     # the working folder stays the caller's (projects, ZIPs); -I keeps it off sys.path
     "feab-cli": "-m feab",                               # not `feab`: that is the package folder
     "feab-ui": "-m feab.ui",

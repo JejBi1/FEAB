@@ -71,3 +71,91 @@ def test_exported_html_and_pdf_exist() -> None:
             continue                                      # git ignores *.pdf: a fresh checkout (CI) has only the HTML
         assert p.is_file(), f"Missing exported guide {p}"
         assert p.stat().st_size > 10_000, f"Exported guide {p} looks empty"
+
+
+def test_docs_are_whole_utf8_text() -> None:
+    """Every page of docs/ is UTF-8 text without control bytes (a NUL makes git treat it as binary), ends with a line
+    break (a page cut short ends in the middle of a line); the exported guides hold no NUL and no empty paragraph."""
+    pages = sorted(p for p in (ROOT / "docs").rglob("*.md") if "video" not in p.relative_to(ROOT).parts)
+    assert len(pages) >= 40
+    bad = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+    for p in pages:
+        text = p.read_bytes().decode("utf-8")
+        assert not bad.search(text), f"control byte in {p}"
+        assert text.endswith("\n") and text.strip(), f"{p} does not end with a line break"
+    for name in ("FEAB_prirucka_cs.html", "FEAB_guide_en.html"):
+        html = (ROOT / "docs" / "guide" / name).read_bytes().decode("utf-8")
+        assert "\x00" not in html and "<p></p>" not in html, name
+
+
+def _flat(s: str) -> str:
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _md_units(page: Path) -> list[str]:
+    """The paragraphs and list items of a page as plain text, as the exported guide shows them (no code blocks,
+    tables, images, headings or the navigation line)."""
+    out, cur, fence = [], [], False
+    for i, line in enumerate(page.read_text(encoding="utf-8").splitlines() + [""]):
+        s = line.strip()
+        if s.startswith("```"):
+            fence, cur = not fence, []
+            continue
+        if fence or (i <= 3 and s.startswith(("[Obsah průvodce]", "[Guide contents]"))):
+            continue
+        item = re.match(r"(>\s*)?([-*+]|\d+[.)])\s+", s) or s.startswith(">")
+        if not s or s.startswith(("|", "#", "![", "<")) or item:
+            out += [" ".join(cur)] if cur else []
+            cur = [re.sub(r"^(>\s*)?([-*+]|\d+[.)])?\s*", "", s)] if item else []
+            continue
+        cur.append(s)
+    units = []
+    for u in out:
+        code: list[str] = []
+        u = re.sub(r"`([^`]+)`", lambda m: code.append(m.group(1)) or f"\0{len(code) - 1}\0", u)
+        u = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", re.sub(r"!\[[^\]]*\]\([^)]*\)", "", u))
+        u = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"\1", u.replace("**", "")).replace("<sub>", "").replace("</sub>", "")
+        u = _flat(re.sub(r"\0([0-9]+)\0", lambda m: code[int(m.group(1))], u))
+        units += [u] if len(u) >= 20 else []
+    return units
+
+
+def test_exported_html_guides_say_what_the_markdown_says() -> None:
+    """The HTML guides (opened by Help, shipped by the setups) are exported from docs/guide/<lang>/*.md and
+    docs/mcp/<lang>.md by tools/export_guide_docs.py: every paragraph and list item of the markdown is in them, so a
+    page edited without a new export (or an HTML item cut short) fails here (the exact check of every chapter, code,
+    tables and headings too, is test_exported_html_guides_are_the_export_of_the_markdown)."""
+    import html
+
+    for name, lang in (("FEAB_guide_en.html", "en"), ("FEAB_prirucka_cs.html", "cs")):
+        s = (ROOT / "docs" / "guide" / name).read_text(encoding="utf-8")
+        s = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", s, flags=re.S)
+        s = re.sub(r"</?(strong|em|code|a|sub|sup|span|b|i)\b[^>]*>", "", s)          # inline: no space
+        text = _flat(html.unescape(re.sub(r"<[^>]+>", " ", s)))
+        pages = sorted((ROOT / "docs" / "guide" / lang).glob("*.md")) + [ROOT / "docs" / "mcp" / f"{lang}.md"]
+        missing = [f"{p.name}: {u[:100]}" for p in pages for u in _md_units(p) if u not in text]
+        assert not missing, f"{name} is older than the markdown (run tools/export_guide_docs.py): {missing[:5]}"
+
+
+def test_exported_html_guides_are_the_export_of_the_markdown() -> None:
+    """Each chapter of the HTML guides is what tools/export_guide_docs.py makes of its page now (paragraphs, lists,
+    code, tables, headings, images), and there are no others; the exporter is not in the repository (a fresh checkout
+    skips this)."""
+    import importlib.util
+
+    tool = ROOT / "tools" / "export_guide_docs.py"
+    if not tool.is_file():
+        import pytest
+        pytest.skip("tools/export_guide_docs.py is not here")
+    spec = importlib.util.spec_from_file_location("feab_export_guide_docs", tool)
+    egd = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(egd)
+    for name, lang in (("FEAB_guide_en.html", "en"), ("FEAB_prirucka_cs.html", "cs")):
+        stored = (ROOT / "docs" / "guide" / name).read_bytes().decode("utf-8").replace("\r\n", "\n")
+        pages = sorted((ROOT / "docs" / "guide" / lang).glob("*.md")) + [ROOT / "docs" / "mcp" / f"{lang}.md"]
+        assert stored.count('<section id="chapter-') == len(pages), name
+        for idx, p in enumerate(pages):
+            _, body = egd._md_to_html(p.read_text(encoding="utf-8"), p.parent, qt=False, resources={},
+                                      chapter_prefix=f"ch{idx}-")
+            assert f'<section id="chapter-{idx}">{body}</section>' in stored, (
+                f"{name}, chapter {idx} ({p.name}) is older than the markdown: run tools/export_guide_docs.py")

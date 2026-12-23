@@ -59,7 +59,7 @@ Analytic calculations without a mesh: a quick estimate before FE and a check of 
 
 Methods and standards of each calculator: [docs/methods/en/analytic.md](../../methods/en/analytic.md). The calculators of machine
 parts (`press_fit`, `bonded_lap`, `snap_fit`, `key_spline`, `pin`, `rivet`, `flange`, `shaft`, `rolling_bearing`, `critical_speed`,
-`helical_spring`, `friction`, `hardness`) come with the optional module `feab-machine`: [methods](../../../modules/feab-machine/docs/en.md).
+`helical_spring`, `friction`, `hardness`) come with the optional module `feab-machine`: methods in [modules/feab-machine/docs/en.md](../../../modules/feab-machine/docs/en.md).
 
 ### Procedure
 
@@ -163,4 +163,5 @@ temperature; for ordinary room-temperature work choose the entry without the suf
 - The values are typical for a first design. The equivalent grades are approximate: check the standard
   (the note at the bottom of the window; the whole note in its tool tip).
 - Re and Rm depend on the product thickness. For an assessment use the value for your thickness.
-- Not every grade has fatigue and temperature data. Add the missin
+- Not every grade has fatigue and temperature data. Add the missing ones in the material dialog: right-click the material
+  in the tree > **Edit...**.

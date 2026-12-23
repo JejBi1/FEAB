@@ -1,0 +1,24 @@
+The licence in the comments at lines 10-13, 56-68, 590-592 of src/post/ColorTable.cpp (the source of Gmsh 4.15.2):
+
+// These colortable routines were inspired by those provided in Vis5d,
+// a program for visualizing five dimensional gridded data sets
+// Copyright (C) 1990 - 1995 Bill Hibbard, Brian Paul, Dave Santek,
+// and Andre Battaiola.
+[...]
+// New matplotlib colormaps by Nathaniel J. Smith, Stefan van der Walt,
+// and (in the case of viridis) Eric Firing.
+//
+// This file and the colormaps in it are released under the CC0 license /
+// public domain dedication. We would appreciate credit if you use or
+// redistribute these colormaps, but do not impose any legal restrictions.
+//
+// To the extent possible under law, the persons who associated CC0 with
+// mpl-colormaps have waived all copyright and related or neighboring rights
+// to mpl-colormaps.
+//
+// You should have received a copy of the CC0 legalcode along with this
+// work.  If not, see <http://creativecommons.org/publicdomain/zero/1.0/>.
+[...]
+// Copyright 2019 Google LLC.
+// SPDX-License-Identifier: Apache-2.0
+// Author: Anton Mikhailov

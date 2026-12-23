@@ -34,9 +34,23 @@ PYTHON_URL = ("https://github.com/astral-sh/python-build-standalone/releases/dow
               f"cpython-{PYTHON_VERSION}%2B20240814-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz")
 PYTHON_SHA256 = "daa487c7e73005c4426ac393273117cf0e2dc4ab9b2eeda366e04cd00eea00c9"
 LIB = "lib/python3.11"
+# python-build-standalone links these libraries into its Python; their licence texts (python/licenses of its full archive
+# of the same release) are in installer/licenses/python-build-standalone, its build names their versions and sources
+PYTHON_NOTICE = (
+    f"Python {PYTHON_VERSION} (CPython, python-build-standalone 20240814, with OpenSSL, libffi, bzip2, xz, zlib, SQLite, "
+    "expat, mpdecimal, ncurses, libedit, libuuid, Berkeley DB, Tcl/Tk and X11 built in)",
+    (f"python/{LIB}/LICENSE.txt", "installer/licenses/python-build-standalone"),
+    ("Berkeley DB (Sleepycat), built into the Python of this setup (the module dbm), and the other libraries built into "
+     "it: the versions and their source archives are named in https://github.com/astral-sh/python-build-standalone/blob/"
+     "20240814/pythonbuild/downloads.py (the build of this Python: https://github.com/astral-sh/python-build-standalone/"
+     "tree/20240814); Python itself: https://www.python.org/downloads/source/",))
 TRIM = tuple(p.replace("Lib/", LIB + "/", 1) for p in bx.TRIM) + (
-    "include/*", f"{LIB}/lib-dynload/_tkinter*", "lib/libtcl*", "lib/libtk*", "lib/tcl*", "lib/tk*", "lib/itcl*", "lib/thread*")
-TRIM_DIRS = tuple(p.replace("Lib/", LIB + "/", 1) for p in bx.TRIM_DIRS if p != "Scripts") + ("include", "share")
+    "include/*", f"{LIB}/lib-dynload/_tkinter*", "lib/libtcl*", "lib/libtk*", "lib/tcl*", "lib/tk*", "lib/itcl*", "lib/thread*",
+    # the tools of Qt for Python (on Linux without .exe, partly in Qt/libexec)
+    *(f"{LIB}/site-packages/PySide6/{t}" for t in bx.QT_TOOLS),
+    *(f"{LIB}/site-packages/PySide6/Qt/libexec/{t}" for t in bx.QT_TOOLS))
+# share/ is trimmed by the pattern share/* of bx.TRIM, which keeps the licence of Gmsh (bx.KEEP)
+TRIM_DIRS = tuple(p.replace("Lib/", LIB + "/", 1) for p in bx.TRIM_DIRS if p != "Scripts") + ("include",)
 LAUNCHERS = {"feab-cli": "-m feab", "feab-ui": "-m feab.ui", "feab-mcp": "-m feab.mcp"}     # with -I: feab.pth finds FEAB
 HEAD = ('#!/bin/sh\n# FEAB launcher (written by installer/build_linux.py)\nunset PYTHONHOME PYTHONPATH\n'
         'HERE="$(dirname "$(readlink -f "$0")")"\n')
@@ -166,6 +180,9 @@ def finish(out: Path, stage: Path, keep: bool) -> dict:
     glibc = glibc_of(app / "python" / LIB / "site-packages")
     info = bx.smoke_test(py, app)
     bx.log(f"smoke test: {info}")
+    (app / "THIRD-PARTY-NOTICES.txt").write_text(
+        bx.notices(app, app / "python" / LIB / "site-packages", PYTHON_NOTICE, st["version"], st["commit"],
+                   info["gmsh_build"]), encoding="utf-8")
     subprocess.run(bx.compile_cmd(py, app, "-I"), env=env, stdout=subprocess.DEVNULL)
     raw = sum(p.stat().st_size for p in app.rglob("*") if p.is_file() and not p.is_symlink())
     bx.log(f"packing {raw / 2**20:.0f} MB")

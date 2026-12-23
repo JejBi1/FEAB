@@ -2,6 +2,8 @@
 the doctor that finds CalculiX with the installed FEAB code. Nothing is installed (dry run / tmp folders)."""
 import importlib.util
 import json
+import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -222,9 +224,10 @@ def test_setup_exe_trim_launchers_and_versions(tmp_path):
     assert {"numpy", "gmsh", "rslab", "vtk", "PySide6-Essentials", "mcp"} <= names
     py = tmp_path / "python"
     keep = ("python.exe", "pythonw.exe", "Lib/site-packages/vtkmodules/vtkRenderingCore.pyd", "Lib/gmsh-4.15.dll",
-            "Lib/os.py")
+            "Lib/os.py", "share/doc/gmsh/LICENSE.txt", "share/doc/gmsh/CREDITS.txt")     # the licence of Gmsh (GPL) stays
     drop = ("Scripts/pip.exe", "libs/python311.lib", "Lib/site-packages/pip/__init__.py", "Lib/test/test_os.py",
-            "Lib/site-packages/vtkmodules/vtkWebCore.pyd", "Lib/gmsh.dll.lib", "Include/Python.h", "Lib/tkinter/__init__.py")
+            "Lib/site-packages/vtkmodules/vtkWebCore.pyd", "Lib/gmsh.dll.lib", "Include/Python.h", "Lib/tkinter/__init__.py",
+            "share/doc/gmsh/tutorials/t1.geo", "share/man/man1/gmsh.1")
     for rel in keep + drop:
         (py / rel).parent.mkdir(parents=True, exist_ok=True)
         (py / rel).write_bytes(b"x")
@@ -294,3 +297,119 @@ def test_linux_setup_header_and_modes(tmp_path):
         (tmp_path / name).write_bytes(data)
         assert bl.executable(tmp_path / name) == mode
     assert f"{bl.LIB}/test/*" in bl.TRIM and bl.PYTHON_VERSION == bl.bx.PYTHON_VERSION
+    py = tmp_path / "python"                         # the Linux trim keeps the licence of Gmsh (GPL) too
+    keep = ("share/doc/gmsh/LICENSE.txt", "share/doc/gmsh/CREDITS.txt", f"{bl.LIB}/os.py", "lib/libgmsh.so.4.15")
+    drop = ("share/doc/gmsh/tutorials/t1.geo", "share/man/man1/gmsh.1", "include/python3.11/Python.h", f"{bl.LIB}/test/x.py")
+    for rel in keep + drop:
+        (py / rel).parent.mkdir(parents=True, exist_ok=True)
+        (py / rel).write_bytes(b"x")
+    bl.bx.trim(py, bl.TRIM, bl.TRIM_DIRS)
+    assert all((py / r).is_file() for r in keep) and not any((py / r).exists() for r in drop)
+
+
+def test_linux_setup_names_one_folder_the_physical_one():
+    """linux_setup.sh: the test of the folder, the deletes, the unpacking and the menu entry name the folder that the
+    kernel resolves (a target through a symbolic link and .. must not let the test see one folder and the deletes empty
+    another); an update adds its files to the list of the earlier ones."""
+    t = (ROOT / "installer" / "linux_setup.sh").read_text(encoding="utf-8")
+    un, rest = t.split('if [ "$ACTION" = uninstall ]; then', 1)[1].split("\nfi\n", 1)
+    assert (un.index('[ ! -f "$TARGET/$MARK" ]') < un.index('cd -P "$TARGET"') < un.index('TARGET="$(pwd -P)"')
+            < un.index("rm -rf") < un.index('Exec=\\"$TARGET/feab-ui'))
+    norm = 'TARGET="$(cd -P "$TARGET" && pwd -P)"'
+    made = rest.index('mkdir -p "$TARGET"')
+    assert (rest.index(norm) < rest.index("is not empty and holds no FEAB") < made < rest.index(norm, made)
+            < rest.index('rm -rf "${TARGET:?}') < rest.index("make_desktop_entry"))
+    assert 'cat "$TARGET/$MARK"' in rest and 'cd "$TARGET"' not in un
+    assert 'sort -u > "$TARGET/$MARK.new" && mv -f "$TARGET/$MARK.new" "$TARGET/$MARK"' in rest
+    # the menu entry: by the path as given (an older setup wrote it) for a folder deleted by hand and after the deletes;
+    # by the physical path of a deleted folder
+    assert un.count('Exec=\\"$GIVEN/feab-ui\\"') == 2 and un.count('Exec=\\"$PHYS/feab-ui\\"') == 1
+
+
+def _linux_run(folder: Path, files: dict[str, str]) -> Path:
+    """A .run of linux_setup.sh with a small archive: the given files (feab-cli and python/bin/python3 that exit 0)."""
+    import hashlib
+    import io
+    import tarfile
+    sys.path.insert(0, str(ROOT / "installer"))
+    try:
+        import build_linux as bl
+    finally:
+        sys.path.pop(0)
+    files = {"feab-cli": "#!/bin/sh\nexit 0\n", "python/bin/python3": "#!/bin/sh\nexit 0\n", **files}
+    buf = io.BytesIO()
+    folders = sorted({"/".join(n.split("/")[:i]) for n in files for i in range(1, n.count("/") + 1)})
+    with tarfile.open(fileobj=buf, mode="w:xz") as tar:
+        for name in folders:                             # as pack() of build_linux.py: the folders too
+            info = tarfile.TarInfo(name)
+            info.type, info.mode = tarfile.DIRTYPE, 0o755
+            tar.addfile(info)
+        for name, text in sorted(files.items()):
+            data = text.encode()
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o755 if text.startswith("#!") else 0o644
+            tar.addfile(info, io.BytesIO(data))
+    archive = buf.getvalue()
+    run = folder / f"setup{len(list(folder.glob('setup*.run')))}.run"
+    run.write_bytes(bl.header((ROOT / "installer" / "linux_setup.sh").read_text(encoding="utf-8"),
+                              {"VERSION": "1", "COMMIT": "abc", "GLIBC": "2.17", "SIZE_MB": "1",
+                               "SHA256": hashlib.sha256(archive).hexdigest()}) + archive)
+    return run
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux") or platform.machine() != "x86_64"
+                    or platform.libc_ver()[0] != "glibc"
+                    or not all(map(shutil.which, ("sh", "xz", "tar", "sha256sum", "tail", "awk"))),
+                    reason="the setup of Linux runs on Linux x86-64 with glibc")
+def test_linux_setup_through_a_link_installs_updates_and_removes_only_its_folder(tmp_path):
+    import os
+    tmp = tmp_path.resolve()
+    (tmp / "real" / "sub").mkdir(parents=True)
+    (tmp / "home").mkdir()
+    (tmp / "home" / "link").symlink_to(tmp / "real" / "sub")
+    mine = tmp / "home" / "FEAB"                          # a folder of the user that the text of home/link/../FEAB names
+    (mine / "python").mkdir(parents=True)
+    (mine / "python" / "mine.txt").write_text("mine")
+    data = tmp / "data"
+    env = {**os.environ, "XDG_DATA_HOME": str(data), "PWD": str(tmp / "home" / "link")}
+
+    def setup(run, *args, cwd=tmp / "home" / "link"):
+        return subprocess.run(["sh", str(run), *args], cwd=cwd, env=env, capture_output=True, text=True)
+
+    # the installation: into real/FEAB, which home/link/../FEAB is, not into home/FEAB
+    r = setup(_linux_run(tmp, {"examples/a.json": "{}"}), "--target", "../FEAB", "--no-menu")
+    assert r.returncode == 0, r.stdout + r.stderr
+    fe = tmp / "real" / "FEAB"
+    assert (fe / "examples" / "a.json").is_file() and (fe / "feab-cli").is_file()
+    assert (mine / "python" / "mine.txt").is_file() and not (mine / "examples").exists()
+    # an update that no longer ships a.json: the list keeps it, so the removal takes it
+    r = setup(_linux_run(tmp, {"examples/b.json": "{}"}), "--target", f"{fe}/./", "--no-menu")
+    assert r.returncode == 0, r.stdout + r.stderr
+    listed = (fe / ".feab-install").read_text().split()
+    assert "examples/a.json" in listed and "examples/b.json" in listed
+    (fe / "notes.txt").write_text("mine")
+    (data / "applications").mkdir(parents=True)
+    desktop = data / "applications" / "feab.desktop"
+    desktop.write_text(f'[Desktop Entry]\nExec="{fe}/feab-ui" %f\n')
+    # the removal through the link: real/FEAB, its menu entry; home/FEAB and the user's file stay
+    r = setup(tmp / "setup0.run", "--uninstall", "--target", "../FEAB")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (fe / "examples").exists() and not (fe / "python").exists() and not (fe / "feab-cli").exists()
+    assert (fe / "notes.txt").is_file() and (mine / "python" / "mine.txt").is_file() and not desktop.exists()
+    # a menu entry of an older setup, with the path as given
+    (fe / "notes.txt").unlink()
+    r = setup(_linux_run(tmp, {"examples/c.json": "{}"}), "--target", "../FEAB", "--no-menu")
+    assert r.returncode == 0, r.stdout + r.stderr
+    desktop.write_text(f'[Desktop Entry]\nExec="{tmp}/home/link/../FEAB/feab-ui" %f\n')
+    r = setup(tmp / "setup0.run", "--uninstall", "--target", f"{tmp}/home/link/../FEAB")
+    assert r.returncode == 0 and not desktop.exists() and not fe.exists(), r.stdout + r.stderr
+    # a folder deleted by hand: --uninstall removes its menu entry, also through a link (the entry: the physical path)
+    desktop.write_text(f'[Desktop Entry]\nExec="{tmp}/gone/feab-ui" %f\n')
+    r = setup(tmp / "setup0.run", "--uninstall", "--target", f"{tmp}/gone//", cwd=tmp)
+    assert r.returncode == 0 and not desktop.exists(), r.stdout + r.stderr
+    desktop.write_text(f'[Desktop Entry]\nExec="{fe}/feab-ui" %f\n')
+    r = setup(tmp / "setup0.run", "--uninstall", "--target", f"{tmp}/home/link/../FEAB")
+    assert r.returncode == 0 and not desktop.exists(), r.stdout + r.stderr
+    # a folder of the user that is not FEAB's: refused
+    r = setup(tmp / "setup0.run", "--target", str(mine), "--no-menu")
+    assert r.returncode == 1 and "holds no FEAB" in r.stderr and (mine / "python" / "mine.txt").is_file()

@@ -1,0 +1,573 @@
+Third-party parts of Qt 6.12.0, from the qt_attribution.json files of the Qt repositories at tag v6.12.0
+(qtbase, qtdeclarative, qtsvg, qttools, qtlottie, qtquicktimeline, qtwayland, qtshadertools, qtimageformats; https://github.com/qt). The texts of the licences, by their SPDX names, are in LICENSES/.
+Qt for Python (PySide6, Shiboken6) ships a part of these modules.
+
+Adobe Glyph List For New Fonts 1.7 (qtbase/src/gui/text): BSD-3-Clause
+    Copyright 2002, 2003, 2005, 2006, 2008, 2010, 2015 Adobe Systems
+    https://github.com/adobe-type-tools/agl-aglfn
+
+Anti-aliasing rasterizer from FreeType 2 (qtbase/src/gui/painting): FTL OR GPL-2.0-only
+    Copyright 2000-2016 by David Turner, Robert Wilhelm, and Werner Lemberg.
+    http://www.freetype.org
+
+Apache Tika MimeType Definitions c29724782854bb5a319f4a1940d0828a58ace3f9 (qtbase/src/corelib/mimetypes/3rdparty): Apache-2.0
+    Copyright 2026 The Apache Software Foundation
+    https://github.com/apache/tika/tree/main/tika-core/src/main/resources/org/apache/tika/mime
+
+BLAKE2 (reference implementation) ed1974ea83433eba7b2d95c5dcd9ac33cb847913 (qtbase/src/3rdparty/blake2): CC0-1.0 OR Apache-2.0
+    Copyright 2012, Samuel Neves <sneves@dei.uc.pt>
+    https://blake2.net/
+
+Catch2 2.13.10 (qtbase/src/testlib/3rdparty/catch2): BSL-1.0
+    Copyright (c) 2022 Two Blue Cubes Ltd. All rights reserved.
+    https://github.com/catchorg/Catch2
+
+Catch2 2.13.10 (qttools/src/qdoc/catch): BSL-1.0
+    Copyright (c) 2022 Two Blue Cubes Ltd. All rights reserved.
+    https://github.com/catchorg/Catch2
+
+cmake-runcmake-test-modules 3.31.5 (qtbase/src/testinternal/3rdparty/cmake): BSD-3-Clause
+    Copyright © 2000-2024 Kitware, Inc. and Contributors
+    https://cmake.org/
+
+Cocoa Platform Plugin (qtbase/src/plugins/platforms/cocoa): BSD-3-Clause
+    Copyright (c) 2007-2008, Apple, Inc.
+
+Cycle 3.3.11 (qtbase/src/testlib/3rdparty/cycle): MIT
+    Copyright (c) 2003, 2007-14 Matteo Frigo
+    Copyright (c) 2003, 2007-14 Massachusetts Institute of Technology
+    http://fftw.org/
+
+D3D12 Memory Allocator v3.1.0 (qtbase/src/3rdparty/D3D12MemoryAllocator): MIT
+    Copyright (c) 2019-2026 Advanced Micro Devices, Inc. All rights reserved.
+    https://github.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator
+
+Data Compression Library (zlib) 1.3.2 (qtbase/src/3rdparty/zlib): Zlib
+    (C) 1995-2026 Jean-loup Gailly and Mark Adler
+    https://zlib.net/
+
+DejaVu Fonts 2.37 (qtbase/src/3rdparty/wasm): Bitstream-Vera
+    Copyright (c) 2003 by Bitstream, Inc
+    Copyright (c) 2006 by Tavmjong Bah
+    (c) American Mathematical Society
+    https://dejavu-fonts.github.io/
+
+Easing Equations by Robert Penner (qtbase/src/3rdparty/easing): BSD-3-Clause
+    Copyright (c) 2001 Robert Penner
+    http://robertpenner.com/easing/
+
+Efficient Binary-Decimal and Decimal-Binary Conversion Routines for IEEE Doubles 3.4.0 (qtbase/src/3rdparty/double-conversion): BSD-3-Clause
+    Copyright 2006-2012, the V8 project authors
+    https://github.com/google/double-conversion
+
+Emoji Segmenter 0.4.0 (qtbase/src/3rdparty/emoji-segmenter): Apache-2.0
+    Copyright 2019 Google LLC
+    https://github.com/google/emoji-segmenter
+
+Example Lottie files from github.com/LottieFiles/lottie-docs (qtlottie/tests/baseline/data): CC-BY-4.0
+    Copyright © 2022 Design Barn Inc.
+
+extra-cmake-modules 5.84.0 (qtbase/cmake/3rdparty/extra-cmake-modules): BSD-3-Clause
+    Copyright © 2011-2018 The KDE community
+    https://api.kde.org/ecm/
+
+Fingerprint Icon (qtlottie/examples/lottie/lottietoqml): LicenseRef-Lottie-Simple-License-9.13.21
+    Copyright (C) 2025 Solitudinem
+
+forkfd (qtbase/src/3rdparty/forkfd): MIT
+    Copyright (C) 2016 Intel Corporation
+Copyright (C) 2015 Klarälvdalens Datakonsult AB, a KDAB Group company, info@kdab.com
+
+Freetype 2 2.14.3 (qtbase/src/3rdparty/freetype): FTL OR GPL-2.0-only
+    Copyright (c) 2007-2014 Adobe Systems Incorporated
+    Copyright (c) 2004-2026 Albert Chin-A-Young
+    Copyright (c) 2018-2026 Armin Hasitzka, David Turner, Robert Wilhelm, and Werner Lemberg
+    Copyright (c) 2000 Computing Research Labs, New Mexico State University
+    Copyright (c) 1996-2026 David Turner, Robert Wilhelm, Dominik Röttsches, and Werner Lemberg
+    Copyright (c) 2004-2026 David Turner, Robert Wilhelm, Werner Lemberg and George Williams
+    Copyright (c) 2022-2026 David Turner, Robert Wilhelm, Werner Lemberg, and Moazin Khatti
+    Copyright (c) 2008-2026 David Turner, Robert Wilhelm, Werner Lemberg, and suzuki toshiya
+    Copyright (c) 2003-2026 David Turner, Robert Wilhelm, and Werner Lemberg
+    Copyright (c) 2005-2026 David Turner
+    Copyright (c) 2007-2026 Derek Clegg and Michael Toftdal
+    Copyright (c) 2007 Dmitry Timoshkov for Codeweavers
+    Copyright (c) 2001-2015 Francesco Zappa Nardelli
+    Copyright (c) 2005, 2007, 2008, 2013 George Williams
+    Copyright (c) 2013-2026 Google, Inc. Google Author(s) Behdad Esfahbod and Stuart Gill
+    Copyright (c) 2013-2022 Google, Inc.
+    Copyright (c) 2003 Huw D M Davies for Codeweavers
+    Copyright (c) 2010-2026 Joel Klinghed
+    Copyright (c) 1996-2026 Just van Rossum, David Turner, Robert Wilhelm, and Werner Lemberg
+    Copyright (c) 2003-2026 Masatake YAMATO and Redhat K.K.
+    Copyright (c) 2004-2026 Masatake YAMATO, Redhat K.K, David Turner, Robert Wilhelm, and Werner Lemberg
+    Copyright (c) 2019-2026 Nikhil Ramakrishnan, David Turner, Robert Wilhelm, and Werner Lemberg
+    Copyright (c) 2009-2026 Oran Agra and Mickey Gabel
+    Copyright (c) 2007-2026 Rahul Bhalerao <rahul.bhalerao@redhat.com>
+    Copyright (c) 2002-2026 Roberto Alameda
+    Copyright (c) 2015-2026 Werner Lemberg
+    Copyright (c) 2004-2026 suzuki toshiya, Masatake YAMATO, Red Hat K.K., David Turner, Robert Wilhelm, and Werner Lemberg
+    Copyright (c) 2019 nyorain
+    Copyright (c) 2022-2026 David Turner, Robert Wilhelm, Werner Lemberg, George Williams, and Dominik Röttsches
+    Copyright (C) 2009, 2023  Red Hat, Inc.
+    http://www.freetype.org
+
+Freetype 2 - Bitmap Distribution Format (BDF) support (qtbase/src/3rdparty/freetype): MIT
+    Copyright (c) 2000 Computing Research Labs, New Mexico State University
+    Copyright (c) 2001-2014 Francesco Zappa Nardelli
+    http://www.freetype.org
+
+Freetype 2 - Portable Compiled Format (PCF) support (qtbase/src/3rdparty/freetype): MIT AND MIT-open-group
+    Copyright (c) 2001, 2012 David Turner, Robert Wilhelm, and Werner Lemberg
+    Copyright (c) 2000-2014 Francesco Zappa Nardelli
+    Copyright (c) 1990, 1994, 1998 The Open Group
+    http://www.freetype.org
+
+Freetype 2 - zlib (qtbase/src/3rdparty/freetype): Zlib
+    Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler
+    http://www.freetype.org
+
+Gear Icon (qtdeclarative/examples/quick/quickshapes/weatherforecast): MIT
+    Copyright (C) 2023 Framework7
+
+Georama (qtdeclarative/examples/quick/advancedtext): OFL-1.1
+    Copyright 2020 The Georama Project Authors
+    https://github.com/productiontype/Georama
+
+glslang 16.3.0 (qtshadertools/src/3rdparty/glslang): BSD-3-Clause AND LicenseRef-MIT-Khronos-old AND Apache-2.0 AND GPL-3.0-or-later WITH Bison-exception-2.2 AND AML-glslang
+    https://github.com/KhronosGroup/glslang
+
+Google Icons (qtlottie/examples/lottie/lottietoqml): LicenseRef-Lottie-Simple-License-9.13.21
+    Copyright (C) 2025 Jeffrey Christopher
+
+Gradle wrapper 9.5.1 (qtbase/src/3rdparty/gradle): Apache-2.0
+    Copyright (C) 2025 Gradle Inc.
+    https://gradle.org
+
+Happy Star (qtlottie/examples/lottie/lottietoqml): LicenseRef-Lottie-Simple-License-9.13.21
+    Copyright (C) 2025 Natalia Świerz
+
+HarfBuzz-NG 14.5.0 (qtbase/src/3rdparty/harfbuzz-ng): MIT
+    Copyright © 2010-2022  Google, Inc.
+    Copyright © 2015-2020  Ebrahim Byagowi
+    Copyright © 2019,2020  Facebook, Inc.
+    Copyright © 2012,2015  Mozilla Foundation
+    Copyright © 2011  Codethink Limited
+    Copyright © 2008,2010  Nokia Corporation and/or its subsidiary(-ies)
+    Copyright © 2009  Keith Stribley
+    Copyright © 2011  Martin Hosken and SIL International
+    Copyright © 2007  Chris Wilson
+    Copyright © 2005,2006,2020,2021,2022,2023  Behdad Esfahbod
+    Copyright © 2004,2007,2008,2009,2010,2013,2021,2022,2023  Red Hat, Inc.
+    Copyright © 1998-2005  David Turner and Werner Lemberg
+    Copyright © 2016  Igalia S.L.
+    Copyright © 2022  Matthias Clasen
+    Copyright © 2018,2021  Khaled Hosny
+    Copyright © 2018,2019,2020  Adobe, Inc
+    Copyright © 2013-2015  Alexei Podtelezhnikov
+    http://harfbuzz.org
+
+Heartbeat | Medical (qtlottie/examples/lottie/lottietoqml): LicenseRef-Lottie-Simple-License-9.13.21
+    Copyright (C) 2025 Sarpreet Kalyan
+
+JavaScriptCore Macro Assembler (qtdeclarative/src/3rdparty/masm): BSD-2-Clause
+    Copyright (C) 2003-2018 Apple Inc. All rights reserved.
+    Copyright (C) 2007 Justin Haygood (jhaygood@reaktix.com)
+    Copyright (C) 2007-2009 Torch Mobile, Inc. All rights reserved. (http://www.torchmobile.com/)
+    Copyright (C) 2009, 2010 University of Szeged
+    Copyright (C) 2009-2011 STMicroelectronics. All rights reserved.
+    Copyright (C) 2010 MIPS Technologies, Inc. All rights reserved.
+    Copyright (C) 2010 Peter Varga (pvarga@inf.u-szeged.hu), University of Szeged
+    Copyright (C) 2010 MIPS Technologies, Inc. All rights reserved.
+    Copyright (C) 2010, 2011 Research In Motion Limited. All rights reserved.
+    Copyright (C) 2011 Google Inc. All rights reserved.
+    Copyright (C) 2013 Samsung Electronics. All rights reserved.
+    Copyright (C) 2015 Cisco Systems, Inc. All rights reserved.
+    Copyright (c) 2002-2009 Vivek Thampi
+    https://trac.webkit.org/wiki/JavaScriptCore
+
+KWin 5.13.4 (qtbase/cmake/3rdparty/kwin): BSD-3-Clause
+    Copyright 2014 Alex Merry <alex.merry@kde.org>
+    Copyright 2014 Martin Gräßlin <mgraesslin@kde.org>
+    Copyright (c) 2006,2007 Laurent Montel, <montel@kde.org>
+    https://www.kde.org/
+
+libdbus-1 headers 1.13.12 (qtbase/src/dbus): AFL-2.1 OR GPL-2.0-or-later
+    Copyright (C) 2002, 2003 CodeFactory AB
+    Copyright (C) 2004, 2005 Red Hat, Inc.
+    https://www.freedesktop.org/wiki/Software/dbus/
+
+LibJPEG-turbo 3.2.0 (qtbase/src/3rdparty/libjpeg): IJG AND BSD-3-Clause
+    http://libjpeg-turbo.virtualgl.org/
+
+LibPNG 1.6.58 (qtbase/src/3rdparty/libpng): Libpng AND libpng-2.0
+    Copyright (c) 1995-2026 The PNG Reference Library Authors
+    Copyright (c) 2000-2026 Cosmin Truta
+    Copyright (c) 1998-2018 Glenn Randers-Pehrson
+    Copyright (c) 1996-1997 Andreas Dilger
+    Copyright (c) 1995-1996 Guy Eric Schalnat, Group 42, Inc.
+    Copyright (c) 2000-2017 Simon-Pierre Cadieux
+    Copyright (c) 2000-2017 Eric S. Raymond
+    Copyright (c) 2000-2017 Mans Rullgard
+    Copyright (c) 2000-2017 Gilles Vollant
+    Copyright (c) 2000-2017 James Yu
+    Copyright (c) 2000-2017 Mandar Sahastrabuddhe
+    Copyright (c) 1998-2000 Tom Lane
+    Copyright (c) 1998-2000 Willem van Schaik
+    Copyright (c) 1996-1997 John Bowler
+    Copyright (c) 1996-1997 Kevin Bracey
+    Copyright (c) 1996-1997 Sam Bushell
+    Copyright (c) 1996-1997 Magnus Holmgren
+    Copyright (c) 1996-1997 Greg Roelofs
+    Copyright (c) 1996-1997 Tom Tanner
+    Copyright (c) 1995-1996 Dave Martindale
+    Copyright (c) 1995-1996 Paul Schmidt
+    Copyright (c) 1995-1996 Tim Wegner
+    http://www.libpng.org/pub/png/libpng.html
+
+libpsl - C library to handle the Public Suffix List 664f3dc85259ec65e30248a61fa1c45b7b0e4c3f (qtbase/src/3rdparty/libpsl): BSD-3-Clause
+    Copyright 2014-2016 The Chromium Authors. All rights reserved.
+    https://github.com/rockdaboot/libpsl
+
+Linux Performance Events 7.0 (qtbase/src/testlib/3rdparty/linux): GPL-2.0-only WITH Linux-syscall-note
+    Copyright (C) 2008-2009, Linutronix GmbH, Thomas Gleixner <tglx@kernel.org>
+    Copyright (C) 2008-2011, Red Hat, Inc., Ingo Molnar
+    Copyright (C) 2008-2011, Red Hat, Inc., Peter Zijlstra
+    https://www.kernel.org
+
+Lottie Logo (qtlottie/examples/lottie/qtlottieviewer): MIT
+    Copyright (C) 2017 Airbnb
+
+Map of Europe from Wikipedia (qtdeclarative/examples/quick/quickshapes/weatherforecast): CC-BY-3.0
+    Copyright (C) 2010 Kolja21
+
+MD4 (qtbase/src/3rdparty/md4): CC0-1.0
+    Written by Alexander Peslyak - better known as Solar Designer <solar@openwall.com> - in 2001, and placed in the public domain. There's absolutely no warranty.
+
+MD4C 0.5.3 (qtbase/src/3rdparty/md4c): MIT
+    Copyright © 2016-2024 Martin Mitáš
+    https://github.com/mity/md4c
+
+MD5 (qtbase/src/3rdparty/md5): CC0-1.0
+    Written by Colin Plumb in 1993, no copyright is claimed. Ian Jackson <ian@chiark.greenend.org.uk>.
+
+Mipmap generator for D3D12 0aa79bad78992da0b6a8279ddb9002c1753cb849 (qtbase/src/gui/rhi): MIT
+    Copyright (c) 2015 Microsoft
+    https://github.com/microsoft/DirectX-Graphics-Samples
+
+Native Style for Android (qtbase/src/3rdparty/android): Apache-2.0
+    Copyright (C) 2005 The Android Open Source Project
+
+OpenGL ES 2 Headers Revision 27673 (qtbase/src/gui/opengl): MIT
+    Copyright (c) 2013-2014 The Khronos Group Inc.
+    https://www.khronos.org/
+
+OpenGL Headers Revision 27684 (qtbase/src/gui/opengl): MIT
+    Copyright (c) 2013-2014 The Khronos Group Inc.
+    https://www.khronos.org/
+
+PCRE2 10.48 (qtbase/src/3rdparty/pcre2): LicenseRef-BSD-3-Clause-with-PCRE2-Binary-Like-Packages-Exception
+    Copyright (c) 1997-2007 University of Cambridge
+    Copyright (c) 2007-2024 Philip Hazel
+    Copyright (c) 2010-2024 Zoltan Herczeg
+    http://www.pcre.org/
+
+PCRE2 - Stack-less Just-In-Time Compiler 10.48 (qtbase/src/3rdparty/pcre2): BSD-2-Clause
+    Copyright Zoltan Herczeg
+    http://www.pcre.org/
+
+Pixman 0.17.12 (qtbase/src/3rdparty/pixman): MIT
+    Copyright © 2009 Nokia Corporation
+    http://www.pixman.org/
+
+Presentation Time Protocol 1 (qtbase/src/3rdparty/wayland/protocols/presentation-time): MIT
+    Copyright © 2013, 2014 Collabora, Ltd.
+    https://wayland.freedesktop.org
+
+QEventDispatcher on macOS (qtbase/src/corelib/kernel): BSD-3-Clause
+    Copyright (c) 2007-2008, Apple, Inc.
+
+QualTypeNames 16.0 (qttools/src/qdoc/qdoc/src/qdoc/clang/AST): Apache-2.0 WITH LLVM-exception
+    Copyright assigned to LLVM project contributors.
+    https://github.com/llvm/llvm-project
+
+Sbom Test Child 9.9.9 (qtbase/tests/auto/cmake/RunCMake/Sbom/attributions/multi_entry): BSD-3-Clause
+    Copyright (C) 2026 Sbom Test Child Authors
+    https://qt-project.org/SbomTest/child
+
+Sbom Test Parent 1.2.3 (qtbase/tests/auto/cmake/RunCMake/Sbom/attributions/multi_entry): MIT
+    Copyright (C) 2026 Sbom Test Parent Authors
+    Copyright (C) 2026 Sbom Test Parent Contributors
+    https://qt-project.org/SbomTest/parent
+
+Secure Hash Algorithm SHA-1 (qtbase/src/3rdparty/sha1): LicenseRef-SHA1-Public-Domain
+    Copyright (C) Dominik Reichl <dominik.reichl@t-online.de>
+    Copyright (C) 2016 The Qt Company Ltd
+    http://www.dominik-reichl.de/projects/csha1/
+
+Secure Hash Algorithm SHA-3 - brg_endian 1.0.0 (qtbase/src/3rdparty/sha3): BSD-2-Clause
+    Copyright (c) 1998-2013, Brian Gladman, Worcester, UK. All rights reserved.
+
+Secure Hash Algorithm SHA-3 - Keccak 3.2 (qtbase/src/3rdparty/sha3): CC0-1.0
+    Guido Bertoni, Joan Daemen, Michaël Peeters and Gilles Van Assche.
+To the extent possible under law, the implementers have waived all copyright
+and related or neighboring rights to the source code in this file.
+
+Secure Hash Algorithms SHA-384 and SHA-512 (qtbase/src/3rdparty/rfc6234): BSD-3-Clause
+    Copyright (c) 2011 IETF Trust and the persons identified as authors of the code.
+
+Shadow values from Angular Material (qtdeclarative/src/quickcontrols/material): MIT
+    Copyright (c) 2014-2016 Google, Inc
+    https://angularjs.org/
+
+SipHash Algorithm (qtbase/src/3rdparty/siphash): CC0-1.0
+    Copyright (C) 2012-2014 Jean-Philippe Aumasson
+    Copyright (C) 2012-2014 Daniel J. Bernstein <djb@cr.yp.to>
+    Copyright (C) 2016 Intel Corporation
+    https://131002.net/siphash/
+
+Smooth Scaling Algorithm (qtbase/src/gui/painting): BSD-2-Clause AND Imlib2
+    Copyright (C) 2004, 2005 Daniel M. Duley.
+    (C) Carsten Haitzler and various contributors.
+    (C) Willem Monsuwe <willem@stack.nl>
+
+SPIRV-Cross 1a6169566c73d3da552748fc372fe2bbb856e46e (qtshadertools/src/3rdparty/SPIRV-Cross): Apache-2.0 AND LicenseRef-MIT-Khronos-old
+    https://github.com/KhronosGroup/SPIRV-Cross
+
+SQLite 3.53.4 (qtbase/src/3rdparty/sqlite): blessing
+    The authors disclaim copyright to the source code. However, a license can be obtained if needed.
+    https://www.sqlite.org/
+
+sRGB color profile icc file (qtbase/src/3rdparty/icc): LicenseRef-ICC-License
+    Copyright International Color Consortium, 2015
+    http://www.color.org/
+
+Surprised Boy (qtlottie/examples/lottie/lottietoqml): LicenseRef-Lottie-Simple-License-9.13.21
+    Copyright (C) 2025 Hizen
+
+The Public Suffix List 2026-05-14_08-35-31_UTC (qtbase/src/3rdparty/libpsl): MPL-2.0
+    The list was originally provided by Jo Hermans <jo.hermans@gmail.com>.
+It is now maintained on github (https://github.com/publicsuffix/list).
+    http://publicsuffix.org/
+
+TIFF Software Distribution (libtiff) 4.7.2 (qtimageformats/src/3rdparty/libtiff): libtiff
+    Copyright (c) 1988-1997 Sam Leffler
+Copyright (c) 1991-1997 Silicon Graphics, Inc.
+    http://www.simplesystems.org/libtiff/
+
+TinyCBOR 7.0 (qtbase/src/3rdparty/tinycbor): MIT
+    Copyright (C) 2015-2025 Intel Corporation
+    https://github.com/intel/tinycbor
+
+tl::expected 41d3e1f48d682992a2230b2a715bca38b848b269 (qtbase/src/corelib/global): CC0-1.0
+    To the extent possible under law, Sy Brand has waived all copyright and related or neighboring rights to the expected library. This work is published from: United Kingdom.
+    https://github.com/TartanLlama/expected/
+
+Unicode Character Database (UCD) 36 (qtbase/src/corelib/text): Unicode-3.0
+    Copyright (C) 1991-2025 Unicode, Inc.
+    https://www.unicode.org/ucd/
+
+Unicode Common Locale Data Repository (CLDR) v48.2 (qtbase/src/corelib/text): Unicode-3.0
+    Copyright (C) 2004-2025 Unicode, Inc.
+    https://cldr.unicode.org/
+
+USA Map with outlines blue (qtlottie/examples/lottie/lottietoqml): LicenseRef-Lottie-Simple-License-9.13.21
+    Copyright (C) 2025 Marina Trajkovska
+
+User Authentication (qtlottie/examples/lottie/lottietoqml): LicenseRef-Lottie-Simple-License-9.13.21
+    Copyright (C) 2025 Musa Adanur
+
+User Interaction (qtlottie/examples/lottie/lottietoqml): LicenseRef-Lottie-Simple-License-9.13.21
+    Copyright (C) 2025 Mahendra Bhunwal
+
+User Interface (qtlottie/examples/lottie/lottietoqml): LicenseRef-Lottie-Simple-License-9.13.21
+    Copyright (C) 2025 Bashir Ahmad
+
+Valgrind 3.25.1 (qtbase/src/testlib/3rdparty/valgrind): BSD-4-Clause
+    Copyright (C) 2000-2017 Julian Seward
+    Copyright (C) 2003-2017 Josef Weidendorfer.
+    http://valgrind.org/
+
+Vulkan API Registry 1.4.308 (qtbase/src/gui/vulkan): Apache-2.0 OR MIT
+    Copyright (c) 2015-2025 The Khronos Group Inc.
+    https://www.khronos.org/
+
+Vulkan Memory Allocator 3.3.0 (qtbase/src/3rdparty/VulkanMemoryAllocator): MIT
+    Copyright (c) 2017-2025 Advanced Micro Devices, Inc. All rights reserved.
+    https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator
+
+Wayland Color Management Protocol 1 (qtbase/src/3rdparty/wayland/protocols/color-management): MIT
+    Copyright 2019 Sebastian Wick
+Copyright 2019 Erwin Burema
+Copyright 2020 AMD
+Copyright 2020-2024 Collabora, Ltd.
+Copyright 2024 Xaver Hugl
+Copyright 2022-2025 Red Hat, Inc.
+    https://wayland.freedesktop.org
+
+Wayland Dialog Protocol 1 (qtbase/src/3rdparty/wayland/protocols/xdg-dialog): MIT
+    Copyright © 2023 Carlos Garnacho
+    https://wayland.freedesktop.org
+
+Wayland EGLStream Controller Protocol 1.1.1 (qtbase/src/3rdparty/wayland/protocols/wl-eglstream): MIT
+    Copyright (c) 2017, NVIDIA CORPORATION. All rights reserved.
+    https://github.com/NVIDIA/egl-wayland
+
+Wayland Fractional Scale Protocol 1 (qtbase/src/3rdparty/wayland/protocols/fractional-scale): MIT
+    Copyright © 2022 Kenny Levinsen
+    https://wayland.freedesktop.org
+
+Wayland Fullscreen Shell Protocol unstable v1 (qtbase/src/3rdparty/wayland/protocols/fullscreen-shell): MIT
+    Copyright © 2016 Yong Bakos
+Copyright © 2015 Jason Ekstrand
+Copyright © 2015 Jonas Ådahl
+    https://wayland.freedesktop.org
+
+Wayland IVI Extension Protocol 1.9.1 (qtwayland/src/3rdparty/protocol/ivi): MIT
+    Copyright (C) 2013 DENSO CORPORATION
+Copyright (c) 2013 BMW Car IT GmbH
+    https://at.projects.genivi.org/wiki/display/WIE/Wayland+IVI+Extension+Home
+
+Wayland KDE DBus Menu Protocol 1 (qtbase/src/3rdparty/wayland/protocols/appmenu): LGPL-2.1-or-later
+    Copyright 2017 David Edmundson
+    https://kde.org
+
+Wayland Linux Dmabuf Unstable V1 Protocol unstable v1, version 3 (qtbase/src/3rdparty/wayland/protocols/linux-dmabuf): MIT
+    Copyright © 2014, 2015 Collabora, Ltd.
+    https://wayland.freedesktop.org
+
+Wayland Linux Dmabuf V1 Protocol v1, version 5 (qtbase/src/3rdparty/wayland/protocols/linux-dmabuf): MIT
+    Copyright © 2014, 2015 Collabora, Ltd.
+    https://wayland.freedesktop.org
+
+Wayland Pointer Gestures Protocol unstable v1, version 2 (qtbase/src/3rdparty/wayland/protocols/pointer-gestures): MIT
+    Copyright © 2015, 2016 Red Hat
+    https://wayland.freedesktop.org
+
+Wayland Pointer Warp Protocol version 1 (qtbase/src/3rdparty/wayland/protocols/pointer-warp): MIT
+    Copyright © 2024 Neal Gompa
+Copyright © 2024 Xaver Hugl
+Copyright © 2024 Matthias Klumpp
+Copyright © 2024 Vlad Zahorodnii
+    https://wayland.freedesktop.org
+
+Wayland Primary Selection Protocol 1 (qtbase/src/3rdparty/wayland/protocols/wp-primary-selection): MIT
+    Copyright © 2015, 2016 Red Hat
+    https://wayland.freedesktop.org
+
+Wayland Protocol 1.24.0 (qtbase/src/3rdparty/wayland/protocols/wayland): MIT
+    Copyright © 2008-2011 Kristian Høgsberg
+Copyright © 2010-2011 Intel Corporation
+Copyright © 2012-2013 Collabora, Ltd.
+    https://wayland.freedesktop.org
+
+Wayland Scaler Protocol 2 (qtbase/src/3rdparty/wayland/protocols/scaler): MIT
+    Copyright © 2013-2014 Collabora, Ltd.
+    https://wayland.freedesktop.org
+
+Wayland Session Management Protocol experimental V1 (qtbase/src/3rdparty/wayland/protocols/session-management): MIT
+    Copyright 2018 Mike Blumenkrantz
+Copyright 2018 Samsung Electronics Co., Ltd
+Copyright 2018 Red Hat Inc.
+    https://wayland.freedesktop.org
+
+Wayland Tablet Protocol unstable v2, version 1 (qtbase/src/3rdparty/wayland/protocols/tablet): MIT
+    Copyright 2014 © Stephen "Lyude" Chandler Paul
+Copyright 2015-2016 © Red Hat, Inc.
+    https://wayland.freedesktop.org
+
+Wayland Text Input Protocol unstable v3 (qtbase/src/3rdparty/wayland/protocols/text-input/v3): MIT
+    Copyright © 2012, 2013 Intel Corporation
+Copyright © 2015, 2016 Jan Arne Petersen
+Copyright © 2017, 2018 Red Hat, Inc.
+Copyright © 2018       Purism SPC
+    https://wayland.freedesktop.org
+
+Wayland Text Input Protocol v1 unstable v1 (qtbase/src/3rdparty/wayland/protocols/text-input/v1): MIT
+    Copyright © 2012, 2013 Intel Corporation
+    https://wayland.freedesktop.org
+
+Wayland Text Input Protocol v2 unstable v2 (qtbase/src/3rdparty/wayland/protocols/text-input/v2): HPND
+    Copyright © 2012, 2013 Intel Corporation
+Copyright © 2015, 2016 Jan Arne Petersen
+    https://wayland.freedesktop.org
+
+Wayland Viewporter Protocol 1 (qtbase/src/3rdparty/wayland/protocols/viewporter): MIT
+    Copyright © 2013-2016 Collabora, Ltd.
+    https://wayland.freedesktop.org
+
+Wayland XDG Foreign Protocol 1 (qtbase/src/3rdparty/wayland/protocols/xdg-foreign): MIT
+    Copyright © 2015-2016 Red Hat Inc.
+    https://wayland.freedesktop.org
+
+Wayland XDG Output Protocol unstable v1, version 3 (qtbase/src/3rdparty/wayland/protocols/xdg-output): MIT
+    Copyright © 2017 Red Hat Inc.
+    https://wayland.freedesktop.org
+
+Wayland XDG Shell Protocol 1.18 (qtbase/src/3rdparty/wayland/protocols/xdg-shell): MIT
+    Copyright © 2008-2013 Kristian Høgsberg
+Copyright © 2013      Rafael Antognolli
+Copyright © 2013      Jasper St. Pierre
+Copyright © 2010-2013 Intel Corporation
+Copyright © 2015-2017 Samsung Electronics Co., Ltd
+Copyright © 2015-2017 Red Hat Inc.
+
+    https://gitlab.freedesktop.org/wayland/wayland-protocols/
+
+Wayland XDG System Bell Protocol 1.18 (qtbase/src/3rdparty/wayland/protocols/xdg-system-bell): MIT
+    Copyright © 2016, 2023 Red Hat
+
+    https://gitlab.freedesktop.org/wayland/wayland-protocols/
+
+Wayland xdg-activation Protocol unstable v1, version 1 (qtbase/src/3rdparty/wayland/protocols/xdg-activation): MIT
+    Copyright © 2020 Aleix Pol Gonzalez &lt;aleixpol@kde.org&gt;
+Copyright © 2020 Carlos Garnacho &lt;carlosg@gnome.org&gt;
+    https://wayland.freedesktop.org
+
+Wayland xdg-decoration Protocol unstable v1, version 1 (qtbase/src/3rdparty/wayland/protocols/xdg-decoration): MIT
+    Copyright © 2018 Simon Ser
+    https://wayland.freedesktop.org
+
+Wayland xdg-toplevel-icon Protocol version 1 (qtbase/src/3rdparty/wayland/protocols/xdg-toplevel-icon): MIT
+    Copyright © 2024 Matthias Klumpp 2024 David Edmundson
+    https://wayland.freedesktop.org
+
+Weather icons from the Noto Emoji collection (qtdeclarative/examples/quick/quickshapes/weatherforecast): Apache-2.0
+    Copyright (C) 2023 Googlefonts
+
+WebGradients (qtbase/util/gradientgen): MIT
+    Copyright (c) 2017 itmeo
+    https://webgradients.com/
+
+WebP (libwebp) 1.6.0 (qtimageformats/src/3rdparty/libwebp): BSD-3-Clause
+    Copyright (c) 2010, Google Inc. All rights reserved.
+    https://developers.google.com/speed/webp/
+
+Wintab API (qtbase/src/3rdparty/wintab): LicenseRef-Lcs-Telegraphics
+    Copyright 1991-1998 by LCS/Telegraphics.
+
+Wlr Data Control Unstable V1 Protocol 2 (qtbase/src/3rdparty/wayland/protocols/wlr-data-control): MIT
+    Copyright © 2018 Simon Ser
+Copyright © 2019 Ivan Molodetskikht
+    https://gitlab.freedesktop.org/wlroots/wlr-protocols/
+
+Work Sans font by Wei Huang (qtdeclarative/examples/quick/quickshapes/weatherforecast): OFL-1.1
+    Copyright (C) 2020 Wei Huang
+
+X Server helper (qtbase/src/gui/painting): X11 AND HPND
+    Copyright (c) 1987, 1988 X Consortium
+    Copyright 1987, 1988 by Digital Equipment Corporation, Maynard, Massachusetts.
+    https://www.x.org/
+
+XCB-XInput (qtbase/src/3rdparty/xcb): MIT
+    Copyright (C) 2001-2006 Bart Massey, Jamey Sharp, and Josh Triplett.
+    Copyright (C) 2006 Peter Hutterer
+    Copyright (C) 2013 Daniel Martin
+    https://xcb.freedesktop.org/
+
+XSVG (qtbase/src/gui/util): HPND-sell-variant
+    Copyright 2002 USC/Information Sciences Institute
+
+Yoga 2.0.1 (qtdeclarative/src/3rdparty/yoga): MIT
+    Copyright (c) Facebook, Inc. and its affiliates.
+    Copyright (c) Meta Platforms, Inc. and affiliates.
+    https://www.yogalayout.dev/

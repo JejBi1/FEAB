@@ -67,15 +67,15 @@ Run time:
 The installers (`Install FEAB.bat`, `install_linux.sh`, the setups) install the optional dependency (the extra `mcp`:
 packages `mcp`, `uvicorn`). In another environment install it from the FEAB folder by its path:
 `pip install -e "<FEAB folder>[mcp]"`. Not by the name `feab`: FEAB is not on PyPI, and a package of that name there
-is not FEAB. Without the dependency, `python -m feab.mcp` stops with exit code 3 and tells what to install.
+is not FEAB. Without the dependency, `python -I -m feab.mcp` stops with exit code 3 and tells what to install.
 
 Start:
 
 ```
-python -m feab.mcp                                              # stdio (default)
+python -I -m feab.mcp                                              # stdio (default)
 feab mcp                                                        # the same through the command line
-python -m feab.mcp --transport streamable-http --port 8767      # HTTP on this computer
-python -m feab.mcp --workdir D                                  # folder for the mesh and solver files
+python -I -m feab.mcp --transport streamable-http --port 8767      # HTTP on this computer
+python -I -m feab.mcp --workdir D                                  # folder for the mesh and solver files
 ```
 
 Client configuration (stdio), for clients that use the `mcpServers` format. A client starts the server in its own working

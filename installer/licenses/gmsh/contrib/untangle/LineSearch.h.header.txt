@@ -1,0 +1,11 @@
+The licence in the comment at lines 6-14 of contrib/untangle/LineSearch.h (the source of Gmsh 4.15.2):
+
+//The following functions are from LBFGS,VA35,TNPACK,CG+.
+//for details, see lbfgs.f and va35.f
+
+/*
+The license of LBFGS:
+
+This software is freely available for educational or commercial purposes.
+This software is released under the GNU Public License (GPL)
+*/

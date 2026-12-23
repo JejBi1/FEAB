@@ -123,19 +123,19 @@ still opens; what belongs to the module stays in the file, inactive.
 ### Command Line
 
 ```bash
-python -m feab run examples/cantilever.feab.json
-python -m feab run examples/heated_plate.feab.json
-python -m feab ui [project.feab.json]
-python -m feab mcp
-python -m feab commands
-python -m feab features
+python -I -m feab run examples/cantilever.feab.json
+python -I -m feab run examples/heated_plate.feab.json
+python -I -m feab ui [project.feab.json]
+python -I -m feab mcp
+python -I -m feab commands
+python -I -m feab features
 ```
 
 You can also pack a project with its CAD files into one ZIP archive (`feab pack`), solve it on a remote machine or cluster (`examples/remote/`), and load the `.feabres.zip` results file back into the desktop window.
 
 ### Desktop Window
 
-Run `python -m feab ui` (requires the `ui` extra). Every UI action calls the public session commands.
+Run `python -I -m feab ui` (requires the `ui` extra). Every UI action calls the public session commands.
 
 - **Start page and schematic:** Open recent files, launch solved gallery examples, or manage geometry, meshes, and linked analyses on the Analysis Schematic.
 - **Model tree and inspector:** Add and edit materials (library of 314 entries: 80 international ones and 157 Czech steel grades in their heat treatment states), coordinate systems, face/edge/point selections, meshes, supports, loads, connections, and probes.
@@ -161,7 +161,7 @@ Standard I/O client configuration. The launcher `FEAB MCP.bat` (Windows) or `fea
 }
 ```
 
-For HTTP transport, run `python -m feab.mcp --transport streamable-http --port 8767`. HTTP always requires a token (`FEAB_MCP_TOKEN` or the token file); non-loopback hosts also require TLS (`--ssl-certfile`, `--ssl-keyfile`, or `--insecure-http` behind a TLS reverse proxy).
+For HTTP transport, run `python -I -m feab.mcp --transport streamable-http --port 8767`. HTTP always requires a token (`FEAB_MCP_TOKEN` or the token file); non-loopback hosts also require TLS (`--ssl-certfile`, `--ssl-keyfile`, or `--insecure-http` behind a TLS reverse proxy).
 
 The tools write files only into the project folder, the work folder, the folder the server was started in (not when it is the root of a drive, the home folder or a folder of the system), and folders given by `--allow-dir` or `FEAB_MCP_ALLOW_DIRS`; each command writes only its own file types, and network (UNC) paths are refused. See [docs/mcp/en.md](docs/mcp/en.md#security).
 
@@ -270,7 +270,7 @@ python -m pytest -m ""    # Run full test suite including Gmsh and solver worker
 Run the built-in benchmark verification suite (closed-form solutions and NAFEMS `LE1`, `LE10`, `T1`, `FV32`):
 
 ```bash
-python -c "from feab.app import Session; print(Session(in_process=True).run('verification'))"
+python -I -c "from feab.app import Session; print(Session(in_process=True).run('verification'))"
 ```
 
 The mesh studies and the comparison with public verification manuals of commercial solvers are in
@@ -278,7 +278,8 @@ The mesh studies and the comparison with public verification manuals of commerci
 
 ## Plugin Example
 
-Drop a module into `feab_plugins/` to register a new feature automatically:
+Drop a module into `feab_plugins/` to register a new feature automatically (an update of a setup installation
+replaces `feab_plugins/`: keep a copy of your own plugins):
 
 ```python
 @feature("pressure", "load", "Pressure")

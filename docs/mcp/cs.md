@@ -66,15 +66,15 @@ Běh:
 Instalace (`Install FEAB.bat`, `install_linux.sh`, instalátory FEAB-Setup) nainstaluje volitelnou závislost (extra `mcp`:
 balíčky `mcp`, `uvicorn`). Do jiného prostředí ji nainstalujte ze složky FEAB podle cesty:
 `pip install -e "<složka FEAB>[mcp]"`. Ne podle jména `feab`: FEAB na PyPI není a balíček toho jména tam FEAB není.
-Bez této závislosti `python -m feab.mcp` skončí s kódem 3 a řekne, co nainstalovat.
+Bez této závislosti `python -I -m feab.mcp` skončí s kódem 3 a řekne, co nainstalovat.
 
 Spuštění:
 
 ```
-python -m feab.mcp                                              # stdio (výchozí)
+python -I -m feab.mcp                                              # stdio (výchozí)
 feab mcp                                                        # totéž přes příkazovou řádku
-python -m feab.mcp --transport streamable-http --port 8767      # HTTP na tomto počítači
-python -m feab.mcp --workdir D                                  # složka pro soubory sítě a řešiče
+python -I -m feab.mcp --transport streamable-http --port 8767      # HTTP na tomto počítači
+python -I -m feab.mcp --workdir D                                  # složka pro soubory sítě a řešiče
 ```
 
 Nastavení klienta (stdio) pro klienty s formátem `mcpServers`. Klient spouští server ve své pracovní složce (například

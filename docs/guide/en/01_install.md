@@ -18,7 +18,15 @@
 2. Start FEAB with the **FEAB** shortcut on the desktop or in the Start menu (the setup can leave out the desktop one). The install folder has the launchers `FEAB.bat` (window),
    `FEAB MCP.bat` (MCP server), `FEAB CLI.bat` (command line, for example `"FEAB CLI.bat" run project.feab.json`)
    and `FEAB shell.bat`.
-3. Uninstall: **Settings > Apps > FEAB**. Your projects outside the install folder stay.
+3. Uninstall: **Settings > Apps > FEAB**. It removes the folders `python`, `feab`, `feab_plugins` and `modules` (your
+   own plugins there too) and the files that the setups of FEAB installed, also those you changed; your other files in
+   the folder and your projects outside it stay.
+4. Update: a new setup installs over the old one and replaces the folders `python`, `feab`, `feab_plugins` and
+   `modules`: keep a copy of your own plugins elsewhere and put it back into `feab_plugins` after the update, keep your
+   other files outside these folders (install again an optional module that you added to `python`). It also replaces the
+   other files it installed (the examples, the docs), those you changed too: save a changed one under another name. The
+   setup installs only into a new folder, into a folder without the files and folders of FEAB (and without the
+   uninstaller of another program), or over a FEAB that a setup installed, not over a FEAB from the ZIP or a git clone.
 
 `python installer\build_exe.py` (needs Inno Setup 6) builds the setup into `dist\FEAB-Setup-<version>-<commit>.exe`.
 It holds the FEAB files that git tracks (`--include-untracked` adds new files). The libraries have the versions of the
@@ -55,11 +63,15 @@ Uninstall: `Uninstall FEAB.bat` removes `.venv`, the launchers and the shortcuts
 
 1. Run `sh FEAB-Setup-<version>-<commit>-linux-x86_64.run`. The file holds its own Python 3.11, all libraries and the modules
    `feab-fracture`, `feab-space`, `feab-fatigue` and `feab-machine`; it needs no Python, internet or admin rights. FEAB goes to `~/.local/share/FEAB`; `--target FOLDER` picks
-   another folder. Install a new release over the old one the same way.
+   another folder. Install a new release over the old one the same way; it replaces the folders `python`, `feab`,
+   `feab_plugins` and `modules` (put a copy of your own plugins back into `feab_plugins` after it) and the other
+   files it installed, those you changed too (save a changed example or queue script under another name).
 2. Start FEAB from the applications menu or with `~/.local/share/FEAB/feab-ui`; `feab-cli` is the command line, `feab-mcp` the
    MCP server.
 3. When the system lacks libraries for the window or Gmsh, the setup lists them with the `apt` command (exit code 2).
-4. Removal: the same file with `--uninstall`. Your own files in the folder stay.
+4. Removal: the same file with `--uninstall`. It removes the folders `python`, `feab`, `feab_plugins` and `modules`
+   (your own plugins there too) and the files that the setups of FEAB installed, also those you changed; your other
+   files in the folder stay.
 
 `python installer/build_linux.py` (on Windows through WSL) builds the file into `dist/`.
 

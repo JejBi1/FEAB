@@ -18,7 +18,15 @@
 2. FEAB spustíte zástupcem **FEAB** na ploše nebo v nabídce Start (zástupce na ploše lze v instalátoru odškrtnout). Ve složce instalace jsou spouštěče `FEAB.bat` (okno),
    `FEAB MCP.bat` (server MCP), `FEAB CLI.bat` (příkazová řádka, například `"FEAB CLI.bat" run projekt.feab.json`)
    a `FEAB shell.bat`.
-3. Odinstalace: **Nastavení > Aplikace > FEAB**. Vaše projekty mimo složku instalace zůstanou.
+3. Odinstalace: **Nastavení > Aplikace > FEAB**. Odstraní složky `python`, `feab`, `feab_plugins` a `modules` (i vaše
+   pluginy v nich) a soubory, které nainstalovaly instalátory FEAB, i když jste je změnili; ostatní vaše soubory ve
+   složce a projekty mimo ni zůstanou.
+4. Aktualizace: nový instalátor se instaluje přes starý a nahradí složky `python`, `feab`, `feab_plugins` a `modules`:
+   kopii vlastních pluginů mějte jinde a po aktualizaci ji vraťte do `feab_plugins`, ostatní vlastní soubory mějte mimo
+   tyto složky (volitelný modul, který jste doinstalovali do `python`, nainstalujte znovu). Nahradí i ostatní soubory,
+   které nainstaloval (příklady, dokumentaci), také ty, které jste změnili: změněný soubor uložte pod jiným jménem.
+   Instalátor instaluje jen do nové složky, do složky bez souborů a složek FEAB (a bez odinstalátoru jiného programu)
+   nebo přes FEAB nainstalovaný instalátorem, ne přes FEAB ze ZIPu nebo z klonu gitu.
 
 Instalátor sestaví `python installer\build_exe.py` (potřebuje Inno Setup 6) do `dist\FEAB-Setup-<verze>-<commit>.exe`.
 Obsahuje soubory FEAB, které sleduje git (`--include-untracked` přidá nové soubory). Knihovny mají stejné verze jako
@@ -55,10 +63,14 @@ Odinstalace: `Uninstall FEAB.bat` odstraní `.venv`, spouštěče a zástupce. S
 
 1. Spusťte `sh FEAB-Setup-<verze>-<commit>-linux-x86_64.run`. Soubor obsahuje vlastní Python 3.11, všechny knihovny a moduly
    `feab-fracture`, `feab-space`, `feab-fatigue` a `feab-machine`; Python, internet ani práva správce nepotřebuje. FEAB se uloží do `~/.local/share/FEAB`, jinou složku
-   určí `--target SLOZKA`. Nové vydání nainstalujte stejně přes staré.
+   určí `--target SLOZKA`. Nové vydání nainstalujte stejně přes staré; nahradí složky `python`, `feab`,
+   `feab_plugins` a `modules` (kopii vlastních pluginů pak vraťte do `feab_plugins`) a ostatní soubory, které
+   nainstaloval, také ty, které jste změnili (změněný příklad nebo skript fronty uložte pod jiným jménem).
 2. FEAB spustíte z nabídky aplikací nebo `~/.local/share/FEAB/feab-ui`; příkazová řádka je `feab-cli`, server MCP `feab-mcp`.
 3. Když systému chybí knihovny pro okno nebo Gmsh, instalátor je vypíše i s příkazem `apt` (návratový kód 2).
-4. Odinstalace: stejný soubor s `--uninstall`. Vaše soubory ve složce zůstanou.
+4. Odinstalace: stejný soubor s `--uninstall`. Odstraní složky `python`, `feab`, `feab_plugins` a `modules` (i vaše
+   pluginy v nich) a soubory, které nainstalovaly instalátory FEAB, i když jste je změnili; ostatní vaše soubory ve
+   složce zůstanou.
 
 Instalátor sestaví `python installer/build_linux.py` (na Windows přes WSL) do `dist/`.
 

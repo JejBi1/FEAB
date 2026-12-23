@@ -21,11 +21,11 @@ Kolik paměti výpočet potřebuje, ukáže plán paměti ve výpisu řešení (
 
 1. **Doma: zabalit.** V okně **Soubor > Zabalit pro jiný počítač...**. Vznikne `projekt.feabpack.zip`: projekt a jeho
    soubory STEP (i STEP pojmenovaných sítí) se relativními cestami. Projekt doma se nemění. Bez okna:
-   `python -m feab pack projekt.feab.json`.
+   `python -I -m feab pack projekt.feab.json`.
 2. **Na serveru: spočítat.**
 
    ```
-   python -m feab run projekt.feabpack.zip --save-results
+   python -I -m feab run projekt.feabpack.zip --save-results
    ```
 
    ZIP se rozbalí do složky `projekt/` vedle něj (když tam je jiná verze projektu, zůstane a použije se `projekt_2/`) a spočítají se všechny analýzy (jednu vybere `--analysis Název`).
@@ -43,7 +43,7 @@ Výsledky otevřené relace uloží **Soubor > Uložit výsledky...** (příkaz 
 - **Verze.** Soubor výsledků nese verzi FEAB a otisk kódu, který počítá (okno, report, MCP a příkazová řádka se
   nepočítají; konce řádků Windows a Linux také ne). Soubor jiné verze se odmítne: výsledky by mohly být v jiném tvaru.
   Okno se zeptá, zda ho přesto načíst; příkaz má `other_version=true`. Na server proto dávejte balíček ZIP ze stejného
-  commitu jako doma (`installer/Package FEAB.bat`). Verzi a otisk vypíše `python -m feab version`.
+  commitu jako doma (`installer/Package FEAB.bat`). Verzi a otisk vypíše `python -I -m feab version`.
 - **Vstupy.** Výsledek se převezme jen tehdy, když patří k otevřenému projektu: síť (nastavení a obsah souboru STEP,
   ne jeho umístění), materiály, výběry, analýza a analýzy, ze kterých bere vstupy. Výsledky projektu, který se od
   zabalení změnil, se nenačtou; okno je vypíše jako „nepřevzato“. Paměť řešiče (`--memory-gb`) výsledky nemění.
@@ -76,8 +76,9 @@ Skripty pro frontu jsou v `examples/remote/`:
 
 Skript zkopíruje ZIP do nové soukromé složky (`mktemp -d`, otevřít ji můžete jen vy) v lokálním scratch uzlu, spočítá
 ho s 85 % paměti úlohy a zkopíruje `projekt.feabres` (pojmenovaný podle ZIPu) a výpis `feab_run.json` vedle ZIPu.
-Python běží izolovaně (`-I`), takže soubory jiných uživatelů na uzlu se výpočtu neúčastní. Prostředky (jádra, paměť,
-čas) upravte v hlavičce skriptu. Proměnná `FEAB` určuje složku FEAB (výchozí `~/FEAB`; instalace ze ZIPu s `.venv`
+Python běží izolovaně (`-I`), takže soubory jiných uživatelů na uzlu se výpočtu neúčastní. Skript zkopírujte
+z `examples/remote` jinam a prostředky (jádra, paměť, čas) upravte v hlavičce kopie: aktualizace FEAB
+soubory v `examples` nahradí. Proměnná `FEAB` určuje složku FEAB (výchozí `~/FEAB`; instalace ze ZIPu s `.venv`
 nebo složka linuxového instalátoru).
 
 ## Typické chyby

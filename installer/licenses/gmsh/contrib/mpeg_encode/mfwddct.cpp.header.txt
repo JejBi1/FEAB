@@ -1,0 +1,8 @@
+The licence in the comment at lines 2-7 of contrib/mpeg_encode/mfwddct.cpp (the source of Gmsh 4.15.2):
+
+/*
+ * mfwddct.c (derived from jfwddct.c, which carries the following info)
+ *
+ * Copyright (C) 1991, 1992, Thomas G. Lane. This file is part of the
+ * Independent JPEG Group's software. For conditions of distribution and use,
+ * see the accompanying README file.

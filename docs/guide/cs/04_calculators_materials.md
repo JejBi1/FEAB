@@ -59,7 +59,7 @@ Analytické výpočty bez sítě: rychlý odhad před MKP a kontrola MKP výsled
 
 Metody a normy každé kalkulačky: [docs/methods/cs/analytic.md](../../methods/cs/analytic.md). Kalkulátory strojních
 součástí (`press_fit`, `bonded_lap`, `snap_fit`, `key_spline`, `pin`, `rivet`, `flange`, `shaft`, `rolling_bearing`, `critical_speed`,
-`helical_spring`, `friction`, `hardness`) přináší volitelný modul `feab-machine`: [metody](../../../modules/feab-machine/docs/cs.md).
+`helical_spring`, `friction`, `hardness`) přináší volitelný modul `feab-machine`: metody v [modules/feab-machine/docs/cs.md](../../../modules/feab-machine/docs/cs.md).
 
 ### Postup
 
@@ -160,4 +160,4 @@ pokojové teploty volte položku bez přípony.
 - Hodnoty jsou typické pro první návrh. Ekvivalentní jakosti jsou přibližné: ověřte je v normě
   (poznámka dole v okně; celá poznámka v bublině).
 - Re a Rm závisí na tloušťce polotovaru. Pro posudek použijte hodnotu pro vaši tloušťku.
-- Únavové a teplotní vlastnosti nemá každá jakost. Chybějící dopl
+- Únavové a teplotní vlastnosti nemá každá jakost. Chybějící doplňte v dialogu materiálu: pravé tlačítko na materiálu ve stromu > **Upravit...**.

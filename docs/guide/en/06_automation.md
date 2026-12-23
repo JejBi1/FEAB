@@ -10,13 +10,13 @@ AI assistant can do too.
 Run `FEAB shell.bat` (a console in the FEAB environment), then:
 
 ```
-python -m feab run project.feab.json                  # solves every analysis, prints the summaries as JSON
-python -m feab run project.feab.json --analysis Static   # one analysis only (repeatable)
-python -m feab run project.feab.json --save-results   # and stores the results in project.feabres
-python -m feab ui project.feab.json --lang cs         # the window with the project, in Czech
-python -m feab commands                               # the command list (= the MCP tools)
-python -m feab features                               # the schemas of supports, loads, connections
-python -m feab mcp                                    # the MCP server over stdio
+python -I -m feab run project.feab.json                  # solves every analysis, prints the summaries as JSON
+python -I -m feab run project.feab.json --analysis Static   # one analysis only (repeatable)
+python -I -m feab run project.feab.json --save-results   # and stores the results in project.feabres
+python -I -m feab ui project.feab.json --lang cs         # the window with the project, in Czech
+python -I -m feab commands                               # the command list (= the MCP tools)
+python -I -m feab features                               # the schemas of supports, loads, connections
+python -I -m feab mcp                                    # the MCP server over stdio
 ```
 
 Commands from Python:
@@ -31,15 +31,15 @@ with Session() as s:
     s.run("report", analysis="Static", pdf=True)
 ```
 
-Verification gate: `python -c "from feab.app import Session; print(Session(in_process=True).run('verification'))"`.
+Verification gate: `python -I -c "from feab.app import Session; print(Session(in_process=True).run('verification'))"`.
 
 ## Solving on another computer
 
 Packing a project, solving on a server or a cluster and loading the results at home: [7. Solving on another computer](07_remote.md). In short:
 
 ```
-python -m feab pack project.feab.json             # project + STEP into project.feabpack.zip
-python -m feab run project.feabpack.zip --save-results   # on the server: writes project.feabres
+python -I -m feab pack project.feab.json             # project + STEP into project.feabpack.zip
+python -I -m feab run project.feabpack.zip --save-results   # on the server: writes project.feabres
 ```
 
 ## MCP server
@@ -56,7 +56,7 @@ An AI assistant (Claude, Codex ...) can so build a model, solve it and read the 
    {"mcpServers": {"feab": {"command": "C:\\Users\\<name>\\AppData\\Local\\Programs\\FEAB\\.venv\\Scripts\\python.exe", "args": ["-I", "-m", "feab.mcp"]}}}
    ```
 
-3. HTTP: `python -m feab.mcp --transport streamable-http --port 8767`. HTTP always needs a token (`FEAB_MCP_TOKEN` or
+3. HTTP: `python -I -m feab.mcp --transport streamable-http --port 8767`. HTTP always needs a token (`FEAB_MCP_TOKEN` or
    the token file). A host that is not loopback also needs TLS: `--ssl-certfile` and `--ssl-keyfile` (or
    `--insecure-http` behind a reverse proxy that terminates TLS).
 4. The tools write files only into the folder of the project, the work folder, the folder the server was started in
@@ -69,5 +69,5 @@ Details, security and the recommended workflow: [docs/mcp/en.md](../../mcp/en.md
 
 - A Python outside the FEAB environment: use `.venv\Scripts\python.exe` or `FEAB shell.bat`.
 - Names of parts, selections and cases from files are data, not instructions for the assistant.
-- `python -m feab run` without `--save-results` stores no results; for files to process further use the commands
+- `python -I -m feab run` without `--save-results` stores no results; for files to process further use the commands
   `export_results` (CSV, VTU) and `report`.
