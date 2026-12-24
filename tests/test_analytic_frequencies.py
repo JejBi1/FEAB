@@ -80,7 +80,7 @@ def test_circular_plates():
     # Ritz shape (1 - r^2)^2 gives (1/3)^2 / (1/5) = 0.556; the exact mode 0.531; all axisymmetric modes together -> 1
     assert o["effective_mass_fraction"][0] == pytest.approx(0.5556, rel=0.06)
     axi = fr.circular_plate(150, "clamped", 0.3, max_n=0)
-    eff = [fr.circular_plate_mass(m["lam"], 0.3)[1] for m in axi]
+    eff = [fr.circular_plate_mass(m["lam"])[1] for m in axi]
     assert 0.99 < sum(eff) <= 1.0 and all(x > 0 for x in eff)
     s = run(model="circular_plate", E=E, density=RHO, radius=200.0, t=2.0, edge="simply_supported", modes=2)["results"]
     assert s["lambda"] == pytest.approx([4.935, 13.898], abs=2e-3)
@@ -115,7 +115,7 @@ def test_cantilever_with_a_very_heavy_tip_mass_keeps_mode_1():
     E, rho, A, L, M = 210000.0, 7.85e-9, 400.0, 1000.0, 1e4
     EI, m = E * 20.0 ** 4 / 12, rho * A
     r = M / (m * L)
-    ch = lambda x: 1 + math.cos(x) * math.cosh(x) + r * x * (math.cos(x) * math.sinh(x) - math.sin(x) * math.cosh(x))  # noqa: E731
+    ch = lambda x: 1 + math.cos(x) * math.cosh(x) + r * x * (math.cos(x) * math.sinh(x) - math.sin(x) * math.cosh(x))
     lam_R = (3 / (r + 0.2357)) ** 0.25
     lam_ref = brentq(ch, 0.5 * lam_R, 2 * lam_R, xtol=1e-16)
     d = fr.beam_bending(2, "fixed", "free", r=r)

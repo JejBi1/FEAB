@@ -37,8 +37,10 @@ from feab.analyses._response import (CONSTRAINTS, INHERIT_SUPPORTS, INPUTS, OPTI
 from feab.analyses.harmonic import _columns
 from feab.discrete import DiscreteModel
 from feab.kernel.solver import add_warnings, merge_info
+from feab.model.units import G
 from feab.post import ResponseResults
 from feab.post.probes import Probes, trapz_weights as trapezoid_weights
+from feab.post.sine import loglog
 
 # the other declarations (inputs, FE bolts, probes, supports of the basis) come from `_response`
 EXCITATIONS = frozenset({'random_base'})   # base excitation features this analysis uses (the session refuses the others)
@@ -91,7 +93,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     t0 = time.perf_counter()
     # Only the small complex coordinates Z_j of each frequency depend on the frequency. The mesh fields are quadratic
     # forms of them, summed over the frequencies in real K x K covariances and evaluated once per node.
-    Sg = np.array([rsp.loglog(tb, f) for tb in tables]).T                 # (nf, m) g^2/Hz per column
+    Sg = np.array([loglog(tb, f) for tb in tables]).T                 # (nf, m) g^2/Hz per column
     psd_in = Sg @ onehot
     act = np.flatnonzero(Sg.any(axis=1))                                  # the frequencies the input reaches
     fa, Sga, wa = f[act], Sg[act], w[act]
@@ -99,7 +101,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     Z = np.zeros((len(act), K, m), complex)
     Z[:, :k] = p[None] / dfun(om[:, None])[:, :, None]                    # (na, K, m) per unit base acceleration
     Z[:, k + np.arange(m), np.arange(m)] = np.array([rsp.residual_factor(s, o) for o in om])[:, None]   # the static correction
-    Wc = onehot[None] * (Sga * rsp.G ** 2)[:, :, None] * wa[:, None, None]    # (na, m, nc) S(f) df per case
+    Wc = onehot[None] * (Sga * G ** 2)[:, :, None] * wa[:, None, None]    # (na, m, nc) S(f) df per case
     C = np.empty((nc, len(MOMENTS), K, K))
     for c in range(nc):
         for q, e in enumerate(MOMENTS):
@@ -117,7 +119,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         Bphi, BR = space.bolt_components(phi_r), space.bolt_components(sysm.R_red)   # (b, 9, k), (b, 9, m)
         Hb = np.einsum("brk,jkm->bjrm", np.concatenate([Bphi, BR], axis=2), Z)       # bolt forces per unit base acceleration
         Bpsd = np.zeros((nb, len(f), len(rsp.bd.COMPONENTS), nc))
-        Bpsd[:, act] = np.einsum("bjrm,jmc->bjrc", np.abs(Hb) ** 2, onehot[None] * (Sga * rsp.G ** 2)[:, :, None])
+        Bpsd[:, act] = np.einsum("bjrm,jmc->bjrc", np.abs(Hb) ** 2, onehot[None] * (Sga * G ** 2)[:, :, None])
     pr = Probes.of(dm)
     if pr is not None:
         npr, nfq = len(pr), len(f)
@@ -224,12 +226,12 @@ def _probes(pr: Probes, basis: np.ndarray, stress: np.ndarray, Z: np.ndarray, D:
         Up = np.einsum("prk,jkm->pjrm", Bp, Z[jb])                       # (np, nb, 3, m)
         Stp = np.einsum("prk,jkm->pjmr", Sp, Z[jb])                      # (np, nb, m, 6)
         j, Sb = act[jb], Sw[jb]
-        P_u[:, j] = np.einsum("pjrm,jmc->pjrc", np.abs(Up) ** 2, Sb * rsp.G ** 2)
+        P_u[:, j] = np.einsum("pjrm,jmc->pjrc", np.abs(Up) ** 2, Sb * G ** 2)
         acc = -(om[jb] ** 2)[None, :, None, None] * Up + D.T[None, None]
         P_a[:, j] = np.einsum("pjrm,jmc->pjrc", np.abs(acc) ** 2, Sb)
-        P_S[:, j] = np.einsum("pjmr,jmc->pjrc", np.abs(Stp) ** 2, Sb * rsp.G ** 2)
+        P_S[:, j] = np.einsum("pjmr,jmc->pjrc", np.abs(Stp) ** 2, Sb * G ** 2)
         Ap, Bq, _ = rsp.vm_parts(Stp.real, Stp.imag)
-        P_vm[:, j] = np.einsum("pjm,jmc->pjc", Ap + Bq, Sb * rsp.G ** 2)
+        P_vm[:, j] = np.einsum("pjm,jmc->pjc", Ap + Bq, Sb * G ** 2)
 
 
 def _miles(meta: dict, acc_psd: np.ndarray, psd_in: np.ndarray, f: np.ndarray, s: dict, cases: list[str]) -> dict:

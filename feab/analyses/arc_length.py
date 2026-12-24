@@ -221,4 +221,3 @@ def _saved(n: int, most: int, limits: list[int]) -> list[int]:
         return list(range(n))
     idx = set(np.linspace(0, n - 1, max(most, 2)).round().astype(int).tolist()) | set(limits) | {0, n - 1}
     return sorted(idx)
-

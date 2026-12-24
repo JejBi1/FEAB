@@ -79,7 +79,7 @@ class _Runner(QThread):
     def run(self) -> None:
         try:
             self.value = self._fn()
-        except Exception as e:                                       # noqa: BLE001 - every error goes to the window
+        except Exception as e:                                       # every error goes to the window
             self.error = str(e) or type(e).__name__
 
 
@@ -120,7 +120,7 @@ class Job(QObject):
     def solve(cls, session: Session, analysis: str, parent: QObject | None = None) -> "Job":
         try:
             order = session.solve_order(analysis)
-        except Exception:                                            # noqa: BLE001 - the plan is only for the progress text
+        except Exception:                                            # the plan is only for the progress text
             order = [analysis]
         plan = [n for n in order if session.state(n) != "up_to_date"] or [analysis]
         return cls(session, "solve", tr("Solving {name!r}", name=analysis), lambda: session.run("solve", analysis=analysis),
@@ -162,7 +162,7 @@ class Job(QObject):
         if self.running:
             try:
                 self.session.run("cancel")
-            except Exception:                                        # noqa: BLE001 - nothing to stop yet
+            except Exception:                                        # nothing to stop yet
                 pass
 
     def wait(self, timeout_ms: int = 60_000) -> bool:

@@ -95,7 +95,7 @@ def regions(ctx, analysis, beams: list[dict]) -> tuple[dict, dict]:
             loc = loc or _Locator(mesh)
             hf = bearing_face(nodes, ctx.faces(f.head), pa, e, f.d)
             segs = clamped_parts(mesh, pa, e, L, hf["r_probe_mm"], loc, name)["segments"]
-        except (BoltAssessmentError, Exception) as ex:          # noqa: BLE001 - any geometry failure: no clamp force
+        except (BoltAssessmentError, Exception) as ex:          # any geometry failure: no clamp force
             warn.append(f"{name}: no joint plane for the clamp force ({ex})")
             continue
         planes = joint_planes(segs)

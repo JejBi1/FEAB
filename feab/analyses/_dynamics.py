@@ -109,7 +109,7 @@ class Loads:
         mask = free >= 0
         nc = dm.F.shape[1]
         a = dm.arrays
-        reduce = (lambda X: X[mask]) if space is None else space.reduce      # noqa: E731
+        reduce = (lambda X: X[mask]) if space is None else space.reduce
         self.dT_step = a.get("dT_step")                         # None = no temperature change over time
         F0, dT0 = a.get("F_step"), a.get("dT") if self.dT_step is None else self.dT_step   # loads without a curve, held dT
         self.const = reduce(dm.F if F0 is None else F0) + rhs_g[:, None]
@@ -137,7 +137,7 @@ class Loads:
         self.dT_curved: list[tuple[int, np.ndarray, dict]] = []                 # (case, dT (n,), curve)
         self.follow: list[tuple[int, np.ndarray, np.ndarray, np.ndarray]] = []  # (case, times, f_th (nf, nt), dT (n, nt))
         if self.dT_step is not None:
-            th = lambda d: thermal_forces(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, a["alpha"], d)[mask]   # noqa: E731
+            th = lambda d: thermal_forces(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, a["alpha"], d)[mask]
             if "dT_curve" in a:
                 dTc = np.asarray(a["dT_curve"], float)
                 vecs.append(th(dTc))

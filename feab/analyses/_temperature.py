@@ -122,7 +122,7 @@ def coverage(project, a, seen: tuple = ()) -> str | None:
     kinds = {f.KIND for _, _, _, f in a.feature_slots()}
     thermal = bool(kinds & set(THERMAL_STRAIN))
     setting_T = str(a.settings.get(SETTING, "") or "").strip()
-    linked = lambda role: (project.analysis(a.links[role]) if role in a.links and a.links[role] not in seen  # noqa: E731
+    linked = lambda role: (project.analysis(a.links[role]) if role in a.links and a.links[role] not in seen
                            and a.links[role] in {x.name for x in project.analyses} else None)
     if getattr(mod, "PHYSICS", "") == "thermal":
         if a.type == "transient_heat" and float(a.settings.get("theta", 1.0)) == 0.0 and kinds & {"radiation", "cavity_radiation"}:

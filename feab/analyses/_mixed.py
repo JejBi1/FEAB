@@ -125,7 +125,7 @@ def _beam_elements(dm):
     if not rows:
         return None
     mem = [r[0] for r in rows]
-    col = lambda key: np.array([r[5][key] for r in rows], float)      # noqa: E731
+    col = lambda key: np.array([r[5][key] for r in rows], float)
     J = np.where([r[7] for r in rows], 0.0, col("J"))
     return F.Elements([bm["members"][i]["name"] for i in mem], np.array([r[1] for r in rows]), np.array([r[2] for r in rows]),
                       np.array([r[3] for r in rows]), np.array([r[4] for r in rows]), np.zeros(len(rows)), np.array(mem),

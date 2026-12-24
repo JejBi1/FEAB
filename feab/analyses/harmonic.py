@@ -26,8 +26,10 @@ from feab.analyses._response import (CONSTRAINTS, INHERIT_SUPPORTS, INPUTS, OPTI
                                      SHELL_BASIS, TEXT_SETTINGS, attach, build)
 from feab.discrete import DiscreteModel
 from feab.kernel.solver import SymmetricSweep, add_warnings, merge_info
+from feab.model.units import G
 from feab.post import ResponseResults
 from feab.post.probes import Probes
+from feab.post.sine import loglog
 
 # the other declarations (inputs, FE bolts, probes, supports of the basis) come from `_response`
 EXCITATIONS = frozenset({'sine_base'})   # base excitation features this analysis uses (the session refuses the others)
@@ -92,9 +94,9 @@ def _amplitudes(cols, f: float) -> np.ndarray:
         if e is None:
             out[i] = 1.0
         elif e.get("g") is not None:
-            out[i] = rsp.G * e["g"]
+            out[i] = G * e["g"]
         else:
-            out[i] = rsp.G * rsp.loglog(e["table"], np.array([f]))[0]
+            out[i] = G * loglog(e["table"], np.array([f]))[0]
     return out
 
 
@@ -192,13 +194,13 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         um = max_over_phase_norm(ur, ui)
         vm = sysm.worst(rsp.vm_envelope(np.moveaxis(sr, 0, -1), np.moveaxis(si, 0, -1)))   # (nc, n)
         b = (W.T @ basedir)                                                # (nc, 3) base acceleration amplitude per case
-        am = max_over_phase_norm(-om * om * ur + b.T[:, :, None], -om * om * ui) / rsp.G
+        am = max_over_phase_norm(-om * om * ur + b.T[:, :, None], -om * om * ui) / G
         u_env, vm_env, a_env = np.maximum(u_env, um), np.maximum(vm_env, vm), np.maximum(a_env, am)
         if pr is not None:
             P_u[:, j], P_S[:, j] = pu, ps
-            P_a[:, j] = (-om * om * pu + b.T[None]) / rsp.G
+            P_a[:, j] = (-om * om * pu + b.T[None]) / G
             P_vm[:, j] = rsp.vm_envelope(np.moveaxis(ps.real, 1, -1), np.moveaxis(ps.imag, 1, -1))
-            P_in[j] = np.linalg.norm(b, axis=1) / rsp.G
+            P_in[j] = np.linalg.norm(b, axis=1) / G
         curves["max_u_mm"][j], curves["max_vm_MPa"][j], curves["max_acc_g"][j] = um.max(axis=1), vm.max(axis=1), am.max(axis=1)
     t["sweep"] = time.perf_counter() - t0
     merge_info(info, {"dof": int(dm.ndof), "plan": plan, "times_s": {k: round(v, 3) for k, v in t.items()}, **dm.info})

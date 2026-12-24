@@ -6,11 +6,11 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QHeaderView  # noqa: E402
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QHeaderView
 
-from feab.app import Session  # noqa: E402
-from feab.ui.tree import ModelTree, STATE_TEXT  # noqa: E402
+from feab.app import Session
+from feab.ui.tree import ModelTree, STATE_TEXT
 
 app = QApplication.instance() or QApplication([])
 

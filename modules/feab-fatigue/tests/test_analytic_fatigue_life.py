@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 from scipy.stats import norm
 
-import feab_fatigue.fatigue_life as fat  # noqa: F401  (registers the calculator)
+import feab_fatigue.fatigue_life as fat  # registers the calculator
 from feab.analytic.registry import calculate
 from feab.model.schema import SchemaError
 

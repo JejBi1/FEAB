@@ -65,14 +65,14 @@ def press_fit(c: _C) -> str:
     shaft = (_path(_poly([(sx, yc - rb - 1), (sx + sl - 5, yc - rb - 1), (sx + sl, yc - rb + 4), (sx + sl, yc + rb - 4),
                           (sx + sl - 5, yc + rb + 1), (sx, yc + rb + 1)], closed=True), c.fg, 1.6, c.acc, fop=c.soft)
              + _arrow(sx - 26, yc, sx - 2, yc, c.load, 2.4) + _t(sx - 22, yc - 8, "F", c.load, 13, "start"))
-    ins = lambda t: _ramp(t, 0.2, 1.0, 2.3, 2.9)               # noqa: E731
+    ins = lambda t: _ramp(t, 0.2, 1.0, 2.3, 2.9)
     out.append(_move(lambda t: (-(sl - 2) * (1 - ins(t)), 0.0), shaft))
     out.append(_line(hx - 64, yc, hx + hw + 18, yc, c.mut, 0.8, "8,3,2,3"))
     out.append(_dim_v(hx + hw + 16, yc - rb, yc + rb, "d", c, ext=(hx + hw + 4, hx + hw + 20), side=1))
     out.append(_dim_h(hx, hx + hw, 150, "L", c, ext=(yc + rh + 2, 154)))
     # cross-section: contact pressure p, the hub widens, the shaft is squeezed
     px_, py_, ro, rf = 318.0, 84.0, 58.0, 30.0
-    pp = lambda t: _ramp(t, 0.95, 1.3, 2.15, 2.45)            # noqa: E731
+    pp = lambda t: _ramp(t, 0.95, 1.3, 2.15, 2.45)
     hub = _circle(px_, py_, ro, c.fg, w=1.6, extra=NSS) + _circle(px_, py_, rf, c.fg, w=1.6, extra=NSS)
     out.append(_circle(px_, py_, (ro + rf) / 2, c.fg, w=ro - rf, extra=' stroke-opacity="0.07"'))
     out.append(_scale(lambda t: (1 + 0.025 * pp(t),) * 2, px_, py_, hub))
@@ -132,7 +132,7 @@ def snap_fit(c: _C) -> str:
 def helical_spring(c: _C) -> str:
     x0, x1, yb, yt = 82.0, 142.0, 142.0, 36.0
     s_max = 30.0
-    sp = lambda t: s_max * env(t)       # noqa: E731
+    sp = lambda t: s_max * env(t)
     out = [_ground(56, 168, yb + 2, c)]
     out.append(_rect(60, yb - 4, 104, 6, c.fg, c.fg, 1.2, fop=0.15))
     nc = round(c.num("n", 6, 2, 14))
@@ -232,7 +232,7 @@ def key_spline(c: _C) -> str:
     # the upper left one
     out.append(_turn(lambda t: -10 * env(t), cx, cy, _arc_arrow(cx, cy, 24, 200, 340, c.load, 2.0)))
     out.append(_t(cx + 26, cy + 26, "T", c.load, 13, "start"))
-    g = lambda t: 0.03 + 0.97 * env(t)                       # noqa: E731
+    g = lambda t: 0.03 + 0.97 * env(t)
     for xf, ya, yb, s in ((cx - kb, yk0 + 1, cy - ys - 1, -1), (cx + kb, cy - ys + 1, yk1 - 1, 1)):
         ym = (ya + yb) / 2
         blk = (_rect(min(xf, xf + s * 11), ya, 11, yb - ya, "none", c.load, 0, fop=0.3)
@@ -339,9 +339,9 @@ def rivet(c: _C) -> str:
     r0, rh, hh = 7.0, 12.0, 9.0                          # hole radius, head radius and height
     pyu, pyl = 104.0, 156.0                              # plan view: the strip between these
     rp = min(rh, (pyl - pyu) / rows / 2 - 1.5)
-    du = lambda t: (-2.5 * env(t), 0.0)                  # noqa: E731
-    dl = lambda t: (2.5 * env(t), 0.0)                   # noqa: E731
-    g = lambda t: 0.03 + 0.97 * env(t)                   # noqa: E731
+    du = lambda t: (-2.5 * env(t), 0.0)
+    dl = lambda t: (2.5 * env(t), 0.0)
+    g = lambda t: 0.03 + 0.97 * env(t)
     upper, lower = [], []
     upper.append(_rect(xa, yu, xb - xa, t, c.fg, c.fg, 1.5, fop=0.08))
     lower.append(_rect(xc, ym, xd - xc, t, c.fg, c.fg, 1.5, fop=0.08))
@@ -400,8 +400,8 @@ def flange(c: _C) -> str:
     def bolt_end(s: float, mir: bool) -> str:
         x, y = ax + s * rC, (my - yr if mir else yr)
         return _rect(x - 11, y if mir else y - 12, 22, 12, c.fg, c.acc, 1.4, fop=c.soft, rx=1.5)
-    up = lambda t: (0.0, -1.5 * env(t))                # noqa: E731
-    dn = lambda t: (0.0, 1.5 * env(t))                 # noqa: E731
+    up = lambda t: (0.0, -1.5 * env(t))
+    dn = lambda t: (0.0, 1.5 * env(t))
     out = []
     for s in (-1, 1):
         x = ax + s * rC
@@ -504,8 +504,8 @@ def shaft(c: _C) -> str:
     out = [_path(shape, c.fg, 1.8, c.acc, fop=c.soft)]
     out.append(_line(x0 - 8, yc, x1 + 8, yc, c.mut, 0.8, "8,3,2,3"))
     # rotating bending: the fibre at the notch goes from tension to compression twice per loop
-    turn = lambda t: 720.0 * t / DUR                   # noqa: E731
-    sig = lambda t: env(t) * math.cos(math.radians(turn(t)))   # noqa: E731
+    turn = lambda t: 720.0 * t / DUR
+    sig = lambda t: env(t) * math.cos(math.radians(turn(t)))
     out.append(_turn(lambda t: -8 * env(t), x0, yc, _arc_arrow(x0, yc, 24, 220, 140, c.load, 2.0)))
     out.append(_turn(lambda t: 8 * env(t), x1, yc, _arc_arrow(x1, yc, 24, -40, 40, c.load, 2.0)))
     out.append(_t(x0 - 22, yc - 26, "M_b", c.load, 12, "start") + _t(x1 + 12, yc - 26, "M_b", c.load, 12, "start"))
@@ -542,8 +542,8 @@ def critical_speed(c: _C) -> str:
     def amp(r: float) -> float:                        # unbalance response, 0 at rest, peak at n = n_cr
         return r * r / math.sqrt((1 - r * r) ** 2 + (2 * zeta * r) ** 2)
     peak = amp(1.0)
-    a = lambda t: amp(env(t)) / peak                   # noqa: E731
-    whirl = lambda t: a(t) * math.cos(2 * math.pi * 4 / DUR * t)   # noqa: E731
+    a = lambda t: amp(env(t)) / peak
+    whirl = lambda t: a(t) * math.cos(2 * math.pi * 4 / DUR * t)
     xs = _linspace(xa, xb, 50)
     bow = [amax * math.sin(math.pi * (x - xa) / (xb - xa)) for x in xs]
     out = [_line(xa - 10, yc, xb + 34, yc, c.mut, 0.8, "8,3,2,3")]
@@ -564,8 +564,8 @@ def critical_speed(c: _C) -> str:
     # amplitude against speed: the peak at the critical speed
     gx, gy = 262.0, 146.0
     out.append(_axes(gx, gy, 392, 18, c, "n", "y"))
-    px = lambda r: gx + r / 2.0 * 116                  # noqa: E731
-    py = lambda v: gy - v / peak * 108                 # noqa: E731
+    px = lambda r: gx + r / 2.0 * 116
+    py = lambda v: gy - v / peak * 108
     out.append(_path(_poly([(px(r), py(amp(r))) for r in _linspace(0.0, 2.0, 120)]), c.acc, 2.0))
     out.append(_line(px(1), py(peak), px(1), gy, c.mut, 0.8, "3,3") + _t(px(1), gy + 16, "n_cr", c.acc, 12))
     out.append(_move(lambda t: (px(env(t)) - gx, py(amp(env(t))) - gy), _circle(gx, gy, 4.0, c.load, c.load)))
@@ -610,10 +610,10 @@ def rolling_bearing(c: _C) -> str:
     # life against the equivalent load: L10 = (C/P)³
     gx, gy = 322.0, 146.0
     out.append(_axes(gx, gy, 394, 18, c, "P", "L_10", 11))
-    lp = lambda p: gy - 110 * (0.36 / p) ** 3        # noqa: E731
-    xp = lambda p: gx + (p - 0.3) / 0.75 * 66         # noqa: E731
+    lp = lambda p: gy - 110 * (0.36 / p) ** 3
+    xp = lambda p: gx + (p - 0.3) / 0.75 * 66
     out.append(_path(_poly([(xp(p), lp(p)) for p in _linspace(0.36, 1.05, 60)]), c.acc, 2.0))
     out.append(_t(390, 74, "(C/P)³", c.acc, 11, "end", False))
-    pl = lambda t: 0.5 + 0.3 * env(t)                 # noqa: E731
+    pl = lambda t: 0.5 + 0.3 * env(t)
     out.append(_move(lambda t: (xp(pl(t)) - gx, lp(pl(t)) - gy), _circle(gx, gy, 4.0, c.load, c.load)))
     return "".join(out)

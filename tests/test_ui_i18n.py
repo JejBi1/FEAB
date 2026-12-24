@@ -4,10 +4,10 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication
 
-from feab.app import Session  # noqa: E402
-from feab.ui import i18n  # noqa: E402
+from feab.app import Session
+from feab.ui import i18n
 
 app = QApplication.instance() or QApplication([])
 
@@ -74,9 +74,11 @@ def form_texts() -> list[str]:
 
 
 def test_every_form_text_has_a_translation():
-    """A new help text of a feature, setting or calculator needs its Czech text in feab/ui/data/cs.json."""
+    """A new help text of a feature, setting or calculator (and the note of the material library) needs its Czech text in
+    feab/ui/data/cs.json."""
+    from feab.model.library import library_note
     cat = i18n.help_catalog("cs")
-    missing = [t for t in form_texts() if t not in cat and t not in i18n.CS]
+    missing = [t for t in [*form_texts(), library_note()] if t not in cat and t not in i18n.CS]
     assert not missing, f"{len(missing)} text(s) without a Czech translation in feab/ui/data/cs.json, e.g. {missing[:3]}"
     assert all(v.strip() for v in cat.values())
 

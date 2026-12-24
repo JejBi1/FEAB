@@ -274,4 +274,3 @@ def check(p: SectionProps, tol: float = 2e-4) -> list[dict]:
     items.append(check_item("max(Av_y, Av_z) / A - 1 (<= 0)", max(p.Av_y, p.Av_z) / p.A - 1, 1e-12, signed=True))
     items.append(check_item("-min(W) (<= 0)", -min(p.Wel_y, p.Wel_z, p.Wpl_y, p.Wpl_z), 0.0, signed=True))
     return items
-

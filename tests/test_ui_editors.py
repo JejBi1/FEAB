@@ -5,11 +5,11 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication
 
-from feab.app import Session  # noqa: E402
-from feab.model import dump  # noqa: E402
-from feab.ui.editors import FrameEditorDialog, LayupEditorDialog  # noqa: E402
+from feab.app import Session
+from feab.model import dump
+from feab.ui.editors import FrameEditorDialog, LayupEditorDialog
 
 APP = QApplication.instance() or QApplication([])
 

@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 
-from tests.test_calc_diagrams_live import test_proportions_follow_the_form as proportions  # noqa: E402
+from tests.test_calc_diagrams_live import test_proportions_follow_the_form as proportions
 
 
 @pytest.mark.parametrize("kind, a, b", [

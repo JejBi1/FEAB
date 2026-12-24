@@ -830,7 +830,7 @@ def _permissive(expr: str) -> bool:
                 raise ValueError
             pos += 1
             return ok
-        if tokens[pos] in (")",) or tokens[pos].upper() in ("OR", "AND", "WITH"):
+        if tokens[pos] == ")" or tokens[pos].upper() in ("OR", "AND", "WITH"):
             raise ValueError
         lic, pos = tokens[pos], pos + 1
         if pos < len(tokens) and tokens[pos].upper() == "WITH":

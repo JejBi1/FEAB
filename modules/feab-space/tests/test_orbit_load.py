@@ -84,7 +84,7 @@ def test_hat_tables_repeat():
     w, tables = orbit.hat_tables(np.array([0.0, 1.0, 4.0]))
     c = [curve_json(Curve(points=p, period=4.0)) for p in tables]
     f = np.array([2.0, 5.0, 2.0])
-    at = lambda t: sum(w[j] * f[j] * curve_factor(c[j], t) for j in range(3))      # noqa: E731
+    at = lambda t: sum(w[j] * f[j] * curve_factor(c[j], t) for j in range(3))
     assert at(0.5) == pytest.approx(3.5) and at(8.5) == pytest.approx(3.5) and at(6.5) == pytest.approx(3.5)
     assert w @ f == pytest.approx((3.5 * 1 + 3.5 * 3) / 4)
 
@@ -112,7 +112,7 @@ def test_transient_heat_follows_two_revolutions():
     dm = discrete([point(a, sun=(0, 0, 1), lit=b) for a, b in t], "transient_heat", transient_heat, settings, period=period)
     r = transient_heat.solve(dm)
     q0 = 0.8 * 237.0 * 0.25
-    q = lambda s: q0 + 0.5 * S * np.interp(s % period, [a for a, _ in t], [b for _, b in t])      # noqa: E731
+    q = lambda s: q0 + 0.5 * S * np.interp(s % period, [a for a, _ in t], [b for _, b in t])
     C = 7850.0 * 460.0 * 0.002
     ode = solve_ivp(lambda s, y: (q(s) - 2 * 0.8 * 5.670374419e-8 * (y + 273.15) ** 4) / C, (0, 1200), [0.0], max_step=1.0, rtol=1e-9)
     ref = np.interp(r.times, ode.t, ode.y[0])

@@ -538,7 +538,7 @@ def locate_point(mesh, point, tolerance: float = 0.0, part: str = "") -> tuple[n
         if pi >= 0:
             shells = shells[mesh.tri_parts[shells, 0] == pi]
         mesh.__dict__[f"_probe_shells{pi}"] = shells
-    tri_rows = lambda: (shells, mesh.tris[shells], mesh.tri_parts[shells, 0])      # noqa: E731
+    tri_rows = lambda: (shells, mesh.tris[shells], mesh.tri_parts[shells, 0])
     if not len(mesh.tets) or (pi >= 0 and not (mesh.tet_part == pi).any()):
         got = _locate_in(mesh, f"tri6{pi}", tri_rows, p, tolerance) if len(shells) else None
         if got is None:
@@ -860,7 +860,7 @@ def safety_rows(res, mesh, project) -> list[dict]:
             continue
         try:
             mat = project.material_of(pname)
-        except Exception:                                              # noqa: BLE001 - a part without a material has no strength
+        except Exception:                                              # a part without a material has no strength
             continue
         vi = vm[idx]                                                   # the values at the nodes of the part (a copy)
         if getattr(res, "side_node", None) is not None and vm.ndim == 2:   # its own stresses at the nodes shared with others

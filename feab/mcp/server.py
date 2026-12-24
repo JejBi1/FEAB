@@ -199,7 +199,7 @@ class Host:
             try:
                 if job["state"] == "running":
                     self._run(spec, {})
-            except Exception:  # noqa: BLE001 - nothing to stop yet
+            except Exception:  # nothing to stop yet
                 log.debug("cancel", exc_info=True)
 
     def _background(self, spec: ToolSpec, args: dict) -> str:
@@ -217,7 +217,7 @@ class Host:
                 job["state"] = "cancelled" if job["cancel"] and spec.command != "solve" else "done"
                 if job["state"] == "cancelled":            # a study notes the stopped solves as failed and ends by itself
                     self._clear_failures(args)
-            except Exception as e:  # noqa: BLE001 - the outcome of the job, shown by status
+            except Exception as e:  # the outcome of the job, shown by status
                 job["error"] = str(e)
                 job["state"] = "cancelled" if job["cancel"] else "failed"
                 if job["cancel"]:
@@ -249,7 +249,7 @@ class Host:
             name = args.get("analysis")
             for a in (s.solve_order(name) if name else []):
                 s.clear_failure(a)
-        except Exception:  # noqa: BLE001 - only the state shown
+        except Exception:  # only the state shown
             log.debug("clear_failure", exc_info=True)
 
     def _autosave(self, job: dict) -> None:
@@ -263,7 +263,7 @@ class Host:
             from feab.app.session import confined
             with self._stdout_to_stderr(), confined(self.roots):     # as every tool: not into a folder that is too wide
                 job["saved_results"] = s.run("save_results", path=str(self._autosave_path(s))).get("path")
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             job["save_error"] = str(e)
         finally:
             self.lock.release()
@@ -305,7 +305,7 @@ class Host:
                 return to_text(self.session.run(spec.command, **spec.split(args)))
         except ToolError:
             raise
-        except Exception as e:  # noqa: BLE001 - every error goes to the client with its text
+        except Exception as e:  # every error goes to the client with its text
             raise ToolError(_message(e)) from e
 
 

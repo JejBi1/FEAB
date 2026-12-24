@@ -5,15 +5,15 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import pytest  # noqa: E402
-from PySide6.QtCore import QByteArray, QRectF  # noqa: E402
-from PySide6.QtGui import QColor, QImage, QPainter  # noqa: E402
-from PySide6.QtSvg import QSvgRenderer  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+import pytest
+from PySide6.QtCore import QByteArray, QRectF
+from PySide6.QtGui import QColor, QImage, QPainter
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QApplication
 
-from feab import modules  # noqa: E402
-from feab.analytic import registry  # noqa: E402
-from feab.ui import calc_diagrams as cd  # noqa: E402
+from feab import modules
+from feab.analytic import registry
+from feab.ui import calc_diagrams as cd
 
 app = QApplication.instance() or QApplication([])
 

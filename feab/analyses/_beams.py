@@ -143,7 +143,7 @@ def build(project, mesh, shell_nodes: np.ndarray, own: bool = False) -> Beams | 
         sec = F.section_of(fs)
         try:
             mat = project.material(fs.material)
-        except Exception as e:                                   # noqa: BLE001 - the project names the problem
+        except Exception as e:                                   # the project names the problem
             raise DiscretizationError(f"section {fs.name!r}: {e}") from None
         a, b = node_at(m.start), node_at(m.end)
         pa, pb = pos[m.start], pos[m.end]
@@ -215,7 +215,7 @@ def build(project, mesh, shell_nodes: np.ndarray, own: bool = False) -> Beams | 
             else:
                 new = [pa + (pb - pa) * (j / (2 * n_el)) for j in range(1, 2 * n_el)]
             chain = [sa, *[new_node(p) for p in new], sb]
-        allx = lambda i: X[i] if i < len(X) else xyz[i - len(X)]       # noqa: E731
+        allx = lambda i: X[i] if i < len(X) else xyz[i - len(X)]
         el_axes = []
         for j in range(0, len(chain) - 2, 2):
             rows.append(chain[j:j + 3])

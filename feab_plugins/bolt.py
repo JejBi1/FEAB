@@ -43,7 +43,7 @@ STEEL_DENSITY = 7.85e-9                  # t/mm^3 (FEA Studio wrote the steel *D
 
 
 def _element(L, E, G, A, I, As, rho=0.0) -> Elements:
-    one = lambda v: np.array([float(v)])  # noqa: E731
+    one = lambda v: np.array([float(v)])
     return Elements(member=["bolt"], a=np.array([0]), b=np.array([1]), L=one(L), R=np.eye(3)[None], s0=one(0.0),
                     sec=np.array([0]), E=one(E), G=one(G), rho=one(rho), alpha=one(0.0), A=one(A), Iy=one(I), Iz=one(I),
                     J=one(2 * I), Asy=one(As), Asz=one(As), rel=np.zeros((1, 12), bool))

@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT))
 
-from feab.app import Session  # noqa: E402
+from feab.app import Session
 
 STEEL = {"name": "S235", "E": 210000.0, "nu": 0.3, "rho": 7.85e-9, "Re": 235.0, "Rm": 360.0}
 

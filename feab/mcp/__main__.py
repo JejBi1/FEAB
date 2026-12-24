@@ -72,10 +72,9 @@ def token_file() -> Path:
     return base / "mcp-http.token"
 
 
-def file_token(path: Path | None = None) -> str:
+def file_token(path: Path) -> str:
     """The token of the token file; a new random token (256 bits) when the file is missing or empty. The file is made
     with the mode 0600 (on Windows the folder in the user profile is readable by the user only)."""
-    path = path or token_file()
     if path.is_file():
         tok = path.read_text(encoding="ascii").strip()
         if tok:
@@ -87,7 +86,7 @@ def file_token(path: Path | None = None) -> str:
     return tok
 
 
-def http_token(host: str, token: str | None, no_token: bool, path: Path | None = None) -> tuple[str | None, str]:
+def http_token(host: str, token: str | None, no_token: bool) -> tuple[str | None, str]:
     """-> (token or None, message for stderr). Raises ValueError when --no-token is given for a host that is not loopback."""
     if no_token:
         if not is_loopback(host):
@@ -101,7 +100,7 @@ def http_token(host: str, token: str | None, no_token: bool, path: Path | None =
     env = os.environ.get("FEAB_MCP_TOKEN")
     if env:
         return env, ""
-    path = path or token_file()
+    path = token_file()
     return file_token(path), f"feab.mcp: token in {path} (send the header Authorization: Bearer <token>)"
 
 

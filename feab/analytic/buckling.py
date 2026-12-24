@@ -23,6 +23,7 @@ def chi_buckling(lam: float, alpha: float) -> float:
     phi = 0.5 * (1.0 + alpha * (lam - 0.2) + lam * lam)
     return min(1.0, 1.0 / (phi + math.sqrt(max(phi * phi - lam * lam, 0.0))))
 
+
 OPEN_SHAPES = ("angle", "tee", "channel", "sheet_channel")     # sections whose flexural-torsional buckling can govern
 
 

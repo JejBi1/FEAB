@@ -29,7 +29,6 @@ from pathlib import Path
 import numpy as np
 
 from feab.backends.calculix import frd
-from feab.backends.calculix.frd import mode_table, read_dat, read_dat_all  # noqa: F401  (the readers are shared with twod)
 from feab.backends import groups as solid_groups, is_isotropic
 from feab.backends.calculix.deck import (DeckError, _f, _lines, boundary_card, cload_card, elastic_constants, material_card,
                                           node_card, text)

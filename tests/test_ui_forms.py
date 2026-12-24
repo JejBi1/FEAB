@@ -6,14 +6,14 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QLabel, QTableWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QLabel, QTableWidget
 
-from feab.app import Session  # noqa: E402
-from feab.model import field_role  # noqa: E402
-from feab.model import Material, MeshSettings, Selection, SchemaError, describe, load, load_feature  # noqa: E402
-from feab.ui import forms  # noqa: E402
-from feab.ui.forms import SchemaForm, default_for, settings_schema  # noqa: E402
-from feab.ui.materials import MaterialDialog, MaterialEditor  # noqa: E402
+from feab.app import Session
+from feab.model import field_role
+from feab.model import Material, MeshSettings, Selection, SchemaError, describe, load, load_feature
+from feab.ui import forms
+from feab.ui.forms import SchemaForm, default_for, settings_schema
+from feab.ui.materials import MaterialDialog, MaterialEditor
 
 app = QApplication.instance() or QApplication([])
 NAMES = {"selection": "A", "case": "C", "analysis": "X", "node": "N1", "member": "M1", "part": "P", "material": "Steel"}

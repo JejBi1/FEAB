@@ -7,13 +7,13 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication
 
-from feab.analytic.registry import kinds  # noqa: E402
-from feab.app import Session  # noqa: E402
-from feab.ui import i18n  # noqa: E402
-from feab.ui.forms import SchemaForm, SectionFieldEditor  # noqa: E402
-from feab.ui.section_picker import TYPES, SectionEditor, families_by_type  # noqa: E402
+from feab.analytic.registry import kinds
+from feab.app import Session
+from feab.ui import i18n
+from feab.ui.forms import SchemaForm, SectionFieldEditor
+from feab.ui.section_picker import TYPES, SectionEditor, families_by_type
 
 app = QApplication.instance() or QApplication([])
 

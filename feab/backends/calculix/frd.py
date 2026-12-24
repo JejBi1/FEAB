@@ -172,10 +172,10 @@ def iter_blocks(txt: str):
         yield m.group(1), txt[m.start():eol], txt[b0:b1]
 
 
-def parse_frd(txt: str, names=None, label: str = "") -> list[Block]:
-    """The nodal result blocks of the text of an ASCII .frd in file order (only those named in `names` when it is given)."""
+def parse_frd(txt: str) -> list[Block]:
+    """The nodal result blocks of the text of an ASCII .frd in file order."""
     data = txt.encode("latin-1")
-    return [_read_block(data, r) for r in _scan(data, label) if names is None or r.name in names]
+    return [_read_block(data, r) for r in _scan(data, "")]
 
 
 def _values_of_text(rest: str, comps: list[str], ncomp: int) -> tuple[list[str], np.ndarray, np.ndarray]:

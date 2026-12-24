@@ -129,7 +129,6 @@ def groups(dm) -> list[tuple[int, float, np.ndarray]]:
     return [(int(uniq[g, 0]), float(uniq[g, 1]), np.nonzero(inv == g)[0]) for g in np.argsort(first)]
 
 
-
 # ------------------------------------------------------------------------------------------------ shared by the comparisons
 def reaction_scale(Ro: np.ndarray, F: np.ndarray, gross: float) -> float:
     """Scale of the reaction differences of a case: the largest support resultant (Ro (ns, 3)), the total load (F (3n,))

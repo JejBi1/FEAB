@@ -164,7 +164,7 @@ def _sparse(K, B, dK, dB, indptr, indices, n, k, s, scale, budget_gb, threads, p
         # its own residual afterwards (the refinement loop cost a product with A per solve)
         return fac.solve_plain(np.asarray(x, float))
 
-    op = lambda f: sla.LinearOperator((n, n), matvec=f, dtype=float)  # noqa: E731
+    op = lambda f: sla.LinearOperator((n, n), matvec=f, dtype=float)
     Aop, Bop, Ainv = op(lambda x: K @ x + s * (B @ x)), op(lambda x: B @ x), op(ainv)
     Kop = op(lambda x: K @ x)
     v0 = np.random.default_rng(1).standard_normal(n)

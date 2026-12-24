@@ -7,13 +7,13 @@ import re
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import pytest  # noqa: E402
-from PySide6.QtCore import QByteArray  # noqa: E402
-from PySide6.QtSvg import QSvgRenderer  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+import pytest
+from PySide6.QtCore import QByteArray
+from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QApplication
 
-from feab.analytic import registry  # noqa: E402
-from feab.ui import calc_diagrams as cd, calc_draw as draw  # noqa: E402
+from feab.analytic import registry
+from feab.ui import calc_diagrams as cd, calc_draw as draw
 
 app = QApplication.instance() or QApplication([])
 KINDS = registry.kinds()
@@ -94,7 +94,7 @@ def test_beam_labels_and_load_positions_follow_the_form():
 def test_proportions_follow_the_form(kind, a, b):
     sa, sb = cd.diagram_svg(kind, "light", a), cd.diagram_svg(kind, "light", b)
     assert _valid(sa) and _valid(sb)
-    strip = lambda s: re.sub(r"<text.*?</text>", "", s)             # noqa: E731 - the drawing, not its labels
+    strip = lambda s: re.sub(r"<text.*?</text>", "", s)             # the drawing, not its labels
     assert strip(sa) != strip(sb)
     if kind == "bolt_group":
         assert strip(sb).count("<circle") - strip(sa).count("<circle") == 3

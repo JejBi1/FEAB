@@ -118,4 +118,3 @@ class BondedLapCalc:
         return {"results": res, "units": UNITS, "method": method,
                 "validity": {"theory": "shear-lag (Volkersen), adhesive in pure shear, adherends in tension only"},
                 "warnings": warns, "self_check": items}
-

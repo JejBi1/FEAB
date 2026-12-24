@@ -27,6 +27,7 @@ from feab.analyses.harmonic import _columns
 from feab.discrete import DiscreteModel
 from feab.kernel.recovery import von_mises
 from feab.kernel.solver import add_warnings, merge_info
+from feab.model.units import G
 from feab.post import ResponseResults
 from feab.post.probes import Probes
 
@@ -98,14 +99,14 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     for i, (k, e, _) in enumerate(cols):
         tb = np.asarray(e["table"], float)
         sg, low = spectrum_at(tb, fj)
-        sa = rsp.G * sg                                                   # mm/s^2 at every mode
+        sa = G * sg                                                   # mm/s^2 at every mode
         low &= p[:, i] ** 2 > 1e-3 * (p[:, i] ** 2).sum()                 # only the modes that take part
         if low.any():
             below.append(f"case {dm.case_names[k]!r}: the SRS starts at {tb[0, 0]:g} Hz, above {int(low.sum())} excited mode(s) from "
                          f"{fj[low].min():.4g} Hz; the table was extended down by its first slope: give the SRS from a lower "
                          "frequency")
         q = np.abs(p[:, i]) * sa / lam                                    # peak modal displacement
-        zpa = rsp.G * tb[-1, 1]
+        zpa = G * tb[-1, 1]
         Uj = phi * (np.sign(p[:, i]) * q)[None, :]                        # (3n, k) signed modal peaks
         Sj = Sphi * (np.sign(p[:, i]) * q)[None, None, :]
         U2[:, k] += _combine(Uj, rho) ** 2 + (R[:, i] * zpa) ** 2
@@ -116,7 +117,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
             qs = np.sign(p[:, i]) * q
             Pu2[:, :, k] += _combine(phi_p * qs, rho) ** 2 + (R_p[:, :, i] * zpa) ** 2
             PS2[:, :, k] += _combine(Sphi_p * qs, rho) ** 2 + (SR_p[:, :, i] * zpa) ** 2
-            Aj = -phi_p * (p[:, i] * sa / rsp.G)                          # modal pseudo-accelerations [g]
+            Aj = -phi_p * (p[:, i] * sa / G)                          # modal pseudo-accelerations [g]
             miss = (np.asarray(cols[i][2], float)[None, :] + phi_p @ p[:, i]) * tb[-1, 1]
             Pa2[:, :, k] += _combine(Aj, rho) ** 2 + miss ** 2
     U = np.sqrt(U2).reshape(n, 3, nc)

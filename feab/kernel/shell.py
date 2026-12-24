@@ -116,7 +116,7 @@ def dkt_B(xy: np.ndarray, xi: float, eta: float) -> np.ndarray:
     Hx_xi, Hy_xi = _dkt_H(dxi, coef)
     Hx_eta, Hy_eta = _dkt_H(deta, coef)
     inv, _ = _jac(xy)
-    gx = lambda f_xi, f_eta, c: inv[:, 0, c, None] * f_xi + inv[:, 1, c, None] * f_eta   # noqa: E731
+    gx = lambda f_xi, f_eta, c: inv[:, 0, c, None] * f_xi + inv[:, 1, c, None] * f_eta
     return np.stack([gx(Hx_xi, Hx_eta, 0), gx(Hy_xi, Hy_eta, 1), gx(Hx_xi, Hx_eta, 1) + gx(Hy_xi, Hy_eta, 0)], axis=1)
 
 

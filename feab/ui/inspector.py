@@ -74,10 +74,9 @@ class Inspector(QWidget):
     status = Signal(str)
     error = Signal(str)
 
-    def __init__(self, session: Session, parent: QWidget | None = None, *, edit_new: bool = True) -> None:
+    def __init__(self, session: Session, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.session = session
-        self.edit_new = edit_new                         # after an add, show the new item for editing
         self._fschemas: dict = session.run("feature_kinds")
         self._atypes: dict | None = None
         self._apply: Callable[[], tuple[str, str, Any]] | None = None
@@ -277,16 +276,14 @@ class Inspector(QWidget):
                        i18n.tr("Right-click for the menu: add a {what}.", what=i18n.tr(hint)) if hint else "", None)
 
     def _edit_geometry(self, kind: str, key: Any) -> None:
-        def build():
-            form = SchemaForm(describe(Geometry), initial=dump(self.session.project_data().geometry),
-                              validator=lambda v: load(Geometry, v, "geometry"))
-            return form
+        form = SchemaForm(describe(Geometry), initial=dump(self.session.project_data().geometry),
+                          validator=lambda v: load(Geometry, v, "geometry"))
 
         def apply():
             v = self.form.values()
             self.session.run("set_geometry", **v)
             return "update", "geometry", ""
-        self._set_page(build(), "Geometry", "A STEP file must exist (a relative path is read from the folder of the project).", apply)
+        self._set_page(form, "Geometry", "A STEP file must exist (a relative path is read from the folder of the project).", apply)
 
     def _edit_parts(self, kind: str, key: Any) -> None:
         def build():
@@ -601,7 +598,7 @@ class Inspector(QWidget):
         self._message("Added." if action == "add" else "Applied.", ok=True)
         self.status.emit(f"{action}: {kind} {key if not isinstance(key, tuple) else ''}".strip())
         self.modified.emit(action, kind, key)
-        if action == "add" and self.edit_new:
+        if action == "add":                                # show the new item for editing
             self.show_item(kind, key)
         return True
 

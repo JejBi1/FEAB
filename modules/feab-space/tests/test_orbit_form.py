@@ -6,12 +6,12 @@ import pytest
 pytest.importorskip("PySide6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QTableWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QTableWidget
 
-from feab.app import Session  # noqa: E402
-from feab.model import load_feature  # noqa: E402
-from feab.ui.forms import SchemaForm  # noqa: E402
-from tests.test_ui_forms import CTX, filled, norm  # noqa: E402
+from feab.app import Session
+from feab.model import load_feature
+from feab.ui.forms import SchemaForm
+from tests.test_ui_forms import CTX, filled, norm
 
 app = QApplication.instance() or QApplication([])
 

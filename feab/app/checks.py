@@ -196,9 +196,8 @@ def _shared_reference(load, support, selection: str) -> list[str] | None:
     if (pl is None) != (ps is None) or pl is not None and any(abs(a - b) > 1e-9 for a, b in zip(pl, ps)):
         return None
     held = (support.ux, support.uy, support.uz, support.rx, support.ry, support.rz)
-    out = [f"{n}{ax}" for n, vec, off in (("F", load.F, 0), ("M", load.M, 3)) for i, (ax, v) in enumerate(zip("xyz", vec))
-           if v and held[off + i] is not None]
-    return out
+    return [f"{n}{ax}" for n, vec, off in (("F", load.F, 0), ("M", load.M, 3)) for i, (ax, v) in enumerate(zip("xyz", vec))
+            if v and held[off + i] is not None]
 
 
 class _Items:
@@ -285,7 +284,7 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
     try:
         p.geometry.validate()
         geometry_ok = True
-    except Exception as e:                                           # noqa: BLE001 - SchemaError with the text for the user
+    except Exception as e:                                           # SchemaError with the text for the user
         out.error("geometry", "geometry", str(e))
         geometry_ok = False
     if geometry_ok and p.geometry.kind in ("step", "mesh") and not (self.base / p.geometry.path).is_file():
@@ -467,7 +466,7 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
         if not p.materials:
             out.error("no_material", "materials", "the project has no material")
         else:
-            used: dict[str, list[str]] = {}
+            used: dict[str, None] = {}                 # the materials of the parts, in order
             of_plies: set[str] = set()
             shell_parts = set(shells) if shells is not None else set(part_names or []) if physics == "shell" else set()
             for pn in (part_names if part_names is not None else []):
@@ -475,7 +474,7 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
                 if lay is not None:                    # a laminate: the materials of its plies, none of the part itself
                     for nm in dict.fromkeys(ply.material for ply in lay.plies):
                         if nm in mats:
-                            used.setdefault(nm, []).append(pn)
+                            used[nm] = None
                             of_plies.add(nm)
                         else:
                             out.error("material_unknown", f"part '{pn}'", f"the layup of the part {pn!r} has the material {nm!r}, "
@@ -490,7 +489,7 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
                 if nm not in mats:
                     out.error("material_unknown", f"part '{pn}'", f"the part {pn!r} has the material {nm!r}, which does not exist")
                     continue
-                used.setdefault(nm, []).append(pn)
+                used[nm] = None
             if p.default_material and p.default_material not in mats:
                 out.error("material_unknown", "materials", f"the default material {p.default_material!r} does not exist")
             if part_names is None:                     # the parts are not known yet: the default and the assigned materials
@@ -499,12 +498,12 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
                                                                   "assign a material to every part")
                 for nm in [p.default_material or (p.materials[0].name if len(p.materials) == 1 else ""), *p.assignment.values()]:
                     if nm in mats:
-                        used.setdefault(nm, [])
+                        used[nm] = None
             elif part_names:
                 for pn, nm in p.assignment.items():
                     if pn not in part_names:
                         out.warn("assignment_stale", f"part '{pn}'", f"a material is assigned to the part {pn!r}, which the model does not have")
-            for nm, parts in used.items():
+            for nm in used:
                 m, item = mats[nm], f"material '{nm}'"
                 if physics == "thermal":
                     if m.k <= 0:

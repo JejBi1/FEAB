@@ -11,7 +11,7 @@ import dataclasses as dc
 from typing import Callable
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
 from feab.ui import theme
 from feab.ui.i18n import tr
@@ -56,6 +56,16 @@ class Ribbon(QWidget):
         self._lay = QHBoxLayout(self)
         self._lay.setContentsMargins(6, 2, 6, 2)
         self._lay.setSpacing(2)
+
+    def scroll_area(self) -> QScrollArea:
+        """The ribbon in a scroll area: a narrow window scrolls it instead of squeezing it."""
+        area = QScrollArea()
+        area.setObjectName("ribbonArea")
+        area.setWidget(self)
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        return area
 
     def set_groups(self, groups: list[tuple[str, list[Item]]], icon_color: str) -> None:
         while self._lay.count():

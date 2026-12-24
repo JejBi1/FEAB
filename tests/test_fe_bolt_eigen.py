@@ -14,10 +14,9 @@ import scipy.linalg as la
 from feab.analyses import buckling, model_check, modal, static
 from feab.analyses._space import Space
 from feab.analyses.buckling import BucklingError
-from feab.analyses.modal import rigid_motions
 from feab.discrete import DiscreteModel, DiscretizationError, build
 from feab.kernel import mass as mk
-from feab.kernel.constraints import Constraints, all_dof_pattern
+from feab.kernel.constraints import Constraints, all_dof_pattern, rigid_motions
 from feab.kernel.geometric import geometric
 from feab.mesh.worker import orient
 from feab.model import Analysis, Box, LoadCase, Project, Selection, load_feature

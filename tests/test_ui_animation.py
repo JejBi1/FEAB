@@ -15,20 +15,20 @@ import pytest
 pytest.importorskip("vtkmodules.vtkRenderingCore")
 pytest.importorskip("PySide6.QtWidgets")
 
-from PySide6.QtWidgets import QApplication, QPushButton, QToolButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QPushButton, QToolButton
 
-from feab.analyses.arc_length import ArcLengthResults  # noqa: E402
-from feab.analyses.nonlinear_static import NonlinearResults  # noqa: E402
-from feab.app.results_api import describe, load_path_rows  # noqa: E402
-from feab.kernel.recovery import von_mises  # noqa: E402
-from feab.ui import theme  # noqa: E402
-from feab.ui.animation import AnimationBar, ResultAnimation, record_phases  # noqa: E402
-from feab.ui.colormaps import COLORMAPS, colormap_rgb  # noqa: E402
-from feab.ui.movie import write_animation, write_gif, write_png_frames  # noqa: E402
-from feab.ui.results_panel import ResultsPanel  # noqa: E402
-from feab.ui.scene import legend_range, surface_triangles  # noqa: E402
-from feab.ui.viewer import VtkViewer  # noqa: E402
-from tests.helpers import box_mesh  # noqa: E402
+from feab.analyses.arc_length import ArcLengthResults
+from feab.analyses.nonlinear_static import NonlinearResults
+from feab.app.results_api import describe, load_path_rows
+from feab.kernel.recovery import von_mises
+from feab.ui import theme
+from feab.ui.animation import AnimationBar, ResultAnimation, record_phases
+from feab.ui.colormaps import COLORMAPS, colormap_rgb
+from feab.ui.movie import write_animation, write_gif, write_png_frames
+from feab.ui.results_panel import ResultsPanel
+from feab.ui.scene import legend_range, surface_triangles
+from feab.ui.viewer import VtkViewer
+from tests.helpers import box_mesh
 
 MESH = box_mesh((10.0, 10.0, 40.0), (1, 1, 2))
 STEPS = [0, 2, 4, 5]                                     # the converged steps kept as cases (4 = the limit point)

@@ -57,9 +57,9 @@ def bearing_resistance(d: float, d0: float, t: float, fub: float, fu: float, e1:
 
 
 def slip_resistance(fub: float, A_s: float, mu: float, n: int = 1, F_t_Ed: float = 0.0, k_s: float = 1.0,
-                    gamma_M3: float = GAMMA_M3, F_pC: float | None = None) -> dict:
-    """F_s,Rd = k_s n mu (F_p,C - 0.8 F_t,Ed) / gamma_M3 (3.9.1, 3.9.2), F_p,C = 0.7 fub A_s unless given."""
-    Fp = 0.7 * fub * A_s if F_pC is None else F_pC
+                    gamma_M3: float = GAMMA_M3) -> dict:
+    """F_s,Rd = k_s n mu (F_p,C - 0.8 F_t,Ed) / gamma_M3 (3.9.1, 3.9.2), F_p,C = 0.7 fub A_s."""
+    Fp = 0.7 * fub * A_s
     return {"F_s_Rd": k_s * n * mu * max(Fp - 0.8 * F_t_Ed, 0.0) / gamma_M3, "F_p_C": Fp}
 
 

@@ -5,13 +5,13 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QSettings  # noqa: E402
-from PySide6.QtGui import QPalette  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMainWindow  # noqa: E402
+from PySide6.QtCore import QSettings
+from PySide6.QtGui import QPalette
+from PySide6.QtWidgets import QApplication, QMainWindow
 
-from feab.app import Session  # noqa: E402
-from feab.ui import theme  # noqa: E402
-from feab.ui.window import CalculatorDialog, MainWindow  # noqa: E402
+from feab.app import Session
+from feab.ui import theme
+from feab.ui.window import CalculatorDialog, MainWindow
 
 app = QApplication.instance() or QApplication([])
 

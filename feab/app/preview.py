@@ -18,7 +18,7 @@ def preview_of(self: Session) -> Preview:
         g.validate()
         if g.kind == "step" and not (self.base / g.path).is_file():
             raise MeshError(f"STEP file not found: {(self.base / g.path).resolve()}")
-        return make_preview(dump(self.project.geometry), self.base, self.workdir, cancel=None)
+        return make_preview(dump(self.project.geometry), self.base, self.workdir)
 
 
 @command

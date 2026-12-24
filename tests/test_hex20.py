@@ -309,7 +309,7 @@ def test_probe_point_interpolates_in_hex20_and_wedge15(tmp_path):
     s = session(tmp_path, step(tmp_path / "m.step", "mixed", a, L), 5.0)
     s.run("mesh")
     m = s.mesh_object()
-    f = lambda p: p[..., 0] ** 2 - 3 * p[..., 1] * p[..., 2] + 2 * p[..., 0] * p[..., 1] + p[..., 2] - 4   # noqa: E731
+    f = lambda p: p[..., 0] ** 2 - 3 * p[..., 1] * p[..., 2] + 2 * p[..., 0] * p[..., 1] + p[..., 2] - 4
     for p, kind in (([31.3, -7.7, 12.9], "hex20"), ([17.1, 4.4, 6.3], "wedge15"), ([L, -a, a], "hex20")):
         nodes, w, meta = locate_point(m, p)
         assert meta["element_type"] == kind and meta["inside"] and len(nodes) == (20 if kind == "hex20" else 15)

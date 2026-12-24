@@ -334,8 +334,6 @@ def save_results(self: Session, path: str = "") -> dict:
             "size_mb": round(out.stat().st_size / 2 ** 20, 2)}
 
 
-
-
 def _check_version(man: dict, other_version: bool) -> list[str]:
     if man.get("format") != FORMAT:
         raise CommandError(f"load_results: results file format {man.get('format')!r}, this FEAB reads format {FORMAT}")
@@ -506,7 +504,7 @@ def _check_npz(path: Path, src: Path, packed: int, arrays: int | None = None) ->
                 total += count * each + 128
     except CommandError:
         raise
-    except Exception as e:  # noqa: BLE001 - numpy's header parser raises more than ValueError (tokenize, MemoryError)
+    except Exception as e:  # numpy's header parser raises more than ValueError (tokenize, MemoryError)
         raise CommandError(f"load_results: {src} is not a readable results file ({type(e).__name__}: {e})") from None
     if _bomb(total, packed):
         raise CommandError(f"load_results: {src} holds {total / 2 ** 30:.1f} GB of arrays in {packed / 2 ** 20:.1f} MB: "
@@ -571,7 +569,7 @@ def load_results(self: Session, path: str = "", other_version: bool = False) -> 
                 loaded = {n: TYPES[names[n].type].Results.load(f) for n, f in result_files.items()}
             except CommandError:
                 raise
-            except Exception as e:  # noqa: BLE001 - a damaged member, another layout: whatever numpy or a loader raises
+            except Exception as e:  # a damaged member, another layout: whatever numpy or a loader raises
                 raise CommandError(f"load_results: {src} is not a readable results file ({type(e).__name__}: {e})") from None
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

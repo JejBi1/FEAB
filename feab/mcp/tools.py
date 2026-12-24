@@ -79,7 +79,7 @@ def spec_of(name: str, fn) -> ToolSpec:
     sig = inspect.signature(fn)
     try:
         hints = typing.get_type_hints(fn)
-    except Exception:            # noqa: BLE001 - an unresolvable hint is "any value"; the session still checks it
+    except Exception:            # an unresolvable hint is "any value"; the session still checks it
         hints = {}
     params: list[Param] = []
     var = None

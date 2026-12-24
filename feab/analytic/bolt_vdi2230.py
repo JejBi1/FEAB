@@ -312,7 +312,7 @@ def cone(dWh: float, dWn: float | None, dh: float, layers, D_A: float | None) ->
         if abs(k) < 1e-12:
             delta += 4 * (b - a) / (math.pi * E * (Da * Da - dh * dh))
         else:
-            f = lambda x: math.log((x - dh) / (x + dh))  # noqa: E731
+            f = lambda x: math.log((x - dh) / (x + dh))
             delta += 4 / (math.pi * E * k * 2 * dh) * (f(Db) - f(Da))
     kind = "full cone" if DA >= D_Gr else ("cone + sleeve" if DA > max(dWh, dWn or 0.0) else "sleeve")
     return {"delta_P": delta, "tan_phi": t, "phi_deg": math.degrees(math.atan(t)), "D_A_Gr": D_Gr, "d_W": dW, "w": w,

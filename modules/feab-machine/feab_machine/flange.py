@@ -137,9 +137,9 @@ class FlangeCalc:
         G_i = self.G_o - 2 * self.N
         if not (self.B < self.A and self.B <= G_i < self.G_o < self.C < self.A):
             raise SchemaError("give B <= gasket ID (G_o - 2 N) < G_o < C < A")
-        if self.flange_type != "loose_ring":
-            if None in (self.g0, self.g1, self.h) or self.g1 < self.g0 or self.B + 2 * self.g1 >= self.C:
-                raise SchemaError(f"{self.flange_type}: give g0 <= g1 and h, with B + 2 g1 < C")
+        if self.flange_type != "loose_ring" and (None in (self.g0, self.g1, self.h) or self.g1 < self.g0
+                                                 or self.B + 2 * self.g1 >= self.C):
+            raise SchemaError(f"{self.flange_type}: give g0 <= g1 and h, with B + 2 g1 < C")
         if self.bolt_area is None and self.bolt_d not in PITCH:
             raise SchemaError(f"bolt_d: no ISO coarse thread M{self.bolt_d:g} (give bolt_area or one of "
                               f"{', '.join(f'M{d}' for d in PITCH)})")

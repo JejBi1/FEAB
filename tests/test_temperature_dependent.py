@@ -43,7 +43,7 @@ def test_interpolation_per_column_constant_beyond_the_ends():
 
 def test_enthalpy_secant_and_element_mean_are_exact():
     tab = [{"T": 0.0, "cp": 400.0}, {"T": 100.0, "cp": 600.0}]
-    H = lambda t: np.where(t < 0, 400 * t, np.where(t > 100, 50000 + 600 * (t - 100), 400 * t + t * t))   # noqa: E731
+    H = lambda t: np.where(t < 0, 400 * t, np.where(t > 100, 50000 + 600 * (t - 100), 400 * t + t * t))
     T = np.array([-20.0, 10.0, 60.0, 150.0])
     assert np.allclose(kt.enthalpy(tab, 1.0, T) - kt.enthalpy(tab, 1.0, 10.0), H(T) - H(10.0))
     assert np.allclose(kt.secant_cp(tab, 1.0, 10.0, 60.0), (H(60.0) - H(10.0)) / 50.0)

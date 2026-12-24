@@ -109,7 +109,7 @@ def test_projection_finds_the_nearest_point_of_the_surface(stretch):
     from feab.kernel.surface import project
     n = 6
     g = np.array([[i, j, 0] for i in range(2 * n + 1) for j in range(2 * n + 1)], float) / 2 * [stretch, 1, 1]
-    at = lambda i, j: i * (2 * n + 1) + j  # noqa: E731
+    at = lambda i, j: i * (2 * n + 1) + j
     tris = [t for i in range(0, 2 * n, 2) for j in range(0, 2 * n, 2) for t in (
         [at(i, j), at(i + 2, j), at(i, j + 2), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)],
         [at(i + 2, j + 2), at(i, j + 2), at(i + 2, j), at(i + 1, j + 2), at(i + 1, j + 1), at(i + 2, j + 1)])]

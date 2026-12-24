@@ -170,7 +170,7 @@ def write(c, dm: DiscreteModel, lo: Layout, sol: str, load_sid: dict) -> dict:
     inertia = 0
     acc = dm.arrays.get("con_accel")
     if sol == "static" and acc is not None:
-        inertia = _inertia(c, dm, lo, np.asarray(acc, float).reshape(3, -1), load_sid)
+        inertia = _inertia(c, lo, np.asarray(acc, float).reshape(3, -1), load_sid)
     return {"extra_grids": lo.pairs, "mpc": mpc, "mode_springs": springs, "mode_masses": masses, "held_dofs": int(len(held)),
             "inertia_cards": inertia, "mpc_sid": MPC_SID if mpc else None}
 
@@ -180,7 +180,7 @@ def extended_size(lo: Layout) -> int:
     return 3 * lo.n + (0 if lo.con is None else 3 * lo.con.n_extra)
 
 
-def inertia_forces(dm: DiscreteModel, lo: Layout, a3) -> np.ndarray:
+def inertia_forces(lo: Layout, a3) -> np.ndarray:
     """Forces A a_rigid (extended DOFs) of the mass blocks (bolt beams, point and surface masses) under the uniform
     acceleration a3 [mm/s^2]: the translational DOFs (mesh, the displacement node of a pair) move with a3, the rotation
     nodes not. The mesh part of the blocks is included (the caller drops it when the FEAB loads hold it)."""
@@ -217,13 +217,13 @@ def write_vector(c, sid: int, f: np.ndarray, n_mesh: int, scale: float = 1.0) ->
     return count
 
 
-def _inertia(c, dm, lo: Layout, acc: np.ndarray, load_sid) -> int:
+def _inertia(c, lo: Layout, acc: np.ndarray, load_sid) -> int:
     """FORCE / MOMENT of the masses on the extra DOFs under the uniform acceleration of every case."""
     count = 0
     for k in range(acc.shape[1]):
         if not np.any(acc[:, k]):
             continue
-        f = inertia_forces(dm, lo, acc[:, k])
+        f = inertia_forces(lo, acc[:, k])
         f[:3 * lo.n] = 0.0                                      # the mesh part is in the FEAB loads already
         count += write_vector(c, load_sid[k], f, lo.n)
     return count

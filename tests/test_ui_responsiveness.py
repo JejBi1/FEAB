@@ -28,13 +28,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets")
 pytest.importorskip("vtkmodules.vtkRenderingCore")
 
-from PySide6.QtCore import QCoreApplication, QEvent, QSettings  # noqa: E402
-from PySide6.QtGui import QDesktopServices  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox  # noqa: E402
+from PySide6.QtCore import QCoreApplication, QEvent, QSettings
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox
 
-from feab.app import Session  # noqa: E402
-from feab.ui import warmup  # noqa: E402
-from feab.ui.window import MainWindow  # noqa: E402
+from feab.app import Session
+from feab.ui import warmup
+from feab.ui.window import MainWindow
 
 ROOT = Path(__file__).resolve().parents[1]
 SLOWER = float(os.environ.get("FEAB_UI_TIME_SCALE", "1"))  # a shared CI machine without a GPU: the budgets times this

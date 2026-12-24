@@ -58,9 +58,9 @@ def _plane(s: Session, name: str, axis: int, value: float) -> None:
     s.run("add_selection", name=name, plane={"point": p, "normal": n, "tol": 1e-6})
 
 
-def _probe(s: Session, analysis: str, point, field: str, case_: str = "") -> float:
+def _probe(s: Session, analysis: str, point, field: str) -> float:
     v = s.run("probe_point", analysis=analysis, point=list(point), field=field)["values"]
-    return float((v[case_] if case_ else next(iter(v.values())))[field])
+    return float(next(iter(v.values()))[field])
 
 
 # ------------------------------------------------------------------------------------------------ closed forms
@@ -742,7 +742,7 @@ def verification(self: Session, cases: list[str] | None = None, csv_path: str = 
         try:
             for r in fn(base / n):
                 rows.append({"case": n, "title": title, **r})
-        except Exception as e:                                 # noqa: BLE001 - a failed case is a row, the gate goes on
+        except Exception as e:                                 # a failed case is a row, the gate goes on
             rows.append({"case": n, "title": title, "quantity": "", "passed": False, "error": f"{type(e).__name__}: {e}"})
     out = {"cases": len(names), "rows": rows, "passed": sum(bool(r["passed"]) for r in rows), "total": len(rows),
            "all_passed": all(r["passed"] for r in rows)}

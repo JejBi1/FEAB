@@ -24,7 +24,7 @@ def fatigue_life(c: _C) -> str:
     ya = 84.0
     xi = x3 + (ya - y3) / (yD - y3) * (xD - x3)
     out.append(_line(gx, ya, xi, ya, c.mut, 0.9, "3,3") + _circle(xi, ya, 3.0, c.acc, c.bg, 1.4))
-    life = lambda t: min(1.0, max(0.0, (t - 0.3) / 2.3)) if t <= 2.6 else 1.0 - _smooth((t - 2.6) / 0.35)  # noqa: E731
+    life = lambda t: min(1.0, max(0.0, (t - 0.3) / 2.3)) if t <= 2.6 else 1.0 - _smooth((t - 2.6) / 0.35)
     out.append(_move(lambda t: ((xi - gx) * life(t), 0.0), _circle(gx, ya, 4.0, c.load, c.load)))
     # the stress history: a constant amplitude σ_a about the mean σ_m, drawn as the cycles count
     tx0, tx1, tm, ta = 262.0, 344.0, 76.0, 24.0

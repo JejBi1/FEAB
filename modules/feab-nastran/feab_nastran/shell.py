@@ -96,7 +96,6 @@ def beam_cards(c: _Cards, dm, sol: str, first_id: int, first_eid: int) -> dict:
     return out
 
 
-
 def _cord(c: _Cards, cid: int, ex, ez) -> None:
     """CORD2R `cid`: origin 0, z along ez, x along ex (A = origin, B = on z, C = in the xz plane)."""
     c.large("CORD2R", [cid, 0, 0.0, 0.0, 0.0, *(float(v) for v in ez), *(float(v) for v in ex)])

@@ -109,8 +109,7 @@ def reserve_factor(sig: np.ndarray, strengths, criterion: str = "tsai_wu") -> np
         a = F11 * s1 ** 2 + F22 * s2 ** 2 + F66 * t ** 2 + 2 * F12 * s1 * s2
         b = F1 * s1 + F2 * s2
         disc = np.sqrt(np.maximum(b * b + 4 * a, 0.0))
-        R = np.where(a > 0, (-b + disc) / (2 * np.where(a > 0, a, 1.0)), np.where(b > 0, 1.0 / np.where(b > 0, b, 1.0), np.inf))
-        return R
+        return np.where(a > 0, (-b + disc) / (2 * np.where(a > 0, a, 1.0)), np.where(b > 0, 1.0 / np.where(b > 0, b, 1.0), np.inf))
 
 
 def tri6_surface_strain(X: np.ndarray, u: np.ndarray, e1: np.ndarray, e2: np.ndarray) -> np.ndarray:

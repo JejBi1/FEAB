@@ -144,9 +144,9 @@ def test_dat_blocks(tmp_path):
     fo = frd.read_dat_nodes(f, "forces")                                     # a malformed line ends the block
     assert len(fo) == 1 and np.array_equal(fo[0][1], [1]) and np.array_equal(fo[0][2], [[1, 2, 3]])
     assert frd.read_dat_nodes(f, "reactions") == []
-    assert np.array_equal(ccs.read_dat(f, "displacements", 9, 2)[:, :, 1][[6, 8]], [[1, 2, 3], [1.5, 2.5, 3.5]])
+    assert np.array_equal(frd.read_dat(f, "displacements", 9, 2)[:, :, 1][[6, 8]], [[1, 2, 3], [1.5, 2.5, 3.5]])
     with pytest.raises(ccs.DeckError, match="3 expected"):
-        ccs.read_dat(f, "displacements", 9, 3)
+        frd.read_dat(f, "displacements", 9, 3)
 
 
 def test_dat_blocks_in_the_ccx_layout_with_crlf(tmp_path):

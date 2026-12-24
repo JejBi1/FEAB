@@ -198,7 +198,7 @@ def check_member(sec, fy: float, E: float, G: float, L: float, N: float, My: tup
         Mcr = C1 * math.pi ** 2 * E * sec.Iz / Lt ** 2 * math.sqrt(sec.Iw / sec.Iz + Lt ** 2 * G * sec.J / (math.pi ** 2 * E * sec.Iz))
         lam_lt = math.sqrt(MyRk / Mcr)
         chi_lt = chi_buckling(lam_lt, ALPHA[clt])
-    cm = lambda psi: 1.0 if psi is None else max(0.6 + 0.4 * psi, 0.4)   # noqa: E731
+    cm = lambda psi: 1.0 if psi is None else max(0.6 + 0.4 * psi, 0.4)
     Cmy, Cmz, CmLT = cm(psi_y), cm(psi_z), cm(psi_y)
     ny = N / (chi_y * NRk / gamma_M1)
     nz = N / (chi_z * NRk / gamma_M1)
@@ -227,7 +227,7 @@ def check_member(sec, fy: float, E: float, G: float, L: float, N: float, My: tup
     round_ = sec.shape in ("tube", "circle")                      # no axes: the resultant shear counts
     Vr = math.hypot(Vy, Vz)
     qy, qz = (Vr / VyRd, Vr / VzRd) if round_ else (Vy / VyRd, Vz / VzRd)
-    left = lambda v: max(1.0 - min(max(2.0 * v - 1.0, 0.0), 1.0) ** 2, 1e-9)      # noqa: E731  (6.2.8: 1 - rho)
+    left = lambda v: max(1.0 - min(max(2.0 * v - 1.0, 0.0), 1.0) ** 2, 1e-9)      # 6.2.8: 1 - rho
     u_m = MyEd / (left(qz) * MyRk / gamma_M0) + (MzEd / (left(qy) * MzRk / gamma_M0) if MzRk else 0.0)
     u_sec = max(N / (NRk / gamma_M0), N_t / (sec.A * fy / gamma_M0)) + u_m
     out = {"class": cls, "class_part": part, "N_Ed": N, "N_t_Ed": N_t, "My_Ed": MyEd, "Mz_Ed": MzEd,

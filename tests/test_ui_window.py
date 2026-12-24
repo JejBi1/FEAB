@@ -14,12 +14,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets")
 pytest.importorskip("vtkmodules.vtkRenderingCore")
 
-from PySide6.QtCore import QSettings, Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDialog, QDockWidget, QMessageBox, QToolBar  # noqa: E402
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtWidgets import QApplication, QDialog, QDockWidget, QMessageBox, QToolBar
 
-from feab.app import Session  # noqa: E402
-from feab.ui import jobs  # noqa: E402
-from feab.ui.window import MainWindow  # noqa: E402
+from feab.app import Session
+from feab.ui import jobs
+from feab.ui.window import MainWindow
 
 ROOT = Path(__file__).resolve().parents[1]
 

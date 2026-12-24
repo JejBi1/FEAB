@@ -71,7 +71,6 @@ def fibres(sec: SectionProps) -> np.ndarray:
     return np.asarray(polygonize(sec.outline[0], False, CIRCLE_FIBRES), float)
 
 
-
 def hull_fibres(P: np.ndarray) -> np.ndarray:
     """The points (p, 2) that can carry the extreme of an affine function of (y, z): the vertices of their convex hull
     (monotone chain). Points on an edge and points within round-off of it are kept, so the extreme value is the one
@@ -290,7 +289,7 @@ def arc(p0, p1, p2):
     r = float(np.linalg.norm(a - cen))
     e1 = (a - cen) / r
     e2 = np.cross(n, e1)
-    ang = lambda p: math.atan2((p - cen) @ e2, (p - cen) @ e1) % (2 * math.pi)  # noqa: E731
+    ang = lambda p: math.atan2((p - cen) @ e2, (p - cen) @ e1) % (2 * math.pi)
     if not ang(b) < ang(c):                              # through p1 the other way round
         n, e2 = -n, -e2
     return cen, r, n, e1, e2, ang(c)

@@ -218,7 +218,7 @@ def _by_temperature(dm: DiscreteModel, **kw) -> StaticResults:
     res = out[0]
     if len(out) > 1:
         order = np.argsort([k for idx in groups for k in idx])
-        cat = lambda f: np.concatenate([getattr(r, f) for r in out], axis=-1)[..., order]   # noqa: E731
+        cat = lambda f: np.concatenate([getattr(r, f) for r in out], axis=-1)[..., order]
         res = dc.replace(res, case_names=list(dm.case_names), U=cat("U"), S=cat("S"), vm=cat("vm"), dT=cat("dT"),
                          reactions={n: r.reactions[n] for r in out for n in r.case_names},
                          equilibrium={n: r.equilibrium[n] for r in out for n in r.case_names},

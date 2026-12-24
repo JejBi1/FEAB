@@ -82,11 +82,11 @@ def _load(path: Path, mode: str):
         from pyNastran.op2.op2_geom import read_op2_geom
         return read_op2_geom(str(path), mode=mode, xref=False, validate=False, debug=False, log=log,
                              build_dataframe=False), True
-    except Exception as e_geom:                         # noqa: BLE001  (a geometry table pyNastran does not know)
+    except Exception as e_geom:                         # a geometry table pyNastran does not know
         from pyNastran.op2.op2 import read_op2 as _read
         try:
             return _read(str(path), load_geometry=False, mode=mode, debug=False, log=log, build_dataframe=False), False
-        except Exception as e:                          # noqa: BLE001
+        except Exception as e:
             raise Op2Error(f"pyNastran cannot read {path}: {e} (with the geometry: {e_geom})") from None
 
 
@@ -127,7 +127,7 @@ def read_op2(path: str | Path, mode: str = "nx") -> Op2Data:
     if not path.is_file():
         raise Op2Error(f"no OP2 file {path}")
     model, has_geom = _load(path, mode)
-    disp = {k: v for k, v in dict(getattr(model, "displacements", {}) or {}).items()}
+    disp = dict(getattr(model, "displacements", {}) or {})
     spcf = dict(getattr(model, "spc_forces", {}) or {})
     eigv = dict(getattr(model, "eigenvectors", {}) or {})
     for k in [k for k, v in disp.items() if getattr(v, "analysis_code", 1) == 2]:

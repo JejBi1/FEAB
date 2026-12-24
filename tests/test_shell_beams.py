@@ -76,7 +76,7 @@ def test_first_frequencies_of_the_stiffened_strip(tmp_path):
     s.run("solve", analysis="M")
     f = s.results("M").frequencies
     m = RHO * (b * h + 10.0)
-    beam = lambda I: 1.875104 ** 2 / (2 * math.pi * L ** 2) * math.sqrt(E * I / m)        # noqa: E731
+    beam = lambda I: 1.875104 ** 2 / (2 * math.pi * L ** 2) * math.sqrt(E * I / m)
     in_plane, out = beam(h * b ** 3 / 12 + 1.0 * 10.0 ** 3 / 12), beam(b * h ** 3 / 12 + 10.0 / 12 / (1 - NU ** 2))
     assert abs(f[0] / in_plane - 1) < 0.02 and abs(f[1] / out - 1) < 0.02
 

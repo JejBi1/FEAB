@@ -257,7 +257,6 @@ class ColumnCalc:
         return out
 
 
-
 @dataclass(kw_only=True)
 class _CurvedStiffness:
     """Shared fields of the arc and ring calculators: bending stiffness and the optional axial and shear terms."""
@@ -306,6 +305,6 @@ class RingCalc(_CurvedStiffness):
                 "validity": self._validity(), "self_check": items}
 
 
-from feab.analytic import joint_calculators  # noqa: E402,F401  (registers bolt_joint, bolt_group, weld)
-from feab.analytic import damping, frequencies, plates, torsion  # noqa: E402,F401  (damping, natural_frequency, plate, torsion_section)
-from feab.analytic import beam_torsion  # noqa: E402,F401  (beam_torsion)
+from feab.analytic import joint_calculators  # noqa: F401  (registers bolt_joint, bolt_group, weld)
+from feab.analytic import damping, frequencies, plates, torsion  # noqa: F401  (damping, natural_frequency, plate, torsion_section)
+from feab.analytic import beam_torsion  # noqa: F401  (beam_torsion)

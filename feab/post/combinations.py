@@ -112,7 +112,7 @@ def en1990(cases: list, sets=("uls", "characteristic", "frequent", "quasi_perman
     def q0(c):
         return gamma_Q * ps[c.name][0]
 
-    full = lambda c: gamma_Q  # noqa: E731
+    full = lambda c: gamma_Q
     sets_ = [(lead, [c for c in choice if c is not lead]) for choice in _choices(Q) for lead in (choice or [None])]
     for st in sets:
         if st == "uls":

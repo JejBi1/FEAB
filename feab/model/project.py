@@ -161,7 +161,6 @@ class Material:
         if bad:
             raise SchemaError(f"material {self.name!r}: a hyperelastic material {bad}")
 
-
     def _check_table(self) -> None:
         rows = self.temperature_table
         if not rows:
@@ -535,9 +534,8 @@ class Project:
         if bad:                                            # the name goes into the advice how to install the module
             raise SchemaError(f"modules: {bad[0]!r} is not the name of a module")
         for m in self.materials:
-            if m.orientation:
-                if self.csys(m.orientation).kind != "rectangular":
-                    raise SchemaError(f"material {m.name!r}: the orientation {m.orientation!r} must be a rectangular coordinate system")
+            if m.orientation and self.csys(m.orientation).kind != "rectangular":
+                raise SchemaError(f"material {m.name!r}: the orientation {m.orientation!r} must be a rectangular coordinate system")
         for a in self.analyses:
             if a.mesh != DEFAULT_MESH and a.mesh not in self.meshes:
                 raise SchemaError(f"analysis {a.name!r}: unknown mesh {a.mesh!r} (meshes: {', '.join(self.mesh_names())})")

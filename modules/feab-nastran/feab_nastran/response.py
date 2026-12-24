@@ -155,7 +155,7 @@ def write_frequency_bdf(dm: DiscreteModel, path: str | Path, frequencies, title:
             if lo is not None and acc is not None:
                 a3 = np.asarray(acc, float).reshape(3, -1)[:, k]
                 if np.any(a3):
-                    v = extras.inertia_forces(dm, lo, a3)
+                    v = extras.inertia_forces(lo, a3)
                     v[:3 * len(dm.nodes)] = 0.0                    # the mesh part is in the FEAB loads already
                     vec += v
             scale = 1.0

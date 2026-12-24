@@ -22,6 +22,7 @@ def app_icon() -> QIcon:
             icon.addFile(str(p))
     return icon
 
+
 # Own icon set: outline strokes on a 24 x 24 grid (round caps and joins, no fill), drawn in the colour of the theme by
 # `svg_icon`. Every name a button asks for must be a key here (tests/test_ui_icons.py); an unknown name is drawn as "model".
 _ICONS: dict[str, str] = {
@@ -46,7 +47,6 @@ _ICONS: dict[str, str] = {
             '<path d="M8.5 11h.01M12 11h.01M15.5 11h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01M8.5 18h.01M12 18h.01M15.5 18h.01"/>',
     "export": '<path d="M12 15V3M7.5 7.5 12 3l4.5 4.5"/><path d="M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>',
     "popout": '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>',
-    "hide": '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
     "replace": '<path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/>'
                '<path d="M20 21v-5h-5"/>',
     # the view
@@ -55,10 +55,8 @@ _ICONS: dict[str, str] = {
     "probe": '<circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="1.5"/><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/>',
     "measure": '<path d="M3 16.5 16.5 3 21 7.5 7.5 21z"/><path d="m7 12.5 2 2m1-5 2 2m1-5 2 2"/>',
     "section": '<path d="M12 3 20 7.5v9L12 21l-8-4.5v-9z"/><path d="M2 15 22 9" stroke-dasharray="3 2.5"/>',
-    "palette": '<rect x="4" y="3" width="6" height="18" rx="1"/><path d="M4 9h6M4 15h6"/><path d="M14 4h3m-3 8h6m-6 8h3"/>',
     # the animation
     "play": '<path d="M7 4.6v14.8a.6.6 0 0 0 .9.5l11.2-7.4a.6.6 0 0 0 0-1L7.9 4.1a.6.6 0 0 0-.9.5z"/>',
-    "pause": '<path d="M8 5v14M16 5v14"/>',
     "first": '<path d="M6 5v14"/><path d="M18 5.5 9 12l9 6.5z"/>',
     "prev": '<path d="m15 5-7 7 7 7"/>',
     "next": '<path d="m9 5 7 7-7 7"/>',
@@ -125,6 +123,7 @@ ICON_SIZES = {"small": 16, "medium": 22, "large": 32}     # px of the ribbon ico
 def bar_icon_px(ribbon_px: int) -> int:
     """px of the icons of the toolbars, the view header and the animation bar for a ribbon icon size."""
     return max(14, round(0.8 * ribbon_px))
+
 
 _PALETTES = {
     "light": {

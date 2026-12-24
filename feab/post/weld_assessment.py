@@ -201,11 +201,11 @@ def strip_width(w) -> float | None:
     return math.sqrt(2.0) * float(w.a) if w.type == "fillet" else None
 
 
-def open_root_pieces(ctx: Context, feats: list, names: list[str] | None = None) -> tuple[list, list[dict]]:
+def open_root_pieces(ctx: Context, feats: list) -> tuple[list, list[dict]]:
     """Nodes to copy for the welds with an open root: [(part A index, nodes)] and one info record per part pair. The
     contact of the two parts stays bonded only in the strips of the weld lines (rule `ROOT_RULE`)."""
     mesh = ctx.mesh
-    names = names or [f.name or f"Weld {i + 1}" for i, f in enumerate(feats)]
+    names = [f.name or f"Weld {i + 1}" for i, f in enumerate(feats)]
     geo = [weld_geometry(ctx, f, nm) for f, nm in zip(feats, names)]
     pairs: dict[tuple[int, int], list[int]] = {}
     for i, g in enumerate(geo):

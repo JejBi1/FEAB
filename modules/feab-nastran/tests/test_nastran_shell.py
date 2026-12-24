@@ -107,7 +107,7 @@ def write_shell_op2(path, dm, U, R, M, shapes=None, freqs=None, with_cd=True):
     n = len(dm.nodes)
     T = dm.arrays["shell_frames"]
     local = ~np.isclose(T, np.eye(3), atol=1e-12).all(axis=(1, 2))
-    to_local = lambda A: np.where(local[:, None, None], np.einsum("nji,nj...->ni...", T, A), A)   # noqa: E731
+    to_local = lambda A: np.where(local[:, None, None], np.einsum("nji,nj...->ni...", T, A), A)
     op = OP2Geom(debug=False)
     for i in range(n):
         if local[i] and with_cd:

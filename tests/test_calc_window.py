@@ -11,9 +11,9 @@ import pytest
 
 pytest.importorskip("PySide6.QtWidgets")
 
-from feab.analytic import registry  # noqa: E402
-from feab.ui.calc_result import curves, flatten, symbol, unit_of, worst  # noqa: E402
-from feab.ui.calc_window import GROUPS, ribbon_groups  # noqa: E402
+from feab.analytic import registry
+from feab.ui.calc_result import curves, flatten, symbol, unit_of, worst
+from feab.ui.calc_window import GROUPS, ribbon_groups
 
 
 @pytest.mark.parametrize("kind", sorted(registry.kinds()))

@@ -18,14 +18,14 @@ import pytest
 pytestmark = pytest.mark.slow
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from feab.app import verification as V                  # noqa: E402
-from feab.backends.calculix.run import find_ccx          # noqa: E402
+from feab.app import verification as V
+from feab.backends.calculix.run import find_ccx
 
 needs_ccx = pytest.mark.skipif(find_ccx() is None, reason="CalculiX (ccx) not found: set FEAB_CCX")
 
+
 def rel(a, b):
     return abs(a - b) / abs(b)
-
 
 
 @needs_ccx

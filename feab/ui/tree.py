@@ -54,7 +54,7 @@ LABEL = {"material": "material", "selection": "selection", "csys": "coordinate s
 class _View(QTreeWidget):
     keyPressed = Signal(int)
 
-    def keyPressEvent(self, e) -> None:                      # noqa: N802 (Qt name)
+    def keyPressEvent(self, e) -> None:
         self.keyPressed.emit(e.key())
         super().keyPressEvent(e)
 
@@ -437,8 +437,8 @@ class ModelTree(QWidget):
         self.modified.emit("rename", kind, key)
         return True
 
-    def duplicate_item(self, kind: str, key: Any, new_name: str | None = None) -> str | None:
-        """Copy a material, selection, mesh or analysis under a new name (default `<name> copy`); returns the new name."""
+    def duplicate_item(self, kind: str, key: Any) -> str | None:
+        """Copy a material, selection, mesh or analysis under a new name (`<name> copy`); returns the new name."""
         if not self.act_directly:
             self.duplicateRequested.emit(kind, key)
             return None
@@ -447,9 +447,8 @@ class ModelTree(QWidget):
         p = self.session.project_data()
         taken = {"material": [m.name for m in p.materials], "selection": [s.name for s in p.selections],
                  "mesh": p.mesh_names(), "analysis": [a.name for a in p.analyses]}[kind]
-        new = new_name or f"{key} copy"
-        n = 1
-        while new in taken and not new_name:
+        new, n = f"{key} copy", 1
+        while new in taken:
             n += 1
             new = f"{key} copy {n}"
         try:

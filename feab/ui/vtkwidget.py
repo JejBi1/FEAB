@@ -21,6 +21,8 @@ from vtkmodules.vtkCommonCore import vtkUnsignedCharArray
 from vtkmodules.vtkRenderingCore import vtkRenderWindow
 from vtkmodules.vtkRenderingUI import vtkGenericRenderWindowInteractor
 
+from feab.ui.viewer import offscreen_window
+
 _PRIVATE = "_QVTKRenderWindowInteractor__"                 # the name-mangled state of the inherited event handlers
 
 
@@ -34,8 +36,7 @@ class OffscreenVTKWidget(QVTKRenderWindowInteractor):
         for name, value in (("saveX", 0), ("saveY", 0), ("saveModifiers", Qt.KeyboardModifier.NoModifier),
                             ("saveButtons", Qt.MouseButton.NoButton), ("wheelDelta", 0)):
             setattr(self, _PRIVATE + name, value)
-        self._RenderWindow = vtkRenderWindow()
-        self._RenderWindow.SetOffScreenRendering(1)
+        self._RenderWindow = offscreen_window()
         self._Iren = vtkGenericRenderWindowInteractor()
         self._Iren.SetRenderWindow(self._RenderWindow)
         self._pixels = vtkUnsignedCharArray()
@@ -81,10 +82,10 @@ class OffscreenVTKWidget(QVTKRenderWindowInteractor):
         r = self._pixel_ratio()
         return max(1, int(round(self.width() * r))), max(1, int(round(self.height() * r)))
 
-    def paintEngine(self):                                       # noqa: N802 (Qt name) - a normal Qt paint engine
+    def paintEngine(self):                                       # a normal Qt paint engine
         return QWidget.paintEngine(self)
 
-    def paintEvent(self, ev) -> None:                            # noqa: N802
+    def paintEvent(self, ev) -> None:
         img = self._image
         if img is None or (img.width(), img.height()) != self._render_size():
             if self._RenderWindow.GetMapped() or self._Iren.GetInitialized():
@@ -101,7 +102,7 @@ class OffscreenVTKWidget(QVTKRenderWindowInteractor):
             p.fillRect(self.rect(), Qt.GlobalColor.black)
         p.end()
 
-    def resizeEvent(self, ev) -> None:                           # noqa: N802
+    def resizeEvent(self, ev) -> None:
         r = self._pixel_ratio()
         w, h = self._render_size()
         self._RenderWindow.SetDPI(int(round(72 * r)))
@@ -110,11 +111,11 @@ class OffscreenVTKWidget(QVTKRenderWindowInteractor):
         self._Iren.ConfigureEvent()
         self.update()
 
-    def _setEventInformation(self, x, y, ctrl, shift, key, repeat=0, keysum=None) -> None:   # noqa: N802
+    def _setEventInformation(self, x, y, ctrl, shift, key, repeat=0, keysum=None) -> None:
         """As the base class, with the pixel ratio of this widget's screen (the base takes the screen under the cursor)."""
         r = self._pixel_ratio()
         self._Iren.SetEventInformation(int(round(x * r)), int(round((self.height() - y - 1) * r)), ctrl, shift, key,
                                        repeat, keysum)
 
-    def Render(self) -> None:                                   # noqa: N802 (VTK name)
+    def Render(self) -> None:
         self.update()

@@ -7,16 +7,16 @@ import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import numpy as np  # noqa: E402
-from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E402
+import numpy as np
+from PySide6.QtCore import QEventLoop, QTimer
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
-from feab.app import Session  # noqa: E402
-from feab.model import dump  # noqa: E402
-from feab.ui.editors import FrameEditorDialog  # noqa: E402
-from feab.ui.jobs import Job  # noqa: E402
-from feab.ui.movie import write_animation  # noqa: E402
-from tests.test_ui_window import messages, quick  # noqa: E402, F401
+from feab.app import Session
+from feab.model import dump
+from feab.ui.editors import FrameEditorDialog
+from feab.ui.jobs import Job
+from feab.ui.movie import write_animation
+from tests.test_ui_window import messages, quick  # noqa: F401
 
 APP = QApplication.instance() or QApplication([])
 B = QMessageBox.StandardButton

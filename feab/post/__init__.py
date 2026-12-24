@@ -284,7 +284,6 @@ class TransientResults(_Cases, _Saved):
         return _bolts.curves("transient", self.bolts, self.step_times, self.case_names, bolt, case)
 
 
-
 @dc.dataclass
 class ModalResults(_Modes, _Saved):
     """Natural frequencies [Hz], mass-normalized mode shapes, participation factors and effective masses [t]."""
@@ -357,7 +356,6 @@ class ResponseResults(_Saved):
         """Curves of a probe over frequency (harmonic: magnitude and phase, random: PSD) or its peak values (spectrum)."""
         return _probes.curves(self.probes, self.info.get("probe_kind", "harmonic"), self.frequencies, self.case_names, probe,
                               quantity, case)
-
 
 
 FRAME_FORCES = ("N", "Vy", "Vz", "T", "My", "Mz")

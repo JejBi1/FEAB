@@ -47,8 +47,7 @@ def relaunch_command() -> str:
     return f'"{pyw if pyw.is_file() else exe}" -I -m feab.ui'
 
 
-def set_window_identity(hwnd: int, app_id: str, icon_file: str | Path, name: str = "FEAB",
-                        command: str | None = None) -> bool:
+def set_window_identity(hwnd: int, app_id: str, icon_file: str | Path) -> bool:
     """Give the top-level window `hwnd` the AppUserModelID `app_id` and the taskbar icon `icon_file` (an .ico). True
     when the properties were written; False on another system or when Windows refuses (the window keeps working)."""
     if sys.platform != "win32" or not hwnd:
@@ -70,8 +69,8 @@ def set_window_identity(hwnd: int, app_id: str, icon_file: str | Path, name: str
         fmtid = _GUID.of(_FMTID)
         ok = True
         # the relaunch properties first, the ID last (the shell reads them when the ID changes)
-        for pid, value in ((_PID_RELAUNCH_COMMAND, command or relaunch_command()),
-                           (_PID_RELAUNCH_NAME, name),
+        for pid, value in ((_PID_RELAUNCH_COMMAND, relaunch_command()),
+                           (_PID_RELAUNCH_NAME, "FEAB"),
                            (_PID_RELAUNCH_ICON, f"{Path(icon_file)},0"),
                            (_PID_ID, app_id)):
             pv = _PROPVARIANT(_VT_LPWSTR, 0, 0, 0, value, None)
@@ -83,7 +82,7 @@ def set_window_identity(hwnd: int, app_id: str, icon_file: str | Path, name: str
         return False
 
 
-def follow_windows(app, app_id: str, icon_file: str | Path, name: str = "FEAB") -> None:
+def follow_windows(app, app_id: str, icon_file: str | Path) -> None:
     """Give every top-level window of `app` the identity of `set_window_identity` when it first gets the focus (a new
     window gets it when it opens). A signal, not an event filter: nothing runs for the other events."""
     if sys.platform != "win32":
@@ -96,6 +95,6 @@ def follow_windows(app, app_id: str, icon_file: str | Path, name: str = "FEAB") 
         hwnd = int(win.winId())
         if hwnd and hwnd not in done:
             done.add(hwnd)
-            set_window_identity(hwnd, app_id, icon_file, name)
+            set_window_identity(hwnd, app_id, icon_file)
     app.focusWindowChanged.connect(on_focus)
     app._feab_winshell = on_focus                                 # keep a reference

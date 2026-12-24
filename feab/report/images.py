@@ -24,7 +24,7 @@ def _load():
     try:
         from feab.ui.viewer import VtkScene
         _scene_cls = VtkScene
-    except Exception as e:                                      # noqa: BLE001 - no PySide6 / vtk: the report has no pictures
+    except Exception as e:                                      # no PySide6 / vtk: the report has no pictures
         _why = f"{type(e).__name__}: {e}"
     return _scene_cls
 
@@ -82,9 +82,8 @@ def _window(size: tuple[int, int]):
     drawn again in the same window can have some edge pixels one colour level off)."""
     rw = getattr(_WINDOW, "rw", None)
     if rw is None:
-        from vtkmodules.vtkRenderingCore import vtkRenderWindow
-        rw = _WINDOW.rw = vtkRenderWindow()
-        rw.SetOffScreenRendering(1)
+        from feab.ui.viewer import offscreen_window
+        rw = _WINDOW.rw = offscreen_window()
     rw.SetSize(*size)
     return rw
 
@@ -152,7 +151,7 @@ def render_setup(surf: dict, support_faces: set[int], load_faces: set[int], labe
         try:                                                     # a neutral base: the part colours would hide the overlays
             sc.surf_actor.GetMapper().ScalarVisibilityOff()
             sc.surf_actor.GetProperty().SetColor(0.80, 0.82, 0.85)
-        except Exception:                                        # noqa: BLE001 - another scene without these members
+        except Exception:                                        # another scene without these members
             pass
         _overlay(sc, surf, support_faces, _SUPPORT_RGB, -1.0)
         _overlay(sc, surf, load_faces - support_faces, _LOAD_RGB, -1.0)

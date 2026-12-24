@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 
-from feab.app import verification as V  # noqa: E402
+from feab.app import verification as V
 
 MODELS = {
     "nafems_le10": lambda wd, p: V.le10_model(wd, 120.0, save=p),

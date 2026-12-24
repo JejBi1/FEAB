@@ -29,7 +29,7 @@ def kill_tree(proc: subprocess.Popen) -> None:
                 import psutil
                 for ch in psutil.Process(proc.pid).children(recursive=True):
                     ch.kill()
-            except Exception:                                   # noqa: BLE001 - no psutil / the child is gone already
+            except Exception:                                   # no psutil / the child is gone already
                 pass
     except (OSError, subprocess.SubprocessError):
         pass

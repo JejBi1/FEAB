@@ -66,7 +66,7 @@ def message(icon: QMessageBox.Icon, parent: QWidget | None, title: str, text: st
 
 
 def _static(icon: QMessageBox.Icon, buttons: QMessageBox.StandardButton) -> staticmethod:
-    def show(parent: QWidget | None, title: str, text: str, buttons=buttons, defaultButton=Button.NoButton):  # noqa: N803 (Qt name)
+    def show(parent: QWidget | None, title: str, text: str, buttons=buttons, defaultButton=Button.NoButton):
         return message(icon, parent, title, text, buttons, defaultButton)
     return staticmethod(show)
 

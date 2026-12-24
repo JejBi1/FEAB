@@ -28,7 +28,6 @@ TET_N4 = np.ascontiguousarray(np.stack([tet10_N(*p) for p in TET_GAUSS4]))      
 TET_DN4 = np.ascontiguousarray(np.stack([tet10_dN(*p) for p in TET_GAUSS4]))    # (4, 3, 10)
 
 
-
 def _collapsed_rule(n: int):
     """Gauss rule on the reference tet from an n x n x n Gauss rule on the cube (Duffy collapse); exact to degree 2n - 3."""
     x, w = np.polynomial.legendre.leggauss(n)

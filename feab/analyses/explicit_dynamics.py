@@ -50,12 +50,12 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     nf = len(rhs_g)
     if space.constrained:
         ML, Minv, Mih = space.lumped_mass()
-        mass_times, inv_times = (lambda x: ML @ x), (lambda x: Minv @ x)          # noqa: E731
+        mass_times, inv_times = (lambda x: ML @ x), (lambda x: Minv @ x)
     else:
         m = space.lumped_mass()                                    # HRZ of the mesh (+ the surface and point masses)
         inv = (1.0 / m)[:, None]
         Mv = m[:, None]
-        mass_times, inv_times = (lambda x: m * x if x.ndim == 1 else Mv * x), (lambda x: inv * x)   # noqa: E731
+        mass_times, inv_times = (lambda x: m * x if x.ndim == 1 else Mv * x), (lambda x: inv * x)
     loads = Loads(dm, free, rhs_g, mass_times, space)
     U0, gaps, fwarn = bolt_start(dm, space, loads, budget_gb, precision, threads)
     load = loads.at(0.0)

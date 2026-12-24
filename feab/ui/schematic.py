@@ -91,7 +91,7 @@ class SchematicWidget(QWidget):
             self.setCursor(Qt.CursorShape.ArrowCursor if r.isEmpty() else Qt.CursorShape.PointingHandCursor)
             self.update()
 
-    def leaveEvent(self, event) -> None:                     # noqa: N802 (Qt name)
+    def leaveEvent(self, event) -> None:
         self._set_hover(QRectF())
         super().leaveEvent(event)
 
@@ -137,7 +137,7 @@ class SchematicWidget(QWidget):
             cols.setdefault(level[c["name"]], []).append(c)
         return [cols[k] for k in sorted(cols)]
 
-    def paintEvent(self, event) -> None:                      # noqa: N802 (Qt name)
+    def paintEvent(self, event) -> None:
         pal = palette(self._theme)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -254,7 +254,7 @@ class SchematicWidget(QWidget):
         rects = self._draw_box(p, r, f"{letter}: {name} ({kind})", "sel_bg", [(label, st) for label, st, _ in steps], pal, head_h, row_h)
         self._hitboxes += [(rr, name, phase) for rr, (_label, _st, phase) in zip(rects, steps)]
 
-    def mousePressEvent(self, event) -> None:                # noqa: N802 (Qt name)
+    def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position()
             self._press_pos = pos
@@ -264,7 +264,7 @@ class SchematicWidget(QWidget):
             self._dragging = False
         super().mousePressEvent(event)
 
-    def mouseMoveEvent(self, event) -> None:                 # noqa: N802 (Qt name)
+    def mouseMoveEvent(self, event) -> None:
         if self._drag_from and self._press_pos is not None:
             pos = event.position()
             if (pos - self._press_pos).manhattanLength() > 8.0:
@@ -274,7 +274,7 @@ class SchematicWidget(QWidget):
         self._set_hover(QRectF() if self._dragging else self._row_rect_at(event.position()))
         super().mouseMoveEvent(event)
 
-    def mouseReleaseEvent(self, event) -> None:              # noqa: N802 (Qt name)
+    def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position()
             source = self._drag_from if self._dragging else ""
@@ -314,13 +314,13 @@ class SchematicWidget(QWidget):
             menu.addAction(f"{i18n.role_title(r)}: {source} -> {target}", lambda role=r: self.linkRequested.emit(source, target, role))
         menu.exec(global_pos)
 
-    def contextMenuEvent(self, event) -> None:               # noqa: N802 (Qt name)
+    def contextMenuEvent(self, event) -> None:
         pos = QPointF(event.pos())
         name = self._card_at(pos)
         menu = QMenu(self)
         if not name:
             row = self._model_row_at(pos)
-            meshes = list(((self._graph.get("model") or {}).get("meshes") or {"default": ""}))
+            meshes = list((self._graph.get("model") or {}).get("meshes") or {"default": ""})
             if row and row[0] == "mesh":
                 meshes = [row[1]]
             for m in meshes:

@@ -14,7 +14,7 @@ def available() -> bool:
     (Qt creates its application in the main thread only)."""
     try:
         from PySide6.QtGui import QGuiApplication, QPdfWriter  # noqa: F401
-    except Exception:                                           # noqa: BLE001 - no PySide6
+    except Exception:                                           # no PySide6
         return False
     return QGuiApplication.instance() is not None or threading.current_thread() is threading.main_thread()
 
@@ -38,6 +38,6 @@ def write_pdf(doc: Doc, path: str | Path, title: str) -> str:
                 td.addResource(QTextDocument.ResourceType.ImageResource, QUrl(b["name"]), QImage.fromData(b["png"], "PNG"))
         td.setHtml(render_html(doc, title, qt=True))
         td.print_(writer)
-    except Exception as e:                                      # noqa: BLE001 - the HTML report is written anyway
+    except Exception as e:                                      # the HTML report is written anyway
         return f"{type(e).__name__}: {e}"
     return ""

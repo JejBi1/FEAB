@@ -24,6 +24,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QLabel, QPlainTextEdit, QProgressBar, QScrollArea, QTableWidget,
                                QTabWidget, QVBoxLayout, QWidget)
 
+from feab.ui import results_panel
 from feab.ui.i18n import tr
 from feab.ui.plots import CurvePlot
 from feab.ui.results_panel import _item
@@ -128,12 +129,8 @@ def worst(checks: list[dict]) -> float | None:
 
 
 def _table(headers: list[str]) -> QTableWidget:
-    t = QTableWidget(0, len(headers))
-    t.setHorizontalHeaderLabels([tr(h) for h in headers])
-    t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-    t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-    t.verticalHeader().setVisible(False)
-    t.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+    t = results_panel._table(headers)
+    t.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)   # several rows at once
     t.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)       # the name gets the room
     return t
 

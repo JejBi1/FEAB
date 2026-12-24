@@ -377,6 +377,8 @@ def place_labels(svg: str, labels: list[dict], fixed: list, bg: str) -> tuple[st
         lb["svg"] = (rect(b[0] - 1.5, b[1], b[2] - b[0] + 3, b[3] - b[1], "none", bg, 0, fop=0.82, rx=2.5)
                      + plain_text(x, y, lb["s"], lb["col"], lb["size"], lb["anchor"], lb["italic"], False, lb["tail"]))
     return re.sub(r"\x00(\d+)\x00", lambda m: labels[int(m.group(1))]["svg"], svg), boxes
+
+
 SCALE = {"N": ((1e6, "MN"), (1e3, "kN")), "N mm": ((1e9, "MN m"), (1e6, "kN m"), (1e3, "N m")), "mm": ((1e3, "m"),),
           "N/mm": ((1e3, "kN/mm"),), "Hz": ((1e3, "kHz"),)}
 UNIT = {"mm^2": "mm²", "mm^3": "mm³", "mm^4": "mm⁴", "t/mm^3": "t/mm³", "1/min": "min⁻¹", "deg": "°", "-": ""}

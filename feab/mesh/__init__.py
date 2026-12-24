@@ -370,9 +370,9 @@ def child_failed(log: Path, rc: int, what: str) -> MeshError:
     return MeshError(f"{what} failed: " + (" | ".join(tail) or f"exit code {rc}"))
 
 
-def generate(geometry: dict, settings: dict, base: Path, workdir: Path, cancel=None) -> Mesh:
-    """Mesh in a child process; `base` = folder of the project file (relative STEP paths). `cancel` = a callable that
-    returns True to stop; `cancel_meshing` stops it from another thread."""
+def generate(geometry: dict, settings: dict, base: Path, workdir: Path) -> Mesh:
+    """Mesh in a child process; `base` = folder of the project file (relative STEP paths).
+    `cancel_meshing` stops it from another thread."""
     workdir = Path(workdir).resolve()                       # the child works there (`run_child`): its paths are absolute
     workdir.mkdir(parents=True, exist_ok=True)
     g = resolved_geometry(geometry, base)
@@ -381,7 +381,7 @@ def generate(geometry: dict, settings: dict, base: Path, workdir: Path, cancel=N
     log = workdir / "mesh.log"
     out.unlink(missing_ok=True)
     job.write_text(json.dumps({"geometry": g, "settings": settings, "out": str(out)}), encoding="utf-8")
-    rc = run_child("feab.mesh.worker", job, workdir, log, cancel)
+    rc = run_child("feab.mesh.worker", job, workdir, log)
     if rc != 0 or not out.is_file():
         raise child_failed(log, rc, "meshing")
     m = Mesh.load(out)

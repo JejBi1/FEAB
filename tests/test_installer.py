@@ -279,7 +279,6 @@ def test_optional_calculix_download_and_sha256(tmp_path):
         inst.install_calculix(tmp_path / "bad", url=zpath.as_uri(), expected_sha256="0" * 64)
 
 
-
 def test_linux_setup_header_and_modes(tmp_path):
     """The .run file: the fields of the script are filled in, LINES is the line of the archive, glibc from the wheel tags."""
     import re

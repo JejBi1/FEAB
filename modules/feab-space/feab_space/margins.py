@@ -127,4 +127,3 @@ def governing(table: dict[str, list[dict]]) -> dict[int, dict]:
             if r["part"] not in out or m < out[r["part"]]["MoS_min"]:
                 out[r["part"]] = {**r, "case": case, "MoS_min": m}
     return out
-

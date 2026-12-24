@@ -152,7 +152,7 @@ class StartPage(QWidget):
             self.grid.addWidget(w, i // columns, i % columns, Qt.AlignmentFlag.AlignTop)
         self.grid.setRowStretch(len(self._card_widgets) // columns + 1, 1)
 
-    def resizeEvent(self, event) -> None:  # noqa: N802 (Qt name)
+    def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self._flow((self._scroll.viewport().width() - 12) // (CARD.width() + 24 + self.grid.spacing()))
 

@@ -124,6 +124,7 @@ def _kept(dm):
 
 
 def solve_static(dm, budget_gb=None):
+    from feab.analyses._twod import force_balance
     from feab.kernel.solver import Factorization, SolverError
     from feab.post import EquilibriumError, equilibrium_tol, StaticResults, support_reactions
     t0 = time.perf_counter()
@@ -150,8 +151,7 @@ def solve_static(dm, budget_gb=None):
     R = K @ u - F
     R[~dm.fixed] = 0.0
     R[2::3] = 0.0
-    axi = dm.info["kind"] == "axisymmetric"
-    if axi:                                              # radial reactions: a ring force balances itself (0, as CalculiX)
+    if dm.info["kind"] == "axisymmetric":                # radial reactions: a ring force balances itself (0, as CalculiX)
         R[0::3] = 0.0
     reactions, balance, glob = {}, {}, {}
     for k, name in enumerate(dm.case_names):
@@ -159,13 +159,7 @@ def solve_static(dm, budget_gb=None):
         G = (F[:, k] + R[:, k]).reshape(n, 3)[:, :2]
         scale = float(np.abs(F[:, k]).sum() + np.abs(R[:, k]).sum()) + 1e-300
         resid = float(np.abs((K @ u[:, k] - F[:, k])[free]).sum()) / scale
-        fsum = G.sum(axis=0)
-        x = dm.nodes[:, :2] - dm.nodes[:, :2].mean(axis=0)
-        msum = float((x[:, 0] * G[:, 1] - x[:, 1] * G[:, 0]).sum())
-        bal = abs(fsum[1]) if axi else max(np.linalg.norm(fsum), abs(msum) / dm.info["size"])
-        balance[name] = float(max(resid, bal / scale))
-        glob[name] = ({"axial_force_residual_N": float(fsum[1])} if axi else
-                      {"force_residual_N": [float(c) for c in fsum], "moment_residual_Nmm": msum})
+        balance[name], glob[name] = force_balance(dm, G, scale, resid)
     if max(balance.values()) > equilibrium_tol(dm):
         raise EquilibriumError(f"equilibrium check failed: imbalance {max(balance.values()):.2e} (limit {equilibrium_tol(dm):.0e})")
     U = u.reshape(n, 3, nc)

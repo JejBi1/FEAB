@@ -26,7 +26,6 @@ from PySide6.QtWidgets import (
     QMenu,
     QPlainTextEdit,
     QPushButton,
-    QScrollArea,
     QSlider,
     QSplitter,
     QStackedWidget,
@@ -140,8 +139,8 @@ class MainWindow(QMainWindow):
         self._title_timer.start()
 
     # -------------------------------------------------------------------------------- layout
-    def _button(self, bar: QToolBar, label: str, slot: Callable[[], Any], *, busy: bool = True, tip: str = "",
-                menu: QMenu | None = None, checkable: bool = False, icon_name: str = "", icon_only: bool = False) -> QToolButton:
+    def _button(self, bar: QToolBar, label: str, slot: Callable[[], Any], *, tip: str = "", menu: QMenu | None = None,
+                icon_name: str = "", icon_only: bool = False) -> QToolButton:
         """A button of a toolbar; with `menu` it opens that menu."""
         btn = QToolButton()
         btn.setText(label)
@@ -151,7 +150,6 @@ class MainWindow(QMainWindow):
         btn.setToolButtonStyle(style)
         if icon_name:
             btn.setProperty("icon_name", icon_name)
-        btn.setCheckable(checkable)
         if menu is not None:
             btn.setMenu(menu)
             btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -159,8 +157,7 @@ class MainWindow(QMainWindow):
             btn.clicked.connect(lambda _=False, f=slot: f())
         btn.setToolTip(tip or label)
         bar.addWidget(btn)
-        if busy:
-            self._busy_widgets.append(btn)
+        self._busy_widgets.append(btn)
         return btn
 
     @staticmethod
@@ -405,12 +402,7 @@ class MainWindow(QMainWindow):
 
         self.ribbon = Ribbon()
         self._commands_meta = self.session.commands()
-        self.ribbon_area = ribbon_area = QScrollArea()            # a narrow window scrolls the ribbon instead of squeezing it
-        ribbon_area.setObjectName("ribbonArea")
-        ribbon_area.setWidget(self.ribbon)
-        ribbon_area.setWidgetResizable(True)
-        ribbon_area.setFrameShape(QScrollArea.Shape.NoFrame)
-        ribbon_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.ribbon_area = self.ribbon.scroll_area()
         self._populate_rail("model")
 
         center = QWidget()
@@ -418,7 +410,7 @@ class MainWindow(QMainWindow):
         cv.setContentsMargins(0, 0, 0, 0)
         cv.setSpacing(0)
         cv.addWidget(self.phase_bar)
-        cv.addWidget(ribbon_area)
+        cv.addWidget(self.ribbon_area)
         cv.addWidget(self.central_stack, 1)
         self.setCentralWidget(center)
 
@@ -740,7 +732,7 @@ class MainWindow(QMainWindow):
             return False
         try:
             out = self.session.run("load_results", path=str(f))
-        except Exception as e:                    # noqa: BLE001 - a damaged file must not break opening the project
+        except Exception as e:                    # a damaged file must not break opening the project
             self.statusBar().showMessage(i18n.tr("Results file not loaded: {error}", error=e), 10000)
             return False
         return self._took_results(out)
@@ -835,7 +827,7 @@ class MainWindow(QMainWindow):
             out = {}
             if not self._run_cmd(lambda: out.update(self.session.run("load_results", path=path, other_version=True))):
                 return None
-        except Exception as e:                    # noqa: BLE001 - a damaged file
+        except Exception as e:                    # a damaged file
             QMessageBox.warning(self, "FEAB", str(e))
             return None
         took = self._took_results(out)
@@ -1091,9 +1083,9 @@ class MainWindow(QMainWindow):
         dlg.destroyed.connect(lambda _obj=None, w=dlg: self._open_windows.remove(w) if w in self._open_windows else None)
         dlg.show()
 
-    def open_tool_help(self, cmd: str = "") -> None:
+    def open_tool_help(self) -> None:
         """The help window of the tools (menu Help > Tools...)."""
-        self._open_window(ToolHelpDialog(self, cmd))
+        self._open_window(ToolHelpDialog(self))
 
     def open_user_guide(self, chapter: str = "", methods: bool = False) -> bool:
         """Open the user guide (docs/guide/<language>/, or the methods docs/methods) in the program of the system; the
@@ -1500,7 +1492,7 @@ class MainWindow(QMainWindow):
     def _on_inspector_modified(self, action: str, kind: str, key: Any) -> None:
         if action == "add" and kind == "analysis":
             self._active_analysis = str(key)
-        self._after_edit(action, kind, key)
+        self._after_edit(kind)
         if action == "add":
             self.tree.select(kind, key)
 
@@ -1508,9 +1500,9 @@ class MainWindow(QMainWindow):
         if action in ("delete", "rename"):
             new = self.tree.renamed_to if action == "rename" else None
             self.inspector.item_gone(kind, key, new, self._last_snapshot, json.loads(self.session.project_data().to_json()))
-        self._after_edit(action, kind, key)
+        self._after_edit(kind)
 
-    def _after_edit(self, action: str, kind: str, key: Any) -> None:
+    def _after_edit(self, kind: str) -> None:
         """The project was changed by the tree or the inspector: the tree and the view follow, a result that is out of date
         stays on screen with a badge (the geometry itself is the exception: nothing of the old picture is valid)."""
         if kind == "geometry":
@@ -1847,7 +1839,7 @@ class MainWindow(QMainWindow):
             return self.viewer.clear_setup()
         try:
             markers = setup_markers(self._project(), mesh, name, None)
-        except Exception as e:                                   # noqa: BLE001 - a marker that cannot be drawn must not stop the window
+        except Exception as e:                                   # a marker that cannot be drawn must not stop the window
             self.statusBar().showMessage(i18n.tr("Setup markers: {e}", e=e), 5000)
             markers = []
         self.viewer.show_setup(markers)
@@ -1995,7 +1987,7 @@ class MainWindow(QMainWindow):
         self._pick_label()
         self.inspector.set_picked(edges=self._picked_edges, points=self._picked_points)
 
-    def _pick_label(self, part: str = "") -> None:
+    def _pick_label(self) -> None:
         parts = []
         if self._picked:
             parts.append(i18n.tr("faces {items}", items=", ".join(map(str, self._picked))))

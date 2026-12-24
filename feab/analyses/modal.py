@@ -32,7 +32,6 @@ from feab.analyses import _eigen, _hex, _temperature, buckling
 from feab.analyses._eigen import EigenError
 from feab.analyses._space import Space
 from feab.discrete import DiscreteModel
-from feab.kernel.constraints import rigid_motions  # noqa: F401  (the rigid motions of `modal`, used by tests and scripts)
 from feab.kernel.solver import Upper
 from feab.post import ModalResults
 
@@ -117,4 +116,3 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     base = {k: v for k in buckling.STATE if (v := dm.arrays.get(k)) is not None} if stressed else {}
     return ModalResults(freq, lam, shapes.reshape(n, 3, -1), gamma, gamma ** 2, total, rigid, info, dm.arrays.get("state_T"),
                         prestress=base)
-

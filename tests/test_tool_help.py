@@ -5,12 +5,12 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import pytest  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+import pytest
+from PySide6.QtWidgets import QApplication
 
-from feab.app import Session  # noqa: E402
-from feab.ui import i18n, tool_help  # noqa: E402
-from feab.ui.tools_dialog import TOOL_TITLES, CommandRunnerDialog, _analysis_schema, _extract_rows  # noqa: E402
+from feab.app import Session
+from feab.ui import i18n, tool_help
+from feab.ui.tools_dialog import TOOL_TITLES, CommandRunnerDialog, _analysis_schema, _extract_rows
 
 app = QApplication.instance() or QApplication([])
 MENU_TOOLS = [c for _g, cmds in tool_help.GROUPS for c in cmds]

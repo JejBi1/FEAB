@@ -566,7 +566,7 @@ def install(app, lang: str) -> None:
     show = QEvent.Type.Show                                   # looked up once: the filter sees every event of the window
 
     class _Filter(QObject):
-        def eventFilter(self, obj, ev):                       # noqa: N802 (Qt name)
+        def eventFilter(self, obj, ev):
             if ev.type() is show and isinstance(obj, QWidget):
                 translate(obj)
             return False

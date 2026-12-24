@@ -120,7 +120,7 @@ def test_the_temperature_tables_validate_and_stay_out_of_the_base_grades():
 
 def test_the_temperature_tables_match_the_standards():
     from feab.kernel.temperature import property_at
-    at = lambda key, p, T: property_at(library_to_material(key).temperature_table, p, None, T)  # noqa: E731
+    at = lambda key, p, T: property_at(library_to_material(key).temperature_table, p, None, T)
     # EN 1993-1-2 table 3.1: k_E 0.70 at 400, 0.31 at 600; k_y 1 at 400, 0.78 at 500, 0.11 at 800 (S355: fy = 355)
     assert at("S355J2-T", "E", 400) == pytest.approx(0.70 * 210000) and at("S355J2-T", "E", 600) == pytest.approx(0.31 * 210000)
     assert (at("S355J2-T", "Re", 400), at("S355J2-T", "Re", 500), at("S355J2-T", "Re", 800)) == pytest.approx(

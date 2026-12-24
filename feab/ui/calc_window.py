@@ -64,12 +64,7 @@ class CalculatorDialog(QDialog):
         self.ribbon.set_groups([(cap, [Item(k, label, icon, lambda k=k: self.select(k), str(kinds[k].get("title") or k), True)
                                        for k, label, icon in items]) for cap, items in ribbon_groups(kinds)],
                                theme.palette(theme_name)["ribbon_icon"])
-        ribbon_area = QScrollArea(self)
-        ribbon_area.setObjectName("ribbonArea")
-        ribbon_area.setWidget(self.ribbon)
-        ribbon_area.setWidgetResizable(True)
-        ribbon_area.setFrameShape(QScrollArea.Shape.NoFrame)
-        ribbon_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        ribbon_area = self.ribbon.scroll_area()
         ribbon_area.setFixedHeight(self.ribbon.icon_px + 62)
 
         left = QWidget(self)

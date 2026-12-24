@@ -107,13 +107,13 @@ def main(argv: list[str] | None = None) -> int:
         for an in a.analysis or [x.name for x in s.project.analyses]:
             try:
                 solved[an] = s.run("solve", analysis=an)
-            except Exception as e:                      # noqa: BLE001 - the other analyses are still solved
+            except Exception as e:                      # the other analyses are still solved
                 solved[an] = {"error": f"{type(e).__name__}: {e}"}
                 failed = True
         if a.save_results is not None:
             try:
                 out["results_file"] = s.run("save_results", path=a.save_results)
-            except Exception as e:                      # noqa: BLE001
+            except Exception as e:
                 out["results_file"] = {"error": f"{type(e).__name__}: {e}"}
                 failed = True
         print(_dumps(out))

@@ -416,4 +416,3 @@ class Space:
         g = cs.preload_gaps(C, self.F_V[cut])
         gaps[cut] = g
         return Xu @ g, gaps, Bu @ g
-

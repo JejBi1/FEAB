@@ -54,7 +54,7 @@ def environment() -> dict:
         from feab.backends.calculix.run import find_ccx, version_info
         exe = find_ccx()
         ccx = version_info(exe) if exe is not None else None
-    except Exception:                                          # noqa: BLE001 - a missing or broken ccx is just "none"
+    except Exception:                                          # a missing or broken ccx is just "none"
         ccx = None
     return {"feab": feab.__version__, "feab_commit": _git_commit(),
             "modules": {m.name: modules.digest(m.name) for m in modules.active()}, "python": sys.version.split()[0],

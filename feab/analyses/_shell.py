@@ -92,7 +92,7 @@ class SurfaceContext:
         ok = inset[e].all(axis=1)
         if sel.edges and not sel.faces:
             seg = self.mesh.edges[selection_edges(sel, self.mesh)]
-            key = lambda a: np.sort(a, axis=1) @ np.array([1, 1 << 21, 1 << 42], np.int64)    # noqa: E731
+            key = lambda a: np.sort(a, axis=1) @ np.array([1, 1 << 21, 1 << 42], np.int64)
             ok &= np.isin(key(e), key(seg))
         return ok
 
@@ -565,7 +565,7 @@ def _merge_cases(parts: list):
     """One ShellStaticResults of the results of single load cases (in their order)."""
     from feab.analyses.shell_static import ShellStaticResults
     r0 = parts[0]
-    cat = lambda name: None if getattr(r0, name) is None else np.concatenate([getattr(p, name) for p in parts], axis=-1)  # noqa: E731
+    cat = lambda name: None if getattr(r0, name) is None else np.concatenate([getattr(p, name) for p in parts], axis=-1)
     info = dict(r0.info)
     info["balance"] = {k: v for p in parts for k, v in p.info["balance"].items()}
     if "beam_forces" in info:
@@ -589,7 +589,7 @@ def solve_static(dm, threads: int = 0):
     wd, winfo, rinfo = run_job(dm, ccs, "static", threads)
     try:
         n, nc, tris = len(dm.nodes), len(dm.case_names), dm.arrays["shell_tris"]
-        U, RF = ccs.read_dat_all(wd / f"{ccs.JOB}.dat", n, nc)
+        U, RF = frd.read_dat_all(wd / f"{ccs.JOB}.dat", n, nc)
         beamed = "beam_elements" in dm.arrays
         layers, got, expanded, *bx = ccs.read_expanded(wd / f"{ccs.JOB}.frd", len(tris), ("DISP", "STRESS", "FORC"),
                                                        dm if beamed else None)

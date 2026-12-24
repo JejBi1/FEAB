@@ -24,7 +24,7 @@ def tri6_rect(a, b, nx, ny):
     tris = []
     for j in range(ny):
         for i in range(nx):
-            p = lambda di, dj: (2 * j + dj) * gx + 2 * i + di      # noqa: E731
+            p = lambda di, dj: (2 * j + dj) * gx + 2 * i + di
             tris.append([p(0, 0), p(2, 0), p(2, 2), p(1, 0), p(2, 1), p(1, 1)])
             tris.append([p(0, 0), p(2, 2), p(0, 2), p(1, 1), p(1, 2), p(0, 1)])
     return X, np.array(tris)

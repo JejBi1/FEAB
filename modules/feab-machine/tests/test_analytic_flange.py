@@ -10,7 +10,7 @@ import math
 
 import pytest
 
-import feab_machine.flange as fl  # noqa: F401  (registers the calculator)
+import feab_machine.flange as fl  # registers the calculator
 from feab.analytic.registry import calculate
 from feab.model.schema import SchemaError
 

@@ -88,7 +88,7 @@ def read_inp(path: str) -> tuple[np.ndarray, np.ndarray]:
                     "elem" if up.startswith("*ELEMENT") and re.search(r"TYPE\s*=\s*C3D(4|10)", up) else ""
                 numbers = []
                 continue
-            vals = [v for v in line.replace(",", " ").split()]
+            vals = line.replace(",", " ").split()
             if mode == "node":
                 ids.append(int(vals[0]))
                 xyz.append([float(v) for v in vals[1:4]])

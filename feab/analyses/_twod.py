@@ -224,7 +224,7 @@ def by_temperature(dm, solve) -> StaticResults:
                                     case_names=[dm.case_names[k] for k in idx])))
     order = np.argsort([k for idx in groups.values() for k in idx])
     n = len(dm.nodes)
-    cat = lambda f: np.concatenate([getattr(r, f) for r in out], axis=-1)[..., order]   # noqa: E731
+    cat = lambda f: np.concatenate([getattr(r, f) for r in out], axis=-1)[..., order]
     dTn = np.concatenate([r.dT if r.dT is not None else np.zeros((n, len(r.case_names))) for r in out], axis=1)[:, order]
     info = {**out[0].info, "materials": dm.info["materials"],
             "balance": {c: b for r in out for c, b in r.info.get("balance", {}).items()},
@@ -235,6 +235,18 @@ def by_temperature(dm, solve) -> StaticResults:
     if all(r.side_S is not None for r in out):            # the same shared nodes in every group: the cases side by side
         res = res.with_sides((out[0].side_node, out[0].side_part, cat("side_S")))
     return res
+
+
+def force_balance(dm, G: np.ndarray, scale: float, resid: float) -> tuple[float, dict]:
+    """The equilibrium of a load case with the nodal forces G (n, 2) = loads + reactions: the imbalance (the larger of `resid`
+    and the global sums, relative to `scale`) and the global sums (axisymmetric: only the axial force)."""
+    fsum = G.sum(axis=0)
+    if dm.info["kind"] == "axisymmetric":
+        return float(max(resid, abs(fsum[1]) / scale)), {"axial_force_residual_N": float(fsum[1])}
+    x = dm.nodes[:, :2] - dm.nodes[:, :2].mean(axis=0)
+    msum = float((x[:, 0] * G[:, 1] - x[:, 1] * G[:, 0]).sum())
+    return (float(max(resid, max(np.linalg.norm(fsum), abs(msum) / dm.info["size"]) / scale)),
+            {"force_residual_N": [float(c) for c in fsum], "moment_residual_Nmm": msum})
 
 
 def solve_static(dm, threads: int = 0) -> StaticResults:
@@ -272,13 +284,7 @@ def solve_static(dm, threads: int = 0) -> StaticResults:
                  + 1e-300)
         resid = np.abs((RF[:, dofs, k] - F[:, dofs])[~held[:, dofs]]).sum() / scale
         G = F[:, :2] + R[:, :2]
-        fsum = G.sum(axis=0)
-        x = dm.nodes[:, :2] - dm.nodes[:, :2].mean(axis=0)
-        msum = float((x[:, 0] * G[:, 1] - x[:, 1] * G[:, 0]).sum())
-        bal = abs(fsum[1]) if axi else max(np.linalg.norm(fsum), abs(msum) / dm.info["size"])
-        balance[name] = float(max(resid, bal / scale))
-        glob[name] = ({"axial_force_residual_N": float(fsum[1])} if axi else
-                      {"force_residual_N": [float(c) for c in fsum], "moment_residual_Nmm": msum})
+        balance[name], glob[name] = force_balance(dm, G, scale, resid)
     worst = max(balance.values())
     if worst > equilibrium_tol(dm):
         raise EquilibriumError(f"equilibrium check failed: imbalance {worst:.2e} (limit {equilibrium_tol(dm):.0e})")

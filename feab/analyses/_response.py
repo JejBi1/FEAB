@@ -38,8 +38,6 @@ from feab.discrete import DiscreteModel
 from feab.kernel.recovery import recover
 from feab.kernel.solver import Factorization, Upper
 from feab.post import bolt_dynamics as bd
-from feab.post.sine import loglog  # noqa: F401  (the table interpolation of the excitations: rsp.loglog)
-from feab.model.units import G  # noqa: F401  (rsp.G of the response analyses)
 
 BASIS_TOL = 1e-4         # `System.check_basis`: relative residual and modal mass of the basis on this model
 BASIS_BACKWARD = 1e-10   # ... or this backward error (low modes of a finely divided model: rounding of K)

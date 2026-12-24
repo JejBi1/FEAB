@@ -23,11 +23,11 @@ QUARTER_RING = ("q, _ = occ.intersect([(2, occ.addDisk(0, 0, 0, {b}, {b}))], [(2
                 "occ.cut(q, [(2, occ.addDisk(0, 0, 0, {a}, {a}))])")
 
 
-
 def kt_plate_hole(d: float, H: float) -> float:
     """Reference: finite-width plate, central circular hole, tension, net-section basis (Pilkey chart 4.1 fit)."""
     x = d / H
     return 3.0 - 3.140 * x + 3.667 * x ** 2 - 1.527 * x ** 3
+
 
 def session(tmp_path, code, size, nu=NU, spheres=()):
     path = occ_step(tmp_path / "g.step", code)

@@ -62,7 +62,7 @@ def _roots(vec, n: int, start: float, step: float, stop: float, chunk: int = 512
     """The first n sign changes of a function on the grid start, start + step, ... (x_{i+1} = x_i + step, as repeated
     addition) below `stop`. `vec` is the function for an array of x: the grid is scanned with it `chunk` points at a time,
     and each sign change is refined by brentq on its grid interval with the scalar form of vec."""
-    fn = lambda x: float(vec(np.array([x]))[0])  # noqa: E731
+    fn = lambda x: float(vec(np.array([x]))[0])
     out: list[float] = []
     x0, f0 = start, fn(start)
     eps = 4 * np.finfo(float).eps
@@ -177,7 +177,7 @@ def circular_plate(n_modes: int, edge: str, nu: float, max_n: int = 400) -> list
     return out[:n_modes]
 
 
-def circular_plate_mass(lam: float, nu: float) -> tuple[float, float]:
+def circular_plate_mass(lam: float) -> tuple[float, float]:
     """(generalised mass, effective mass) / (rho t pi a^2) of an axisymmetric mode W = J0(lam r) - J0(lam)/I0(lam) I0(lam r)."""
     from scipy.special import i0, j0
     rho = np.linspace(0.0, 1.0, 20001)
@@ -340,7 +340,7 @@ class NaturalFrequencyCalc(NeedsFields):
         for md in modes:
             f.append(md["lam"] ** 2 / (2 * math.pi * a * a) * math.sqrt(D / mt))
             if md["n"] == 0:
-                g, e = circular_plate_mass(md["lam"], self.nu)
+                g, e = circular_plate_mass(md["lam"])
                 gens.append(g * total)
                 effs.append(e * total)
             else:

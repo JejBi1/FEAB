@@ -245,7 +245,7 @@ def test_stop_flag_is_seen_by_another_thread(tmp_path):
     def work():
         try:
             s.run("convergence", analysis="Static", levels=6)
-        except Exception as e:                      # noqa: BLE001 - CommandError between the steps, MeshError of a killed mesher
+        except Exception as e:                      # CommandError between the steps, MeshError of a killed mesher
             seen.append(str(e))
     t = threading.Thread(target=work)
     t.start()

@@ -10,11 +10,11 @@ import pytest
 
 pytest.importorskip("PySide6.QtWidgets")
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication
 
-from feab.app import Session  # noqa: E402
-from feab.ui import i18n, theme  # noqa: E402
-from feab.ui.ribbon import Item, Ribbon, availability  # noqa: E402
+from feab.app import Session
+from feab.ui import i18n, theme
+from feab.ui.ribbon import Item, Ribbon, availability
 
 app = QApplication.instance() or QApplication([])
 

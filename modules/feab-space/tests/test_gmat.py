@@ -101,7 +101,7 @@ def test_visible_part_of_the_sun():
     d, r = O.AU, 100000.0
     b = np.arcsin(RE / r)
     a = np.arcsin(O.SUN_RADIUS / d)
-    at = lambda c: O.sunlit(np.array([[d, 0, 0]]), np.array([[r * np.cos(c), r * np.sin(c), 0]]), RE)[0]      # noqa: E731
+    at = lambda c: O.sunlit(np.array([[d, 0, 0]]), np.array([[r * np.cos(c), r * np.sin(c), 0]]), RE)[0]
     assert at(0.0) == 0.0 and at(b + 2 * a) == 1.0 and at(b) == pytest.approx(0.5, abs=0.05) and at(np.pi) == 1.0
     far = O.sunlit(np.array([[d, 0, 0]]), np.array([[3e6, 0, 0]]), RE)[0]    # annular
     assert far == pytest.approx(1 - (np.arcsin(RE / 3e6) / a) ** 2)

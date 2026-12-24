@@ -61,7 +61,7 @@ def test_a_step_file_changed_in_place_is_compared_with_its_former_content(tmp_pa
     top = face_at(s.run("geometry_preview"), [5, 5, 10])
     s.run("add_selection", name="Top", faces=[top])
     s.run("add_analysis", name="A")
-    codes = lambda: [i["code"] for i in s.run("check_setup", analysis="A")]  # noqa: E731
+    codes = lambda: [i["code"] for i in s.run("check_setup", analysis="A")]
     assert "geometry_changed" not in codes()
     shutil.copyfile(new, f)
     s.run("geometry_preview")                                            # the window draws the new content first

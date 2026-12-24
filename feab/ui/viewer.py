@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import colorsys
+import os
 import weakref
 from pathlib import Path
 
@@ -10,19 +11,19 @@ import vtkmodules.qt
 
 vtkmodules.qt.PyQtImpl = "PySide6"
 
-import vtkmodules.vtkInteractionStyle  # noqa: F401, E402
-import vtkmodules.vtkRenderingFreeType  # noqa: F401, E402
-import vtkmodules.vtkRenderingOpenGL2  # noqa: F401, E402
-from PySide6.QtCore import QEvent, QPoint, Qt, Signal  # noqa: E402
-from PySide6.QtGui import QGuiApplication  # noqa: E402
-from PySide6.QtWidgets import QVBoxLayout, QWidget  # noqa: E402
-from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray, vtk_to_numpy  # noqa: E402
-from vtkmodules.vtkCommonCore import vtkDoubleArray, vtkLookupTable, vtkPoints  # noqa: E402
-from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPlane, vtkPolyData  # noqa: E402
-from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera  # noqa: F402
-from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget  # noqa: F402
-from vtkmodules.vtkRenderingAnnotation import vtkAxesActor, vtkLegendBoxActor, vtkScalarBarActor  # noqa: E402
-from vtkmodules.vtkRenderingCore import (  # noqa: E402
+import vtkmodules.vtkInteractionStyle
+import vtkmodules.vtkRenderingFreeType
+import vtkmodules.vtkRenderingOpenGL2
+from PySide6.QtCore import QEvent, QPoint, Qt, Signal
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QVBoxLayout, QWidget
+from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray, vtk_to_numpy
+from vtkmodules.vtkCommonCore import vtkDoubleArray, vtkLookupTable, vtkObject, vtkPoints
+from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPlane, vtkPolyData
+from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
+from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget
+from vtkmodules.vtkRenderingAnnotation import vtkAxesActor, vtkLegendBoxActor, vtkScalarBarActor
+from vtkmodules.vtkRenderingCore import (
     vtkActor,
     vtkActor2D,
     vtkBillboardTextActor3D,
@@ -36,8 +37,8 @@ from vtkmodules.vtkRenderingCore import (  # noqa: E402
     vtkWindowToImageFilter,
 )
 
-from feab.ui.colormaps import COLORMAPS, DEFAULT as DEFAULT_COLORMAP, DEFAULT_BANDS, colormap_rgb  # noqa: E402
-from feab.ui.scene import arrow_mesh, auto_scale, legend_entries, legend_range, legend_ticks, on_surface, surface_nodes, value_filter, reference_point, value_extrema  # noqa: E402
+from feab.ui.colormaps import COLORMAPS, DEFAULT as DEFAULT_COLORMAP, DEFAULT_BANDS, colormap_rgb
+from feab.ui.scene import arrow_mesh, auto_scale, legend_entries, legend_range, legend_ticks, on_surface, surface_nodes, value_filter, reference_point, value_extrema
 
 _KEEP = object()          # "leave this legend option as it is" (None means automatic for the range)
 PICK_PX = 8.0             # edge and point picking: the largest distance of the click from the curve / point [device pixels]
@@ -68,6 +69,28 @@ def _vtk_points(coords: np.ndarray) -> vtkPoints:
 
 
 cell_array, vtk_points = _cells, _vtk_points   # public names: the report draws its overlays with them
+
+
+def offscreen_window() -> vtkRenderWindow:
+    """A new offscreen render window. `vtkRenderWindow()` first tests OpenGL in a window of its own and closes it, and some
+    drivers (measured: AMD Radeon, driver 24.9, VTK 9.7) then start from nothing again for the real window, 2 s more. On
+    Windows the real window therefore opens before the same test. Without OpenGL 3.2 VTK chooses, as it does when
+    VTK_DEFAULT_OPENGL_WINDOW asks for another window (OSMesa)."""
+    win32 = getattr(vtkmodules.vtkRenderingOpenGL2, "vtkWin32OpenGLRenderWindow", None)
+    if win32 is not None and not os.environ.get("VTK_DEFAULT_OPENGL_WINDOW"):
+        rw = win32()
+        rw.SetOffScreenRendering(1)
+        shown = vtkObject.GetGlobalWarningDisplay()
+        vtkObject.SetGlobalWarningDisplay(0)                    # a failed start is no error yet: VTK chooses another window
+        try:
+            rw.Initialize()
+            if rw.SupportsOpenGL():
+                return rw
+        finally:
+            vtkObject.SetGlobalWarningDisplay(shown)
+    rw = vtkRenderWindow()
+    rw.SetOffScreenRendering(1)
+    return rw
 
 
 def _palette(count: int) -> np.ndarray:
@@ -102,7 +125,7 @@ def _direct_colors(pd: vtkPolyData, mapper: vtkPolyDataMapper, rgb: np.ndarray, 
 
 
 LEGEND_PLACES = {"right": (0.88, 0.22), "left": (0.02, 0.22)}      # lower left corner of the legend card in the view
-_SPAN = lambda r: None if r is None else (float(min(r)), float(max(r)))                 # noqa: E731
+_SPAN = lambda r: None if r is None else (float(min(r)), float(max(r)))
 _LEGEND_CHECK = {                                       # a legend option as given -> as kept (wrong values fall back)
     "range": _SPAN, "filter": _SPAN, "bands": lambda v: max(int(v), 0), "minmax": bool, "symmetric": bool, "surface": bool,
     "reverse": bool, "outside": bool, "colormap": lambda v: v if v in COLORMAPS else DEFAULT_COLORMAP,
@@ -924,8 +947,7 @@ class VtkScene:
         own = render_window is None
         rw = render_window
         if own:
-            rw = vtkRenderWindow()
-            rw.SetOffScreenRendering(1)
+            rw = offscreen_window()
             rw.SetSize(*size)
             rw.AddRenderer(self.renderer)
         try:
@@ -1062,10 +1084,10 @@ class VtkViewer(QWidget):
         self.render()
         return info
 
-    def show_probe_label(self, text: str, xyz=None) -> None:
-        """Text line with the values of the last probe and a marker at the clicked point (`last_probe['shown']`, or `xyz` in
-        the world coordinates as displayed). Empty text without a marker position removes both."""
-        at = xyz if xyz is not None else (self.last_probe or {}).get("shown")
+    def show_probe_label(self, text: str) -> None:
+        """Text line with the values of the last probe and a marker at the clicked point (`last_probe['shown']`). Empty text
+        without a marker position removes both."""
+        at = (self.last_probe or {}).get("shown")
         if at is None:
             self.scene.clear_probe()
             if text:

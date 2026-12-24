@@ -231,7 +231,7 @@ def steel_check(self: Session, analysis: str, cases: str = "", members: list[str
         for cn in names:
             d = res.member(m.name, cn)
             N, N_t = max(-float(np.min(d["N"])), 0.0), max(float(np.max(d["N"])), 0.0)
-            ends = lambda q: (float(q[0]), float(q[-1]), float(q[int(np.argmax(np.abs(q)))]))   # noqa: E731
+            ends = lambda q: (float(q[0]), float(q[-1]), float(q[int(np.argmax(np.abs(q)))]))
             V = float(np.max(np.abs(d["Vy"]))), float(np.max(np.abs(d["Vz"])))
             with command_errors(f"steel_check: member {m.name!r}", (SteelCheckError,)):
                 rows[cn] = check_member(sec, float(mat.Re), mat.E, mat.E / (2 * (1 + mat.nu)), L, N, ends(np.asarray(d["My"])),

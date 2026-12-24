@@ -153,7 +153,7 @@ def preview_by_key(key: str, workdir: Path) -> Preview | None:
 
 def make_preview(geometry: dict, base: Path, workdir: Path, cancel=None) -> Preview:
     """The preview of a geometry: from the cache or made in a child process. `base` = folder of the project file (relative
-    STEP paths); `cancel` as in `feab.mesh.generate`."""
+    STEP paths); `cancel` as in `feab.mesh.run_child`."""
     pv = cached_preview(geometry, base, workdir)
     if pv is None:
         key = preview_key(geometry, base)
@@ -225,12 +225,12 @@ def _tessellate(gmsh, g: dict, out: str, faces_path: str) -> int:
         tri_part.append(np.full(n_t, pidx[0] if pidx else -1, np.int32))
         try:                                                         # the exact values of a CAD face
             c, area = gmsh.model.occ.getCenterOfMass(2, t), float(gmsh.model.occ.getMass(2, t))
-        except Exception:                                            # noqa: BLE001 - a face made from a mesh: its triangles
+        except Exception:                                            # a face made from a mesh: its triangles
             c, area = _area_centroid(xyz, np.concatenate(mine) if mine else np.zeros((0, 3), np.int64))
         try:
             _, par = gmsh.model.getClosestPoint(2, t, list(c))
             nrm = [float(x) for x in gmsh.model.getNormal(t, par)[:3]]
-        except Exception:                                            # noqa: BLE001 - a face without a usable parametrization
+        except Exception:                                            # a face without a usable parametrization
             nrm = [0.0, 0.0, 0.0]
         faces.append({"id": int(t), "area": area, "centroid": [float(x) for x in c],
                       "normal": nrm, "type": gmsh.model.getType(2, t), "parts": sorted({part_names[i] for i in pidx}),

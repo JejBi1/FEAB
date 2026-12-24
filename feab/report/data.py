@@ -143,7 +143,7 @@ def _selection_faces_area(mesh, sel) -> tuple[list[int], float | None]:
     from feab.kernel import integrate
     try:
         idx = resolve_selection(sel, mesh)
-    except Exception:                                             # noqa: BLE001 - a selection of another model
+    except Exception:                                             # a selection of another model
         return [], None
     tris, tri_face, _ = mesh.surface
     return sorted({int(f) for f in tri_face[idx]}), float(integrate.face_area(mesh.nodes, tris[idx]))
@@ -312,7 +312,7 @@ def _setup_section(doc: Doc, session, a: Analysis, mesh, schema: dict, mod, surf
         try:
             for i, png in enumerate(images.render_setup(surf, sup, lod, (doc.t("supports"), doc.t("loads")))):
                 doc.img(png, f"{doc.t('setup_picture')} - {a.name} ({i + 1}/2)")
-        except Exception as e:                                    # noqa: BLE001 - a picture must never stop a report
+        except Exception as e:                                    # a picture must never stop a report
             doc.problems.append(f"setup picture of {a.name}: {e}")
 
 
@@ -392,7 +392,7 @@ def _wanted(name: str, o: Options, default: set[str]) -> bool:
     return name in default
 
 
-def _result_pictures(doc: Doc, session, a: Analysis, mesh, surf: dict, view, o: Options) -> None:
+def _result_pictures(doc: Doc, a: Analysis, mesh, surf: dict, view, o: Options) -> None:
     from feab.ui.scene import auto_scale
     names = list(view.fields)
     default = {view.default_field}
@@ -415,7 +415,7 @@ def _result_pictures(doc: Doc, session, a: Analysis, mesh, surf: dict, view, o: 
                 png = images.render_result(surf, mesh.nodes, view.field(fname, k, -1), fname, disp, scale)
                 cap = f"{a.name} - {fname}, {doc.t('case_label')} {view.cases[k]}"
                 doc.img(png, cap + (f"; {doc.t('deformed_note')[:-1]} x{scale:.3g}" if disp is not None and scale else ""))
-            except Exception as e:                                # noqa: BLE001 - a picture must never stop a report
+            except Exception as e:                                # a picture must never stop a report
                 doc.problems.append(f"picture {a.name} {fname}: {e}")
                 return
 
@@ -441,7 +441,7 @@ def _results_section(doc: Doc, session, a: Analysis, mesh, surf: dict | None, o:
     for w in ov.get("warnings", []):
         doc.note("warning", w)
     if o.images and surf is not None and mesh is not None and view.fields and view.cases:
-        _result_pictures(doc, session, a, mesh, surf, view, o)
+        _result_pictures(doc, a, mesh, surf, view, o)
 
 
 # ------------------------------------------------------------------------------------------------ the whole report
@@ -480,7 +480,7 @@ def build_document(session, names: list[str], o: Options) -> Doc:
     if use_images and first_surf is not None:
         try:
             doc.img(images.render_parts(first_surf), doc.t("setup_parts"))
-        except Exception as e:                                        # noqa: BLE001 - a picture must never stop a report
+        except Exception as e:                                        # a picture must never stop a report
             doc.problems.append(f"picture of the parts: {e}")
     for a in analyses:
         if o.progress:

@@ -397,7 +397,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     contact = None
     if r["deck"].get("contacts"):
         contact = r["contact_fields"]
-        info["contacts"] = [{**c, "forces": {nm: f for nm, f in zip(snames, r["contact_forces"][c["name"]])}}
+        info["contacts"] = [{**c, "forces": dict(zip(snames, r["contact_forces"][c["name"]]))}
                             for c in r["deck"]["contacts"]]
         roots = [c for c in r["deck"]["contacts"] if c.get("weld_root")]
         if roots:

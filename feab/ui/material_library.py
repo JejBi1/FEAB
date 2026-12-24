@@ -198,7 +198,7 @@ class MaterialLibrary(QDialog):
         csn = m.get("csn")
         if csn:
             lang = language()
-            pick = lambda d: (d or {}).get(lang) or (d or {}).get("en", "")          # noqa: E731
+            pick = lambda d: (d or {}).get(lang) or (d or {}).get("en", "")
             out.append(f"<p><b>{e(tr('State'))} {e(csn['state'])}</b>: {e(pick(csn['state_text']))}</p>")
             for label, text in ((tr("Use"), pick(csn.get("use"))), (tr("Weldability"), pick(csn.get("weldability")))):
                 if text:

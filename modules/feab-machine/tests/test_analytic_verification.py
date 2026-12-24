@@ -10,10 +10,10 @@ import numpy as np
 import pytest
 from scipy.optimize import brentq
 
-import feab_machine.bearing_iso281  # noqa: F401
-import feab_machine.critical_speed  # noqa: F401
-import feab_machine.flange  # noqa: F401
-import feab_machine.hardness  # noqa: F401
+import feab_machine.bearing_iso281
+import feab_machine.critical_speed
+import feab_machine.flange
+import feab_machine.hardness
 import feab_machine.mech_joints  # noqa: F401
 from feab_machine.bearing_iso281 import A1, DGBB
 from feab_machine.critical_speed import LAMBDA1

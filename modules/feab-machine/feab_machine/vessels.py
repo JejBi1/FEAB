@@ -214,4 +214,3 @@ class PressFitCalc:
             sh_vm = p
         return {"hub_sigma_theta_bore": hub_t, "hub_sigma_theta_outer": 2 * p * Qa ** 2 / (1 - Qa ** 2), "hub_vm": hub_vm,
                 "shaft_sigma_theta_surface": sh_t_out, "shaft_sigma_theta_bore": sh_t_in, "shaft_vm": sh_vm}
-

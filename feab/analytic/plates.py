@@ -164,7 +164,7 @@ def circular_closed_forms(a, D, nu, q, P, outer) -> dict:
 
 # ------------------------------------------------------------------------------------------------ rectangular plates
 
-def navier(a, b, D, nu, q=0.0, P=0.0, x0=None, y0=None, u=0.0, v=0.0, N=None):
+def navier(a, b, D, q=0.0, P=0.0, x0=None, y0=None, u=0.0, v=0.0, N=None):
     """Navier coefficients W_mn (m, n = 1..N) of a simply supported plate: uniform q plus a patch / point force P."""
     x0 = a / 2 if x0 is None else x0
     y0 = b / 2 if y0 is None else y0
@@ -437,7 +437,7 @@ class PlateCalc:
                 c = L / 2
             if self.P and size and (c - size / 2 < -1e-9 * L or c + size / 2 > L * (1 + 1e-9)):
                 raise SchemaError(f"the loaded patch ({name} = {size}) reaches beyond the edge of the plate")
-        W, al, be = navier(a, b, D, nu, self.q, self.P, x0, y0, self.u, self.v)
+        W, al, be = navier(a, b, D, self.q, self.P, x0, y0, self.u, self.v)
         n = max(self.points, 3)
         xs = np.unique(np.concatenate([np.linspace(0, a, n), [a / 2] + ([x0] if x0 is not None else [])]))
         ys = np.unique(np.concatenate([np.linspace(0, b, n), [b / 2] + ([y0] if y0 is not None else [])]))
@@ -458,12 +458,12 @@ class PlateCalc:
                         "sigma_max": float(sx[k] if abs(sx[k]) >= abs(sy[k]) else sy[k]),
                         "x_sigma_max": float(xs[k[0]]), "y_sigma_max": float(ys[k[1]]),
                         "sigma_vm_max": float(vm[kv]), "x_vm_max": float(xs[kv[0]]), "y_vm_max": float(ys[kv[1]])})
-            W2, al2, be2 = navier(a, b, D, nu, self.q, self.P, x0, y0, self.u, self.v, N=len(al) // 2)
+            W2, al2, be2 = navier(a, b, D, self.q, self.P, x0, y0, self.u, self.v, N=len(al) // 2)
             m_half = navier_fields(W2, al2, be2, D, nu, xs[[k[0]]], ys[[k[1]]])
             ref = Mx[k] if abs(sx[k]) >= abs(sy[k]) else My[k]
             half = m_half[1][0, 0] if abs(sx[k]) >= abs(sy[k]) else m_half[2][0, 0]
             checks.append(check_item("series truncation |M(N) - M(N/2)| / |M(N)| at sigma_max", abs(ref - half) / max(abs(ref), 1e-30), 5e-3))
-        Wr, alr, ber = (W, al, be) if len(al) >= 2000 else navier(a, b, D, nu, self.q, self.P, x0, y0, self.u, self.v, N=2000)
+        Wr, alr, ber = (W, al, be) if len(al) >= 2000 else navier(a, b, D, self.q, self.P, x0, y0, self.u, self.v, N=2000)
         edges, corners, mid = navier_reactions(Wr, alr, ber, D, nu, a, b)
         res.update({"edge_reaction": edges, "edge_reaction_mid": mid, "corner_forces": corners,
                     "total_load": self.q * a * b + self.P})

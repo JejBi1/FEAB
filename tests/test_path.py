@@ -53,7 +53,7 @@ def test_thick_tube_linearization_matches_lame(tmp_path):
     sr = out["values"]["Sxx [MPa]"]
     assert sr[0] == pytest.approx(-p, rel=0.03) and abs(sr[-1]) < 0.03 * p
     A = p * a * a / (b * b - a * a)
-    hoop = lambda r: A * (1 + b * b / (r * r))                  # noqa: E731
+    hoop = lambda r: A * (1 + b * b / (r * r))
     r_ = np.linspace(a, b, 2001)
     m_exact = _trapz(hoop(r_), r_) / (b - a)
     b_exact = 6 / (b - a) ** 2 * _trapz(hoop(r_) * ((b - a) / 2 - (r_ - a)), r_)

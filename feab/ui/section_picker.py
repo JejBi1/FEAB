@@ -271,7 +271,7 @@ class SectionEditor(QWidget):
                     prof = p.name if hit else prof
                 except SectionError:
                     pass
-            typ, fam = hit if hit else ("i", None)
+            typ, fam = hit or ("i", None)
             self.set_type(typ, source=fam)
             self._busy = True
             if self.cmb_size.findText(prof) < 0:

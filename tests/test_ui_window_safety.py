@@ -10,11 +10,11 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets")
 
-from PySide6.QtCore import QSettings  # noqa: E402
-from PySide6.QtWidgets import QMessageBox  # noqa: E402
+from PySide6.QtCore import QSettings
+from PySide6.QtWidgets import QMessageBox
 
-from feab.app import Session  # noqa: E402
-from feab.ui.window import MainWindow, project_signature  # noqa: E402
+from feab.app import Session
+from feab.ui.window import MainWindow, project_signature
 
 B = QMessageBox.StandardButton
 

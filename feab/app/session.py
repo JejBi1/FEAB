@@ -409,6 +409,7 @@ def _absolute(path: str | Path) -> Path:
     r = Path(path).resolve()
     return plain_path(a.parent / r.name if a.resolve() == r and a.parent.resolve() == r.parent else r)
 
+
 # commands that `cancel` ends between their steps (`Session.check_stop`)
 STOPPABLE = frozenset({"mesh", "solve", "convergence", "parametric_study", "adapt_mesh", "verification", "cross_check"})
 
@@ -656,7 +657,6 @@ class Session:
         self._failed.clear()
         self._dm_cache = None
 
-
     @command
     def save(self, path: str = "") -> str:
         """Save the project (to `path`, or where it was opened). In another folder the relative paths of the geometry files
@@ -730,7 +730,6 @@ class Session:
                     raise CommandError(f"set_geometry: {why}")
         self.project.geometry = g
         return self.status()
-
 
     def _put_mesh(self, name: str, ms: MeshSettings, chosen: bool = True) -> None:
         """Set a mesh; `chosen` False = its imprints are not chosen anew (other sizes only: `_note_faces`)."""
@@ -945,7 +944,6 @@ class Session:
                 a.links[role] = old
             raise
         return dict(a.links)
-
 
     @command(readonly=True)
     def project_graph(self) -> dict:

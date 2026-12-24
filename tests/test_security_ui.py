@@ -17,17 +17,17 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets")
 
-from PySide6.QtCore import QSettings, Qt, QTimer, QUrl  # noqa: E402
-from PySide6.QtGui import QColor, QImage  # noqa: E402
-from PySide6.QtWidgets import QApplication, QLabel, QMessageBox  # noqa: E402
+from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QImage
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
 
-from feab.app import Session  # noqa: E402
-from feab.ui import dialogs  # noqa: E402
-from feab.ui.inspector import Inspector  # noqa: E402
-from feab.ui.jobs import JobBar  # noqa: E402
-from feab.ui.results_panel import ResultsPanel  # noqa: E402
-from feab.ui.richtext import literal  # noqa: E402
-from feab.ui.tree import ModelTree  # noqa: E402
+from feab.app import Session
+from feab.ui import dialogs
+from feab.ui.inspector import Inspector
+from feab.ui.jobs import JobBar
+from feab.ui.results_panel import ResultsPanel
+from feab.ui.richtext import literal
+from feab.ui.tree import ModelTree
 
 ROOT = Path(__file__).resolve().parents[1]
 PICTURE = 400                                  # px: the height of the marker picture

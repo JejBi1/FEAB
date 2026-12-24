@@ -192,7 +192,7 @@ class CurvePlot(QWidget):
         lo, hi = rng
         return 10 ** (np.log10(lo) + t * (np.log10(hi) - np.log10(lo))) if log else lo + t * (hi - lo)
 
-    def paintEvent(self, event) -> None:                      # noqa: N802 (Qt name)
+    def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         pal = self.palette()

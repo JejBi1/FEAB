@@ -88,5 +88,3 @@ def test_ring_vs_arc():
     Mt = -a0["rot"] / a1["rot"]
     ur, ut = a0["u_r"] + Mt * a1["u_r"], a0["u_t"] + Mt * a1["u_t"]
     assert rel(2 * ur, r.dD_load) < 1e-12 and rel(2 * ut, r.dD_perp) < 1e-12
-
-

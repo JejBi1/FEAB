@@ -209,14 +209,14 @@ class SciSpin(QDoubleSpinBox):
         self.setMinimumWidth(70)
         self.setGroupSeparatorShown(False)
 
-    def textFromValue(self, v: float) -> str:        # noqa: N802 (Qt name)
+    def textFromValue(self, v: float) -> str:
         return fmt(v)
 
     def _bare(self, text: str) -> str:
         """The number in the text of the box, without its prefix and suffix."""
         return plain(text.removeprefix(self.prefix()).removesuffix(self.suffix()))
 
-    def valueFromText(self, text: str) -> float:     # noqa: N802
+    def valueFromText(self, text: str) -> float:
         try:
             return float(self._bare(text))
         except ValueError:
@@ -231,7 +231,7 @@ class SciSpin(QDoubleSpinBox):
             return (QValidator.State.Intermediate if ok else QValidator.State.Invalid), text, pos
         return (QValidator.State.Acceptable if math.isfinite(v) else QValidator.State.Invalid), text, pos
 
-    def stepBy(self, steps: int) -> None:            # noqa: N802
+    def stepBy(self, steps: int) -> None:
         super().stepBy(steps)
         lo, hi = -BIG if self.lo is None else self.lo, BIG if self.hi is None else self.hi
         self.setValue(min(max(self.value(), lo), hi))
@@ -257,7 +257,7 @@ class IntSpin(QSpinBox):
         self.lo, self.hi = lo, hi
         self.setRange(-INT_MAX, INT_MAX)
 
-    def stepBy(self, steps: int) -> None:            # noqa: N802
+    def stepBy(self, steps: int) -> None:
         super().stepBy(steps)
         self.setValue(int(min(max(self.value(), -INT_MAX if self.lo is None else self.lo), INT_MAX if self.hi is None else self.hi)))
 
@@ -582,16 +582,16 @@ class _ComboDelegate(QStyledItemDelegate):
         super().__init__(parent)
         self.items = items
 
-    def createEditor(self, parent, option, index):           # noqa: N802
+    def createEditor(self, parent, option, index):
         cb = QComboBox(parent)
         cb.setEditable(not self.items)
         cb.addItems(self.items)
         return cb
 
-    def setEditorData(self, editor, index: QModelIndex) -> None:   # noqa: N802
+    def setEditorData(self, editor, index: QModelIndex) -> None:
         editor.setCurrentText(str(index.data() or ""))
 
-    def setModelData(self, editor, model, index: QModelIndex) -> None:   # noqa: N802
+    def setModelData(self, editor, model, index: QModelIndex) -> None:
         model.setData(index, editor.currentText())
 
 
@@ -822,7 +822,7 @@ class ObjectEditor(Editor):
             ed.set(default_for(s))
             ed.changed.connect(self.changed)
             name = str(s.get("title") or k)
-            lab = QLabel(_titled(name, s.get("unit", "")) if s.get("type") not in ("array",) else name)
+            lab = QLabel(_titled(name, s.get("unit", "")) if s.get("type") != "array" else name)
             if s.get("description"):
                 lab.setToolTip(str(s["description"]))
             form.addRow(lab, ed)
@@ -1175,7 +1175,7 @@ class SchemaForm(QWidget):
         if not errs and self.validator is not None:
             try:
                 self.validator(vals)
-            except Exception as e:                       # noqa: BLE001 - SchemaError, CommandError, ValueError: the text is for the user
+            except Exception as e:                       # SchemaError, CommandError, ValueError: the text is for the user
                 errs[""] = str(e)
         return errs
 

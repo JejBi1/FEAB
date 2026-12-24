@@ -49,7 +49,7 @@ def _beam_fe(loads: list[tuple[str, float, float, float]], left: str, right: str
     k, f = np.zeros((size, size)), np.zeros(size)
     for e in range(n):
         k[2 * e:2 * e + 4, 2 * e:2 * e + 4] += ke
-    node = lambda s: min(n, max(0, round(s * n)))              # noqa: E731
+    node = lambda s: min(n, max(0, round(s * n)))
     for kind, v, a, b in loads:
         if kind == "force":
             f[2 * node(a)] += v
@@ -131,12 +131,12 @@ def _beam_live(c: _C, length: float, left: str, right: str, inner: list[float], 
     n = len(res[0]) - 1
     xs = _linspace(x0, x1, n + 1)
     w, m = _normalized(res[0], 15.0), _normalized(res[1], 26.0)
-    wd = lambda x: w[min(n, max(0, round((x - x0) / (x1 - x0) * n)))]       # noqa: E731
+    wd = lambda x: w[min(n, max(0, round((x - x0) / (x1 - x0) * n)))]
     out = [_line(x0, y0, x1, y0, c.mut, 1.0, "4,3")]
     out.append(_bent(list(zip(xs, w)), y0, 4.5, c))
     out.append(_support(left, x0, y0, -1, c) + _support(right, x1, y0, 1, c))
     out.append("".join(_roller(x0 + (x1 - x0) * s, y0 + 3, c) for s in inner))
-    X = lambda s: x0 + (x1 - x0) * s                                          # noqa: E731
+    X = lambda s: x0 + (x1 - x0) * s
     for kind, v, a, b in loads:
         if kind == "force":
             tip, tail = (y0 - 4, y0 - 42) if v > 0 else (y0 - 42, y0 - 4)
@@ -186,7 +186,7 @@ def _beam(c: _C) -> str:
         return m
     m = [moment(x) for x in xs]
     w = _normalized(_defl_from_moment(xs, m), 15.0)
-    wd = lambda x: w[min(range(len(xs)), key=lambda k: abs(xs[k] - x))]       # noqa: E731
+    wd = lambda x: w[min(range(len(xs)), key=lambda k: abs(xs[k] - x))]
     out = [_line(x0, y0, x1, y0, c.mut, 1.0, "4,3"), _bent(list(zip(xs, w)), y0, 4.5, c)]
     out.append(_pin(x0, y0 + 3, c) + _roller(x1, y0 + 3, c))
     out.append(_move(lambda t: (0.0, wd(xf) * env(t) - 10 * (1 - env(t))),
@@ -226,12 +226,12 @@ def _beam_torsion(c: _C) -> str:
             torques.append((float(v), min(1.0, max(0.0, x / ln))))
     if not c.v:
         torques = [(1.0, 0.35), (-1.0, 0.8)]
-    X = lambda s: x0 + (x1 - x0) * s                                          # noqa: E731
+    X = lambda s: x0 + (x1 - x0) * s
     res = _beam_fe(loads, left, right, []) if loads else None
     n = 120
     xs = _linspace(x0, x1, n + 1)
     w, m = (_normalized(res[0], 10.0), _normalized(res[1], 18.0)) if res else ([0.0] * (n + 1), [0.0] * (n + 1))
-    wd = lambda x: w[min(n, max(0, round((x - x0) / (x1 - x0) * n)))]       # noqa: E731
+    wd = lambda x: w[min(n, max(0, round((x - x0) / (x1 - x0) * n)))]
     out = [_line(x0 - 8, y0, x1 + 14, y0, c.mut, 0.9, "8,3,2,3")]
     out.append(_bent(list(zip(xs, w)), y0, 9.0, c))
     out.append(_support(left, x0, y0 + 2, -1, c) + _support(right, x1, y0 + 2, 1, c))
@@ -294,7 +294,7 @@ def _continuous_beam(c: _C) -> str:
     w_px = _normalized(w_all, 13.0)
     m_px = _normalized(m_all, 18.0)
 
-    wd = lambda x: w_px[min(range(len(xs_all)), key=lambda k: abs(xs_all[k] - x))]       # noqa: E731
+    wd = lambda x: w_px[min(range(len(xs_all)), key=lambda k: abs(xs_all[k] - x))]
     out = [_line(sup[0], y0, sup[-1], y0, c.mut, 1.0, "4,3"), _bent(list(zip(xs_all, w_px)), y0, 4.5, c)]
     out.append(_pin(sup[0], y0 + 3, c) + "".join(_roller(x, y0 + 3, c) for x in sup[1:]))
     out.append(_q_row(_linspace(sup[0] + 6, sup[-1] - 6, 20), y0 - 24, y0 - 4, wd, c))
@@ -556,8 +556,8 @@ def _column(c: _C) -> str:
     def chi(lam: float, alpha=0.34) -> float:
         phi = 0.5 * (1 + alpha * (lam - 0.2) + lam * lam)
         return min(1.0, 1.0 / (phi + math.sqrt(max(phi * phi - lam * lam, 0.0))))
-    lx = lambda lam: gx + lam / 2.6 * gw                      # noqa: E731
-    ly = lambda ch: gy - ch * (gh - 12)                       # noqa: E731
+    lx = lambda lam: gx + lam / 2.6 * gw
+    ly = lambda ch: gy - ch * (gh - 12)
     eul = [(lx(lam), ly(min(1.0, 1 / lam ** 2))) for lam in _linspace(1.0, 2.6, 30)]
     out.append(_path(_poly([(lx(0), ly(1))] + eul), c.mut, 1.1, dash="4,3"))
     cur = [(lx(lam), ly(chi(lam))) for lam in _linspace(0.0, 2.6, 50)]
@@ -712,7 +712,7 @@ def _plate(c: _C) -> str:
     out.append(_bent(list(zip(xs, w)), y0, 6.0, c))
     for x, s in ((x0, -1), (x1, 1)):
         out.append(_wall(x, y0 - 20, y0 + 20, c, side=s))
-    wd = lambda x: 16.0 * max(0.0, 1 - ((x - xm) / a) ** 2) ** 2   # noqa: E731
+    wd = lambda x: 16.0 * max(0.0, 1 - ((x - xm) / a) ** 2) ** 2
     out.append(_q_row(_linspace(x0 + 8, x1 - 8, 12), y0 - 30, y0 - 5, wd, c))
     out.append(_t(x1 - 4, y0 - 37, "q", c.load, 13, "end"))
     out.append(_move(lambda t: (0.0, 16 * env(t)), _t(xm + 8, y0 + 20, "w", c.acc, 12, "start")))
@@ -772,7 +772,7 @@ def _natural_frequency(c: _C) -> str:
     xs, yc0, ym = 73.0, 22.0, 96.0           # spring axis, its top, the top of the mass at rest
     f1 = 1.0                                   # Hz (3 periods in the loop)
     amp = 9.0
-    u = lambda t: amp * math.sin(2 * math.pi * f1 * t)     # noqa: E731
+    u = lambda t: amp * math.sin(2 * math.pi * f1 * t)
     sp = (_line(xs, yc0, xs, yc0 + 10, c.fg, 1.8, extra=NSS)
           + _path(_poly([(xs, yc0 + 10)] + [(xs + (9 if i % 2 else -9), yc0 + 10 + i * 6) for i in range(1, 10)]
                         + [(xs, yc0 + 64), (xs, ym)]), c.fg, 1.8, extra=NSS))
@@ -831,7 +831,7 @@ def _damping(c: _C) -> str:
     out.append(_t(xs_ - 12, 52, "k", c.mut, 12, "end") + _t(xd + 14, 58, "c", c.mut, 12, "start"))
     # recorded trace, revealed by a cover (in the background colour) that shrinks toward its right end
     gx0, gx1, gy, ga = 146.0, 290.0, 82.0, 46.0
-    tx = lambda t: gx0 + (gx1 - gx0) * t / t_end              # noqa: E731
+    tx = lambda t: gx0 + (gx1 - gx0) * t / t_end
     ts = _linspace(0.0, t_end, 260)
     out.append(_path(_poly([(tx(t), gy - ga * x(t)) for t in ts]), c.acc, 1.8))
     cover = _rect(gx0 + 1, gy - ga - 4, gx1 - gx0 + 4, 2 * ga + 8, "none", c.bg, 0)
@@ -851,8 +851,8 @@ def _damping(c: _C) -> str:
     fr = _linspace(0.4, 1.6, 80)
     amp_r = [1 / math.sqrt((1 - r * r) ** 2 + (2 * 0.12 * r) ** 2) for r in fr]
     rmax = max(amp_r)
-    px = lambda r: rx0 + (r - 0.4) / 1.2 * (rx1 - rx0 - 6)    # noqa: E731
-    py = lambda a: ry - a / rmax * 92                         # noqa: E731
+    px = lambda r: rx0 + (r - 0.4) / 1.2 * (rx1 - rx0 - 6)
+    py = lambda a: ry - a / rmax * 92
     out.append(_arrow(rx0, ry, rx1, ry, c.mut, 1.0, 6, 2.6) + _arrow(rx0, ry, rx0, ry - 104, c.mut, 1.0, 6, 2.6))
     out.append(_path(_poly([(px(r), py(a)) for r, a in zip(fr, amp_r)]), c.acc, 1.8))
     hp = py(rmax / math.sqrt(2))
@@ -905,7 +905,6 @@ def labels(kind: str) -> tuple[tuple, ...]:
     """The live labels of a schematic (`_LABELS`)."""
     view = modules.calculators().get(kind)
     return _LABELS.get(kind) or (view.labels if view else ())
-
 
 
 # The live labels: (drawn symbol, field path[, unit, (x, y, anchor) for a label of its own, shown symbol]). A drawn symbol
@@ -1056,7 +1055,7 @@ def diagram_svg(kind: str, theme_name: str = "dark", values: dict | None = None,
         try:
             return _svg(kind, theme_name, values if isinstance(values, dict) and values else None,
                         result if isinstance(result, dict) else None, schema)
-        except Exception:                # noqa: BLE001 - odd input never breaks the window, the plain picture stays
+        except Exception:                # odd input never breaks the window, the plain picture stays
             pass
     return _svg(kind, theme_name)
 

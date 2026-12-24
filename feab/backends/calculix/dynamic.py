@@ -206,7 +206,7 @@ def read_energies(dat: str | Path, text: str | None = None) -> dict[float, dict]
 
 
 def solve_dynamic(dm: DiscreteModel, workdir: str | Path, case: int, loads: list, tables: list, *, title: str = "",
-                  keep_files: bool = False, deck_options: dict | None = None, **run) -> dict:
+                  deck_options: dict | None = None, **run) -> dict:
     """Write, run and read one load case. The frames: the state at t = 0 (rest with the initial velocity, or the end of
     the preload step) and every output time. Returns {'times' (nf,) s from the start of the dynamic step, 'U', 'V'
     (n, 3, nf), 'S' (n, 6, nf), 'PEEQ' (n, nf), 'energy' {'internal', 'kinetic'} (nf,) (nan where not printed), 'RF'
@@ -297,8 +297,7 @@ def solve_dynamic(dm: DiscreteModel, workdir: str | Path, case: int, loads: list
             out["contact_blocks_read"] = all("CONTACT" in g for g in groups_)
         return out
     finally:
-        if not keep_files:
-            shutil.rmtree(wd, ignore_errors=True)
+        shutil.rmtree(wd, ignore_errors=True)
 
 
 def frame_times(printed: np.ndarray, opts: dict, T: float) -> np.ndarray:
@@ -319,5 +318,4 @@ def _halfway(ends: np.ndarray) -> np.ndarray:
     """The upper limits of the frames for `nonlinear._by_step`: halfway to the next output time, so that each printed
     time falls into its own frame (frame 0 = t = 0 gets none: ccx prints nothing there; the last frame is open)."""
     e = np.asarray(ends, float)
-    mid = np.append(0.5 * (e[:-1] + e[1:]), e[-1] * (1 + 1e-6) + 1e-12)
-    return mid
+    return np.append(0.5 * (e[:-1] + e[1:]), e[-1] * (1 + 1e-6) + 1e-12)

@@ -11,10 +11,10 @@ import pytest
 
 pytest.importorskip("PySide6.QtWidgets")
 
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication
 
-from feab.app import Session  # noqa: E402
-from feab.ui.start_page import GALLERY, StartPage, load_gallery  # noqa: E402
+from feab.app import Session
+from feab.ui.start_page import GALLERY, StartPage, load_gallery
 
 app = QApplication.instance() or QApplication([])
 ENTRIES = [e for e in json.loads((GALLERY / "index.json").read_text(encoding="utf-8")) if e["name"] in {x["name"] for x in load_gallery()}]
