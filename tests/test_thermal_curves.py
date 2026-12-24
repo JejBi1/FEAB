@@ -14,28 +14,16 @@ _trapz = getattr(np, "trapezoid", None) or np.trapz          # numpy 2 renamed t
 
 from feab.analyses import explicit_dynamics, static, transient, transient_heat
 from feab.discrete import build
-from feab.model import Analysis, LoadCase, Project, SchemaError, Selection, load_feature
-from tests.helpers import box_mesh
+from feab.model import Analysis, LoadCase, SchemaError, load_feature
+from tests.helpers import SYM, box_mesh, face_project
+from tests.helpers import solve_first as run
 
 K, RHO, CP, ALPHA, E = 50.0, 7.85e-9, 460.0, 12e-6, 210000.0
 A_DIFF = K / (RHO * CP * 1e6)                                        # mm^2/s, ~13.85
-SYM = [{"kind": "displacement", "selection": "F1", "ux": 0}, {"kind": "displacement", "selection": "F3", "uy": 0},
-       {"kind": "displacement", "selection": "F5", "uz": 0}]
 
 
 def project(type_, supports, cases, settings=None):
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": %r, "nu": 0.3, "rho": %r, "k": %r, "cp": %r, "alpha": %r}]}'
-                          % (E, RHO, K, CP, ALPHA))
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)]
-    p.analyses = [Analysis(name="A", type=type_, supports=[load_feature(s) for s in supports],
-                           cases=[LoadCase(name=n, loads=[load_feature(x) for x in ls]) for n, ls in cases.items()],
-                           settings=settings or {})]
-    return p
-
-
-def run(mod, p, mesh, inputs=None):
-    dm = build(p, mesh, p.analyses[0], mod.PHYSICS, inputs, {**mod.SETTINGS, **p.analyses[0].settings})
-    return mod.solve(dm)
+    return face_project({"E": E, "nu": 0.3, "rho": RHO, "k": K, "cp": CP, "alpha": ALPHA}, type_, supports, cases, settings)
 
 
 # ---------------------------------------------------------------- heat flux ramp into a slab (Duhamel, Fourier series)

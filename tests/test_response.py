@@ -3,21 +3,14 @@ import numpy as np
 import pytest
 
 from feab.app import CommandError, Session
-from tests.helpers import box_mesh
+from tests.helpers import box_session
 
 E, NU, RHO = 210000.0, 0.3, 7.85e-9
 G = 9810.0
 
 
 def session(tmp_path, L=(8.0, 16.0, 200.0), n=(2, 2, 20), modes=10) -> Session:
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, *L]])
-    s.run("add_material", name="Steel", E=E, nu=NU, rho=RHO)
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    mesh = box_mesh(L, n)
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
+    s = box_session(tmp_path, L, n, E=E, nu=NU, rho=RHO)
     s.run("add_analysis", name="Modal", type="modal", modes=modes)
     s.run("add_support", analysis="Modal", kind="fixed", selection="F5")
     return s

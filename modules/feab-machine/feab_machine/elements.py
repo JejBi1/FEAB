@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import math
 
-from feab.analytic.checks import Row, check_item
+from feab.analytic.checks import NeedsFields, Row, check_item
 from feab.analytic.registry import calculator
 from feab.model.schema import SchemaError
 from feab.model.schema import field as sfield
@@ -63,7 +63,7 @@ class SnapFitCalc:
 
 
 @calculator("friction", "Friction (inclined plane, power screw, belt)")
-class FrictionCalc:
+class FrictionCalc(NeedsFields):
     """Coulomb friction: a weight on an inclined plane (forces along the plane up and down, self-locking), a power screw
     (raising and lowering torque, efficiency, self-locking) or a belt on a pulley (Euler-Eytelwein, V-belt)."""
     case: str = sfield(choices=("inclined_plane", "screw", "belt"))
@@ -81,11 +81,6 @@ class FrictionCalc:
 
     def run(self) -> dict:
         return getattr(self, f"_{self.case}")()
-
-    def _need(self, *names):
-        miss = [n for n in names if getattr(self, n) is None]
-        if miss:
-            raise SchemaError(f"{self.case}: give {', '.join(miss)}")
 
     def _inclined_plane(self):
         self._need("G", "angle")

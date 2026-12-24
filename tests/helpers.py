@@ -3,9 +3,13 @@ Curve numbers: 4 a + k + 1 for the edge along axis a (0 x, 1 y, 2 z) at the k-th
 the two other axes in their order; point numbers 1 + i + 2 j + 4 k for the corner (i Lx, j Ly, k Lz)."""
 from __future__ import annotations
 
+import subprocess
+import sys
+
 import numpy as np
 
 from feab.mesh import Mesh
+from feab.mesh.transfer import FACES6
 from feab.mesh.worker import TET_FACES, orient
 
 # 6 tetrahedra of a cube (Kuhn split along the diagonal 0-6), corners in the usual hex order
@@ -77,6 +81,89 @@ def box_mesh(L=(1.0, 1.0, 1.0), n=(2, 2, 2), part="Box") -> Mesh:
              edges=np.array(edges), edge_id=np.array(edge_id), vertex_node=np.array(vtx), vertex_id=np.array(vtx_id))
     m.check()
     return m
+
+
+def carve(m: Mesh, keep, part_of, names, key) -> Mesh:
+    """The tets `keep` of m as a mesh of their own: nodes renumbered, part_of(tet centres) -> part index (names), the
+    outer faces found again (face number 1)."""
+    tets = m.tets[keep]
+    used = np.unique(tets)
+    new = np.full(len(m.nodes), -1, np.int64)
+    new[used] = np.arange(len(used))
+    nodes, tets = m.nodes[used], new[tets]
+    part = part_of(nodes[tets[:, :4]].mean(axis=1)).astype(np.int32)
+    f6 = np.array([[a, b, c, *FACES6[k, 3:]] for k, (a, b, c) in enumerate(TET_FACES)])
+    tf = tets[:, f6].reshape(-1, 6)
+    _, inv, cnt = np.unique(np.sort(tf[:, :3], axis=1), axis=0, return_inverse=True, return_counts=True)
+    tris = tf[cnt[inv.ravel()] == 1]
+    tris, tri_parts = orient(nodes, tets, part, tris)
+    mesh = Mesh(nodes, tets, part, names, tris, np.ones(len(tris), np.int32), tri_parts, key=key)
+    mesh.check()
+    return mesh
+
+
+# ------------------------------------------------------------------------------------------------ projects and sessions
+SYM = [{"kind": "displacement", "selection": "F1", "ux": 0}, {"kind": "displacement", "selection": "F3", "uy": 0},
+       {"kind": "displacement", "selection": "F5", "uz": 0}]                 # the symmetry planes x, y, z = 0 of box_mesh
+
+
+def face_project(material: dict, type_="static", supports=(), cases=None, settings=None, name="A", faces=range(1, 7)):
+    """Project of one material (name Steel unless given) and one analysis for box_mesh: selections F<i> = face i,
+    supports [feature dicts], cases {name: [load dicts]}."""
+    import json
+    from feab.model import Analysis, LoadCase, Project, Selection, load_feature
+    p = Project.from_json(json.dumps({"materials": [{"name": "Steel", **material}]}))
+    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in faces]
+    p.analyses = [Analysis(name=name, type=type_, supports=[load_feature(s) for s in supports],
+                           cases=[LoadCase(name=n, loads=[load_feature(x) for x in ls]) for n, ls in (cases or {}).items()],
+                           settings=dict(settings or {}))]
+    return p
+
+
+def solve_first(mod, p, mesh, inputs=None):
+    """The first analysis of p solved by the analysis module mod (no session)."""
+    from feab.discrete import build
+    a = p.analyses[0]
+    return mod.solve(build(p, mesh, a, mod.PHYSICS, inputs, {**mod.SETTINGS, **a.settings}))
+
+
+def use_mesh(s, mesh, name="default"):
+    """Put a ready mesh into the cache of the session s as its mesh `name` (no Gmsh)."""
+    mesh.key = s._mesh_key(name)
+    s._meshes[name] = mesh
+    return mesh
+
+
+def box_session(workdir, L, n=(2, 2, 2), *, faces=range(1, 7), mesh=None, **material):
+    """In-process session of the box L with one material (name Steel unless given), selections F<i> = face i and
+    box_mesh(L, n) (or `mesh`) as its mesh."""
+    from feab.app import Session
+    s = Session(workdir=workdir, in_process=True)
+    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, *L]])
+    s.run("add_material", **{"name": "Steel", **material})
+    for i in faces:
+        s.run("add_selection", name=f"F{i}", faces=[i])
+    use_mesh(s, box_mesh(L, n) if mesh is None else mesh)
+    return s
+
+
+OCC_SCRIPT = """
+import sys, math, gmsh
+gmsh.initialize(["-noenv"], readConfigFiles=False)
+gmsh.option.setNumber("General.Terminal", 0)
+occ = gmsh.model.occ
+exec(sys.argv[2])
+occ.synchronize()
+gmsh.write(sys.argv[1])
+gmsh.finalize()
+"""
+
+
+def occ_step(path, code: str):
+    """A STEP file written by Gmsh in a child process from OCC code (`occ` = gmsh.model.occ, math imported)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([sys.executable, "-c", OCC_SCRIPT, str(path), code], check=True, capture_output=True)
+    return path
 
 
 # ------------------------------------------------------------------------------------------------ frames

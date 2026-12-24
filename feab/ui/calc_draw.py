@@ -190,21 +190,14 @@ def arrow(x1, y1, x2, y2, col, w=2.0, hl=8.0, hw=3.6) -> str:
 def arc_arrow(cx, cy, r, a1, a2, col, w=2.0, hl=8.0, hw=3.6) -> str:
     """A circular arc arrow from angle a1 to a2 (degrees, mathematical sense: counter-clockwise on screen when a2 > a1);
     the head at a2."""
-    pts = []
     n = max(8, int(abs(a2 - a1) / 6))
-    for i in range(n + 1):
-        a = math.radians(a1 + (a2 - a1) * i / n)
-        pts.append((cx + r * math.cos(a), cy - r * math.sin(a)))
-    # shorten the arc under the head
     sgn = 1.0 if a2 > a1 else -1.0
     a_end = math.radians(a2)
     tx, ty = -math.sin(a_end) * sgn, -math.cos(a_end) * sgn        # tangent of motion on screen
-    cut = math.degrees((hl - 1.0) / r)
-    pts_s = []
-    for i in range(n + 1):
-        a = a1 + (a2 - cut * sgn - a1) * i / n
-        pts_s.append((cx + r * math.cos(math.radians(a)), cy - r * math.sin(math.radians(a))))
-    return path(points(pts_s), col, w) + arrow_head(pts[-1][0], pts[-1][1], tx, ty, col, hl, hw)
+    cut = math.degrees((hl - 1.0) / r)                              # the arc is shortened under the head
+    arc = [a1 + (a2 - cut * sgn - a1) * i / n for i in range(n + 1)]
+    pts = [(cx + r * math.cos(math.radians(a)), cy - r * math.sin(math.radians(a))) for a in arc]
+    return path(points(pts), col, w) + arrow_head(cx + r * math.cos(a_end), cy - r * math.sin(a_end), tx, ty, col, hl, hw)
 
 
 def text(x, y, s: str, col, size=12.0, anchor="middle", italic=True, bold=False, tail: str = "") -> str:

@@ -28,17 +28,16 @@ import numpy as np
 from feab.mesh.transfer import face_keys
 from feab.model.project import MESH_FORMATS
 
-FORMATS = MESH_FORMATS
 MSH_HEADERS = (b"$MeshFormat", b"$NOD", b"$NOE")      # the first line of a Gmsh mesh file (MSH 2 / 4, MSH 1)
 TET_FACES = np.array([[0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2]])     # outward faces of a tetrahedron (corner nodes)
 
 
 def mesh_file_problem(path: str) -> str:
-    """Why `path` is not a mesh file FEAB gives to Gmsh ('' = it is): an extension outside FORMATS, or a .msh that does not
-    begin with the header of a Gmsh mesh (Gmsh would run it as a script)."""
+    """Why `path` is not a mesh file FEAB gives to Gmsh ('' = it is): an extension outside MESH_FORMATS, or a .msh that does
+    not begin with the header of a Gmsh mesh (Gmsh would run it as a script)."""
     ext = os.path.splitext(path)[1].lower()
-    if ext not in FORMATS:
-        return f"{path}: a mesh file must be {', '.join(FORMATS)}, not {ext or 'without extension'!r}"
+    if ext not in MESH_FORMATS:
+        return f"{path}: a mesh file must be {', '.join(MESH_FORMATS)}, not {ext or 'without extension'!r}"
     if ext == ".msh":
         try:
             with open(path, "rb") as fh:
@@ -117,16 +116,8 @@ def boundary(tets: np.ndarray) -> np.ndarray:
     if f.min() < 0 or n ** 3 >= 2 ** 63:                     # no int64 key: unique rows (slower)
         _, inv, cnt = np.unique(np.sort(f, axis=1), axis=0, return_inverse=True, return_counts=True)
         return f[cnt[inv.ravel()] == 1]
-    key = face_keys(f, n)                                    # one int64 per face, corner order ignored
-    order = np.argsort(key)
-    ks = key[order]
-    same = ks[1:] == ks[:-1]
-    single = np.ones(len(ks), bool)
-    single[1:] &= ~same
-    single[:-1] &= ~same
-    once = np.empty(len(ks), bool)
-    once[order] = single
-    return f[once]
+    _, inv, cnt = np.unique(face_keys(f, n), return_inverse=True, return_counts=True)   # one int64 per face, corner order ignored
+    return f[cnt[inv] == 1]
 
 
 def surface_of(gmsh, path: str) -> tuple[np.ndarray, np.ndarray]:

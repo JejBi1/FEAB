@@ -14,13 +14,10 @@ from feab_fatigue import critical_plane as cpk
 from feab_fatigue import strain_critical_plane as eck
 from feab_fatigue import strain_life as enk
 from test_fatigue import channel, fatigue, tension_session
+from test_fatigue_critical_plane import REV, S3, stress
+from test_fatigue_strain_life import B, C, E, EF, EN, KP, NP, SF
 
-E, NU = 210000.0, 0.3
-SF, B, EF, C = 1000.0, -0.1, 0.5, -0.6
-NP = B / C
-KP = SF / EF ** NP                                    # compatible cyclic curve
-S3 = math.sqrt(3.0)
-REV = np.array([[-1.0], [1.0]])
+NU = 0.3
 
 
 def ro_p(s, K=KP, n=NP):
@@ -37,13 +34,6 @@ def run(F, S, crit, notch=enk.NOTCH_NEUBER, nu=NU, K=KP, n=NP, tauf=SF / S3, b0=
                            K * one, n * one, notch, SF * one, B * one, EF * one, C * one, tauf * one, b0 * one, gf * one,
                            c0 * one, kfs * one, sy * one, Sbm * one, morrow, blocks, True, D, sf, amp, nrm)
     return D, sf, amp, nrm
-
-
-def stress(**c):
-    S = np.zeros((1, 6, 1))
-    for key, v in c.items():
-        S[0, ["xx", "yy", "zz", "xy", "xz", "yz"].index(key), 0] = v
-    return S
 
 
 def two_term(a1, b, a2, c, P):
@@ -256,9 +246,6 @@ def test_multiaxial_parameters_and_estimates():
     m = _en.multiaxial_of({"name": "x", "E": E, "nu": NU, "Re": 400.0, "en_tau_f": 600.0, "en_b0": -0.09,
                            "en_gamma_f": 0.8, "en_c0": -0.5, "en_k_fs": 0.7, "en_bm_s": 1.0}, p)
     assert (m.tau_f, m.b0, m.gamma_f, m.c0, m.k_fs, m.sigma_y, m.S, m.estimates) == (600.0, -0.09, 0.8, -0.5, 0.7, 400.0, 1.0, [])
-
-
-EN = {"en_sigma_f": SF, "en_b": B, "en_eps_f": EF, "en_c": C}
 
 
 def test_fe_brown_miller_uniaxial_equals_strain_life(tmp_path):

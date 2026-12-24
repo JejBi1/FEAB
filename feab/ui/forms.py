@@ -129,15 +129,28 @@ class Editor(QWidget):
     def set(self, value: Any) -> None:
         raise NotImplementedError
 
+    def _box(self, *widgets: QWidget, stretch: int = 0, vertical: bool = False) -> QHBoxLayout | QVBoxLayout:
+        """The layout of the editor (no margins) holding `widgets`."""
+        lay = (QVBoxLayout if vertical else QHBoxLayout)(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        for w in widgets:
+            lay.addWidget(w, stretch)
+        return lay
+
+
+def _check_count(spec: dict, out, what: str = "item(s)"):
+    """`out` when its length is within minItems .. maxItems of `spec`, else ValueError."""
+    lo, hi = spec.get("minItems"), spec.get("maxItems")
+    if lo is not None and len(out) < lo or hi is not None and len(out) > hi:
+        raise ValueError(f"{lo if lo == hi else f'{lo or 0} to {hi}'} {what} required, got {len(out)}")
+    return out
+
 
 class BoolEditor(Editor):
     def __init__(self, spec: dict, parent=None) -> None:
         super().__init__(parent)
         self.box = QCheckBox(self)
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.box)
-        lay.addStretch(1)
+        self._box(self.box).addStretch(1)
         self.box.toggled.connect(lambda _=False: self.changed.emit())
 
     def get(self) -> bool:
@@ -164,9 +177,7 @@ class EnumEditor(Editor):
                   **{k: i18n.tr(v) for k, v in (spec.get("x-labels") or {}).items()}}   # labels of the schema (tools)
         for c in spec["enum"]:
             self.combo.addItem(labels.get(c, i18n.enum_title(c)), c)
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.combo, 1)
+        self._box(self.combo, stretch=1)
         self.combo.currentIndexChanged.connect(lambda _=0: self.changed.emit())
 
     def get(self) -> Any:
@@ -262,8 +273,7 @@ class NumberEditor(Editor):
         self.integer = spec.get("type") == "integer"
         self.lo, self.hi = spec.get("minimum"), spec.get("maximum")
         self.nullable = bool(spec.get("nullable"))
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay = self._box()
         if self.nullable:
             self.edit = QLineEdit(self)
             desc = spec.get("x-description-en", spec.get("description", ""))
@@ -271,13 +281,8 @@ class NumberEditor(Editor):
             self.edit.textChanged.connect(lambda _t: self.changed.emit())
             lay.addWidget(self.edit)
             self.spin = None
-        elif self.integer:
-            self.spin = IntSpin(self.lo, self.hi, self)
-            self.spin.valueChanged.connect(lambda _v: self.changed.emit())
-            lay.addWidget(self.spin)
-            self.edit = None
         else:
-            self.spin = SciSpin(self.lo, self.hi, self)
+            self.spin = (IntSpin if self.integer else SciSpin)(self.lo, self.hi, self)
             self.spin.valueChanged.connect(lambda _v: self.changed.emit())
             lay.addWidget(self.spin)
             self.edit = None
@@ -314,9 +319,7 @@ class TextEditor(Editor):
         self.nullable = bool(spec.get("nullable"))
         self.required = required and not self.nullable
         self.edit = QLineEdit(self)
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.edit)
+        self._box(self.edit)
         self.edit.textChanged.connect(lambda _t: self.changed.emit())
 
     def get(self) -> str | None:
@@ -341,9 +344,7 @@ class ChoiceEditor(Editor):
         self.combo.addItems([c for c in choices if c])
         if free:
             self.combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.combo, 1)
+        self._box(self.combo, stretch=1)
         self.combo.currentTextChanged.connect(lambda _t: self.changed.emit())
         self.combo.setCurrentIndex(0)
 
@@ -374,8 +375,7 @@ class VecEditor(Editor):
         self.nullable = bool(spec.get("nullable"))
         item = spec.get("items") or {}
         lo, hi = item.get("minimum", spec.get("minimum")), item.get("maximum", spec.get("maximum"))
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay = self._box()
         self.switch = QCheckBox(self) if self.nullable else None
         if self.switch is not None:
             self.switch.toggled.connect(self._enable)
@@ -419,19 +419,11 @@ class _TextListBase(Editor):
         self.spec = spec
         self.edit = QLineEdit(self)
         self.edit.setPlaceholderText(i18n.tr(self.PLACEHOLDER) if self.PLACEHOLDER else "")
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.edit)
+        self._box(self.edit)
         self.edit.textChanged.connect(lambda _t: self.changed.emit())
 
     def _tokens(self) -> list[str]:
         return [t for t in re.split(r"[,;\s]+", self.edit.text().strip()) if t]
-
-    def _count(self, out: list) -> list:
-        lo, hi = self.spec.get("minItems"), self.spec.get("maxItems")
-        if lo is not None and len(out) < lo or hi is not None and len(out) > hi:
-            raise ValueError(f"{lo if lo == hi else f'{lo or 0} to {hi}'} item(s) required, got {len(out)}")
-        return out
 
 
 class IntListEditor(_TextListBase):
@@ -447,7 +439,7 @@ class IntListEditor(_TextListBase):
                 out += list(range(int(m.group(1)), int(m.group(2)) + 1)) if m else [int(t)]
             except ValueError:
                 raise ValueError(f"{t!r} is not a whole number") from None
-        return self._count(out)
+        return _check_count(self.spec, out)
 
     def set(self, value: Any) -> None:
         vals = [int(v) for v in (value or [])]
@@ -468,7 +460,7 @@ class NumberListEditor(_TextListBase):
     PLACEHOLDER = "numbers separated by commas or semicolons"
 
     def get(self) -> list[float]:
-        return self._count(numbers(self.edit.text()))
+        return _check_count(self.spec, numbers(self.edit.text()))
 
     def set(self, value: Any) -> None:
         self.edit.setText(", ".join(fmt(v) for v in (value or [])))
@@ -478,7 +470,7 @@ class NameListEditor(_TextListBase):
     PLACEHOLDER = "names separated by commas"
 
     def get(self) -> list[str]:
-        return self._count([t.strip() for t in self.edit.text().split(",") if t.strip()])
+        return _check_count(self.spec, [t.strip() for t in self.edit.text().split(",") if t.strip()])
 
     def set(self, value: Any) -> None:
         self.edit.setText(", ".join(str(v) for v in (value or [])))
@@ -494,9 +486,7 @@ class ChecklistEditor(Editor):
         self.list.setMaximumHeight(96)
         for c in choices:
             self._add(c, False)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.list)
+        self._box(self.list, vertical=True)
         self.list.itemChanged.connect(lambda _i: self.changed.emit())
 
     def _add(self, name: str, checked: bool) -> None:
@@ -505,12 +495,8 @@ class ChecklistEditor(Editor):
         it.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
 
     def get(self) -> list[str]:
-        out = [self.list.item(i).text() for i in range(self.list.count())
-               if self.list.item(i).checkState() == Qt.CheckState.Checked]
-        lo, hi = self.spec.get("minItems"), self.spec.get("maxItems")
-        if lo is not None and len(out) < lo or hi is not None and len(out) > hi:
-            raise ValueError(f"{lo if lo == hi else f'{lo or 0} to {hi}'} item(s) required, got {len(out)}")
-        return out
+        return _check_count(self.spec, [self.list.item(i).text() for i in range(self.list.count())
+                                        if self.list.item(i).checkState() == Qt.CheckState.Checked])
 
     def set(self, value: Any) -> None:
         want = list(value or [])
@@ -530,8 +516,7 @@ class PairEditor(Editor):
         super().__init__(parent)
         self.n = int(spec["minItems"])
         self.combos = []
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay = self._box()
         for i in range(self.n):
             cb = QComboBox(self)
             cb.setEditable(not choices)
@@ -564,9 +549,7 @@ class JsonEditor(Editor):
         self.edit = QPlainTextEdit(self)
         self.edit.setMaximumHeight(72)
         self.edit.setPlaceholderText("JSON")
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.edit)
+        self._box(self.edit, vertical=True)
         self.edit.textChanged.connect(lambda: self.changed.emit())
 
     def get(self) -> Any:
@@ -643,8 +626,7 @@ class TableEditor(Editor):
         bar.addStretch(1)
         bar.addWidget(add)
         bar.addWidget(rem)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay = self._box(vertical=True)
         lay.setSpacing(2)
         lay.addWidget(self.table)
         lay.addLayout(bar)
@@ -697,11 +679,7 @@ class TableEditor(Editor):
                 except ValueError as e:
                     raise ValueError(f"row {r + 1}, {col.title}: {text!r} ({e})") from None
             rows.append(cells)
-        out = self.encode_rows(rows)
-        lo, hi = self.spec.get("minItems"), self.spec.get("maxItems")
-        if lo is not None and len(out) < lo or hi is not None and len(out) > hi:
-            raise ValueError(f"{lo if lo == hi else f'{lo or 0} to {hi}'} row(s) required, got {len(out)}")
-        return out
+        return _check_count(self.spec, self.encode_rows(rows), "row(s)")
 
     def encode_rows(self, rows: list[list[str]]) -> Any:
         if self.mapping:
@@ -835,15 +813,12 @@ class ObjectEditor(Editor):
         self.required = required_fields(spec)
         self.box = QGroupBox(self)
         self.box.setCheckable(self.nullable)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.box)
+        self._box(self.box, vertical=True)
         form = QFormLayout(self.box)
         form.setContentsMargins(6, 4, 6, 4)
         self.fields: dict[str, tuple[Editor, QLabel]] = {}
-        req = required_fields(spec)
         for k, s in self.props.items():
-            ed = make_editor(k, s, ctx, required=k in req)
+            ed = make_editor(k, s, ctx, required=k in self.required)
             ed.set(default_for(s))
             ed.changed.connect(self.changed)
             name = str(s.get("title") or k)
@@ -895,8 +870,7 @@ class SectionFieldEditor(Editor):
         self.nullable, self.spread = bool(spec.get("nullable")), spread
         self.picker = SectionEditor()
         self.picker.changed.connect(self.changed)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
+        lay = self._box(vertical=True)
         if self.nullable:
             self.box = QGroupBox(self)
             self.box.setCheckable(True)
@@ -945,16 +919,10 @@ def make_editor(name: str, spec: dict, ctx: FormContext, *, required: bool = Fal
             if spec.get("minItems") and spec.get("minItems") == spec.get("maxItems") and spec["minItems"] <= 3:
                 return PairEditor(spec, choices)
             return ChecklistEditor(spec, choices) if choices else NameListEditor(spec)
-        t = _table_for(name, spec, ctx)
-        return t if t is not None else JsonEditor(spec)
-    if tp == "object":
-        if is_section(spec.get("properties") or {}):
-            return SectionFieldEditor(spec)
-        if spec.get("properties"):
-            return ObjectEditor(name, spec, ctx)
-        t = _table_for(name, spec, ctx)
-        return t if t is not None else JsonEditor(spec)
-    return JsonEditor(spec)
+    if tp == "object" and spec.get("properties"):
+        return SectionFieldEditor(spec) if is_section(spec["properties"]) else ObjectEditor(name, spec, ctx)
+    t = _table_for(name, spec, ctx)                       # None = not a table shape
+    return t if t is not None else JsonEditor(spec)
 
 
 class CollapsibleBox(QWidget):

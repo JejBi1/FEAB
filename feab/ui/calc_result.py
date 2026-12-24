@@ -20,13 +20,13 @@ import json
 import re
 
 import numpy as np
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QLabel, QPlainTextEdit, QProgressBar, QScrollArea, QTableWidget,
-                               QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
+                               QTabWidget, QVBoxLayout, QWidget)
 
 from feab.ui.i18n import tr
 from feab.ui.plots import CurvePlot
+from feab.ui.results_panel import _item
 from feab.ui.richtext import RichDelegate, greek
 
 ABSCISSAE = ("x", "r", "s", "t", "f")
@@ -138,17 +138,6 @@ def _table(headers: list[str]) -> QTableWidget:
     return t
 
 
-def _item(text: str, *, right: bool = False, color: QColor | None = None, tip: str = "") -> QTableWidgetItem:
-    it = QTableWidgetItem(text)
-    if right:
-        it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-    if color is not None:
-        it.setForeground(QBrush(color))
-    if tip:
-        it.setToolTip(tip)
-    return it
-
-
 class CalcResultView(QWidget):
     """The result of `calculate` as tables, coloured checks and curves (see the module text)."""
 
@@ -234,16 +223,10 @@ class CalcResultView(QWidget):
                              ylabel=f"{symbol(name)} [{uy}]" if uy else symbol(name), title=name_t)
                 self._curve_lay.addWidget(p)
                 self.plots.append(p)
-        notes = []
-        for w in out.get("warnings") or []:
-            notes.append(f"⚠ {w}")
-        for m in out.get("method") or []:
-            notes.append(f"• {m}")
-        for k, v in (out.get("validity") or {}).items():
-            notes.append(f"{k}: {v}")
+        notes = ([f"⚠ {w}" for w in out.get("warnings") or []] + [f"• {m}" for m in out.get("method") or []]
+                 + [f"{k}: {v}" for k, v in (out.get("validity") or {}).items()])
         bad_self = [s for s in out.get("self_check") or [] if not s.get("ok")]
-        for s in bad_self:
-            notes.append(f"✗ {tr('Self-check failed')}: {s.get('name')} = {fmt(s.get('value'))}")
+        notes += [f"✗ {tr('Self-check failed')}: {s.get('name')} = {fmt(s.get('value'))}" for s in bad_self]
         self.txt_notes.setPlainText("\n".join(notes))
         self.txt_json.setPlainText(json.dumps(out, indent=2, default=str, ensure_ascii=False))
         for k, show in (("results", bool(rows)), ("checks", bool(checks)), ("curves", bool(self.plots)), ("notes", bool(notes)),

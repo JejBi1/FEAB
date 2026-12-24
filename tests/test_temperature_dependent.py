@@ -9,26 +9,19 @@ import pytest
 _trapz = getattr(np, "trapezoid", None) or np.trapz          # numpy 2 renamed trapz
 
 from feab.analyses import heat, static, transient_heat
-from feab.app import Session
 from feab.discrete import DiscretizationError, build
 from feab.kernel import temperature as kt
-from feab.model import Analysis, LoadCase, Material, Project, SchemaError, Selection, load, load_feature
+from feab.model import Material, Project, SchemaError, Selection, load
 from feab.model.project import material_data
-from tests.helpers import box_mesh
+from tests.helpers import SYM, box_mesh, box_session, face_project
 
 STEEL = {"name": "S", "E": 210000.0, "nu": 0.3, "rho": 7.85e-9, "alpha": 1.2e-5, "k": 50.0, "cp": 460.0, "Re": 300.0, "Rm": 500.0}
 TAB = [{"T": 20, "E": 210000.0, "alpha": 1.2e-5}, {"T": 320, "nu": 0.32}, {"T": 620, "E": 150000.0, "alpha": 1.5e-5}]
-SYM = [{"kind": "displacement", "selection": "F1", "ux": 0}, {"kind": "displacement", "selection": "F3", "uy": 0},
-       {"kind": "displacement", "selection": "F5", "uz": 0}]                  # x = 0, y = 0, z = 0: free expansion
 
 
 def project(mat: dict, supports, cases=None, kind="static", settings=None) -> Project:
-    p = Project.from_json(json.dumps({"materials": [mat]}))
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)] + [Selection(name="All", faces=[1, 2, 3, 4, 5, 6])]
-    a = Analysis(name="A", type=kind, supports=[load_feature(s) for s in supports],
-                 cases=[LoadCase(name=n, loads=[load_feature(x) for x in ls]) for n, ls in (cases or {}).items()])
-    a.settings = dict(settings or {})
-    p.analyses = [a]
+    p = face_project(mat, kind, supports, cases, settings)
+    p.selections.append(Selection(name="All", faces=[1, 2, 3, 4, 5, 6]))
     return p
 
 
@@ -173,15 +166,8 @@ def test_heated_bar_secant_alpha_and_E_of_T():
 def test_gradient_bar_against_the_hand_value():
     """Axially held bar with a linear temperature in x (from a heat result) and E(T), alpha(T) linear in T: the axial stress
     of every element is -E(T_e) alpha(T_e) (T - T_ref) with the element mean T_e (checked at the element points)."""
-    s = Session(in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 40, 10, 10]])
-    s.run("add_material", **{**STEEL, "temperature_table": [{"T": 0, "E": 210000.0, "alpha": 1.0e-5},
-                                                            {"T": 400, "E": 170000.0, "alpha": 1.4e-5}]})
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    mesh = box_mesh((40, 10, 10), (4, 1, 1))
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
+    s = box_session(None, (40, 10, 10), (4, 1, 1), **STEEL, temperature_table=[{"T": 0, "E": 210000.0, "alpha": 1.0e-5},
+                                                                               {"T": 400, "E": 170000.0, "alpha": 1.4e-5}])
     s.run("add_analysis", name="Heat", type="heat")
     s.run("add_support", analysis="Heat", kind="temperature", selection="F1", value=20)
     s.run("add_support", analysis="Heat", kind="temperature", selection="F2", value=420)
@@ -205,21 +191,15 @@ def test_gradient_bar_against_the_hand_value():
 
 def test_re_of_T_in_safety_rows_and_plasticity():
     from feab.app.results_api import safety_rows
-    s = Session(in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 100]])
-    s.run("add_material", **{**STEEL, "temperature_table": [{"T": 20, "Re": 300.0, "Rm": 500.0}, {"T": 420, "Re": 100.0, "Rm": 200.0}]})
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    mesh = box_mesh((10, 10, 100), (2, 2, 6))
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
+    s = box_session(None, (10, 10, 100), (2, 2, 6), **STEEL,
+                    temperature_table=[{"T": 20, "Re": 300.0, "Rm": 500.0}, {"T": 420, "Re": 100.0, "Rm": 200.0}])
     s.run("add_analysis", name="A")
     for sel, comp in (("F1", "ux"), ("F3", "uy"), ("F5", "uz"), ("F6", "uz")):
         s.run("add_support", analysis="A", kind="displacement", selection=sel, **{comp: 0.0})
     s.run("add_load", analysis="A", case="Hot", kind="uniform_temperature", T=120.0)
     s.run("solve", analysis="A")
     res = s.results("A")
-    rows = safety_rows(res, mesh, s.project)
+    rows = safety_rows(res, s._mesh, s.project)
     vm = 210000 * 1.2e-5 * 100                                         # held bar: |sigma| = E alpha dT
     assert rows[0]["T_degC"] == pytest.approx(120.0)
     assert rows[0]["Re"] == pytest.approx(250.0) and rows[0]["Rm"] == pytest.approx(425.0)

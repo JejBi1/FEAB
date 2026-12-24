@@ -16,13 +16,12 @@ import pytest
 pytestmark = pytest.mark.slow
 
 from feab.analyses import nonlinear_static as nls
-from feab.app import Session
 from feab.backends import calculix
 from feab.backends.calculix import nonlinear as ccxnl
 from feab.backends.calculix.deck import DeckError
 from feab.model import Project
 from feab.model.schema import SchemaError, dump
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, box_session
 from tests.test_nonlinear_static import BAR_SUPPORTS, model
 
 E, NU, ET = 210000.0, 0.3, 21000.0
@@ -179,14 +178,7 @@ def test_small_strain_kinematic_hardening_of_calculix_is_wrong(tmp_path):
 
 @needs_ccx
 def test_session_passes_the_hardening_rule(tmp_path):
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 100]])
-    s.run("add_material", name="Steel", E=E, nu=NU, Re=RE_S, plastic_Et=ET, plastic_hardening="kinematic")
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    mesh = box_mesh((10, 10, 100), (1, 1, 2))
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
+    s = box_session(tmp_path, (10, 10, 100), (1, 1, 2), E=E, nu=NU, Re=RE_S, plastic_Et=ET, plastic_hardening="kinematic")
     s.run("add_analysis", name="NL", type="nonlinear_static", sequence="Pull*1, Pull*-1", initial_increment=0.1,
           max_increment=0.1)
     for sp in BAR_SUPPORTS:

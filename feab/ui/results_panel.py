@@ -50,12 +50,15 @@ def _table(headers: list[str]) -> QTableWidget:
     return t
 
 
-def _item(text: str, *, right: bool = False, color: QColor | None = None) -> QTableWidgetItem:
+def _item(text: str, *, right: bool = False, color: QColor | None = None, tip: str = "") -> QTableWidgetItem:
+    """A table cell (also of `feab.ui.calc_result`): right aligned, coloured text, a tool tip."""
     it = QTableWidgetItem(text)
     if right:
         it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
     if color is not None:
         it.setForeground(QBrush(color))
+    if tip:
+        it.setToolTip(tip)
     return it
 
 

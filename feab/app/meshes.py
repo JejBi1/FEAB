@@ -3,16 +3,13 @@
 `Session._put_mesh` stay in `feab.app.session`."""
 from __future__ import annotations
 
-from feab.app.session import CommandError, Session, command
+from feab.app.session import CommandError, Session, _check_name, command, command_errors
 from feab.model import DEFAULT_MESH, MeshSettings, Project, SchemaError, dump, load
-from feab.model.schema import check_name
 
 
 def _changed_mesh(project: Project, base: str, name: str, settings: dict, cmd: str) -> MeshSettings:
-    try:
+    with command_errors(cmd):
         return load(MeshSettings, {**dump(project.mesh_settings(base)), **settings}, f"mesh {name}")
-    except SchemaError as e:
-        raise CommandError(f"{cmd}: {e}") from None
 
 
 @command
@@ -31,10 +28,7 @@ def add_mesh(self: Session, name: str, copy_from: str = DEFAULT_MESH, **settings
     set_analysis_mesh (or the setting `mesh` of add_analysis)."""
     if not name or name in self.project.mesh_names():
         raise CommandError(f"add_mesh: the mesh name {name!r} is empty or used")
-    try:
-        check_name(name, "add_mesh")
-    except SchemaError as err:
-        raise CommandError(str(err)) from None
+    _check_name(name, "add_mesh")
     ms = _changed_mesh(self.project, copy_from, name, settings, "add_mesh")
     self.project.meshes[name] = ms
     return dump(ms)
@@ -80,10 +74,8 @@ def set_analysis_mesh(self: Session, analysis: str, mesh: str = DEFAULT_MESH) ->
     """Let an analysis use a named mesh. A link to an analysis on another mesh then needs a mesh-to-mesh transfer:
     allowed for temperature_field and for base_state of modal / buckling, refused for the others (see links docs)."""
     a = self.project.analysis(analysis)
-    try:
+    with command_errors("set_analysis_mesh"):
         self.project.mesh_settings(mesh)
-    except SchemaError as e:
-        raise CommandError(f"set_analysis_mesh: {e}") from None
     a.mesh = mesh
     return {"analysis": analysis, "mesh": mesh}
 
@@ -100,10 +92,8 @@ def mesh_quality(self: Session, mesh: str = "", per_element: bool = False, worst
     Computed once per mesh."""
     from feab.mesh.quality import MEASURES, mesh_quality_of, summary
     name = mesh or DEFAULT_MESH
-    try:
+    with command_errors("mesh_quality"):
         self.project.mesh_settings(name)
-    except SchemaError as e:
-        raise CommandError(f"mesh_quality: {e}") from None
     m = self.cached_mesh(name)
     if m is None:
         raise CommandError(f"mesh_quality: the mesh {name!r} is not generated or out of date (run the command mesh first)")

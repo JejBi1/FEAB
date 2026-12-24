@@ -3,29 +3,16 @@ import numpy as np
 import pytest
 
 from feab.analyses import explicit_dynamics, static, transient, transient_heat
-from feab.discrete import build
 from feab.kernel import mass as mk
-from feab.model import Analysis, LoadCase, Project, Selection, load_feature
-from tests.helpers import box_mesh
+from tests.helpers import SYM, box_mesh, face_project
+from tests.helpers import solve_first as run
 
 E, RHO = 210000.0, 7.85e-9
-SYM = [{"kind": "displacement", "selection": "F1", "ux": 0}, {"kind": "displacement", "selection": "F3", "uy": 0},
-       {"kind": "displacement", "selection": "F5", "uz": 0}]
 PULL = {"Pull": [{"kind": "force", "selection": "F6", "F": [0, 0, 400]}]}
 
 
 def project(type_, supports, cases, settings=None):
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": %r, "nu": 0.3, "rho": %r, "k": 50, "cp": 460}]}' % (E, RHO))
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)]
-    p.analyses = [Analysis(name="A", type=type_, supports=[load_feature(s) for s in supports],
-                           cases=[LoadCase(name=n, loads=[load_feature(x) for x in ls]) for n, ls in cases.items()],
-                           settings=settings or {})]
-    return p
-
-
-def run(mod, p, mesh):
-    dm = build(p, mesh, p.analyses[0], mod.PHYSICS, None, {**mod.SETTINGS, **p.analyses[0].settings})
-    return mod.solve(dm)
+    return face_project({"E": E, "nu": 0.3, "rho": RHO, "k": 50, "cp": 460}, type_, supports, cases, settings)
 
 
 @pytest.fixture(scope="module")

@@ -286,7 +286,7 @@ def test_inspector_adds_items_and_then_shows_them_for_editing():
     insp.form.field_editor("name").edit.setText("Hole")
     assert insp.apply() and s.project.selection("Hole").faces == [3, 4, 5] and got[-1] == ("add", "selection", "Hole")
     assert insp.current == ("selection", "Hole") and not insp.adding and not insp.form.field_editor("name").isEnabled()
-    assert insp.set_picked_faces([9, 7]) and insp.form.values()["faces"] == [7, 9]
+    assert insp.set_picked(faces=[9, 7]) and insp.form.values()["faces"] == [7, 9]
     # a new support: the kind picker, the selection combo starts empty
     insp.show_new("support", "Static")
     assert insp.cmb_kind.currentData() == "fixed" and not insp.row_kind.isHidden()

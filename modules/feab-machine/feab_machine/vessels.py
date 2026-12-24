@@ -2,7 +2,7 @@
 
 Core: `Annulus` = the plane solution sigma_r = A - B / r^2 - c_r w r^2, sigma_theta = A + B / r^2 - c_t w r^2 of a ring
 r_i <= r <= r_o under the edge pressures p_i, p_o and the body force rho omega^2 r (w = rho omega^2,
-c_r = (3 + nu) / 8, c_t = (1 + 3 nu) / 8). The same constants A, B serve the cylinder (any axial condition) and the
+c_r = (3 + nu) / 8, c_t = (1 + 3 nu) / 8). The same constants A, B serve the cylinder (open ends) and the
 rotating hub and shaft of a press fit (plane stress). Signs: tension > 0, pressures > 0 compress the surface they act on, u_r > 0 outwards.
 """
 from __future__ import annotations
@@ -15,9 +15,6 @@ import numpy as np
 from feab.analytic.checks import Row, check_item
 from feab.analytic.registry import calculator
 from feab.model.schema import SchemaError, field
-
-ENDS = ("open", "closed", "plane_strain")
-STRESS_UNITS = {"sigma_*": "MPa", "u_*": "mm", "r*": "mm", "p*": "MPa"}
 
 
 @dataclass
@@ -61,23 +58,10 @@ def von_mises(s1, s2, s3):
 
 # ------------------------------------------------------------------------------------------------ cylinder
 
-def cylinder(r_i, r_o, p_i, p_o, E, nu, ends="closed", alpha=0.0, dT=0.0, axial_force=0.0):
-    """Thick cylinder (Lame): sigma_r, sigma_theta and sigma_z with u_r for the end condition `ends`."""
+def cylinder(r_i, r_o, p_i, p_o, E, nu):
+    """Thick open-ended cylinder (Lame, sigma_z = 0): the ring and its radial displacement u_r(r)."""
     a = Annulus(r_i, r_o, p_i, p_o, 0.0, nu)
-    area = math.pi * (r_o ** 2 - r_i ** 2)
-    if ends == "open":
-        sz, eps_z = axial_force / area, None
-    elif ends == "closed":
-        sz, eps_z = (p_i * math.pi * r_i ** 2 - p_o * math.pi * r_o ** 2 + axial_force) / area, None
-    else:                                                     # eps_z = 0: sigma_z = nu (sr + st) - E alpha dT = 2 nu A - E a dT
-        sz, eps_z = 2 * nu * a.A - E * alpha * dT, 0.0
-
-    def u(r):
-        r = np.asarray(r, float)
-        return r * ((a.st(r) - nu * (a.sr(r) + sz)) / E + alpha * dT)
-
-    eps = (sz - 2 * nu * a.A) / E + alpha * dT if eps_z is None else 0.0
-    return a, sz, u, eps
+    return a, lambda r: np.asarray(r, float) * ((a.st(r) - nu * a.sr(r)) / E)
 
 
 @dataclass
@@ -189,9 +173,9 @@ class PressFitCalc:
                          "the stresses of the rotation itself are not added")
         # independent checks: radial gap closed by the Lame displacements of the two bodies; equal materials closed form
         p = states["assembly_max"]["p"]
-        u_hub = float(cylinder(DF / 2, Da / 2, p, 0.0, hb.E, hb.nu, "open")[2](DF / 2))
+        u_hub = float(cylinder(DF / 2, Da / 2, p, 0.0, hb.E, hb.nu)[1](DF / 2))
         if Di > 0:
-            u_sh = float(cylinder(Di / 2, DF / 2, 0.0, p, sh.E, sh.nu, "open")[2](DF / 2))
+            u_sh = float(cylinder(Di / 2, DF / 2, 0.0, p, sh.E, sh.nu)[1](DF / 2))
         else:
             u_sh = -p * (1 - sh.nu) * DF / 2 / sh.E
         checks = [check_item("(u_hub - u_shaft) / (U_eff / 2) - 1 (Lame displacements)",

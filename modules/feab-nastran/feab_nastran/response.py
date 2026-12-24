@@ -99,10 +99,7 @@ def write_frequency_bdf(dm: DiscreteModel, path: str | Path, frequencies, title:
     lam = dm.arrays.get("lam")
     if method == "modal" and lam is None:
         raise BdfError("the modal method needs the modal basis of the analysis")
-    try:
-        lo = extras.layout(dm)
-    except extras.ExtrasError as e:
-        raise BdfError(str(e)) from None
+    lo = extras.layout(dm)
     cols = columns(dm)
     random = cols[0]["kind"] == "psd"
     # ------------------------------------------------------------------ executive and case control
@@ -138,12 +135,9 @@ def write_frequency_bdf(dm: DiscreteModel, path: str | Path, frequencies, title:
         if zeta > 0:
             c.large("TABDMP1", [SDAMP_SID, "CRIT", None, None, None, None, None, None,
                                 0.0, zeta, float(f.max()) * 10.0, zeta, "ENDT"])
-    if eta > 0:
-        c.large("PARAM", ["G", eta])
-    if ra > 0:
-        c.large("PARAM", ["ALPHA1", ra])
-    if rb > 0:
-        c.large("PARAM", ["ALPHA2", rb])
+    for name, v in (("G", eta), ("ALPHA1", ra), ("ALPHA2", rb)):
+        if v > 0:
+            c.large("PARAM", [name, v])
     for i in range(0, len(f), 1000):
         c.large("FREQ", [FREQ_SID, *(float(x) for x in f[i:i + 1000])])       # cards of one set add up
     # ------------------------------------------------------------------ the model (as the solid deck, masses as in SOL 103)
@@ -168,7 +162,7 @@ def write_frequency_bdf(dm: DiscreteModel, path: str | Path, frequencies, title:
         else:
             vec = base_load(dm, lo, col["excitation"]["direction"])
             scale = G                                              # the table holds g
-        cards = extras.write_vector(c, lid, vec, len(dm.nodes), lo, scale)
+        cards = extras.write_vector(c, lid, vec, len(dm.nodes), scale)
         if not cards:
             c.large("FORCE", [lid, 1, None, 0.0, 1.0, 0.0, 0.0])
         c.small("LSEQ", [LOADSET_SID, exc, lid])

@@ -11,20 +11,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets")
 
 from PySide6.QtCore import QSettings  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QMessageBox  # noqa: E402
 
 from feab.app import Session  # noqa: E402
 from feab.ui.window import MainWindow, project_signature  # noqa: E402
 
 B = QMessageBox.StandardButton
-
-
-@pytest.fixture(scope="module")
-def app():
-    a = QApplication.instance() or QApplication(["feab"])
-    if not isinstance(a, QApplication):
-        pytest.skip("the Qt application of this process cannot show widgets")
-    return a
 
 
 @pytest.fixture
@@ -40,7 +32,7 @@ def asked(monkeypatch):
 
 
 @pytest.fixture
-def win(app, tmp_path, asked):
+def win(qapp, tmp_path, asked):
     s = Session(workdir=tmp_path / "work", in_process=True)
     s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 100, 10, 10]])
     s.run("add_material", name="Steel", E=210000.0, nu=0.3, rho=7.85e-9, alpha=1.2e-5)
@@ -230,7 +222,7 @@ def test_a_click_on_a_result_shows_it_in_czech_too(win):
     assert win.cmb_color.currentData() == "Result"
 
 
-def test_the_second_view_takes_the_nearest_time(app):
+def test_the_second_view_takes_the_nearest_time(qapp):
     from feab.ui.compare import CompareView
     c = CompareView.__new__(CompareView)
     c._view = type("V", (), {"times": np.array([0.0, 1.0, 4.0])})()

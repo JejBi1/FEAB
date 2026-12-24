@@ -75,21 +75,12 @@ class ToolSpec:
         return kw
 
 
-def _commands() -> dict:
-    from feab.app.session import command_functions
-    return command_functions()
-
-
-def _hints(fn) -> dict:
-    try:
-        return typing.get_type_hints(fn)
-    except Exception:            # noqa: BLE001 - an unresolvable hint is "any value"; the session still checks it
-        return {}
-
-
 def spec_of(name: str, fn) -> ToolSpec:
     sig = inspect.signature(fn)
-    hints = _hints(fn)
+    try:
+        hints = typing.get_type_hints(fn)
+    except Exception:            # noqa: BLE001 - an unresolvable hint is "any value"; the session still checks it
+        hints = {}
     params: list[Param] = []
     var = None
     for p in list(sig.parameters.values())[1:]:          # without self
@@ -101,8 +92,6 @@ def spec_of(name: str, fn) -> ToolSpec:
         params.append(Param(p.name, hints.get(p.name, Any), p.default))
     doc = " ".join((inspect.getdoc(fn) or name).split())
     if var is not None:
-        if var in {p.name for p in params}:
-            var = "fields" if "fields" not in {p.name for p in params} else "extra_fields"
         hint = VAR_HINTS.get(name, GENERIC_HINT)
         params.append(Param(var, dict[str, Any] | None, None, hint))
         doc = f"{doc} `{var}`: {hint}"
@@ -111,7 +100,8 @@ def spec_of(name: str, fn) -> ToolSpec:
 
 def tool_specs() -> list[ToolSpec]:
     """One specification per registered session command, in the order of registration."""
-    return [spec_of(n, fn) for n, fn in _commands().items()]
+    from feab.app.session import command_functions
+    return [spec_of(n, fn) for n, fn in command_functions().items()]
 
 
 # ------------------------------------------------------------------------------------------------ schema tool
@@ -143,26 +133,20 @@ def _float(x: float):
 def jsonable(v: Any) -> Any:
     """A JSON-safe and compact copy: numpy -> lists / numbers, floats to FLOAT_DIGITS significant digits, NaN -> null,
     large arrays -> a short description (shape, min, max), paths -> text, dataclasses -> dicts."""
-    try:
-        import numpy as np
-    except ImportError:          # pragma: no cover - numpy is a dependency of FEAB
-        np = None
-    if isinstance(v, bool) or v is None or isinstance(v, str):
-        return v
-    if isinstance(v, int):
+    import numpy as np
+    if v is None or isinstance(v, (bool, int, str)):
         return v
     if isinstance(v, float):
         return _float(v)
-    if np is not None:
-        if isinstance(v, np.ndarray):
-            if v.size > MAX_ARRAY:
-                d: dict = {"array": list(v.shape), "dtype": str(v.dtype)}
-                if v.dtype.kind in "fiu" and v.size:
-                    d.update(min=_float(float(np.nanmin(v))), max=_float(float(np.nanmax(v))))
-                return d
-            return jsonable(v.tolist())
-        if isinstance(v, np.generic):
-            return jsonable(v.item())
+    if isinstance(v, np.ndarray):
+        if v.size > MAX_ARRAY:
+            d: dict = {"array": list(v.shape), "dtype": str(v.dtype)}
+            if v.dtype.kind in "fiu" and v.size:
+                d.update(min=_float(float(np.nanmin(v))), max=_float(float(np.nanmax(v))))
+            return d
+        return jsonable(v.tolist())
+    if isinstance(v, np.generic):
+        return jsonable(v.item())
     if isinstance(v, dict):
         return {str(k): jsonable(x) for k, x in v.items()}
     if isinstance(v, (list, tuple, set, frozenset)):

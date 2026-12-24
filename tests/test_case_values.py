@@ -11,8 +11,8 @@ from feab.analyses import static
 from feab.backends import calculix
 from feab.backends.calculix import nonlinear as ccxnl
 from feab.discrete import DiscretizationError, build
-from feab.model import Analysis, LoadCase, Project, Selection, load_feature
-from tests.helpers import box_mesh
+from feab.model import load_feature
+from tests.helpers import box_mesh, face_project
 
 CCX = calculix.find_ccx()
 needs_ccx = pytest.mark.skipif(CCX is None, reason="CalculiX (ccx) not found: set FEAB_CCX")
@@ -20,13 +20,8 @@ LIFT = 0.01
 
 
 def model(kind: str, supports, cases, mesh=None, **settings):
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": 210000.0, "nu": 0.3}]}')
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)]
-    a = Analysis(name="A", type=kind, supports=[load_feature(s) for s in supports],
-                 cases=[LoadCase(name=n, loads=[load_feature(x) for x in ls]) for n, ls in cases.items()])
-    a.settings = dict(settings)
-    p.analyses = [a]
-    return p, a, mesh if mesh is not None else box_mesh((10, 10, 20), (2, 2, 4))
+    p = face_project({"E": 210000.0, "nu": 0.3}, kind, supports, cases, settings)
+    return p, p.analyses[0], mesh if mesh is not None else box_mesh((10, 10, 20), (2, 2, 4))
 
 
 SUP = [{"kind": "fixed", "selection": "F5"},

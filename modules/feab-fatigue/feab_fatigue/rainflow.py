@@ -89,14 +89,6 @@ def reversals(x, out):
 
 
 @nb.njit(cache=True)
-def rainflow(x, rng, mean, cnt):
-    """ASTM E1049 three-point rainflow of the history x; writes range, mean and count (1 or 0.5); returns the number."""
-    rev = np.empty(x.shape[0] + 1)
-    m = reversals(x, rev)
-    return stack_count(rev, m, np.empty(max(m, 1)), rng, mean, cnt)
-
-
-@nb.njit(cache=True)
 def stack_count(rev, m, st, rng, mean, cnt):
     """The three-point stack of the m reversals rev (work row st, length >= m): writes the cycles, returns their number."""
     top = 0                      # stack size
@@ -153,13 +145,26 @@ def close_into(x, y):
 
 
 @nb.njit(cache=True)
+def count_into(x, closed, rng, mean, cnt, wk):
+    """ASTM E1049 three-point rainflow of x (closed first when `closed` and longer than 1 point) without allocation:
+    wk (3, len(x) + 2) work rows; writes range, mean and count (1 or 0.5) and returns their number."""
+    n = x.shape[0]
+    y = wk[0]
+    if closed and n > 1:
+        n = close_into(x, y)
+    else:
+        for i in range(n):
+            y[i] = x[i]
+    m = reversals(y[:n], wk[1])
+    return stack_count(wk[1], m, wk[2], rng, mean, cnt)
+
+
+@nb.njit(cache=True)
 def cycles(x, closed):
     """Merged rainflow cycles of x (closed first when `closed` and longer than 1 point): (range, mean, count, number)."""
-    if closed and x.shape[0] > 1:
-        x = close_block(x)
-    L = x.shape[0] + 1
+    L = x.shape[0] + 2
     rng, mean, cnt = np.empty(L), np.empty(L), np.empty(L)
-    return rng, mean, cnt, merge(rng, mean, cnt, rainflow(x, rng, mean, cnt))
+    return rng, mean, cnt, merge(rng, mean, cnt, count_into(x, closed, rng, mean, cnt, np.empty((3, L))))
 
 
 @nb.njit(cache=True)
@@ -233,10 +238,7 @@ def node_result(rng, mean, cnt, nc, lam, SD, ND, k, k2, Rm, mean_method, blocks)
 
 @nb.njit(cache=True)
 def _d(rng, mean, cnt, nc, lam, mult, SD, ND, k, k2, Rm, mean_method):
-    a = abs(lam) * mult
-    if lam >= 0:
-        return miner(rng, mean, cnt, nc, a, SD, ND, k, k2, Rm, mean_method)
-    return miner(rng, mean, cnt, nc, a, SD, ND, k, k2, Rm, mean_method, -1.0)
+    return miner(rng, mean, cnt, nc, abs(lam) * mult, SD, ND, k, k2, Rm, mean_method, 1.0 if lam >= 0 else -1.0)
 
 
 @nb.njit(cache=True)
@@ -269,19 +271,10 @@ def merge(rng, mean, cnt, nc):
 @nb.njit(cache=True)
 def equivalent_history(F, S, j, eq_method):
     """The equivalent stress history (T,) of node j: sigma(t) = sum_c F[t, c] S[j, :, c], then `equivalent`."""
-    T = F.shape[0]
-    x = np.empty(T)
-    for t in range(T):
-        s0 = s1 = s2 = s3 = s4 = s5 = 0.0
-        for c in range(F.shape[1]):
-            f = F[t, c]
-            s0 += f * S[j, 0, c]
-            s1 += f * S[j, 1, c]
-            s2 += f * S[j, 2, c]
-            s3 += f * S[j, 3, c]
-            s4 += f * S[j, 4, c]
-            s5 += f * S[j, 5, c]
-        x[t] = equivalent(s0, s1, s2, s3, s4, s5, eq_method)
+    x, h = np.empty(F.shape[0]), np.empty((1, 6))
+    for t in range(F.shape[0]):
+        history(F[t:t + 1], S, j, h)
+        x[t] = equivalent(h[0, 0], h[0, 1], h[0, 2], h[0, 3], h[0, 4], h[0, 5], eq_method)
     return x
 
 
@@ -336,9 +329,7 @@ def proportional_nodes(f, S1, node, eq_method, mean_method, SD, ND, k, k2, Rm, b
 def count(history, closed: bool = False) -> np.ndarray:
     """Rainflow cycles of one history: (m, 3) = range, mean, count (0.5 = half cycle), in the order of counting."""
     x = np.ascontiguousarray(history, dtype=np.float64)
-    if closed and len(x) > 1:
-        x = close_block(x)
-    L = len(x) + 1
+    L = len(x) + 2
     rng, mean, cnt = np.empty(L), np.empty(L), np.empty(L)
-    nc = rainflow(x, rng, mean, cnt)
+    nc = count_into(x, closed, rng, mean, cnt, np.empty((3, L)))
     return np.column_stack([rng[:nc], mean[:nc], cnt[:nc]])

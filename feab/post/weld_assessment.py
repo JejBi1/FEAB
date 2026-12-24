@@ -631,9 +631,9 @@ def _contact_state(mesh, st, fixed: np.ndarray, ia: int, ib: int, tris: np.ndarr
     F_contact = FAc.sum(axis=0)                                          # (3, nc)
     face_area = np.linalg.norm(integrate.face_geometry(mesh.nodes, tris)[1].sum(axis=1), axis=1)
     node_area = np.bincount(tris[:, 3:].ravel(), np.repeat(face_area / 3, 3), minlength=n)[cnodes]    # tri6: the mid-side nodes
+    from feab.post.bolt_assessment import interface_nodes
     a_nodes = np.unique(mesh.tets[mA])
-    others = np.unique(mesh.tets[~mA & (mesh.tet_part != ib)]) if np.any(~mA & (mesh.tet_part != ib)) else []
-    alone = len(np.intersect1d(a_nodes, others)) == 0
+    alone = not len(interface_nodes(mesh, mA, ~mA & (mesh.tet_part != ib)))          # A touches no part but B
     rest = np.setdiff1d(a_nodes, cnodes)
     rf = rest[fixed[rest].any(axis=1)]                                   # reactions R = F_int - F_ext on the fixed dofs only
     FR = Fext[rest]

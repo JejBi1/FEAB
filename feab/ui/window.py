@@ -65,6 +65,7 @@ from feab.ui.calc_window import CalculatorDialog
 from feab.ui.scene import frame_lines, probe_text, selection_faces, setup_markers, surface_triangles
 from feab.ui.schematic import SchematicWidget
 from feab.ui.start_page import StartPage
+from feab.ui.tools_dialog import CommandRunnerDialog, ToolHelpDialog, tool_title
 from feab.ui.tree import ModelTree
 from feab.ui.viewer import VtkViewer
 
@@ -162,6 +163,20 @@ class MainWindow(QMainWindow):
             self._busy_widgets.append(btn)
         return btn
 
+    @staticmethod
+    def _view_button(text: str, icon: str, tip: str = "", toggled: Callable[[bool], Any] | None = None) -> QToolButton:
+        """A button of the header over the view (text beside its icon); checkable with `toggled`."""
+        b = QToolButton()
+        b.setText(text)
+        b.setProperty("icon_name", icon)
+        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        if tip:
+            b.setToolTip(tip)
+        if toggled is not None:
+            b.setCheckable(True)
+            b.toggled.connect(toggled)
+        return b
+
     def _build_ui(self) -> None:
         self._busy_widgets: list[QWidget] = []               # locked while a job runs
         self._busy_actions: list[QAction] = []
@@ -205,13 +220,8 @@ class MainWindow(QMainWindow):
         for mode in ("Part", "Face", "Result", "Mesh quality"):  # shown translated, the data is the mode
             self.cmb_color.addItem(i18n.tr(mode), mode)
         self.cmb_color.currentIndexChanged.connect(lambda _i: self._on_color_mode(self.cmb_color.currentData()))
-        self.btn_probe = QToolButton()
-        self.btn_probe.setText("Probe")
-        self.btn_probe.setProperty("icon_name", "probe")
-        self.btn_probe.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.btn_probe.setCheckable(True)
-        self.btn_probe.setToolTip("Click a point of the model to read the result there")
-        self.btn_probe.toggled.connect(self._on_probe_toggled)
+        self.btn_probe = self._view_button("Probe", "probe", "Click a point of the model to read the result there",
+                                           self._on_probe_toggled)
         self.menu_export = QMenu("&Export", self)
         self.act_shot = self.menu_export.addAction("Screenshot (PNG)...", lambda: self.export_screenshot())
         self.act_anim = self.menu_export.addAction("Animation (GIF)...", lambda: self.export_animation())
@@ -286,43 +296,19 @@ class MainWindow(QMainWindow):
         vh = QHBoxLayout(vp_head)
         vh.setContentsMargins(6, 3, 6, 3)
         vh.setSpacing(6)
+        btn_fit = self._view_button("Fit", "fit")
+        btn_fit.clicked.connect(lambda _=False: self._set_view("fit"))
+        self.btn_measure = self._view_button("Measure", "measure", i18n.tr("Click two points on the model to measure distance"),
+                                             self._on_measure_toggled)
+        self.btn_clip = self._view_button("Section", "section", i18n.tr("Cut the 3D view with a section plane"),
+                                          self._on_clip_toggled)
+        self.btn_compare = self._view_button("Compare", "compare", i18n.tr(
+            "A second view beside this one: another analysis or case, the same camera and colours"), self._on_compare_toggled)
         vh.addWidget(self.cmb_pick)
         vh.addWidget(self.lbl_pick, 1)
-        vh.addWidget(self.btn_pick_sel)
-        vh.addWidget(self.cmb_color)
-        vh.addWidget(self.chk_edges)
-        vh.addWidget(self.chk_setup)
-        btn_fit = QToolButton()
-        btn_fit.setText("Fit")
-        btn_fit.setProperty("icon_name", "fit")
-        btn_fit.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        btn_fit.clicked.connect(lambda _=False: self._set_view("fit"))
-        vh.addWidget(btn_fit)
-        vh.addWidget(self.btn_probe)
-        self.btn_measure = QToolButton()
-        self.btn_measure.setText("Measure")
-        self.btn_measure.setCheckable(True)
-        self.btn_measure.setProperty("icon_name", "measure")
-        self.btn_measure.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.btn_measure.setToolTip(i18n.tr("Click two points on the model to measure distance"))
-        self.btn_measure.toggled.connect(self._on_measure_toggled)
-        vh.addWidget(self.btn_measure)
-        self.btn_clip = QToolButton()
-        self.btn_clip.setText("Section")
-        self.btn_clip.setProperty("icon_name", "section")
-        self.btn_clip.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.btn_clip.setCheckable(True)
-        self.btn_clip.setToolTip(i18n.tr("Cut the 3D view with a section plane"))
-        self.btn_clip.toggled.connect(self._on_clip_toggled)
-        vh.addWidget(self.btn_clip)
-        self.btn_compare = QToolButton()
-        self.btn_compare.setText("Compare")
-        self.btn_compare.setProperty("icon_name", "compare")
-        self.btn_compare.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.btn_compare.setCheckable(True)
-        self.btn_compare.setToolTip(i18n.tr("A second view beside this one: another analysis or case, the same camera and colours"))
-        self.btn_compare.toggled.connect(self._on_compare_toggled)
-        vh.addWidget(self.btn_compare)
+        for w in (self.btn_pick_sel, self.cmb_color, self.chk_edges, self.chk_setup, btn_fit, self.btn_probe, self.btn_measure,
+                  self.btn_clip, self.btn_compare):
+            vh.addWidget(w)
 
         self.clip_bar = QWidget()
         self.clip_bar.setObjectName("vpHeader")
@@ -366,7 +352,6 @@ class MainWindow(QMainWindow):
         self.schematic.checkRequested.connect(lambda n: (setattr(self, "_active_analysis", n), self.run_check()))
         self.schematic.duplicateRequested.connect(self._on_schematic_duplicate)
         self.schematic.deleteRequested.connect(self._on_schematic_delete)
-        self.schematic.addRequested.connect(lambda: self.add_item("analysis"))
         self.schematic.statusMessage.connect(lambda msg: self.statusBar().showMessage(msg, 5000))
         self.schematic.modelRequested.connect(self._on_schematic_model)
         self.schematic.meshAssignRequested.connect(self._on_schematic_mesh)
@@ -513,10 +498,8 @@ class MainWindow(QMainWindow):
             if iname:
                 c = "#ffffff" if btn.objectName() == "primaryAction" else ribbon_color if btn.objectName() == "ribbonBtn"                     else icon_color
                 btn.setIcon(theme.svg_icon(iname, color=c, size=max(btn.iconSize().width(), 16)))
-        if hasattr(self, "viewer"):
-            self.viewer.set_theme(self._theme)
-        if hasattr(self, "schematic"):
-            self.schematic.set_theme(self._theme)
+        self.viewer.set_theme(self._theme)
+        self.schematic.set_theme(self._theme)
 
     def set_icon_size(self, name: str) -> None:
         """Small, medium or large icons (View > Icon size, kept in the settings): the ribbon and its height, the toolbars, the
@@ -546,10 +529,9 @@ class MainWindow(QMainWindow):
         if phase in self._phase_btns:
             self._phase_btns[phase].setChecked(True)
         self.central_stack.setCurrentIndex(0 if phase == "schematic" else 1)
-        if hasattr(self, "dock_display"):
-            self.dock_display.setVisible(phase == "results")
-            if phase == "results":
-                self.dock_display.raise_()
+        self.dock_display.setVisible(phase == "results")
+        if phase == "results":
+            self.dock_display.raise_()
         self._populate_rail(phase)
         if phase == "results" and self._result_put_away and self._shown is not None and self._shown["view"].kind != "none":
             self._on_color_mode("Result")
@@ -610,7 +592,7 @@ class MainWindow(QMainWindow):
         does not exist here."""
         if cmd not in self._commands_meta:
             return None
-        return Item(cmd, label, icon, lambda: self.open_tool_dialog(cmd), self._tool_title(cmd))
+        return Item(cmd, label, icon, lambda: self.open_tool_dialog(cmd), tool_title(cmd))
 
     def _update_ribbon(self) -> None:
         """Grey the result tools that the shown result cannot take, with the reason (`ribbon.availability`)."""
@@ -778,11 +760,12 @@ class MainWindow(QMainWindow):
             self._active_analysis = out["analyses"][0]
         return bool(out["analyses"])
 
-    def _with_suffix(self, path: str, suffix: str, accepted: tuple[str, ...]) -> str:
-        """The chosen file name with `suffix` when it ends with none of `accepted` (a part of the suffix typed is
-        completed); "" when the completed name exists and the user does not want it replaced (the dialog asked about the
-        typed name only)."""
-        if path.lower().endswith(accepted):
+    def _save_path(self, title: str, start: str, filters: str, suffix: str, accepted: tuple[str, ...]) -> str:
+        """The file name chosen in a save dialog, with `suffix` when it ends with none of `accepted` (a part of the suffix
+        typed is completed); "" when the dialog is cancelled, or when the completed name exists and the user does not want
+        it replaced (the dialog asked about the typed name only)."""
+        path, _ = QFileDialog.getSaveFileName(self, title, start, filters)
+        if not path or path.lower().endswith(accepted):
             return path
         head = next((suffix[:i] for i in range(len(suffix), 0, -1) if path.lower().endswith(suffix[:i])), "")
         full = path + suffix[len(head):]
@@ -803,11 +786,8 @@ class MainWindow(QMainWindow):
                 return None
         elif self.is_modified() and not self.save_project():
             return None
-        p, _ = QFileDialog.getSaveFileName(self, i18n.tr("Pack for Another Computer"), str(self._beside_project(PACK_SUFFIX)),
-                                           "ZIP (*.zip)")
-        if not p:
-            return None
-        p = self._with_suffix(p, PACK_SUFFIX, (".zip",))      # `feab run` takes a ZIP by its extension
+        p = self._save_path(i18n.tr("Pack for Another Computer"), str(self._beside_project(PACK_SUFFIX)), "ZIP (*.zip)",
+                            PACK_SUFFIX, (".zip",))      # `feab run` takes a ZIP by its extension
         if not p:
             return None
         out: dict = {}
@@ -822,11 +802,8 @@ class MainWindow(QMainWindow):
     def save_results_dialog(self) -> dict | None:
         """The up-to-date results in one results file (command save_results)."""
         from feab.app.results_file import SUFFIX
-        start = self._beside_project(SUFFIX)
-        p, _ = QFileDialog.getSaveFileName(self, i18n.tr("Save Results"), str(start or ""), f"FEAB results (*{SUFFIX})")
-        if not p:
-            return None
-        p = self._with_suffix(p, SUFFIX, (SUFFIX,))
+        p = self._save_path(i18n.tr("Save Results"), str(self._beside_project(SUFFIX) or ""), f"FEAB results (*{SUFFIX})",
+                            SUFFIX, (SUFFIX,))
         if not p:
             return None
         out: dict = {}
@@ -933,11 +910,8 @@ class MainWindow(QMainWindow):
         return self._saved(self._run_cmd(lambda: self.session.run("save"), i18n.tr("Saved")))
 
     def save_as_dialog(self) -> bool:
-        p, _ = QFileDialog.getSaveFileName(self, i18n.tr("Save FEAB Project"),
-                                           "" if self._in_workdir() else str(self.session.path or ""), "FEAB (*.feab.json)")
-        if not p:
-            return False
-        p = self._with_suffix(p, ".feab.json", (".json",))
+        p = self._save_path(i18n.tr("Save FEAB Project"), "" if self._in_workdir() else str(self.session.path or ""),
+                            "FEAB (*.feab.json)", ".feab.json", (".json",))
         if not p:
             return False
         return self._saved(self._run_cmd(lambda: self.session.run("save", path=p), i18n.tr("Saved {path}", path=p)))
@@ -997,31 +971,27 @@ class MainWindow(QMainWindow):
 
     def _build_menu(self) -> None:
         m = self.menuBar().addMenu("&File")
-        for text, key, slot in (("&New", "Ctrl+N", self.new_project), ("&Open...", "Ctrl+O", self.open_dialog)):
-            act = QAction(text, self)
-            act.setShortcut(QKeySequence(key))
-            act.triggered.connect(lambda _=False, f=slot: f())
-            m.addAction(act)
-            self._busy_actions.append(act)
-        self.menu_recent = m.addMenu("Open &Recent")
-        self._busy_menus += [self.menu_recent, self.menu_add]
-        m.addSeparator()
-        for text, key, slot in (("&Save", "Ctrl+S", self.save_project), ("Save &As...", "Ctrl+Shift+S", self.save_as_dialog),
-                                ("&Import STEP...", "", self.import_step_dialog),
-                                ("Replace &Geometry (STEP)...", "", self.replace_geometry_dialog)):
+
+        def file_action(text: str, slot: Callable[[], Any], key: str = "") -> None:
             act = QAction(text, self)
             if key:
                 act.setShortcut(QKeySequence(key))
             act.triggered.connect(lambda _=False, f=slot: f())
             m.addAction(act)
             self._busy_actions.append(act)
+        file_action("&New", self.new_project, "Ctrl+N")
+        file_action("&Open...", self.open_dialog, "Ctrl+O")
+        self.menu_recent = m.addMenu("Open &Recent")
+        self._busy_menus += [self.menu_recent, self.menu_add]
         m.addSeparator()
-        for text, slot in (("&Pack for Another Computer...", self.pack_project_dialog),
-                           ("Save Res&ults...", self.save_results_dialog), ("&Load Results...", self.load_results_dialog)):
-            act = QAction(text, self)
-            act.triggered.connect(lambda _=False, f=slot: f())
-            m.addAction(act)
-            self._busy_actions.append(act)
+        file_action("&Save", self.save_project, "Ctrl+S")
+        file_action("Save &As...", self.save_as_dialog, "Ctrl+Shift+S")
+        file_action("&Import STEP...", self.import_step_dialog)
+        file_action("Replace &Geometry (STEP)...", self.replace_geometry_dialog)
+        m.addSeparator()
+        file_action("&Pack for Another Computer...", self.pack_project_dialog)
+        file_action("Save Res&ults...", self.save_results_dialog)
+        file_action("&Load Results...", self.load_results_dialog)
         m.addSeparator()
         m.addAction(i18n.tr("Start page"), self.show_start)
         m.addSeparator()
@@ -1105,7 +1075,7 @@ class MainWindow(QMainWindow):
                                         "parametric_study", "export_calculix", "import_calculix")}[title]
         menu = tools.addMenu("&" + title.replace("&", "&&"))
         for cmd in (*own, *(x.command for x in modules.tools().values() if x.menu == title)):
-            menu.addAction(i18n.tr(self._tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
+            menu.addAction(i18n.tr(tool_title(cmd)), lambda c=cmd: self.open_tool_dialog(c))
         return menu
 
     def open_modules(self) -> None:
@@ -1113,15 +1083,17 @@ class MainWindow(QMainWindow):
         from feab.ui.modules_dialog import ModulesDialog
         ModulesDialog(self).exec()
 
-    def open_tool_help(self, cmd: str = "") -> None:
-        """The help window of the tools (menu Help > Tools...)."""
-        from feab.ui.tools_dialog import ToolHelpDialog
-        dlg = ToolHelpDialog(self, cmd)
+    def _open_window(self, dlg: QWidget) -> None:
+        """Show a tool, help or calculator window of its own (deleted on close, listed in _open_windows while open)."""
         dlg.setWindowFlag(Qt.WindowType.Window, True)
         dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self._open_windows.append(dlg)
         dlg.destroyed.connect(lambda _obj=None, w=dlg: self._open_windows.remove(w) if w in self._open_windows else None)
         dlg.show()
+
+    def open_tool_help(self, cmd: str = "") -> None:
+        """The help window of the tools (menu Help > Tools...)."""
+        self._open_window(ToolHelpDialog(self, cmd))
 
     def open_user_guide(self, chapter: str = "", methods: bool = False) -> bool:
         """Open the user guide (docs/guide/<language>/, or the methods docs/methods) in the program of the system; the
@@ -1353,11 +1325,6 @@ class MainWindow(QMainWindow):
         if self._job is not None:
             self._job.cancel()
 
-    @property
-    def _thread(self):
-        """The running job (None when idle); kept for scripts that wait for the end of a mesh or a solve."""
-        return self._job
-
     def wait_idle(self, timeout_ms: int = 60_000) -> None:
         """Block (processing events) until the running job ends (used by automated tests)."""
         if self._job is not None:
@@ -1373,11 +1340,8 @@ class MainWindow(QMainWindow):
         """What can be used now. A job locks everything that changes the project (the tree, the inspector, the toolbar, the file
         menu, the probe and export of results); the display of a result (field, case, legend, view) stays usable."""
         busy = self._job is not None
-        for w in (*self._busy_widgets, self.tree, self.inspector):
-            w.setEnabled(not busy)
-        for a in self._busy_actions:
-            a.setEnabled(not busy)
-        for w in (*self._busy_menus, self.schematic, self.start_page, *self._project_windows()):
+        for w in (*self._busy_widgets, self.tree, self.inspector, *self._busy_actions, *self._busy_menus, self.schematic,
+                  self.start_page, *self._project_windows(), self.act_shot, self.act_anim):
             w.setEnabled(not busy)
         self.btn_pick_sel.setEnabled(not busy and self._any_picked())
         self.btn_probe.setEnabled(not busy and self._live)
@@ -1385,11 +1349,8 @@ class MainWindow(QMainWindow):
             self.btn_probe.setChecked(False)
         for a in (self.act_csv, self.act_vtu):
             a.setEnabled(not busy and self._live)
-        self.act_shot.setEnabled(not busy)
-        self.act_anim.setEnabled(not busy)
-        if hasattr(self, "act_undo"):
-            self.act_undo.setEnabled(not busy and bool(self._undo_stack))
-            self.act_redo.setEnabled(not busy and bool(self._redo_stack))
+        self.act_undo.setEnabled(not busy and bool(self._undo_stack))
+        self.act_redo.setEnabled(not busy and bool(self._redo_stack))
         has_view = self._shown is not None and bool(self._shown["view"].cases) and self._shown["view"].kind != "none"
         if "probe_point" in self.ribbon.buttons:
             self._update_ribbon()
@@ -1397,7 +1358,6 @@ class MainWindow(QMainWindow):
             w.setEnabled(has_view)
         for w in (self.spn_lo, self.spn_hi):
             w.setEnabled(has_view and not self.chk_auto.isChecked())
-        self.cmb_color.setEnabled(True)
 
     def _run_cmd(self, fn: Callable[[], Any], ok_msg: str = "") -> bool:
         try:
@@ -1466,15 +1426,12 @@ class MainWindow(QMainWindow):
                 sel = self._project().selection(key)
                 self._highlight = selection_faces(mesh, sel) if (sel.faces or not (sel.edges or sel.points)) else []
                 self._hl_curves, self._hl_points = list(sel.edges), list(sel.points)
-                self.viewer.scene.highlight_faces(self._highlight)
-                self.viewer.scene.highlight_curves(self._hl_curves)
-                self.viewer.scene.highlight_vertices(self._hl_points)
+                self._show_highlight()
                 self.viewer.render()
         self.inspector.show_item(kind, key)
 
     def _clear_inspector(self) -> None:
         self.inspector.forget()
-        self.inspector.current = None
 
     def _on_edit_requested(self, kind: str, key: Any) -> None:
         self.inspector.show_item(kind, key)
@@ -1995,6 +1952,16 @@ class MainWindow(QMainWindow):
     def _any_picked(self) -> bool:
         return bool(self._picked or self._picked_edges or self._picked_points)
 
+    @staticmethod
+    def _toggle(lst: list[int], item: int, shift: bool) -> None:
+        """A click picks `item` alone; Shift adds it, or takes it away when it is picked already."""
+        if not shift:
+            lst[:] = [item]
+        elif item in lst:
+            lst.remove(item)
+        else:
+            lst.append(item)
+
     def _show_highlight(self) -> None:
         sc = self.viewer.scene
         sc.highlight_faces(self._highlight)
@@ -2021,14 +1988,7 @@ class MainWindow(QMainWindow):
     def _on_item_picked(self, mode: str, item: int, shift: bool) -> None:
         """A geometry curve (mode 'edge') or point ('point') was clicked: the list of that mode, the marks in the view, the line
         under the view, the open selection form."""
-        lst = self._picked_edges if mode == "edge" else self._picked_points
-        if shift:
-            if item in lst:
-                lst.remove(item)
-            else:
-                lst.append(item)
-        else:
-            lst[:] = [item]
+        self._toggle(self._picked_edges if mode == "edge" else self._picked_points, item, shift)
         self._hl_curves, self._hl_points = list(self._picked_edges), list(self._picked_points)
         self._show_highlight()
         self.viewer.render()
@@ -2047,13 +2007,7 @@ class MainWindow(QMainWindow):
         self.btn_pick_sel.setEnabled(self._any_picked() and self._job is None)
 
     def _on_face_picked(self, face_id: int, part: str, shift: bool) -> None:
-        if shift:
-            if face_id in self._picked:
-                self._picked.remove(face_id)
-            else:
-                self._picked.append(face_id)
-        else:
-            self._picked = [face_id]
+        self._toggle(self._picked, face_id, shift)
         self._highlight = list(self._picked)
         self._hl_curves, self._hl_points = list(self._picked_edges), list(self._picked_points)
         self._show_highlight()
@@ -2143,9 +2097,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(i18n.tr("Solve the analysis first"), 4000)
             return None
         if not path:
-            path, _ = QFileDialog.getSaveFileName(self, i18n.tr("Export results ({fmt})", fmt=fmt.upper()), self._default_path(f".{fmt}"),
-                                                  f"{fmt.upper()} (*.{fmt})")
-            path = self._with_suffix(path, f".{fmt}", (f".{fmt}",)) if path else ""     # the command takes .csv / .vtu only
+            path = self._save_path(i18n.tr("Export results ({fmt})", fmt=fmt.upper()), self._default_path(f".{fmt}"),
+                                   f"{fmt.upper()} (*.{fmt})", f".{fmt}", (f".{fmt}",))     # the command takes .csv / .vtu only
             if not path:
                 return None
         out: dict = {}
@@ -2153,11 +2106,6 @@ class MainWindow(QMainWindow):
                              i18n.tr("Exported {path}", path=path)):
             return None
         return out
-
-    @staticmethod
-    def _tool_title(cmd: str) -> str:
-        from feab.ui.tools_dialog import tool_title
-        return tool_title(cmd)
 
     def undo(self) -> bool:
         if self._job is not None or not self._undo_stack:
@@ -2193,15 +2141,10 @@ class MainWindow(QMainWindow):
             from feab.ui.editors import LayupEditorDialog
             dlg = LayupEditorDialog(self.session, parent=self)
         else:
-            from feab.ui.tools_dialog import CommandRunnerDialog
             dlg = CommandRunnerDialog(self.session, cmd, self._current_analysis_name(), parent=self, runner=self._run_tool)
-        dlg.setWindowFlag(Qt.WindowType.Window, True)
-        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         dlg.executed.connect(lambda _c: self.refresh_all())
         dlg.setProperty("project", True)
-        self._open_windows.append(dlg)
-        dlg.destroyed.connect(lambda _obj=None, w=dlg: self._open_windows.remove(w) if w in self._open_windows else None)
-        dlg.show()
+        self._open_window(dlg)
 
     def _project_windows(self) -> list[QWidget]:
         """The open windows that read or change the project (tools, table editors), not the help and the calculators."""
@@ -2218,20 +2161,15 @@ class MainWindow(QMainWindow):
         def _after(res: JobResult) -> None:
             done(res.value, i18n.tr("cancelled") if res.cancelled else res.error)
             self.refresh_all()                             # the tool may have changed the meshes and the results
-        title = i18n.tr(self._tool_title(cmd))
+        title = i18n.tr(tool_title(cmd))
         return self._start_job(Job.call(self.session, "tool", title, cmd, self, **args), _after)
 
     # -------------------------------------------------------------------------------- calculators
     def open_calculator_form(self) -> None:
         if self._calcs is None:
             self._calcs = self.session.run("calculator_kinds")
-        dlg = CalculatorDialog(self.session, self._calcs, parent=self, theme_name=self._theme,
-                               icon_px=theme.ICON_SIZES[self._icon_size])
-        dlg.setWindowFlag(Qt.WindowType.Window, True)
-        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
-        self._open_windows.append(dlg)
-        dlg.destroyed.connect(lambda _obj=None, w=dlg: self._open_windows.remove(w) if w in self._open_windows else None)
-        dlg.show()
+        self._open_window(CalculatorDialog(self.session, self._calcs, parent=self, theme_name=self._theme,
+                                           icon_px=theme.ICON_SIZES[self._icon_size]))
 
     def closeEvent(self, event) -> None:
         job = self._job

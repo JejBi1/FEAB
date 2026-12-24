@@ -836,6 +836,7 @@ def build(project: Project, mesh: Mesh, analysis: Analysis, physics: str = "stru
     for lab, dofs in ctx.reaction_dofs.items():             # supports by equations (local axes, rigid faces): their tied DOFs
         sup[lab] = np.union1d(sup.get(lab, np.zeros(0, np.int64)), np.fromiter(dofs, np.int64)).astype(np.int64)
     from feab.kernel import integrate
+    from feab.kernel.temperature import given
     names = [c.name for c in cases] or ["(no load)"]
     info = {"physics": physics, "type": analysis.type, "settings": dict(settings or {}), "mesh": mesh.summary(),
             "materials": [m.name for m in mats],
@@ -977,6 +978,7 @@ def _add_shell_heat(ctx: Context, mats: list, mat_of_part: np.ndarray, Ctab: np.
     """The thin parts of a heat analysis -> `hshell_*`: faces, conductivity tensor times thickness [mW/K] (a layup: the sum
     over its plies, k along and k2 across the fibre), rho cp t [mW s/(mm^2 K)] and thickness."""
     from feab.kernel import integrate
+    from feab.kernel.temperature import given
     s, project = ctx.shells, ctx.project
     kt, cap = np.zeros((len(s.tris), 3, 3)), np.zeros(len(s.tris))
     X = ctx.mesh.nodes[s.tris[:, :3]]
@@ -1023,10 +1025,6 @@ def _add_shell_heat(ctx: Context, mats: list, mat_of_part: np.ndarray, Ctab: np.
     info["shells"] = {"thickness_mm": {ctx.mesh.part_names[i]: float(s.t[s.part == i][0]) for i in np.unique(s.part)},
                       "area_mm2": integrate.face_area(ctx.mesh.nodes, s.tris), "elements": int(len(s.tris)),
                       "model": "one temperature through the thickness, conduction in the surface"}
-
-
-def given(table, name: str) -> bool:
-    return any(getattr(r, name) is not None for r in table or ())
 
 
 def _temperature_tables(ctx: Context | None, mats: list, arrays: dict, info: dict, Ctab: np.ndarray | None = None,

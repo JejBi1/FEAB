@@ -12,6 +12,7 @@ import pytest
 from feab.analytic import fasteners as fs
 from feab.app.session import CommandError, Session
 from feab.model import Analysis, Box, LoadCase, Project, Selection, load_feature
+from tests.helpers import use_mesh
 from tests.test_fe_bolt import two_plates
 
 F_V, F_A, F_Q = 10000.0, 4000.0, 500.0
@@ -29,23 +30,21 @@ def project(F_A=F_A, F_Q=F_Q, F_V=F_V) -> Project:
     bolt = load_feature({"kind": "bolt", "head": "Head", "nut": "Nut", "d": 10.0, "bolt_class": "8.8", "preload": F_V,
                          "name": "M10"})
     case = LoadCase("Tension", [load_feature({"kind": "force", "selection": "Top", "F": [F_Q, 0.0, F_A]})])
-    a = Analysis("S", supports=sup, cases=[case])
-    if hasattr(a, "connections"):
-        a.connections = [bolt]
-    else:                                                     # older model: the bolt sits with the supports
-        a.supports.append(bolt)
-    p.analyses = [a]
+    p.analyses = [Analysis("S", supports=sup, connections=[bolt], cases=[case])]
     return p
+
+
+def bolted_session(p, workdir):
+    """Session of the project p on the two plates of tests/test_fe_bolt.py (mesh injected)."""
+    s = Session(p, workdir=workdir, in_process=True)
+    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 40, 40, 20]])
+    use_mesh(s, two_plates())
+    return s
 
 
 @pytest.fixture(scope="module")
 def session(tmp_path_factory):
-    s = Session(project(), workdir=tmp_path_factory.mktemp("assess"), in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 40, 40, 20]])
-    m = two_plates()
-    m.key = s._mesh_key()
-    s._mesh = m
-    return s
+    return bolted_session(project(), tmp_path_factory.mktemp("assess"))
 
 
 @pytest.fixture(scope="module")
@@ -137,15 +136,8 @@ def test_clear_messages(session):
 
 def test_without_bolts_the_message_names_the_analysis(tmp_path):
     p = project()
-    a = p.analyses[0]
-    if hasattr(a, "connections"):
-        a.connections = []
-    a.supports = [x for x in a.supports if x.KIND != "bolt"]
-    s = Session(p, workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 40, 40, 20]])
-    m = two_plates()
-    m.key = s._mesh_key()
-    s._mesh = m
+    p.analyses[0].connections = []
+    s = bolted_session(p, tmp_path)
     with pytest.raises(CommandError, match="no FE bolt results"):
         s.run("assess_bolts", analysis="S")
 
@@ -156,19 +148,11 @@ def test_the_command_is_listed_for_mcp():
 
 
 def test_a_temperature_case_without_f_a_uses_the_fe_bolt_force(tmp_path):
-    from feab.model.schema import REGISTRY
-    if "alpha" not in REGISTRY["bolt"].__dataclass_fields__:
-        pytest.skip("the FE bolt has no thermal expansion")
     p = project()
     a = p.analyses[0]
     a.cases.append(LoadCase("Hot", [load_feature({"kind": "uniform_temperature", "T": 70.0})]))
-    bolt = next(f for f in [*a.supports, *getattr(a, "connections", [])] if f.KIND == "bolt")
-    bolt.alpha = 2.4e-5                                       # expands more than the steel plates: preload loss
-    s = Session(p, workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 40, 40, 20]])
-    m = two_plates()
-    m.key = s._mesh_key()
-    s._mesh = m
+    a.connections[0].alpha = 2.4e-5                           # expands more than the steel plates: preload loss
+    s = bolted_session(p, tmp_path)
     c = s.run("assess_bolts", analysis="S", cases="Hot")["bolts"]["M10"]["cases"]["Hot"]
     fe, rows = c["fe"], {r["key"]: r for r in c["result"]["checks"]}
     assert abs(fe["F_A"]) < 1e-6 * F_V and fe["F_SA"] < -0.1 * F_V      # no external load, the bolt force falls

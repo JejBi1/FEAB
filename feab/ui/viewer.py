@@ -16,12 +16,7 @@ from PySide6.QtCore import QEvent, QPoint, Qt, Signal  # noqa: E402
 from PySide6.QtGui import QGuiApplication  # noqa: E402
 from PySide6.QtWidgets import QVBoxLayout, QWidget  # noqa: E402
 from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray, vtk_to_numpy  # noqa: E402
-from vtkmodules.vtkCommonCore import vtkDoubleArray, vtkPoints  # noqa: E402
-
-try:  # vtkLookupTable lives in vtkCommonCore (VTK >= 9.0; vtkRenderingCore re-exported it in older builds)
-    from vtkmodules.vtkCommonCore import vtkLookupTable  # noqa: E402
-except ImportError:  # pragma: no cover
-    from vtkmodules.vtkRenderingCore import vtkLookupTable  # noqa: E402
+from vtkmodules.vtkCommonCore import vtkDoubleArray, vtkLookupTable, vtkPoints  # noqa: E402
 from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPlane, vtkPolyData  # noqa: E402
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera  # noqa: F402
 from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget  # noqa: F402
@@ -69,6 +64,9 @@ def _vtk_points(coords: np.ndarray) -> vtkPoints:
     c = np.asarray(coords, dtype=np.float64).reshape(-1, 3)
     pts.SetData(numpy_to_vtk(np.ascontiguousarray(c if len(c) else np.zeros((0, 3), np.float64)), deep=True))
     return pts
+
+
+cell_array, vtk_points = _cells, _vtk_points   # public names: the report draws its overlays with them
 
 
 def _palette(count: int) -> np.ndarray:
@@ -157,8 +155,6 @@ class VtkScene:
     def __init__(self) -> None:
         self.renderer = vtkRenderer()
         self.renderer.GradientBackgroundOn()
-        self.renderer.SetBackground(0.118, 0.133, 0.165)
-        self.renderer.SetBackground2(0.169, 0.192, 0.235)
 
         self.lut = vtkLookupTable()
         _fill_lut(self.lut, DEFAULT_COLORMAP, 256)
@@ -206,39 +202,14 @@ class VtkScene:
         self.renderer.AddObserver("StartEvent", lambda *_: self._fit_legend())
 
         self._pts = vtkPoints()
-        self._surf_pd, self._edge_pd, self._hl_pd, self._frame_pd = vtkPolyData(), vtkPolyData(), vtkPolyData(), vtkPolyData()
-        for pd in (self._surf_pd, self._edge_pd, self._hl_pd):
-            pd.SetPoints(self._pts)
-
-        self._surf_map, self._edge_map, self._hl_map, self._frame_map = (
-            vtkPolyDataMapper(), vtkPolyDataMapper(), vtkPolyDataMapper(), vtkPolyDataMapper()
-        )
-        self._surf_map.SetInputData(self._surf_pd)
-        self._edge_map.SetInputData(self._edge_pd)
-        self._edge_map.SetResolveCoincidentTopologyToPolygonOffset()
-        self._edge_map.SetRelativeCoincidentTopologyPolygonOffsetParameters(-0.5, -0.5)
-        self._hl_map.SetInputData(self._hl_pd)
-        self._hl_map.SetResolveCoincidentTopologyToPolygonOffset()
-        self._hl_map.SetRelativeCoincidentTopologyPolygonOffsetParameters(-1.0, -1.0)
-        self._frame_map.SetInputData(self._frame_pd)
-
-        self.surf_actor = self._add_actor(self._surf_map)
-        self.edge_actor = self._add_actor(self._edge_map, color=(0.14, 0.16, 0.20), line_width=1.0, opacity=0.35)  # soft lines
-        self.hl_actor = self._add_actor(self._hl_map, color=(1.0, 0.72, 0.15), opacity=0.55)
-        self.frame_actor = self._add_actor(self._frame_map, color=(0.35, 0.78, 0.98), line_width=3.0)
-
+        self._surf_pd, self._surf_map, self.surf_actor = self._layer(shared=True)
+        self._edge_pd, self._edge_map, self.edge_actor = self._layer(shared=True, offset=-0.5, color=(0.14, 0.16, 0.20),
+                                                                     line_width=1.0, opacity=0.35)          # soft lines
+        self._hl_pd, self._hl_map, self.hl_actor = self._layer(shared=True, offset=-1.0, color=(1.0, 0.72, 0.15), opacity=0.55)
+        self._frame_pd, self._frame_map, self.frame_actor = self._layer(color=(0.35, 0.78, 0.98), line_width=3.0)
         # picked geometry curves and points (edge and point selections), drawn on the shared surface points
-        self._chl_pd, self._vhl_pd = vtkPolyData(), vtkPolyData()
-        self._chl_map, self._vhl_map = vtkPolyDataMapper(), vtkPolyDataMapper()
-        for pd, mp in ((self._chl_pd, self._chl_map), (self._vhl_pd, self._vhl_map)):
-            pd.SetPoints(self._pts)
-            mp.SetInputData(pd)
-            mp.SetResolveCoincidentTopologyToPolygonOffset()
-            mp.SetRelativeCoincidentTopologyPolygonOffsetParameters(-2.0, -2.0)
-        self.chl_actor = self._add_actor(self._chl_map, color=(1.0, 0.45, 0.1), line_width=5.0)
-        self.vhl_actor = self._add_actor(self._vhl_map, color=(1.0, 0.45, 0.1))
-        self.vhl_actor.GetProperty().SetPointSize(14.0)
-        self.vhl_actor.GetProperty().RenderPointsAsSpheresOn()
+        self._chl_pd, self._chl_map, self.chl_actor = self._layer(shared=True, offset=-2.0, color=(1.0, 0.45, 0.1), line_width=5.0)
+        self._vhl_pd, self._vhl_map, self.vhl_actor = self._layer(shared=True, offset=-2.0, point_size=14.0, color=(1.0, 0.45, 0.1))
 
         self.picker = vtkCellPicker()
         self.picker.SetTolerance(0.005)
@@ -261,35 +232,16 @@ class VtkScene:
         self._undef_src: np.ndarray | None = None         # the nodes the undeformed outline was made of
 
         # undeformed outline (the element perimeters of the surface on the undeformed nodes)
-        self._undef_pd = vtkPolyData()
-        self._undef_map = vtkPolyDataMapper()
-        self._undef_map.SetInputData(self._undef_pd)
-        self.undef_actor = self._add_actor(self._undef_map, color=(0.82, 0.84, 0.90), line_width=1.0, opacity=0.6)
+        self._undef_pd, self._undef_map, self.undef_actor = self._layer(color=(0.82, 0.84, 0.90), line_width=1.0, opacity=0.6)
         self.undef_actor.VisibilityOff()
-
         # min / max markers (points on the surface with a label each)
-        self._mm_pd = vtkPolyData()
-        self._mm_map = vtkPolyDataMapper()
-        self._mm_map.SetInputData(self._mm_pd)
-        self.mm_actor = self._add_actor(self._mm_map, color=(1.0, 1.0, 1.0))
-        self.mm_actor.GetProperty().SetPointSize(12.0)
-        self.mm_actor.GetProperty().RenderPointsAsSpheresOn()
+        self._mm_pd, self._mm_map, self.mm_actor = self._layer(point_size=12.0, color=(1.0, 1.0, 1.0))
         self.mm_actor.VisibilityOff()
         self._mm_labels = {"min": self._billboard(), "max": self._billboard()}
-
         # setup markers: coloured faces (shared nodes), arrows, points / lines, legend box
-        self._setup_pd, self._arrow_pd, self._extra_pd = vtkPolyData(), vtkPolyData(), vtkPolyData()
-        self._setup_pd.SetPoints(self._pts)
-        self._setup_map, self._arrow_map, self._extra_map = vtkPolyDataMapper(), vtkPolyDataMapper(), vtkPolyDataMapper()
-        for pd, mp in ((self._setup_pd, self._setup_map), (self._arrow_pd, self._arrow_map), (self._extra_pd, self._extra_map)):
-            mp.SetInputData(pd)
-        self._setup_map.SetResolveCoincidentTopologyToPolygonOffset()
-        self._setup_map.SetRelativeCoincidentTopologyPolygonOffsetParameters(-0.75, -0.75)
-        self.setup_actor = self._add_actor(self._setup_map)
-        self.arrow_actor = self._add_actor(self._arrow_map)
-        self.extra_actor = self._add_actor(self._extra_map, line_width=3.0)
-        self.extra_actor.GetProperty().SetPointSize(10.0)
-        self.extra_actor.GetProperty().RenderPointsAsSpheresOn()
+        self._setup_pd, self._setup_map, self.setup_actor = self._layer(shared=True, offset=-0.75)
+        self._arrow_pd, self._arrow_map, self.arrow_actor = self._layer()
+        self._extra_pd, self._extra_map, self.extra_actor = self._layer(point_size=10.0, line_width=3.0)
         self.setup_legend = vtkLegendBoxActor()
         self.setup_legend.GetPositionCoordinate().SetCoordinateSystemToNormalizedViewport()
         self.setup_legend.GetPosition2Coordinate().SetCoordinateSystemToNormalizedViewport()
@@ -306,12 +258,7 @@ class VtkScene:
         self.setup: list[dict] = []
 
         # probe marker and text overlays
-        self._probe_pd = vtkPolyData()
-        self._probe_map = vtkPolyDataMapper()
-        self._probe_map.SetInputData(self._probe_pd)
-        self.probe_actor = self._add_actor(self._probe_map, color=(1.0, 1.0, 1.0))
-        self.probe_actor.GetProperty().SetPointSize(14.0)
-        self.probe_actor.GetProperty().RenderPointsAsSpheresOn()
+        self._probe_pd, self._probe_map, self.probe_actor = self._layer(point_size=14.0, color=(1.0, 1.0, 1.0))
         self.probe_actor.VisibilityOff()
         self._clip_plane = vtkPlane()
         self._clipped_maps = (self._surf_map, self._edge_map, self._hl_map, self._frame_map, self._setup_map, self._arrow_map,
@@ -380,6 +327,23 @@ class VtkScene:
             prop.SetOpacity(opacity)
         self.renderer.AddActor(actor)
         return actor
+
+    def _layer(self, *, shared: bool = False, offset: float | None = None, point_size: float | None = None,
+               **style) -> tuple[vtkPolyData, vtkPolyDataMapper, vtkActor]:
+        """A poly data, its mapper and actor (`_add_actor` with `style`): on the surface points when `shared`, drawn in
+        front of coincident surface triangles by `offset`, points as spheres of `point_size` px."""
+        pd, mp = vtkPolyData(), vtkPolyDataMapper()
+        if shared:
+            pd.SetPoints(self._pts)
+        mp.SetInputData(pd)
+        if offset is not None:
+            mp.SetResolveCoincidentTopologyToPolygonOffset()
+            mp.SetRelativeCoincidentTopologyPolygonOffsetParameters(offset, offset)
+        actor = self._add_actor(mp, **style)
+        if point_size is not None:
+            actor.GetProperty().SetPointSize(point_size)
+            actor.GetProperty().RenderPointsAsSpheresOn()
+        return pd, mp, actor
 
     def _text(self, x: float, y: float, size: int, color, *, centered: bool = False, bold: bool = False, bg=None) -> vtkTextActor:
         t = vtkTextActor()

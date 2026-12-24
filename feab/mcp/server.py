@@ -73,17 +73,11 @@ WRITES_FILES = frozenset({"save", "save_results", "pack_project", "report", "par
 MAX_MESSAGE = 2000                             # characters of an error message (the end of a log is enough)
 
 
-def too_wide(folder: Path) -> str:
-    """`feab.app.session.too_wide`, imported when called (the server starts without the session and its imports)."""
-    from feab.app.session import too_wide as wide
-    return wide(folder)
-
-
 def allowed_dirs(extra=()) -> list[Path]:
     """The folders the tools write into besides the folder of the project and the work folder of the session: the folder
     the server was started in (not when it is `too_wide`: then a note on stderr), the folders given (--allow-dir) and those
     of FEAB_MCP_ALLOW_DIRS."""
-    from feab.app.session import plain_path
+    from feab.app.session import plain_path, too_wide
     env = [x for x in os.environ.get(ALLOW_DIRS_ENV, "").split(os.pathsep) if x.strip()]
     start = plain_path(Path.cwd())                      # \\?\C:\... as C:\...
     why = too_wide(start)

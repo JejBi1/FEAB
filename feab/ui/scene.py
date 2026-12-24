@@ -103,19 +103,6 @@ def frame_lines(frame, res=None, case: int = 0, scale: float = 0.0) -> dict:
     return {"points": pts, "segments": segs, "values": None, "field": ""}
 
 
-def extract_fields(res, n_nodes: int) -> dict:
-    """Uniformly expose cases, scalar field getters (n_nodes,), and displacement getters across all FEAB result types.
-
-    Built on `feab.app.results_api.describe`; the getters give the last output time of a time result. Besides the original
-    keys: `view` (the `ResultView`: getters with the output step), `times` (output times or None) and `animation`
-    (mode | time | static | pulse | None)."""
-    from feab.app.results_api import describe
-    view = describe(res, n_nodes)
-    disp = (lambda k: view.displacement(k, -1)) if view.disp is not None else (lambda _k: None)
-    return {"cases": list(view.cases), "fields": {nm: (lambda k, nm=nm: view.field(nm, k, -1)) for nm in view.fields},
-            "disp": disp, "default_field": view.default_field, "view": view, "times": view.times, "animation": view.animation}
-
-
 def auto_scale(nodes: np.ndarray, disp: np.ndarray | None) -> float:
     """Deformation scale factor so max displacement is 10 % of the model bounding-box diagonal."""
     if disp is None or not len(nodes) or not len(disp):

@@ -19,9 +19,6 @@ import numpy as np
 from feab.kernel.elements import tet10_N, tri6_dN, tri6_N
 from feab.mesh.transfer import Locator
 
-QUANTITIES = ("displacement", "acceleration", "von_mises", "stress")
-DEFAULT_QUANTITIES = ("displacement", "acceleration", "von_mises")
-LOCATIONS = ("interpolate", "node")
 AUTO_TOL = 0.05            # automatic tolerance: 5 % of the size of the element next to the point
 STRESS = ("xx", "yy", "zz", "xy", "xz", "yz")
 XYZ = ("x", "y", "z")
@@ -120,24 +117,18 @@ def locate(nodes: np.ndarray, tets: np.ndarray, point, location: str = "interpol
     meta = {"name": name, "point": [float(x) for x in p], "location": location, "tolerance_mm": tol}
     moved = float(tr.distance[0])                                # just outside: onto the nearest element
     inside = bool(tr.inside[0]) or moved <= tol
-    if location == "node":
-        if not inside and d_near > tol:
-            raise ProbeError(f"probe {name!r}: the point {meta['point']} is outside the mesh (nearest node {d_near:.4g} mm away, "
-                             f"tolerance {tol:.4g} mm)")
-        meta.update(method="node", node=near, distance_mm=d_near)
-        return np.array([near]), np.array([1.0]), meta
-    if inside:
-        w = tet10_N(*best_xi)
+    if inside and location != "node":
         meta.update(method="interpolated", element=best, local=[float(x) for x in best_xi])
         if moved > 0:
             meta.update(moved_onto_mesh_mm=moved)
-        return tets[best].copy(), w, meta
-    if d_near <= tol:
-        meta.update(method="node", node=near, distance_mm=d_near,
-                    note="the point is not inside an element: the nearest node is used")
-        return np.array([near]), np.array([1.0]), meta
-    raise ProbeError(f"probe {name!r}: the point {meta['point']} is outside the mesh (nearest node {d_near:.4g} mm away, "
-                     f"tolerance {tol:.4g} mm)")
+        return tets[best].copy(), tet10_N(*best_xi), meta
+    if not inside and d_near > tol:
+        raise ProbeError(f"probe {name!r}: the point {meta['point']} is outside the mesh (nearest node {d_near:.4g} mm away, "
+                         f"tolerance {tol:.4g} mm)")
+    meta.update(method="node", node=near, distance_mm=d_near)
+    if location != "node":
+        meta["note"] = "the point is not inside an element: the nearest node is used"
+    return np.array([near]), np.array([1.0]), meta
 
 
 # ----------------------------------------------------------------------------------------------------- operator
@@ -257,9 +248,8 @@ AXIS_NAMES = {"harmonic": "frequency_Hz", "random": "frequency_Hz", "transient":
 def trapz_weights(f: np.ndarray) -> np.ndarray:
     """Weights of the trapezoidal integral over the points f (the analyses integrate with the same weights)."""
     w = np.zeros_like(f, dtype=float)
-    if len(f) > 1:
-        w[1:] += 0.5 * np.diff(f)
-        w[:-1] += 0.5 * np.diff(f)
+    w[1:] += 0.5 * np.diff(f)
+    w[:-1] += 0.5 * np.diff(f)
     return w
 
 

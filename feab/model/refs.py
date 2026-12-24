@@ -6,11 +6,10 @@ from __future__ import annotations
 import dataclasses as dc
 
 SELECTION_FIELDS = ("selection", "head", "nut", "slave", "master")       # one selection name (also every `*_selection`)
-SELECTION_LIST_FIELDS = ("selections",)
-CASE_FIELDS = ("case", "load_case", "preload_case")                       # a load case (of this analysis or of the source)
-PART_FIELDS = ("part",)
-PART_LIST_FIELDS = ("parts",)
-CSYS_FIELDS = ("csys", "orientation")                                    # a coordinate system
+# field name -> what it names (a load case: of this analysis or of the source; csys, orientation: a coordinate system)
+ROLES = {"selections": "selections", "case": "case", "load_case": "case", "preload_case": "case", "source": "analysis",
+         "material": "material", "part": "part", "parts": "parts", "node": "node", "member": "member", "members": "members",
+         "csys": "csys", "orientation": "csys"}
 
 
 def field_role(name: str) -> str:
@@ -18,12 +17,7 @@ def field_role(name: str) -> str:
     node, member, members, csys or '' (a plain value)."""
     if name in SELECTION_FIELDS or name.endswith("_selection"):
         return "selection"
-    for role, names in (("selections", SELECTION_LIST_FIELDS), ("case", CASE_FIELDS), ("analysis", ("source",)),
-                        ("material", ("material",)), ("part", PART_FIELDS), ("parts", PART_LIST_FIELDS),
-                        ("node", ("node",)), ("member", ("member",)), ("members", ("members",)), ("csys", CSYS_FIELDS)):
-        if name in names:
-            return role
-    return ""
+    return ROLES.get(name, "")
 
 
 def selection_names(f, edges: bool = True) -> list[str]:

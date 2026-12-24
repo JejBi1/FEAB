@@ -13,6 +13,14 @@ from feab.ui.calc_draw import (
     text as _t, turn as _turn, wall_line as _wall)
 
 
+def _radial(cx, cy, r, a_deg, ln, grow, col, w, hl, hw, out=False) -> str:
+    """An arrow along the radius at a_deg (counter-clockwise on screen) between r and r + ln, pointing in (out=True:
+    out), growing from r."""
+    ca, sa = math.cos(math.radians(a_deg)), -math.sin(math.radians(a_deg))
+    x0, y0, x1, y1 = cx + r * ca, cy + r * sa, cx + (r + ln) * ca, cy + (r + ln) * sa
+    return _grow(grow, x0, y0, _arrow(x0, y0, x1, y1, col, w, hl, hw) if out else _arrow(x1, y1, x0, y0, col, w, hl, hw))
+
+
 def bonded_lap(c: _C) -> str:
     xa, xb, xc, xd = 28.0, 250.0, 150.0, 372.0    # upper adherend xa..xb, lower xc..xd, overlap xc..xb
     yu, t, ta = 44.0, 12.0, 5.0
@@ -71,13 +79,8 @@ def press_fit(c: _C) -> str:
     shaft_x = _circle(px_, py_, rf, c.fg, c.acc, 1.6, fop=c.soft, extra=NSS)
     out.append(_scale(lambda t: (1 - 0.02 * pp(t),) * 2, px_, py_, shaft_x))
     out.append(_circle(px_, py_, rf - 3.5, c.mut, w=0.9, dash="3,3"))
-    arr = ""
-    for k in range(8):
-        a = math.radians(22.5 + 45 * k)
-        x1, y1 = px_ + (rf + 1) * math.cos(a), py_ - (rf + 1) * math.sin(a)
-        x2, y2 = px_ + (rf + 16) * math.cos(a), py_ - (rf + 16) * math.sin(a)
-        arr += _grow(lambda t: 0.02 + 0.98 * pp(t), x1, y1, _arrow(x1, y1, x2, y2, c.load, 1.6, 6, 2.8))
-    out.append(arr)
+    out.append("".join(_radial(px_, py_, rf + 1, 22.5 + 45 * k, 15, lambda t: 0.02 + 0.98 * pp(t), c.load, 1.6, 6, 2.8,
+                               out=True) for k in range(8)))
     out.append(_t(px_ + 30, py_ - 34, "p", c.load, 13, "start"))
     out.append(_t(px_ - 7, py_ + 5, "U", c.mut, 12))
     out.append(_t(px_ + ro - 2, py_ + ro + 2, "D", c.mut, 12, "start"))
@@ -318,14 +321,8 @@ def clevis_pin(c: _C) -> str:
     out.append(_move(lambda t: (0.0, 2.0 * env(t)), eye_f))
     out.append(_circle(ex, ey, 13.5, c.fg, c.acc, 1.6, fop=c.soft + 0.06))
     out.append(_line(ex - 4, ey, ex + 4, ey, c.mut, 1.0) + _line(ex, ey - 4, ex, ey + 4, c.mut, 1.0))
-    arr = ""
-    for a in (30, 55, 90, 125, 150):
-        ar = math.radians(a)
-        ln = 13.0 * math.sin(ar) ** 1.5
-        x2, y2 = ex + 14 * math.cos(ar), ey - 14 * math.sin(ar)
-        x1, y1 = ex + (14 + ln) * math.cos(ar), ey - (14 + ln) * math.sin(ar)
-        arr += _grow(lambda t: 0.03 + 0.97 * env(t), x2, y2, _arrow(x1, y1, x2, y2, c.load, 1.4, 5, 2.4))
-    out.append(arr)
+    out.append("".join(_radial(ex, ey, 14, a, 13.0 * math.sin(math.radians(a)) ** 1.5, lambda t: 0.03 + 0.97 * env(t),
+                               c.load, 1.4, 5, 2.4) for a in (30, 55, 90, 125, 150)))
     out.append(_t(ex + re + 4, ey - 26, "p", c.load, 13, "start"))
     return "".join(out)
 
@@ -592,14 +589,9 @@ def rolling_bearing(c: _C) -> str:
     # radial load on the shaft, the load zone: the reaction of the housing spread over the lower balls
     out.append(_move(lambda t: (0.0, -8 * (1 - env(t))), _arrow(cx, cy - 20, cx, cy + 16, c.load, 2.4)))
     out.append(_t(cx + 6, cy - 6, "F_r", c.load, 12, "start"))
-    arr = ""
-    for a in (-60, -40, -20, 0, 20, 40, 60):
-        ar = math.radians(90 + a)
-        ln = 16 * math.cos(math.radians(a)) ** 1.5
-        x2, y2 = cx + 65 * math.cos(ar), cy + 65 * math.sin(ar)
-        x1, y1 = cx + (65 + ln) * math.cos(ar), cy + (65 + ln) * math.sin(ar)
-        arr += _grow(lambda t: 0.03 + 0.97 * env(t), x2, y2, _arrow(x1, y1, x2, y2, c.acc, 1.4, 5, 2.4))
-    out.append(arr)
+    # -90 - a: the lower half (screen y points down)
+    out.append("".join(_radial(cx, cy, 65, -90 - a, 16 * math.cos(math.radians(a)) ** 1.5, lambda t: 0.03 + 0.97 * env(t),
+                               c.acc, 1.4, 5, 2.4) for a in (-60, -40, -20, 0, 20, 40, 60)))
     # section: rings with their grooves, the balls, the shaft; the axial load on the inner ring
     sx, w2 = 262.0, 13.0
 

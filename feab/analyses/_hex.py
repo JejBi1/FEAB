@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from feab.discrete import DiscreteModel
+from feab.kernel.constraints import rigid_motions
 from feab.post import EquilibriumError, equilibrium_tol, ModalResults, StaticResults
 
 
@@ -23,8 +24,9 @@ def is_hex(dm: DiscreteModel) -> bool:
     return "cells" in dm.arrays
 
 
-def _workdir(prefix: str) -> Path:
-    base = Path(os.environ.get("FEAB_CCX_WORKDIR") or tempfile.gettempdir())
+def _workdir(prefix: str, base: str | Path | None = None) -> Path:
+    """A new work folder of a CalculiX run under `base`, else FEAB_CCX_WORKDIR, else the temporary folder."""
+    base = Path(base or os.environ.get("FEAB_CCX_WORKDIR") or tempfile.gettempdir())
     base.mkdir(parents=True, exist_ok=True)
     return Path(tempfile.mkdtemp(prefix=prefix, dir=base))
 
@@ -59,9 +61,11 @@ def solve_static(dm: DiscreteModel, threads: int = 0) -> StaticResults:
 
 
 def nodal_mass(dm: DiscreteModel) -> np.ndarray:
-    """(n,) lumped nodal masses: rho dV of every element shared by its shape functions (the row sums of the consistent mass)."""
+    """(n,) lumped nodal masses of the hex20 / wedge15 or tet10 elements: rho dV of every element shared by its shape functions
+    (the row sums of the consistent mass), exact for the momentum and the kinetic energy of a rigid translation."""
     from feab.kernel.integrate import body_force
-    return body_force(dm.nodes, dm.arrays["cells"], dm.density, np.array([1.0, 0.0, 0.0])).reshape(-1, 3)[:, 0]
+    el = dm.arrays["cells"] if "cells" in dm.arrays else dm.tets
+    return body_force(dm.nodes, el, dm.density, np.array([1.0, 0.0, 0.0])).reshape(-1, 3)[:, 0]
 
 
 def solve_modal(dm: DiscreteModel, modes: int, threads: int = 0) -> ModalResults:
@@ -85,11 +89,7 @@ def solve_modal(dm: DiscreteModel, modes: int, threads: int = 0) -> ModalResults
         freq[:6] = 0.0
     m = nodal_mass(dm)
     held = dm.fixed.reshape(n, 3)
-    R = np.zeros((n, 3, 6))                                 # rigid motions about the origin (x y z rx ry rz)
-    x = dm.nodes
-    for c in range(3):
-        R[:, c, c] = 1.0
-    R[:, :, 3:] = np.stack([np.cross(np.eye(3)[k], x) for k in range(3)], axis=-1)
+    R = rigid_motions(dm.nodes).reshape(n, 3, 6)            # rigid motions about the origin (x y z rx ry rz)
     R[held] = 0.0                                           # the free DOFs only
     MR = (m[:, None, None] * R).reshape(3 * n, 6)
     gamma = shapes.reshape(3 * n, -1).T @ MR

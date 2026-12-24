@@ -9,12 +9,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
-from feab.model import Material, SchemaError, describe, dump, load
+from feab.model import Material, describe, load
 from feab.model.project import hyper_initial
 from feab.model.library import library_groups, library_material, library_materials, library_note
 from feab.ui.forms import SchemaForm, default_for
@@ -40,10 +40,7 @@ NEW_MATERIAL = {"name": "Steel", "E": 210000.0, "nu": 0.3, "rho": 7.85e-9}
 
 
 def _check(values: dict) -> None:
-    try:
-        load(Material, values, "material")
-    except SchemaError as e:
-        raise ValueError(str(e)) from None
+    load(Material, values, "material")
 
 
 def material_hints(values: dict, existing: list[str], editing: bool) -> list[str]:
@@ -71,8 +68,6 @@ def material_hints(values: dict, existing: list[str], editing: bool) -> list[str
 class MaterialEditor(QWidget):
     """Library picker + grouped property form. `initial` = a material as data (name and properties); `existing` = the names in the
     project (to warn about a replacement); `editing` = an existing material (its name is fixed: use the command rename)."""
-
-    changed = Signal()
 
     def __init__(self, initial: dict | None = None, *, existing: list[str] = (), editing: bool = False,
                  parent: QWidget | None = None) -> None:
@@ -111,8 +106,8 @@ class MaterialEditor(QWidget):
                                parent=self)
         self.form.boxes["Identification"].set_expanded(True)
         self.form.boxes["Elastic"].set_expanded(True)
-        self.form.changed.connect(self._on_changed)
-        self.form.validityChanged.connect(lambda _ok: self._on_changed())
+        self.form.changed.connect(self._update_hints)
+        self.form.validityChanged.connect(lambda _ok: self._update_hints())
         lay.addWidget(self.form)
         self.lbl_hint = QLabel(self)
         self.lbl_hint.setWordWrap(True)
@@ -133,10 +128,6 @@ class MaterialEditor(QWidget):
             return
         m = library_material(key)
         self.lbl_source.setText(f"{m['name']} ({m['designation']}): {m['source']}")
-
-    def _on_changed(self) -> None:
-        self._update_hints()
-        self.changed.emit()
 
     def _update_hints(self) -> None:
         try:
@@ -172,11 +163,6 @@ class MaterialEditor(QWidget):
 
     def is_valid(self) -> bool:
         return self.form.is_valid()
-
-    @staticmethod
-    def material_data(m: Material) -> dict:
-        """The editor data of a `Material` of the project."""
-        return dump(m)
 
 
 class MaterialDialog(QDialog):

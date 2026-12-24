@@ -94,18 +94,6 @@ def curve_factor(c: dict, t: float) -> float:
     raise SettingsError(f"unknown curve shape {shape!r} (known: {', '.join(CURVE_SHAPES)})")
 
 
-def step_load(dm: DiscreteModel, free: np.ndarray, rhs_g: np.ndarray, F: np.ndarray | None = None,
-              dT: np.ndarray | None = None, reduce=None) -> np.ndarray:
-    """Constant load of the free DOFs: external forces (`F`, default all of dm.F), prescribed displacements, thermal forces
-    of `dT` (default dm.arrays["dT"]). `reduce` = mesh loads -> loads of the unknowns (default: the free rows)."""
-    red = (lambda X: X[free >= 0]) if reduce is None else reduce      # noqa: E731
-    B = red(dm.F if F is None else F) + rhs_g[:, None]
-    dT = dm.arrays.get("dT") if dT is None else dT
-    if dT is not None:
-        B = B + red(thermal_forces(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, dm.arrays["alpha"], dT))
-    return B
-
-
 class Loads:
     """F(t) of the free DOFs for every case (columns). `mass_times(x)` = M x of the free DOFs (consistent or lumped mass).
 
@@ -123,7 +111,10 @@ class Loads:
         a = dm.arrays
         reduce = (lambda X: X[mask]) if space is None else space.reduce      # noqa: E731
         self.dT_step = a.get("dT_step")                         # None = no temperature change over time
-        self.const = step_load(dm, free, rhs_g, a.get("F_step"), self.dT_step, reduce)
+        F0, dT0 = a.get("F_step"), a.get("dT") if self.dT_step is None else self.dT_step   # loads without a curve, held dT
+        self.const = reduce(dm.F if F0 is None else F0) + rhs_g[:, None]
+        if dT0 is not None:
+            self.const = self.const + reduce(thermal_forces(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, a["alpha"], dT0))
         vecs: list[np.ndarray] = []
         self.cases: list[int] = []
         self.curves: list[dict] = []
@@ -303,9 +294,16 @@ class Recorder:
         self._full[self.mask] = X
         return self._full
 
-    def _mesh_acc(self, A: np.ndarray) -> np.ndarray:
-        """Relative acceleration of the mesh DOFs [g] of the unknowns A (constrained)."""
-        return self.space.expand(A, offsets=False) / G
+    def _rel_acc(self, A: np.ndarray, out: np.ndarray | None = None) -> np.ndarray:
+        """Relative acceleration of the mesh DOFs [g] of the unknowns A (`out`: a buffer for the unconstrained case)."""
+        if self.space is not None:
+            return self.space.expand(A, offsets=False) / G
+        out = np.zeros_like(self._full) if out is None else out
+        out[self.mask] = A / G
+        return out
+
+    def _base_g(self, k: int, nc: int) -> np.ndarray | None:
+        return None if self.loads is None else self.loads.base_acceleration(k * self.dt, nc)
 
     def step(self, k: int, X: np.ndarray, energy=None, A: np.ndarray | None = None) -> None:
         U = self.full(X)
@@ -319,26 +317,14 @@ class Recorder:
             self.frames.append(U.copy())
             self.energy.append(energy() if energy is not None else np.full(U.shape[1], np.nan))
             if A is not None:
-                if self.space is not None:
-                    acc = self._mesh_acc(A)
-                else:
-                    acc = np.zeros_like(U)
-                    acc[self.mask] = A / G
-                ab = None if self.loads is None else self.loads.base_acceleration(k * self.dt, U.shape[1])
-                if ab is not None:
-                    acc += np.tile(ab, (n, 1))
-                self.accel.append(acc)
+                acc, ab = self._rel_acc(A), self._base_g(k, U.shape[1])
+                self.accel.append(acc if ab is None else acc + np.tile(ab, (n, 1)))
 
     def _probe_step(self, k: int, U: np.ndarray, A: np.ndarray | None) -> None:
         pr = self.probes
         self.p_u[k] = pr.vectors(U)
         if A is not None:
-            if self.space is not None:
-                a = pr.vectors(self._mesh_acc(A))
-            else:
-                self._acc[self.mask] = A / G
-                a = pr.vectors(self._acc)
-            ab = None if self.loads is None else self.loads.base_acceleration(k * self.dt, U.shape[1])
+            a, ab = pr.vectors(self._rel_acc(A, self._acc)), self._base_g(k, U.shape[1])
             self.p_a[k] = a if ab is None else a + ab[None]
         if self.patch is not None:
             self.p_patch[k] = U[self.patch.dofs]

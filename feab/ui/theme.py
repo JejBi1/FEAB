@@ -146,8 +146,6 @@ _PALETTES = {
         "btn_hover": "#eef2f7",
         "btn_border": "#b5bcc7",
         "icon": "#1f2937",
-        "vp_bot": (0.812, 0.878, 0.961),
-        "vp_top": (0.973, 0.980, 0.988),
     },
     "dark": {
         "chrome": "#1b1d22",
@@ -168,8 +166,6 @@ _PALETTES = {
         "btn_hover": "#3a404c",
         "btn_border": "#4a5262",
         "icon": "#e5e7eb",
-        "vp_bot": (0.141, 0.161, 0.200),
-        "vp_top": (0.200, 0.227, 0.278),
     },
 }
 

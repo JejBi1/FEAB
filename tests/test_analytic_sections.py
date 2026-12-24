@@ -165,7 +165,7 @@ def test_ipe200_reference_values():
                                   "RHS 200x100x6 HF", "CHS 60.3x4"])
 def test_closed_form_matches_outline(name):
     p = profiles.get(name)
-    g = outline_props(shapes.outline(p.shape, p.dims, 256))
+    g = outline_props(getattr(shapes, f"{p.shape}_rings")(**p.dims, nseg=256))
     for k in ("A", "Iy", "Iz", "Wpl_y", "Wpl_z"):
         assert rel(getattr(p, k), g[k]) < 2e-4, (k, getattr(p, k), g[k])
 
@@ -192,7 +192,6 @@ def test_stored_outline_is_central_and_principal():
 ])
 def test_name_parsing(text, name):
     assert profiles.get(text).name == name
-    assert profiles.canonical(text) == name
 
 
 def test_unknown_and_out_of_series():

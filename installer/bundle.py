@@ -40,6 +40,7 @@ VENV_EXCLUDE = (
     "Lib/site-packages/iniconfig*",
     "Lib/site-packages/ruff*",
     "Lib/site-packages/vulture*",
+    # the older list of unused VTK modules: the setups keep only the VTK modules that FEAB loads (build_exe.VTK_MODULES)
     "Lib/site-packages/vtkmodules/vtkCharts*",
     "Lib/site-packages/vtkmodules/vtkGeovis*",
     "Lib/site-packages/vtkmodules/vtkInfovis*",
@@ -56,22 +57,13 @@ VENV_EXCLUDE = (
 
 
 def venv_excluded(rel: str) -> bool:
-    rel_s = rel.replace("\\", "/")
-    return any(fnmatch.fnmatch(rel_s, p) for p in VENV_EXCLUDE)
+    return any(fnmatch.fnmatch(rel, p) for p in VENV_EXCLUDE)
 
 
 def venv_files(venv: Path) -> list[tuple[Path, str]]:
-    """List (absolute_path, archive_rel_path) for the trimmed virtual environment."""
-    if not venv.is_dir():
-        return []
-    out: list[tuple[Path, str]] = []
-    for p in sorted(venv.rglob("*")):
-        if not p.is_file():
-            continue
-        rel = p.relative_to(venv).as_posix()
-        if not venv_excluded(rel):
-            out.append((p, ".venv/" + rel))
-    return out
+    """List (absolute_path, archive_rel_path) for the trimmed virtual environment ([] without one)."""
+    return [(p, ".venv/" + rel) for p in sorted(venv.rglob("*"))
+            if p.is_file() and not venv_excluded(rel := p.relative_to(venv).as_posix())]
 
 
 def build(out: Path, root: Path = ROOT, dry_run: bool = False) -> dict:
@@ -81,7 +73,7 @@ def build(out: Path, root: Path = ROOT, dry_run: bool = False) -> dict:
     zpath = out / f"FEAB-bundle-{version(root)}-{stamp(root)}.zip"
     raw_bytes = sum(p.stat().st_size for p, _ in all_files)
     venv_bytes = sum(p.stat().st_size for p, _ in vfiles)
-    full_venv_bytes = sum(p.stat().st_size for p in (root / ".venv").rglob("*") if p.is_file()) if (root / ".venv").is_dir() else 0
+    full_venv_bytes = sum(p.stat().st_size for p in (root / ".venv").rglob("*") if p.is_file())
     info = {
         "zip": str(zpath),
         "source_files": len(src),

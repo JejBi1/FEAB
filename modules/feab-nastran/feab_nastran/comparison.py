@@ -366,17 +366,14 @@ def compare_harmonic(own, op: Op2Data, dm: DiscreteModel, tol: dict | None = Non
     mapped = mapped_grids(dm, op) if idx is None else None
     if idx is None and mapped is None:
         raise Op2Error("the frequency response is compared on the same mesh or on the Nastran grids inside the FEAB mesh")
+    rows = idx if idx is not None else mapped[0]
     method = str(own.info.get("method", "modal"))
     limit = tol["harmonic_direct"] if method == "direct" else tol["harmonic"]
     cases, worst = {}, 0.0
     for jc, k in enumerate(loaded):
         name = dm.case_names[k]
         ko = list(own.case_names).index(name)
-        U = r["U"][:, :, j_nas, jc]                                       # (g, 3, nf) complex
-        if idx is not None:
-            U = U[idx]
-        else:
-            U = U[mapped[0]]
+        U = r["U"][:, :, j_nas, jc][rows]                                 # (nodes, 3, nf) complex
         b = np.zeros((len(f), 3))
         for col in cols:
             if col["case"] == k and col["kind"] == "sine":
@@ -484,16 +481,10 @@ def compare(dm: DiscreteModel, own, kind: str, op: Op2Data, tol: dict | None = N
     """Dispatch by the FEAB analysis type ('static' | 'modal'), with the mass properties when the OP2 has them (`mass_note`
     = a reason to leave them out of the verdict) and the section forces of `sections` (static, same mesh; needs `mesh`);
     the report is plain JSON."""
-    if kind == "static":
-        out = compare_static(own, op, dm, tol)
-    elif kind == "modal":
-        out = compare_modal(own, op, dm, tol)
-    elif kind == "frequency":
-        out = compare_harmonic(own, op, dm, tol)
-    elif kind == "random":
-        out = compare_random(own, op, dm, tol)
-    else:
+    fn = {"static": compare_static, "modal": compare_modal, "frequency": compare_harmonic, "random": compare_random}.get(kind)
+    if fn is None:
         raise Op2Error(f"no Nastran comparison for analysis type {kind!r} (static, modal, frequency, random)")
+    out = fn(own, op, dm, tol)
     same = node_map(op, dm.nodes)[0] is not None
     mass = compare_mass(dm, op, same and not mass_note, tol)
     if mass is not None and mass_note:

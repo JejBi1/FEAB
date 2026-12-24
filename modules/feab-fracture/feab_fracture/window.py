@@ -134,15 +134,7 @@ def _stress_intensity(c: ToolContext) -> dict:
             "analysis": c.analysis,
             "start": vector([0.0, 0.0, 0.0], "Front start", "One end of the crack front (an edge of the geometry)."),
             "end": vector([0.0, 0.0, 10.0], "Front end", "The other end of the crack front."),
-            "direction": prop(
-                "array",
-                [1.0, 0.0, 0.0],
-                "Growth direction",
-                "Direction in which the crack grows (a vector).",
-                items={"type": "number"},
-                minItems=3,
-                maxItems=3,
-            ),
+            "direction": vector([1.0, 0.0, 0.0], "Growth direction", "Direction in which the crack grows (a vector).", unit=""),
             "case": c.case,
             "points": prop("integer", 11, "Positions", "Number of positions along the front.", minimum=2, maximum=201),
             "radius": prop(

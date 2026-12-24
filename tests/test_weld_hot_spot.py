@@ -16,29 +16,10 @@ from feab.analyses import static
 from feab.analytic import welds
 from feab.discrete import build
 from feab.mesh import Mesh
-from feab.mesh.transfer import FACES6
-from feab.mesh.worker import TET_FACES, orient
 from feab.model import Analysis, LoadCase, Plane, Project, Selection, load_feature
 from feab.post import weld_assessment as wa
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, carve
 from tests.test_fe_weld import DOUBLE, project, t_joint
-
-
-def _carve(m: Mesh, keep, part_of, names, key) -> Mesh:
-    tets = m.tets[keep]
-    used = np.unique(tets)
-    new = np.full(len(m.nodes), -1, np.int64)
-    new[used] = np.arange(len(used))
-    nodes, tets = m.nodes[used], new[tets]
-    part = part_of(nodes[tets[:, :4]].mean(axis=1)).astype(np.int32)
-    f6 = np.array([[a, b, c, *FACES6[k, 3:]] for k, (a, b, c) in enumerate(TET_FACES)])
-    tf = tets[:, f6].reshape(-1, 6)
-    _, inv, cnt = np.unique(np.sort(tf[:, :3], axis=1), axis=0, return_inverse=True, return_counts=True)
-    tris = tf[cnt[inv.ravel()] == 1]
-    tris, tri_parts = orient(nodes, tets, part, tris)
-    mesh = Mesh(nodes, tets, part, names, tris, np.ones(len(tris), np.int32), tri_parts, key=key)
-    mesh.check()
-    return mesh
 
 
 def solve_assess(p, m, cases=None, pairs=None):
@@ -134,7 +115,7 @@ def plate_attachment() -> Mesh:
     m = box_mesh((200.0, 40.0, 40.0), (40, 4, 8))
     c = m.nodes[m.tets[:, :4]].mean(axis=1)
     keep = (c[:, 2] < T) | ((c[:, 0] > 95.0) & (c[:, 0] < 105.0))
-    return _carve(m, keep, lambda cc: cc[:, 2] > T, ["Plate", "Att"], "plate_attachment")
+    return carve(m, keep, lambda cc: cc[:, 2] > T, ["Plate", "Att"], "plate_attachment")
 
 
 def plate_project(hot_spot: dict) -> Project:

@@ -7,8 +7,6 @@ fallback font of the state marks (✓, ↻) 0.6 s on the first opening of the an
 from __future__ import annotations
 
 import threading
-import time
-from typing import Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QImage, QPainter, QPixmap
@@ -80,19 +78,10 @@ def import_in_background() -> threading.Thread:
     return th
 
 
-def prepare(win, s: QSplashScreen | None = None, say: Callable[[QSplashScreen | None, str], None] = message) -> dict:
-    """Everything that would make the first clicks of `win` (a MainWindow) wait. Returns the time of each step [s]."""
-    times = {}
-    t = time.perf_counter()
-    say(s, i18n.tr("Starting the 3D view..."))
-    if hasattr(win, "viewer"):
-        win.viewer.prestart()
-    times["view"] = time.perf_counter() - t
-    t = time.perf_counter()
-    say(s, i18n.tr("Loading the analysis types..."))
+def prepare(win, s: QSplashScreen | None = None) -> None:
+    """Everything that would make the first clicks of `win` (a MainWindow) wait."""
+    message(s, i18n.tr("Starting the 3D view..."))
+    win.viewer.prestart()
+    message(s, i18n.tr("Loading the analysis types..."))
     win.inspector.analysis_types()
-    times["analysis_types"] = time.perf_counter() - t
-    t = time.perf_counter()
     warm_fonts()
-    times["fonts"] = time.perf_counter() - t
-    return times

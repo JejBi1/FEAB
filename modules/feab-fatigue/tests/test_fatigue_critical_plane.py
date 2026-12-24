@@ -13,7 +13,8 @@ from test_fatigue import channel, fatigue, n_cycles, tension_session
 S3 = math.sqrt(3.0)
 
 
-def run(F, S, crit=cpk.CRIT_FINDLEY, s=S3, SD=80.0, ND=1e6, k=5.0, k2=5.0, blocks=1e6, planes=100):
+def run(F, S, crit=cpk.CRIT_FINDLEY, s=S3, SD=80.0, ND=1e6, k=5.0, k2=5.0, blocks=1e6, planes=100, mean=rf.MEAN_NONE,
+        Rm=400.0):
     """The kernel on synthetic nodes: F (T, K) factors, S (n, 6, K) stresses."""
     kf = cpk.findley_k(s) if crit == cpk.CRIT_FINDLEY else 0.0
     n = S.shape[0]
@@ -21,7 +22,7 @@ def run(F, S, crit=cpk.CRIT_FINDLEY, s=S3, SD=80.0, ND=1e6, k=5.0, k2=5.0, block
     one = np.ones(n)
     cpk.critical_plane_nodes(np.ascontiguousarray(F, float), np.ascontiguousarray(S, float), np.arange(n),
                              cpk.hemisphere(planes), 3, math.sqrt(2 * math.pi / planes), crit, kf, cpk.findley_lambda(kf),
-                             rf.MEAN_NONE, SD * one, ND * one, k * one, k2 * one, 400 * one, blocks, True, 18, D, sf, amp, nrm)
+                             mean, SD * one, ND * one, k * one, k2 * one, Rm * one, blocks, True, 18, D, sf, amp, nrm)
     return D, sf, amp, nrm
 
 

@@ -16,11 +16,9 @@ from feab.analytic import welds
 from feab.app.session import CommandError, Session
 from feab.discrete import DiscretizationError, build
 from feab.mesh import Mesh
-from feab.mesh.transfer import FACES6
-from feab.mesh.worker import TET_FACES, orient
 from feab.model import Analysis, LoadCase, Plane, Project, Selection, load_feature
 from feab.post import weld_assessment as wa
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, carve, use_mesh
 
 A, L, F_SHEAR, F_TENSION = 5.0, 100.0, 10000.0, 20000.0
 LINE1 = [[15.0, 0.0, 10.0], [15.0, 100.0, 10.0]]
@@ -31,20 +29,7 @@ def t_joint() -> Mesh:
     m = box_mesh((40.0, 100.0, 40.0), (8, 10, 8))
     c = m.nodes[m.tets[:, :4]].mean(axis=1)
     keep = (c[:, 2] < 10.0) | ((c[:, 0] > 15.0) & (c[:, 0] < 25.0))
-    tets = m.tets[keep]
-    used = np.unique(tets)
-    new = np.full(len(m.nodes), -1, np.int64)
-    new[used] = np.arange(len(used))
-    nodes, tets = m.nodes[used], new[tets]
-    part = (nodes[tets[:, :4]].mean(axis=1)[:, 2] > 10.0).astype(np.int32)      # 0 = Flange, 1 = Web
-    f6 = np.array([[a, b, cc, *FACES6[k, 3:]] for k, (a, b, cc) in enumerate(TET_FACES)])
-    tf = tets[:, f6].reshape(-1, 6)
-    _, inv, cnt = np.unique(np.sort(tf[:, :3], axis=1), axis=0, return_inverse=True, return_counts=True)
-    tris = tf[cnt[inv.ravel()] == 1]
-    tris, tri_parts = orient(nodes, tets, part, tris)
-    mesh = Mesh(nodes, tets, part, ["Flange", "Web"], tris, np.ones(len(tris), np.int32), tri_parts, key="t_joint")
-    mesh.check()
-    return mesh
+    return carve(m, keep, lambda cc: cc[:, 2] > 10.0, ["Flange", "Web"], "t_joint")      # 0 = Flange, 1 = Web
 
 
 def project(welds_: list[dict], cases=("Shear", "Tension")) -> Project:
@@ -193,9 +178,7 @@ def test_parts_that_do_not_touch_and_bad_inputs_are_refused(mesh):
 def test_session_command_and_its_refusal(tmp_path, mesh):
     s = Session(project(DOUBLE), workdir=tmp_path, in_process=True)
     s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 40, 100, 10], [15, 0, 10, 10, 100, 30]])
-    m = dc.replace(mesh)
-    m.key = s._mesh_key()
-    s._mesh = m
+    use_mesh(s, dc.replace(mesh))
     out = s.run("assess_welds", analysis="S", cases="Shear")
     assert out["cases"] == ["Shear"] and set(out["welds"]) == {"W1", "W2"}
     assert "assess_welds" in Session.commands()

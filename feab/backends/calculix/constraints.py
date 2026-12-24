@@ -35,10 +35,10 @@ import numpy as np
 
 from itertools import chain
 
-from feab.backends.calculix.deck import REAL, DeckError, _f, _lines
+from feab.backends.calculix.deck import REAL, DeckError, _f, _lines, per_line
 from feab.discrete import DiscreteModel
 from feab.kernel.blocks import eigen_modes
-from feab.kernel.constraints import Constraints
+from feab.kernel.constraints import Constraints, beam_end_forces
 
 MODE_TOL = 1e-9                             # modes of the beam rest with lambda below MODE_TOL x the largest are zero
 TERMS_PER_LINE = 4                          # *EQUATION: at most 4 terms (12 entries) per line
@@ -191,8 +191,7 @@ def model_cards(p: Plan) -> str:
     coef = np.concatenate([np.ones(len(mine)), -con.val[nz], -con.c[hz]]).astype(np.float64)
     eq = [_equations(eqi[order], dof[order], coef[order])]
     for k, (pair, ids) in enumerate(p.rigid, 1):         # rigid faces under large rotations: ccx's rigid body MPC
-        out.append(f"*NSET, NSET=RB{k}\n" + "".join(", ".join(map(str, ids[i:i + 16].tolist())) + "\n"
-                                                    for i in range(0, len(ids), 16))
+        out.append(f"*NSET, NSET=RB{k}\n" + per_line(map(str, ids.tolist()), 16)
                    + f"*RIGID BODY, NSET=RB{k}, REF NODE={n + 2 * pair + 1}, ROT NODE={n + 2 * pair + 2}\n")
     for b, (rows, ax) in enumerate(zip(p.modes, p.axial)):
         for q, _, dofs, ph in rows:
@@ -273,11 +272,6 @@ def condense(p: Plan, R: np.ndarray) -> np.ndarray:
     return R
 
 
-def anchor_displacements(p: Plan, U: np.ndarray) -> np.ndarray:
-    """(b,) the anchor displacements in U (3 N,) of all the deck DOFs."""
-    return U[3 * (p.anchor_ids() - 1)]
-
-
 def held_dofs(p: Plan, preload_step: bool) -> np.ndarray:
     """(3 N,) bool: the DOFs held in the deck besides the mesh supports (auxiliary components, anchors, held extra DOFs, Z;
     not the anchors of the preloaded bolts in the preload step)."""
@@ -311,17 +305,9 @@ def gap_loads(p: Plan, anchors: np.ndarray | None, ndof: int) -> np.ndarray:
 def bolt_forces(p: Plan, U: np.ndarray, anchors: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Bolt end forces from the displacements U (3 N, s) of all the deck DOFs: (local (b, 12, s), gap g (b, s) = the
     anchor displacement, or `anchors` of a linear job) with f = K u_e + k g (e, 0, -e, 0)
-    (`feab.kernel.constraints.System.beam_forces`)."""
-    con = p.con
+    (`feab.kernel.constraints.beam_end_forces`)."""
     g = np.array([U[3 * (a[1] - 1)] for a in p.axial]).reshape(len(p.axial), *U.shape[1:])
     if anchors is not None:
         pre = ~np.isnan([a[3] for a in p.axial])
         g[pre] = np.asarray(anchors, float)[pre, None]
-    ue = U[con.beam_dofs]
-    fg = np.einsum("bij,bjc->bic", con.beam_k, ue)
-    e = con.beam_R[:, 0]
-    kg = con.beam_axial[:, None] * g
-    fg[:, 0:3] += e[:, :, None] * kg[:, None, :]
-    fg[:, 6:9] -= e[:, :, None] * kg[:, None, :]
-    T = np.stack([np.kron(np.eye(4), R) for R in con.beam_R]) if len(con.beam_R) else np.zeros((0, 12, 12))
-    return np.einsum("bij,bjc->bic", T, fg), g
+    return beam_end_forces(p.con, U, g)[1], g

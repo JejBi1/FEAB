@@ -38,7 +38,7 @@ from feab.analyses.harmonic import _columns
 from feab.discrete import DiscreteModel
 from feab.kernel.solver import add_warnings, merge_info
 from feab.post import ResponseResults
-from feab.post.probes import Probes
+from feab.post.probes import Probes, trapz_weights as trapezoid_weights
 
 # the other declarations (inputs, FE bolts, probes, supports of the basis) come from `_response`
 EXCITATIONS = frozenset({'random_base'})   # base excitation features this analysis uses (the session refuses the others)
@@ -58,14 +58,6 @@ def frequency_grid(dm: DiscreteModel) -> np.ndarray:
     s["f_min"] = float(s["f_min"]) or min(tb[0, 0] for tb in tables)
     s["f_max"] = float(s["f_max"]) or max(tb[-1, 0] for tb in tables)
     return rsp.grid(s, dm.arrays["lam"], dense=True)
-
-
-def trapezoid_weights(f: np.ndarray) -> np.ndarray:
-    """Weights of the trapezoid rule over the frequency points: integral g df = sum w g."""
-    w = np.zeros_like(f)
-    w[1:] += 0.5 * np.diff(f)
-    w[:-1] += 0.5 * np.diff(f)
-    return w
 
 
 def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0) -> ResponseResults:

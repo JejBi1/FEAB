@@ -7,7 +7,7 @@ from pathlib import Path
 from feab.app import Session
 from feab.app import checks
 from feab.app.session import is_readonly
-from tests.helpers import box_mesh, frame_project
+from tests.helpers import box_mesh, frame_project, use_mesh
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -16,9 +16,7 @@ def meshed(tmp_path, L=(20.0, 20.0, 200.0), n=(2, 2, 8)) -> Session:
     """The example cantilever (boxes) with a structured box mesh in the cache: faces 1..6 (x0 x1 y0 y1 z0 z1)."""
     s = Session(workdir=tmp_path / "work", in_process=True)
     s.run("open", path=str(ROOT / "examples" / "cantilever.feab.json"))
-    mesh = box_mesh(L, n)
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
+    use_mesh(s, box_mesh(L, n))
     return s
 
 

@@ -33,6 +33,23 @@ def _cell(text: str) -> QTableWidgetItem:
     return QTableWidgetItem(str(text))
 
 
+def _append(tbl: QTableWidget, cells) -> None:
+    """A new last row of `tbl` with the texts `cells`."""
+    r = tbl.rowCount()
+    tbl.insertRow(r)
+    for c, v in enumerate(cells):
+        tbl.setItem(r, c, _cell(v))
+
+
+def _del_row(tbl: QTableWidget) -> None:
+    """Remove the current row of `tbl` (the last one when none is current)."""
+    r = tbl.currentRow()
+    if r < 0:
+        r = tbl.rowCount() - 1
+    if r >= 0:
+        tbl.removeRow(r)
+
+
 def _vec(text: str) -> list[float] | None:
     """'x, y, z' (also spaces or ';') -> [x, y, z]; an empty text = None."""
     out = numbers(text)
@@ -191,7 +208,7 @@ class LayupEditorDialog(QDialog):
         b_add = QPushButton(i18n.tr("Add ply"), self)
         b_del = QPushButton(i18n.tr("Remove ply"), self)
         b_add.clicked.connect(lambda _=False: self._add_row(mats[0] if mats else "Steel", 0.2, 0.0))
-        b_del.clicked.connect(lambda _=False: self._del_row())
+        b_del.clicked.connect(lambda _=False: _del_row(self.tbl))
         btns.addWidget(b_add)
         btns.addWidget(b_del)
         btns.addStretch(1)
@@ -211,34 +228,20 @@ class LayupEditorDialog(QDialog):
     def _load_part(self) -> None:
         p = self.session.project_data()
         part = self.cmb_part.currentText().strip()
-        layup = (getattr(p, "shell_layups", {}) or {}).get(part)
+        layup = p.shell_layups.get(part)
         if not layup and self._shown:                        # the plies of another part must not stay for this one
             self.tbl.setRowCount(0)
             self.edt_ref.setText("1.0, 0.0, 0.0")
             self._add_row(self._first_material, 0.2, 0.0)
         self._shown = bool(layup)
         if layup:
-            def val(obj, key, default):                  # a ShellLayup / Ply of the project, or the same as a dict
-                return obj.get(key, default) if isinstance(obj, dict) else getattr(obj, key, default)
             self.tbl.setRowCount(0)
-            ref = val(layup, "reference", None) or [1.0, 0.0, 0.0]
-            self.edt_ref.setText(", ".join(fmt(float(x)) for x in ref))
-            for ply in val(layup, "plies", []):
-                self._add_row(val(ply, "material", ""), float(val(ply, "thickness", 0.2)), float(val(ply, "angle", 0.0)))
+            self.edt_ref.setText(", ".join(fmt(float(x)) for x in layup.reference))
+            for ply in layup.plies:
+                self._add_row(ply.material, float(ply.thickness), float(ply.angle))
 
     def _add_row(self, mat: str, th: float, ang: float) -> None:
-        r = self.tbl.rowCount()
-        self.tbl.insertRow(r)
-        self.tbl.setItem(r, 0, _cell(mat))
-        self.tbl.setItem(r, 1, _cell(fmt(th)))
-        self.tbl.setItem(r, 2, _cell(fmt(ang)))
-
-    def _del_row(self) -> None:
-        r = self.tbl.currentRow()
-        if r < 0:
-            r = self.tbl.rowCount() - 1
-        if r >= 0:
-            self.tbl.removeRow(r)
+        _append(self.tbl, (mat, fmt(th), fmt(ang)))
 
     def apply(self) -> bool:
         try:
@@ -280,69 +283,23 @@ class FrameEditorDialog(QDialog):
 
         lay = QVBoxLayout(self)
         tabs = QTabWidget(self)
-
-        # Nodes tab
-        w_nodes = QWidget(self)
-        ln = QVBoxLayout(w_nodes)
-        self.tbl_nodes = QTableWidget(0, 4, w_nodes)
-        self.tbl_nodes.setHorizontalHeaderLabels([i18n.tr("Name"), "X [mm]", "Y [mm]", "Z [mm]"])
-        ln.addWidget(self.tbl_nodes, 1)
-        rn = QHBoxLayout()
-        bn_add = QPushButton(i18n.tr("Add node"), w_nodes)
-        bn_del = QPushButton(i18n.tr("Remove"), w_nodes)
-        bn_add.clicked.connect(lambda _=False: self._add_node(f"N{self.tbl_nodes.rowCount() + 1}", 0.0, 0.0, 0.0))
-        bn_del.clicked.connect(lambda _=False: self._del_row(self.tbl_nodes))
-        rn.addWidget(bn_add)
-        rn.addWidget(bn_del)
-        rn.addStretch(1)
-        ln.addLayout(rn)
-        tabs.addTab(w_nodes, i18n.tr("Nodes"))
-
-        # Sections tab
-        w_sec = QWidget(self)
-        ls = QVBoxLayout(w_sec)
-        self.tbl_sec = QTableWidget(0, 5, w_sec)
-        self.tbl_sec.setHorizontalHeaderLabels([i18n.tr("Name"), i18n.tr("Material"), i18n.tr("EN Profile"),
-                                                i18n.tr("Shape"), i18n.tr("Dims JSON")])
-        ls.addWidget(self.tbl_sec, 1)
-        rs = QHBoxLayout()
-        bs_add = QPushButton(i18n.tr("Add section"), w_sec)
-        bs_del = QPushButton(i18n.tr("Remove"), w_sec)
-        bs_add.clicked.connect(lambda _=False: self._add_sec(f"S{self.tbl_sec.rowCount() + 1}", default_mat, "IPE 120", "", "{}"))
-        bs_del.clicked.connect(lambda _=False: self._del_row(self.tbl_sec))
-        bs_pick = QPushButton(i18n.tr("Choose..."), w_sec)
-        bs_pick.setToolTip(i18n.tr("Choose the section of the selected row"))
-        bs_pick.clicked.connect(lambda _=False: self.choose_section())
+        self.tbl_nodes = self._table_tab(tabs, i18n.tr("Nodes"), [i18n.tr("Name"), "X [mm]", "Y [mm]", "Z [mm]"],
+                                         (i18n.tr("Add node"),
+                                          lambda _=False: self._add_node(f"N{self.tbl_nodes.rowCount() + 1}", 0.0, 0.0, 0.0)))
+        self.tbl_sec = self._table_tab(
+            tabs, i18n.tr("Sections"),
+            [i18n.tr("Name"), i18n.tr("Material"), i18n.tr("EN Profile"), i18n.tr("Shape"), i18n.tr("Dims JSON")],
+            (i18n.tr("Add section"),
+             lambda _=False: self._add_sec(f"S{self.tbl_sec.rowCount() + 1}", default_mat, "IPE 120", "", "{}")),
+            (i18n.tr("Choose..."), i18n.tr("Choose the section of the selected row"), lambda _=False: self.choose_section()))
         self.tbl_sec.cellDoubleClicked.connect(lambda r, c: self.choose_section(r) if c in (2, 3, 4) else None)
-        rs.addWidget(bs_add)
-        rs.addWidget(bs_pick)
-        rs.addWidget(bs_del)
-        rs.addStretch(1)
-        ls.addLayout(rs)
-        tabs.addTab(w_sec, i18n.tr("Sections"))
-
-        # Members tab
-        w_mem = QWidget(self)
-        lm = QVBoxLayout(w_mem)
-        self.tbl_mem = QTableWidget(0, 6, w_mem)
-        self.tbl_mem.setHorizontalHeaderLabels([i18n.tr("Name"), i18n.tr("Start"), i18n.tr("End"), i18n.tr("Section"), i18n.tr("Kind"),
-                                                i18n.tr("Arc through x, y, z [mm]")])
+        self.tbl_mem = self._table_tab(
+            tabs, i18n.tr("Members"),
+            [i18n.tr("Name"), i18n.tr("Start"), i18n.tr("End"), i18n.tr("Section"), i18n.tr("Kind"), i18n.tr("Arc through x, y, z [mm]")],
+            (i18n.tr("Add member"), lambda _=False: self._add_mem(f"M{self.tbl_mem.rowCount() + 1}", "A", "B", "S1", "beam")),
+            (i18n.tr("Add arc..."), i18n.tr("A curved member between two nodes: rise, radius or a semicircle"),
+             lambda _=False: self.add_arc()))
         self.tbl_mem.horizontalHeaderItem(5).setToolTip(i18n.tr("A point of a curved member between its ends (empty = straight)"))
-        lm.addWidget(self.tbl_mem, 1)
-        rm = QHBoxLayout()
-        bm_add = QPushButton(i18n.tr("Add member"), w_mem)
-        bm_del = QPushButton(i18n.tr("Remove"), w_mem)
-        bm_add.clicked.connect(lambda _=False: self._add_mem(f"M{self.tbl_mem.rowCount() + 1}", "A", "B", "S1", "beam"))
-        bm_del.clicked.connect(lambda _=False: self._del_row(self.tbl_mem))
-        bm_arc = QPushButton(i18n.tr("Add arc..."), w_mem)
-        bm_arc.setToolTip(i18n.tr("A curved member between two nodes: rise, radius or a semicircle"))
-        bm_arc.clicked.connect(lambda _=False: self.add_arc())
-        rm.addWidget(bm_add)
-        rm.addWidget(bm_arc)
-        rm.addWidget(bm_del)
-        rm.addStretch(1)
-        lm.addLayout(rm)
-        tabs.addTab(w_mem, i18n.tr("Members"))
 
         lay.addWidget(tabs, 1)
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Close, self)
@@ -366,6 +323,29 @@ class FrameEditorDialog(QDialog):
         self._sec_extra = {s.get("name", ""): {k: v for k, v in s.items() if k not in ("name", "material", "profile", "shape", "dims")}
                            for s in fr.get("sections", [])}   # ... and of a section (given properties, rotation)
 
+    def _table_tab(self, tabs: QTabWidget, title: str, headers: list[str], add, extra=None) -> QTableWidget:
+        """A tab with a table and the buttons add = (text, slot), extra = (text, tip, slot) or None, and Remove."""
+        w = QWidget(self)
+        lay = QVBoxLayout(w)
+        tbl = QTableWidget(0, len(headers), w)
+        tbl.setHorizontalHeaderLabels(headers)
+        lay.addWidget(tbl, 1)
+        b_add, b_del = QPushButton(add[0], w), QPushButton(i18n.tr("Remove"), w)     # made before extra: the Tab order
+        b_add.clicked.connect(add[1])
+        b_del.clicked.connect(lambda _=False: _del_row(tbl))
+        row = QHBoxLayout()
+        row.addWidget(b_add)
+        if extra:
+            b = QPushButton(extra[0], w)
+            b.setToolTip(extra[1])
+            b.clicked.connect(extra[2])
+            row.addWidget(b)
+        row.addWidget(b_del)
+        row.addStretch(1)
+        lay.addLayout(row)
+        tabs.addTab(w, title)
+        return tbl
+
     @staticmethod
     def _mark(tbl: QTableWidget) -> None:
         """The last row remembers the name it was opened with: its other settings follow it when it is renamed."""
@@ -373,23 +353,13 @@ class FrameEditorDialog(QDialog):
         it.setData(Qt.ItemDataRole.UserRole, it.text())
 
     def _add_node(self, name: str, x: float, y: float, z: float) -> None:
-        r = self.tbl_nodes.rowCount()
-        self.tbl_nodes.insertRow(r)
-        for c, v in enumerate((name, fmt(x), fmt(y), fmt(z))):
-            self.tbl_nodes.setItem(r, c, _cell(v))
+        _append(self.tbl_nodes, (name, fmt(x), fmt(y), fmt(z)))
 
     def _add_sec(self, name: str, mat: str, prof: str, shape: str, dims: str) -> None:
-        r = self.tbl_sec.rowCount()
-        self.tbl_sec.insertRow(r)
-        for c, v in enumerate((name, mat, prof, shape, dims)):
-            self.tbl_sec.setItem(r, c, _cell(v))
+        _append(self.tbl_sec, (name, mat, prof, shape, dims))
 
     def _add_mem(self, name: str, st: str, en: str, sec: str, kind: str, through=None) -> None:
-        r = self.tbl_mem.rowCount()
-        self.tbl_mem.insertRow(r)
-        thr = ", ".join(fmt(v) for v in through) if through else ""
-        for c, v in enumerate((name, st, en, sec, kind, thr)):
-            self.tbl_mem.setItem(r, c, _cell(v))
+        _append(self.tbl_mem, (name, st, en, sec, kind, ", ".join(fmt(v) for v in through) if through else ""))
 
     def _nodes(self) -> dict[str, list[float]]:
         out = {}
@@ -436,14 +406,6 @@ class FrameEditorDialog(QDialog):
         for c, t in zip((2, 3, 4), (v.get("profile", ""), v.get("shape", ""), json.dumps(v["dims"]) if "dims" in v else "{}")):
             self.tbl_sec.setItem(r, c, _cell(t))
         return True
-
-    @staticmethod
-    def _del_row(tbl: QTableWidget) -> None:
-        r = tbl.currentRow()
-        if r < 0:
-            r = tbl.rowCount() - 1
-        if r >= 0:
-            tbl.removeRow(r)
 
     def apply(self) -> bool:
         try:

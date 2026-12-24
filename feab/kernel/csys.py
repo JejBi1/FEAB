@@ -60,12 +60,3 @@ def fit_cylinder(X: np.ndarray, normals: np.ndarray) -> tuple[np.ndarray, np.nda
     r = np.linalg.norm(d - np.outer(d @ ax, ax), axis=1)
     res = float(np.sqrt(np.mean((r - R) ** 2)) / R) if R > 0 else float("inf")
     return c, ax, R, res
-
-
-def to_local(cs, X: np.ndarray) -> np.ndarray:
-    """Coordinates of the points X (n, 3) in the system: x y z (rectangular) or r theta[rad] z (cylindrical)."""
-    R = axes(cs)
-    d = (np.asarray(X, float).reshape(-1, 3) - np.asarray(cs.origin, float)) @ R.T
-    if cs.kind == "rectangular":
-        return d
-    return np.column_stack([np.hypot(d[:, 0], d[:, 1]), np.arctan2(d[:, 1], d[:, 0]), d[:, 2]])

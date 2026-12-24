@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from feab.app.session import CommandError, Session, command
+from feab.app.session import CommandError, Session, command, command_errors
 from feab.model import COMBINED_TYPES, Combination, SchemaError, dump, load
 
 
@@ -46,12 +46,10 @@ def add_combination(self: Session, analysis: str, name: str, factors: dict, kind
     a = self.project.analysis(analysis)
     if a.type not in COMBINED_TYPES:
         raise CommandError(f"analysis {analysis!r} is {a.type}: combinations superpose a linear static analysis")
-    try:
+    with command_errors("", (SchemaError, CombinationError)):
         c = load(Combination, {"name": name, "factors": factors, "kind": kind}, f"combination {name}")
         rest = [x for x in a.combinations if x.name != name]
         check([*rest, c], [lc.name for lc in a.cases])
-    except (SchemaError, CombinationError) as e:
-        raise CommandError(str(e)) from None
     a.combinations = [*rest, c]
     return dump(c)
 
@@ -80,14 +78,12 @@ def en1990_combinations(self: Session, analysis: str, sets: str = "uls,character
     a = self.project.analysis(analysis)
     if a.type not in COMBINED_TYPES:
         raise CommandError(f"analysis {analysis!r} is {a.type}: combinations superpose a linear static analysis")
-    try:
+    with command_errors("", (CombinationError,)):
         gen = en1990(a.cases, [s.strip() for s in sets.split(",") if s.strip()], expression, gamma_G_sup, gamma_G_inf,
                      gamma_Q, xi, accidental_psi)
         keep = [c for c in a.combinations if not (replace and c.kind in KINDS.values())]
         new = [Combination(**c) for c in gen]
         check([*keep, *new], [lc.name for lc in a.cases])
-    except CombinationError as e:
-        raise CommandError(str(e)) from None
     a.combinations = [*keep, *new]
     counts: dict[str, int] = {}
     for c in new:

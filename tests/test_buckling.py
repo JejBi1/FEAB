@@ -10,8 +10,8 @@ from feab.kernel.assembly import assemble
 from feab.kernel.elements import iso_C
 from feab.kernel.geometric import geometric
 from feab.kernel.solver import Upper
-from feab.model import Analysis, LoadCase, Project, Selection, load_feature
-from tests.helpers import box_mesh
+from feab.model import Analysis
+from tests.helpers import box_mesh, box_session, face_project
 
 E, NU, RHO, ALPHA = 210000.0, 0.3, 7.85e-9, 12e-6
 B_ = 10.0                                      # square section b x b
@@ -24,11 +24,7 @@ PIN = [{"kind": "displacement", "selection": "F5", "ux": 0, "uy": 0},      # end
 
 
 def project(supports, cases):
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": %r, "nu": %r, "rho": %r, "alpha": %r}]}' % (E, NU, RHO, ALPHA))
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)]
-    p.analyses = [Analysis(name="S", type="static", supports=[load_feature(s) for s in supports],
-                           cases=[LoadCase(n, [load_feature(x) for x in lds]) for n, lds in cases.items()])]
-    return p
+    return face_project({"E": E, "nu": NU, "rho": RHO, "alpha": ALPHA}, "static", supports, cases, name="S")
 
 
 def static_of(p, mesh):
@@ -158,14 +154,7 @@ def test_base_case_is_chosen_by_name():
 
 
 def session(tmp_path, L=(B_, B_, 200.0), n=(2, 2, 20)) -> Session:
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, *L]])
-    s.run("add_material", name="Steel", E=E, nu=NU, rho=RHO, alpha=ALPHA)
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    mesh = box_mesh(L, n)
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
+    s = box_session(tmp_path, L, n, E=E, nu=NU, rho=RHO, alpha=ALPHA)
     s.run("add_analysis", name="Static", type="static")
     for sup in PIN:
         s.run("add_support", analysis="Static", **sup)

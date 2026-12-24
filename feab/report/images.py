@@ -22,10 +22,6 @@ def _load():
     if _scene_cls is not None or _why:
         return _scene_cls
     try:
-        import vtkmodules.vtkRenderingCore as rc
-        if not hasattr(rc, "vtkLookupTable"):                   # VTK 9.7 moved the class to vtkCommonCore
-            from vtkmodules.vtkCommonCore import vtkLookupTable
-            rc.vtkLookupTable = vtkLookupTable
         from feab.ui.viewer import VtkScene
         _scene_cls = VtkScene
     except Exception as e:                                      # noqa: BLE001 - no PySide6 / vtk: the report has no pictures
@@ -44,28 +40,19 @@ def unavailable_reason() -> str:
 
 def _overlay(scene, surf: dict, face_ids: set[int], rgb: tuple, offset: float) -> None:
     """Draw the triangles of the given geometry faces in a colour on top of the surface."""
-    from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray
-    from vtkmodules.vtkCommonCore import vtkPoints
-    from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPolyData
+    from vtkmodules.vtkCommonDataModel import vtkPolyData
     from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper
+
+    from feab.ui.viewer import cell_array, vtk_points
     if not face_ids or not len(surf["triangles"]):
         return
     mask = np.isin(surf["face_id"], np.fromiter(face_ids, np.int32, len(face_ids)))
-    tris = surf["triangles"][mask].astype(np.int64)
+    tris = surf["triangles"][mask]
     if not len(tris):
         return
-    pts = vtkPoints()
-    pts.SetData(numpy_to_vtk(np.ascontiguousarray(surf["nodes"], dtype=np.float64), deep=True))
-    ca = vtkCellArray()
-    conn = np.column_stack([np.full(len(tris), 3, np.int64), tris]).ravel()
-    arr = numpy_to_vtkIdTypeArray(conn, deep=True)
-    if hasattr(ca, "ImportLegacyFormat"):                        # VTK >= 9.4; SetCells(n, array) is deprecated since 9.6
-        ca.ImportLegacyFormat(arr)
-    else:
-        ca.SetCells(len(tris), arr)
     pd = vtkPolyData()
-    pd.SetPoints(pts)
-    pd.SetPolys(ca)
+    pd.SetPoints(vtk_points(surf["nodes"]))
+    pd.SetPolys(cell_array(tris))
     mp = vtkPolyDataMapper()
     mp.SetInputData(pd)
     mp.SetResolveCoincidentTopologyToPolygonOffset()

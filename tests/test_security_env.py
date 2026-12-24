@@ -214,15 +214,10 @@ def test_a_home_folder_of_a_private_group_is_the_cache(tmp_path, monkeypatch, cl
 
 
 def test_the_private_group_of_a_user(monkeypatch):
-    import sys
-    import types
-    groups = {7: types.SimpleNamespace(gr_name="alice", gr_mem=[]), 8: types.SimpleNamespace(gr_name="alice", gr_mem=["alice"]),
-              9: types.SimpleNamespace(gr_name="alice", gr_mem=["bob"]), 10: types.SimpleNamespace(gr_name="users", gr_mem=[])}
-
-    def getgrgid(gid):
-        return groups[gid]
-    monkeypatch.setitem(sys.modules, "grp", types.SimpleNamespace(getgrgid=getgrgid))
-    monkeypatch.setitem(sys.modules, "pwd", types.SimpleNamespace(getpwuid=lambda uid: types.SimpleNamespace(pw_name="alice")))
+    groups = {7: SimpleNamespace(gr_name="alice", gr_mem=[]), 8: SimpleNamespace(gr_name="alice", gr_mem=["alice"]),
+              9: SimpleNamespace(gr_name="alice", gr_mem=["bob"]), 10: SimpleNamespace(gr_name="users", gr_mem=[])}
+    monkeypatch.setitem(sys.modules, "grp", SimpleNamespace(getgrgid=groups.__getitem__))
+    monkeypatch.setitem(sys.modules, "pwd", SimpleNamespace(getpwuid=lambda uid: SimpleNamespace(pw_name="alice")))
     monkeypatch.setattr(os, "getuid", lambda: 1000, raising=False)
     for gid, private in ((7, True), (8, True), (9, False), (10, False), (11, False)):
         monkeypatch.setattr(os, "getgid", lambda gid=gid: gid, raising=False)

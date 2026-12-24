@@ -12,7 +12,7 @@ from feab.app.session import CommandError, Session
 from feab.mesh.transfer import TransferError, locate, shape
 from feab.model import Project
 from feab.post.convergence import gci, observed_order
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, use_mesh
 
 E, NU, RHO, K, ALPHA = 210000.0, 0.3, 7.85e-9, 50.0, 12e-6
 L = (10.0, 8.0, 6.0)
@@ -126,9 +126,7 @@ def _session(tmp_path, meshes: dict) -> Session:
     for name, n in meshes.items():
         if name != "default":
             s.run("add_mesh", name=name, size=float(n[2]))
-        m = box_mesh((10, 10, 40), n)
-        m.key = s._mesh_key(name)
-        s._meshes[name] = m
+        use_mesh(s, box_mesh((10, 10, 40), n), name)
     return s
 
 

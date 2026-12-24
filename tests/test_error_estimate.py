@@ -5,7 +5,7 @@ import pytest
 from feab.analyses import static
 from feab.discrete import build
 from feab.kernel.recovery import recover
-from feab.post.error_estimate import estimate, gauss_stress
+from feab.post.error_estimate import _geometry, _stress, estimate_cases
 from tests.helpers import box_mesh
 from tests.test_section import bar_session
 from tests.test_static import SYM, project
@@ -18,13 +18,14 @@ def solved(mesh, supports, loads):
 
 
 def zz(dm, r, k=0):
-    return estimate(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, r.U[:, :, k].ravel(), r.S[:, :, k])
+    return estimate_cases(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, [(r.U[:, :, k].ravel(), r.S[:, :, k], None)])[0]
 
 
 def test_gauss_stresses_equal_the_recovery_and_uniform_tension_has_no_error():
     m = box_mesh((10.0, 10.0, 20.0), (2, 2, 2))
     dm, r = solved(m, SYM, {"T": [{"kind": "pressure", "selection": "F6", "value": -50.0}]})
-    sig, w = gauss_stress(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, r.U[:, :, 0].ravel())
+    G, w = _geometry(dm.nodes, dm.tets)
+    sig = _stress(G, dm.tets, dm.mat_of, dm.Ctab, r.U[:, :, 0].ravel())
     assert np.allclose(sig[..., 2], 50.0, rtol=1e-9) and np.isclose(w.sum(), 2000.0)
     S, _ = recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, r.U[:, :, 0].reshape(-1, 1))
     assert np.allclose(S[:, :, 0], r.S[:, :, 0])

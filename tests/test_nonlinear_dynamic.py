@@ -24,7 +24,7 @@ from feab.discrete import build
 from feab.mesh import Mesh
 from feab.model import Analysis, LoadCase, Project, Selection, load_feature
 from feab.model.schema import dump
-from tests.helpers import box_mesh, two_blocks
+from tests.helpers import box_mesh, box_session, two_blocks
 
 E, NU, RHO, RE, ET = 210000.0, 0.3, 7.85e-9, 250.0, 2100.0
 CCX = calculix.find_ccx()
@@ -288,14 +288,7 @@ def test_block_dropped_on_a_fixed_block_rebounds_with_the_impulse_of_the_contact
 def test_session_result_animates_and_has_probe_curves(tmp_path):
     """Through the session: the result is a time result (ResultView kind transient, animation 'time') with the fields of
     the frames, a probe curve over the output times, a probed history of a point, and it survives save / load."""
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 100]])
-    s.run("add_material", name="Steel", E=E, nu=NU, rho=RHO, Re=RE, Rm=400.0)
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    m = box_mesh((10, 10, 100), (1, 1, 4))
-    m.key = s._mesh_key("default")
-    s._meshes["default"] = m
+    s = box_session(tmp_path, (10, 10, 100), (1, 1, 4), E=E, nu=NU, rho=RHO, Re=RE, Rm=400.0)
     s.run("add_analysis", name="D", type="nonlinear_dynamic", end_time=4e-5, time_step=1e-6, output_interval=2e-6)
     for sup in ROLLERS:
         s.run("add_support", analysis="D", **sup)
@@ -304,7 +297,7 @@ def test_session_result_animates_and_has_probe_curves(tmp_path):
     s.run("add_probe", analysis="D", name="Tip", point=[5.0, 5.0, 100.0], quantities=["displacement", "von_mises"])
     s.run("solve", analysis="D")
     res = s.results("D")
-    view = describe(res, len(m.nodes))
+    view = describe(res, len(s._mesh.nodes))
     assert view.kind == "transient" and view.animation == "time" and view.n_steps == 21
     assert {"von Mises [MPa]", "|U| [mm]", "|V| [mm/s]", "Szz [MPa]", "S1 [MPa]"} <= set(view.fields)
     fields = s.run("result_fields", analysis="D")

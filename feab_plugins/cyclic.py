@@ -18,6 +18,7 @@ import numpy as np
 from feab.discrete import Context, DiscretizationError
 from feab.kernel.surface import project
 from feab.model.schema import Feature, SchemaError, Vec3, feature, field
+from feab_plugins.common import follow_faces
 
 TOL = 1e-3                                  # largest distance from a turned high node to the low face / the model size
 
@@ -72,20 +73,10 @@ class CyclicSymmetry(Feature):
             raise DiscretizationError(f"{what}: {int(bad.sum())} node(s) of the high face turned by -{360 / self.sectors:.6g} deg "
                                       f"do not lie on the low face (largest distance {dist[i]:.4g} mm at "
                                       f"{[round(float(x), 4) for x in X[high[i]]]}); check the axis and the number of sectors")
-        b = ctx.constraint_builder()
         masters = low_tris[face]                              # (h, 6)
         if np.isin(masters, high).any():
             raise DiscretizationError(f"{what}: the low and the high face share nodes off the axis")
-        skipped = 0
-        for n, m6, w in zip(high, masters, N):
-            for i in range(3):
-                d = 3 * int(n) + i
-                if ctx.fixed[d] or b.is_dependent(d):
-                    skipped += 1                              # held by a support (consistent when the support repeats)
-                    continue
-                terms = [(3 * int(m) + j, float(R[i, j] * wk)) for m, wk in zip(m6, w) for j in range(3)
-                         if abs(R[i, j] * wk) > 1e-14]
-                b.equation(d, terms, 0.0, what)
+        skipped = follow_faces(ctx, high, masters, N, R, what)
         ctx.add_reaction_dofs(self.high, 3 * high[:, None] + np.arange(3))
         if skipped:
             ctx.notes.setdefault(f"skipped:{self.high}", set()).add(skipped)

@@ -64,6 +64,12 @@ def _lines(fmt: str, rows) -> str:
     return ((fmt + "\n") * len(rows)) % tuple(chain.from_iterable(rows)) if rows else ""
 
 
+def per_line(items, k: int) -> str:
+    """The strings `items`, `k` to a line, separated by ', '."""
+    items = list(items)
+    return "".join(", ".join(items[i:i + k]) + "\n" for i in range(0, len(items), k))
+
+
 REAL = "%.12e"      # the format of `_f`, for whole columns in `_lines` (the floats of an array's tolist())
 
 # ------------------------------------------------------------------------------------------------ cards of every element family

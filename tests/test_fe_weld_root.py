@@ -19,8 +19,7 @@ from feab.kernel.recovery import recover
 from feab.mesh import MeshError, split
 from feab.model import Analysis, LoadCase, Plane, Project, Selection, load_feature
 from feab.post import weld_assessment as wa
-from tests.helpers import box_mesh
-from tests.test_weld_hot_spot import _carve
+from tests.helpers import box_mesh, carve, use_mesh
 
 A, L, X0, X1 = 3.0, 100.0, 20.0, 40.0
 LOADS = {"Shear": [0.0, 10000.0, 0.0], "Tension": [0.0, 0.0, 20000.0], "Lateral": [5000.0, 0.0, 0.0]}
@@ -30,7 +29,7 @@ def wide_t_joint():
     m = box_mesh((60.0, L, 40.0), (24, 10, 8))
     c = m.nodes[m.tets[:, :4]].mean(axis=1)
     keep = (c[:, 2] < 10.0) | ((c[:, 0] > X0) & (c[:, 0] < X1))
-    return _carve(m, keep, lambda cc: cc[:, 2] > 10.0, ["Flange", "Web"], "wide_t_joint")
+    return carve(m, keep, lambda cc: cc[:, 2] > 10.0, ["Flange", "Web"], "wide_t_joint")
 
 
 def project(open_root=True, welds_=None, cases=tuple(LOADS)) -> Project:
@@ -217,9 +216,7 @@ def test_session_assess_welds_on_the_split_mesh(tmp_path, mesh):
     from feab.app.session import Session
     s = Session(project(True, cases=("Shear",)), workdir=tmp_path, in_process=True)
     s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 60, 100, 10], [20, 0, 10, 20, 100, 30]])
-    m = dc.replace(mesh)
-    m.key = s._mesh_key()
-    s._mesh = m
+    use_mesh(s, dc.replace(mesh))
     out = s.run("assess_welds", analysis="S")
     assert out["open_root"]["duplicated_nodes"] == 147 and out["welds"]["W2"]["cases"]["Shear"]["ok"]
     assert len(s.results("S").U) == len(mesh.nodes) + 147

@@ -87,20 +87,6 @@ def _project(H, n0, n1, n2, sn, t1, t2):
 
 
 @nb.njit(cache=True)
-def _count(x, closed, rng, mean, cnt, wk):
-    """Rainflow of x (closed block first) as `rainflow.rainflow`, without allocation: wk (3, T + 2) work rows."""
-    n = x.shape[0]
-    y = wk[0]
-    if closed and n > 1:
-        n = rf.close_into(x, y)
-    else:
-        for i in range(n):
-            y[i] = x[i]
-    m = rf.reversals(y[:n], wk[1])
-    return rf.stack_count(wk[1], m, wk[2], rng, mean, cnt)
-
-
-@nb.njit(cache=True)
 def _noise(rng, nc, snmax):
     """Shear range below which a cycle is the rounding of the stresses: Findley gives every cycle the whole k sigma_n,max, so
     such cycles would count as real ones."""
@@ -160,20 +146,16 @@ def plane_score(H, n0, n1, n2, crit, kf, lamf, mean_method, SD, ND, k, k2, Rm, c
     """(score, damage, amplitude, best direction angle) of one plane."""
     _project(H, n0, n1, n2, sn, t1, t2)
     if crit == CRIT_NORMAL:
-        nc = _count(sn, closed, rng, mean, cnt, wk)
+        nc = rf.count_into(sn, closed, rng, mean, cnt, wk)
         D = rf.miner(rng, mean, cnt, nc, 1.0, SD, ND, k, k2, Rm, mean_method)
-        amax = 0.0
-        for i in range(nc):
-            amax = max(amax, 0.5 * rng[i])
+        amax = 0.5 * rng[:nc].max() if nc else 0.0
         return _score(D, _inverse_safety(rng, mean, nc, SD, Rm, mean_method)), D, amax, 0.0
-    snmax = sn[0]
-    for t in range(1, sn.shape[0]):
-        snmax = max(snmax, sn[t])
+    snmax = sn.max()
     best, bD, bA, bth = -math.inf, 0.0, 0.0, 0.0
     for j in range(ndirs):
         th = math.pi * j / ndirs
         _direction(t1, t2, th, x)
-        nc = _count(x, closed, rng, mean, cnt, wk)
+        nc = rf.count_into(x, closed, rng, mean, cnt, wk)
         D, amax = _findley_damage(rng, cnt, nc, snmax, kf, lamf, SD, ND, k, k2)
         sc = _score(D, amax)
         if sc > best:
@@ -185,16 +167,14 @@ def plane_score(H, n0, n1, n2, crit, kf, lamf, mean_method, SD, ND, k, k2, Rm, c
 def _refine_direction(H, n0, n1, n2, th0, half, kf, lamf, SD, ND, k, k2, closed, sn, t1, t2, x, rng, mean, cnt, wk):
     """Golden-section search of the shear direction in [th0 - half, th0 + half] at a fixed plane; returns the angle."""
     _project(H, n0, n1, n2, sn, t1, t2)
-    snmax = sn[0]
-    for t in range(1, sn.shape[0]):
-        snmax = max(snmax, sn[t])
+    snmax = sn.max()
     g = 0.5 * (math.sqrt(5.0) - 1.0)
     a, b = th0 - half, th0 + half
     c, d = b - g * (b - a), a + g * (b - a)
 
     def f(th):
         _direction(t1, t2, th, x)
-        nc = _count(x, closed, rng, mean, cnt, wk)
+        nc = rf.count_into(x, closed, rng, mean, cnt, wk)
         D, amax = _findley_damage(rng, cnt, nc, snmax, kf, lamf, SD, ND, k, k2)
         return _score(D, amax)
 
@@ -329,17 +309,15 @@ def node_plane(H, planes, ncand, spacing, crit, kf, lamf, mean_method, SD, ND, k
     # final plane: the cycles of the decisive history, merged; damage and safety with the stress multiple
     if crit == CRIT_NORMAL:
         _project(H, g0, g1, g2, sn, t1, t2)
-        nc = rf.merge(rng, mean, cnt, _count(sn, closed, rng, mean, cnt, wk))
+        nc = rf.merge(rng, mean, cnt, rf.count_into(sn, closed, rng, mean, cnt, wk))
         D, sf, amp = rf.node_result(rng, mean, cnt, nc, 1.0, SD, ND, k, k2, Rm, mean_method, blocks)
         return D, sf, amp, g0, g1, g2
     th = plane_score(H, g0, g1, g2, crit, kf, lamf, mean_method, SD, ND, k, k2, Rm, closed, ndirs, sn, t1, t2, x, rng, mean, cnt, wk)[3]
     th = _refine_direction(H, g0, g1, g2, th, math.pi / ndirs, kf, lamf, SD, ND, k, k2, closed, sn, t1, t2, x, rng, mean, cnt, wk)
     _project(H, g0, g1, g2, sn, t1, t2)
-    snmax = sn[0]
-    for t in range(1, T):
-        snmax = max(snmax, sn[t])
+    snmax = sn.max()
     _direction(t1, t2, th, x)
-    nc = _count(x, closed, rng, mean, cnt, wk)
+    nc = rf.count_into(x, closed, rng, mean, cnt, wk)
     tol = _noise(rng, nc, snmax)
     for i in range(nc):                                   # equivalent amplitudes as ranges of zero-mean cycles
         rng[i] = 2.0 * max((0.5 * rng[i] + kf * snmax) / lamf, 0.0) if rng[i] > tol else 0.0

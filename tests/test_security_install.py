@@ -35,10 +35,22 @@ def _load(name: str, file: str):
 inst = _load("feab_install_sec", "install.py")
 pkg = _load("feab_package_sec", "package.py")
 bx = _load("feab_build_exe_sec", "build_exe.py")
+bl = _load("feab_build_linux_sec", "build_linux.py")
 
 
 def _git(*args, cwd):
     return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True)
+
+
+def _tgz(members: dict[str, str]) -> bytes:
+    """A .tar.gz in memory: name in the archive -> text."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, text in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data := text.encode())
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
 
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
@@ -438,12 +450,19 @@ def test_the_setups_name_every_library_with_its_licence_and_the_gpl_sources(tmp_
     _dist(site, "feab-fracture", "0.1.0.dev0", "License-Expression: GPL-3.0-or-later")
     (app / "python" / "LICENSE.txt").write_text("PSF", encoding="utf-8")
     python = ("Python 3.11.9", ("python/LICENSE.txt", bx.CPYTHON_NOTICES), ())
-    with pytest.raises(SystemExit, match="missing"):            # the texts of installer/licenses must be in the setup
-        bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+
+    def notices(build=GMSH_BUILD):
+        return bx.notices(app, site, python, "0.1.0.dev0", "abc1234", build)
+
+    def stops(match, build=GMSH_BUILD):
+        __tracebackhide__ = True                                # a failure is reported at the line that calls stops()
+        with pytest.raises(SystemExit, match=match):
+            notices(build)
+
+    stops("missing")                                            # the texts of installer/licenses must be in the setup
     shutil.copytree(ROOT / "installer" / "licenses", app / "installer" / "licenses")
-    with pytest.raises(SystemExit, match="build information of Gmsh"):
-        bx.notices(app, site, python, "0.1.0.dev0", "abc1234")
-    t = bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+    stops("build information of Gmsh", "")
+    t = notices()
     lines = t.splitlines()
     assert f"Python 3.11.9: PSF License, python/LICENSE.txt, {bx.CPYTHON_NOTICES}" in lines
     assert ("gmsh 4.15.2: GNU General Public License v2 or later (GPLv2+), python/share/doc/gmsh/CREDITS.txt, "
@@ -536,8 +555,7 @@ def test_the_setups_name_every_library_with_its_licence_and_the_gpl_sources(tmp_
     for f in linux:
         (site / f).parent.mkdir(parents=True, exist_ok=True)
         (site / f).write_text("", encoding="utf-8")
-    lin = bx.notices(app, site, python, "0.1.0.dev0", "abc1234",
-                     GMSH_BUILD.replace("Windows64-sdk", "Linux64-sdk").replace(" WinslowUntangler", ""))
+    lin = notices(GMSH_BUILD.replace("Windows64-sdk", "Linux64-sdk").replace(" WinslowUntangler", ""))
     # without WinslowUntangler Gmsh would call contrib/untangle: the note on it stays, not that nothing runs it
     assert "Note: the build option Untangle puts HLBFGS and ICFS" in lin and "neither Gmsh nor FEAB runs it" not in lin
     assert "  - zlib (Zlib)" not in lin and "libgomp" not in lin and "Open CASCADE Technology" in lin
@@ -551,7 +569,7 @@ def test_the_setups_name_every_library_with_its_licence_and_the_gpl_sources(tmp_
     for os_name, options in real.items():
         full = GMSH_BUILD.replace("Windows64-sdk", os_name).replace(GMSH_BUILD.split("Build options: ")[1].split(";")[0],
                                                                     options)
-        text = bx.notices(app, site, python, "0.1.0.dev0", "abc1234", full)
+        text = notices(full)
         for row in ("  - ANN 1.1.2 ", "  - Gmm++ 5.4.4 ", "  - HXT ", "  - row_echelon_integer (John Burkardt)",
                     "  - Voro++ ", "  - tinyobjloader ", "  - nii2mesh ", "  - Netgen "):
             assert row in text, (os_name, row)
@@ -604,21 +622,18 @@ def test_the_setups_name_every_library_with_its_licence_and_the_gpl_sources(tmp_
     assert bx._holds("Jpeg|Mpeg", {"Mpeg"}) and bx._holds("Jpeg|Mpeg", {"Jpeg"}) and not bx._holds("Jpeg|Mpeg", {"Zlib"})
     assert bx._holds("A+B|C", {"A", "B"}) and bx._holds("A+B|C", {"C"}) and not bx._holds("A+B|C", {"A"})
     assert ("Jpeg|Mpeg", "This software is based in part on the work of the Independent JPEG Group.") in bx.GMSH_STATEMENTS
-    with pytest.raises(SystemExit, match="Zipper"):
-        bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD.replace(" Zlib;", " Zipper Zlib;"))
+    stops("Zipper", GMSH_BUILD.replace(" Zlib;", " Zipper Zlib;"))
     # a crate of a shipped SBOM that installer/licenses/rust lacks stops the build
     (site / sbom).write_text(crate % ("no-such-crate@0.0.1", "no-such-crate", "0.0.1", "no-such-crate", "0.0.1"),
                              encoding="utf-8")
-    with pytest.raises(SystemExit, match="lacks the crates"):
-        bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+    stops("lacks the crates")
     # a crate nested in a component counts too
     nested = json.loads(crate % ("no-such-crate@0.0.2", "no-such-crate", "0.0.2", "no-such-crate", "0.0.2"))
     nested["components"] = [{"name": "rslab-py", "version": "1.14.0", "licenses": [{"expression": "MIT"}],
                              "components": nested["components"]}]
     (site / sbom).write_text(json.dumps(nested), encoding="utf-8")
     assert [c["name"] for c in bx.cargo_crates(site / sbom)] == ["no-such-crate"]
-    with pytest.raises(SystemExit, match=re.escape("lacks the crates [('no-such-crate', '0.0.2')]")):
-        bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+    stops(re.escape("lacks the crates [('no-such-crate', '0.0.2')]"))
     # a crate of crates.io under a licence that is not PERMISSIVE (here MPL-2.0); a path crate that is not of the
     # package's own workspace (vendored); the crates of its own workspace and its root (metadata.component) pass; a crate
     # of the sparse index of crates.io is one of crates.io
@@ -636,11 +651,11 @@ def test_the_setups_name_every_library_with_its_licence_and_the_gpl_sources(tmp_
     amd = {"name": "rslab-amd", "version": "1.14.0", "purl": "pkg:cargo/rslab-amd@1.14.0",
            "bom-ref": "path+file:///b/rslab/crates/rslab-amd#1.14.0", "licenses": [{"expression": "MIT"}]}
     (site / sbom).write_text(rslab_sbom(amd, licence="(MIT OR Apache-2.0) AND Unicode-3.0"), encoding="utf-8")
-    assert "rslab-amd" not in bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+    assert "rslab-amd" not in notices()
     rooted = json.loads(rslab_sbom())
     rooted["metadata"]["component"]["name"] = "the-root"            # the root by its bom-ref, whatever its name
     (site / sbom).write_text(json.dumps(rooted), encoding="utf-8")
-    assert "the-root" not in bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+    assert "the-root" not in notices()
     for bad, why in ((rslab_sbom(licence="MPL-2.0"), f"names {rslab_crate[0]} {rslab_crate[1]} under MPL-2.0: name it"),
                      (rslab_sbom(licence="GPL-3.0-only OR MPL-2.0"), "under GPL-3.0-only OR MPL-2.0"),
                      (rslab_sbom({"name": "zlib-rs", "version": "0.5.0", "purl": "pkg:cargo/zlib-rs@0.5.0",
@@ -655,8 +670,7 @@ def test_the_setups_name_every_library_with_its_licence_and_the_gpl_sources(tmp_
                      (rslab_sbom({"name": "_other", "version": "1", "purl": "pkg:cargo/_other@1",
                                   "bom-ref": "path+file:///b/other#other@1 bin-target-0"}), "names _other 1 without a licence")):
         (site / sbom).write_text(bad, encoding="utf-8")
-        with pytest.raises(SystemExit, match=re.escape(why)):
-            bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+        stops(re.escape(why))
     # a path crate named like a crate of the workspace is not one of it when a crate of crates.io has that name
     # (rpds-py: its target rpds and the crate rpds of crates.io)
     with monkeypatch.context() as m:
@@ -664,8 +678,7 @@ def test_the_setups_name_every_library_with_its_licence_and_the_gpl_sources(tmp_
         vendored = {"name": rslab_crate[0], "version": "9.9.9", "purl": f"pkg:cargo/{rslab_crate[0]}@9.9.9",
                     "bom-ref": f"path+file:///b/vendor/{rslab_crate[0]}#9.9.9", "licenses": [{"expression": "MIT"}]}
         (site / sbom).write_text(rslab_sbom(vendored), encoding="utf-8")
-        with pytest.raises(SystemExit, match=re.escape(f"names {rslab_crate[0]} 9.9.9 under MIT: name it")):
-            bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+        stops(re.escape(f"names {rslab_crate[0]} 9.9.9 under MIT: name it"))
     # a crate under metadata.component counts too
     meta = json.loads(rslab_sbom())
     meta["metadata"]["component"]["components"].append(
@@ -674,15 +687,13 @@ def test_the_setups_name_every_library_with_its_licence_and_the_gpl_sources(tmp_
          "licenses": [{"expression": "MIT"}]})
     (site / sbom).write_text(json.dumps(meta), encoding="utf-8")
     assert ("no-such-crate", "0.0.3") in {(c["name"], c["version"]) for c in bx.cargo_crates(site / sbom)}
-    with pytest.raises(SystemExit, match=re.escape("lacks the crates [('no-such-crate', '0.0.3')]")):
-        bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+    stops(re.escape("lacks the crates [('no-such-crate', '0.0.3')]"))
     # a crate of crates.io by its bom-ref, without a purl
     bare = json.loads(rslab_sbom())
     bare["components"].append({"name": "no-such-crate", "version": "0.0.4", "licenses": [{"expression": "MIT"}],
                                "bom-ref": "registry+https://github.com/rust-lang/crates.io-index#no-such-crate@0.0.4"})
     (site / sbom).write_text(json.dumps(bare), encoding="utf-8")
-    with pytest.raises(SystemExit, match=re.escape("lacks the crates [('no-such-crate', '0.0.4')]")):
-        bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+    stops(re.escape("lacks the crates [('no-such-crate', '0.0.4')]"))
     sparse = json.loads(rslab_sbom())
     sparse["components"][0]["bom-ref"] = sparse["components"][0]["bom-ref"].replace(
         "registry+https://github.com/rust-lang/crates.io-index", "sparse+https://index.crates.io/")
@@ -703,10 +714,9 @@ def test_the_setups_name_every_library_with_its_licence_and_the_gpl_sources(tmp_
         _dist(site, "rusty", "1.0", "License: MIT", [row], {row: ""})
         (site / row).resolve().write_bytes(magic + marker)
         if magic == b"text":
-            assert "rusty 1.0: MIT" in bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+            assert "rusty 1.0: MIT" in notices()
         else:
-            with pytest.raises(SystemExit, match=re.escape(f"rusty 1.0 ships a program built by rustc ({row})")):
-                bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+            stops(re.escape(f"rusty 1.0 ships a program built by rustc ({row})"))
         (site / row).resolve().unlink()
         shutil.rmtree(site / "rusty-1.0.dist-info")
     shutil.rmtree(site / "rusty")
@@ -733,7 +743,7 @@ def test_the_setups_name_every_library_with_its_licence_and_the_gpl_sources(tmp_
     xau = {"name": "libXau", "version": "1.0.9-3.el8", "purl": "pkg:rpm/almalinux/libXau@1.0.9-3.el8"}
     mit = {"name": "libmit", "version": "1", "licenses": [{"license": {"id": "MIT"}}]}
     psbom.write_text(components(xau, mit), encoding="utf-8")
-    parts = bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+    parts = notices()
     assert ("\n  OpenSSL 4.0.3 (Apache-2.0; Copyright (c) 1998-2026 The OpenSSL Project Authors; Copyright (c) 1995-1998 "
             f"Eric A. Young, Tim J. Hudson), linked statically into cryptography: {bx.APACHE}\n") in parts
     assert "\n  libXau 1.0.9 of AlmaLinux 8 (MIT-style, The Open Group), in pillow.libs: its text is the section XAU" in parts
@@ -785,8 +795,7 @@ def test_the_setups_name_every_library_with_its_licence_and_the_gpl_sources(tmp_
                                                                              "licenses": [{"expression": "GPL-3.0-only"}]}]}}}),
                       "names libmeta 2 under GPL-3.0-only")):
         psbom.write_text(bad, encoding="utf-8")
-        with pytest.raises(SystemExit, match=re.escape(why)):
-            bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+        stops(re.escape(why))
     # PERMISSIVE expressions and the package itself with qualifiers (auditwheel: ?file_name=) pass
     psbom.write_text(components({"name": "libok", "version": "1",
                                  "licenses": [{"expression": "(MIT OR Apache-2.0) AND Unicode-3.0"}]},
@@ -795,7 +804,7 @@ def test_the_setups_name_every_library_with_its_licence_and_the_gpl_sources(tmp_
                                 {"name": "FreeType", "version": "2", "licenses": [{"expression": "FTL OR GPL-2.0-only"}]},
                                 {"name": "pillow", "version": "13.0.0", "purl": "pkg:pypi/pillow@13.0.0?file_name=p.whl"}),
                      encoding="utf-8")
-    lines = bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD).splitlines()
+    lines = notices().splitlines()
     at = next(k for k, ln in enumerate(lines) if ln.startswith("pillow 13.0.0: "))
     assert lines[at + 1:at + 3] == ["  This software is based in part on the work of the Independent JPEG Group.",
                                     "  Portions of this software are copyright (c) The FreeType Project (www.freetype.org). "
@@ -805,7 +814,7 @@ def test_the_setups_name_every_library_with_its_licence_and_the_gpl_sources(tmp_
     licence = site / "numpy-1.26.4.dist-info" / "LICENSE.txt"
     licence.write_text(NUMPY_LICENCE + "\n\nName: FreeType\nFiles: numpy.libs/libfreetype.dll\nAvailability: "
                        "https://freetype.org\nLicense: FTL OR GPL-2.0-or-later\n", encoding="utf-8")
-    lines = bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD).splitlines()
+    lines = notices().splitlines()
     at = next(k for k, ln in enumerate(lines) if ln.startswith("- FreeType (FTL OR GPL-2.0-or-later), bundled in numpy"))
     assert lines[at + 1] == ("  Portions of this software are copyright (c) The FreeType Project (www.freetype.org). "
                              "All rights reserved.")
@@ -814,39 +823,33 @@ def test_the_setups_name_every_library_with_its_licence_and_the_gpl_sources(tmp_
     # an SBOM of another format next to it (SPDX tag-value, XML): read by hand
     for other in ("auditwheel.spdx", "auditwheel.cdx.xml"):
         (psbom.parent / other).write_text("SPDXVersion: SPDX-2.3", encoding="utf-8")
-        with pytest.raises(SystemExit, match=f"{other} is not a CycloneDX JSON SBOM"):
-            bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+        stops(f"{other} is not a CycloneDX JSON SBOM")
         (psbom.parent / other).unlink()
     # a part said not to be shipped by one version of the package: checked again for another
     with monkeypatch.context() as m:
         m.setitem(bx.SBOM_PARTS, ("numba", "libgomp"), {**bx.SBOM_PARTS[("numba", "libgomp")], "package": "0.67.0"})
-        with pytest.raises(SystemExit, match="says that numba 0.67.0 does not ship it; check numba 0.68.0 again"):
-            bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+        stops("says that numba 0.67.0 does not ship it; check numba 0.68.0 again")
     libs = site / "numba.libs" / "libgomp-e985bcbb.so.1.0.0"
     libs.parent.mkdir()
     libs.write_text("", encoding="utf-8")
     with (site / "numba-0.68.0.dist-info" / "RECORD").open("a", encoding="utf-8") as f:
         f.write("numba.libs/libgomp-e985bcbb.so.1.0.0,sha256=x,1\n")
-    with pytest.raises(SystemExit, match="and numba ships it"):
-        bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+    stops("and numba ships it")
     libs.unlink()
     # a copyleft library whose licence is not read as such, or whose licence file is gone, stops the build
     meta = site / "shiboken6-6.12.0.dist-info" / "METADATA"
     meta.write_text(meta.read_text(encoding="utf-8").replace(QT, "see the long text of the file, it holds no SPDX"),
                     encoding="utf-8")
-    with pytest.raises(SystemExit, match="not read as copyleft"):
-        bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+    stops("not read as copyleft")
     shutil.rmtree(site / "shiboken6-6.12.0.dist-info")
     for rel in gmsh_licence:
         (site / rel).resolve().unlink()
-    with pytest.raises(SystemExit, match="gmsh .* has no licence file"):
-        bx.notices(app, site, python, "0.1.0.dev0", "abc1234", GMSH_BUILD)
+    stops("gmsh .* has no licence file")
 
 
 def test_the_licence_texts_of_the_notices_are_tracked():
     """The setups copy what git tracks: every text that THIRD-PARTY-NOTICES.txt names from installer/licenses."""
     tracked = set(pkg.files(ROOT))
-    bl = _load("feab_build_linux_sec", "build_linux.py")
     named = {bx.LGPL, bx.LGPL21, *(t for p in bx.GMSH_PARTS for t in p[5]), *(t for ts in bx.OWN_LICENCES.values() for t in ts),
              *(t for q in bx.QT_FILES for t in q[2]), bx.CPYTHON_NOTICES, f"{bx.RUST}/Apache-2.0.txt",
              f"{bx.QT_PARTS}/LICENSES/Qt-GPL-exception-1.0.txt", *bx.RUST_STD_TEXTS,
@@ -888,12 +891,7 @@ def test_the_notices_in_the_headers_of_eigen_come_from_the_source_of_gmsh(tmp_pa
 
     def archive(names):
         out = tmp_path / f"gmsh-9.9.{len(names)}-source.tgz"
-        with tarfile.open(out, "w:gz") as tar:
-            for name in names:
-                data = files[name].encode()
-                info = tarfile.TarInfo(f"gmsh-9.9.{len(names)}-source/contrib/eigen/{name}")
-                info.size = len(data)
-                tar.addfile(info, io.BytesIO(data))
+        out.write_bytes(_tgz({f"gmsh-9.9.{len(names)}-source/contrib/eigen/{name}": files[name] for name in names}))
         return out
 
     text = en.eigen_notices(archive(list(files)))
@@ -943,6 +941,9 @@ def test_the_notices_in_the_headers_of_eigen_come_from_the_source_of_gmsh(tmp_pa
                   'Eigen/src/S/s.h:9-9\nf(ABR"(a"); /* Copyright (c) 2006 Grault */\n'):
         assert f"\n=== {block}" in text, block
     assert text.count("\n=== ") == 13 and "EIGEN_OS_BSD" not in text and "dir/*" not in text
+    plain = tmp_path / "gmsh-9.9.7.tgz"                        # a top folder without "-source": the version stays whole
+    plain.write_bytes(_tgz({"gmsh-9.9.7/contrib/eigen/Eigen/src/C/c.h": files["Eigen/src/C/c.h"]}))
+    assert "(contrib/eigen/Eigen/src of the source of Gmsh 9.9.7)" in en.eigen_notices(plain)
 
 
 def test_the_setup_deletes_folders_only_in_a_feab_installation():
@@ -1069,19 +1070,21 @@ def test_the_console_runs_the_python_of_feab_not_one_planted_in_the_folder(tmp_p
 
 def test_the_setups_leave_out_the_qt_tools_and_plugins_that_cannot_load(tmp_path):
     """The Qt tools (GPL-3.0 with the Qt GPL exception) and the libraries only they load, the plugins of Qt modules that
-    the wheel does not ship (Qt Virtual Keyboard, Qt Quick 3D: GPL-3.0 only) and pkg_resources (setuptools is trimmed
-    with its licence) are not in the setups; the rest of Qt for Python stays."""
-    bl = _load("feab_build_linux_trim", "build_linux.py")
+    the wheel does not ship (Qt Virtual Keyboard, Qt Quick 3D: GPL-3.0 only), pkg_resources (setuptools is trimmed with
+    its licence) and the Qt modules, data and plugins that FEAB does not use (Qt Designer, QML ...) are not in the
+    setups; the modules and plugins that FEAB uses stay, and the libraries of Qt are left to prune_libraries."""
     win = {"Lib/site-packages/PySide6/designer.exe": False, "Lib/site-packages/PySide6/qmlls.exe": False,
            "Lib/site-packages/PySide6/Qt6DesignerComponents.dll": False, "Lib/site-packages/PySide6/Qt6QmlCompiler.dll": False,
            "Lib/site-packages/PySide6/qml/QtQuick/VirtualKeyboard/Core/virtualkeyboardplugin.dll": False,
            "Lib/site-packages/PySide6/plugins/platforminputcontexts/qtvirtualkeyboardplugin.dll": False,
            "Lib/site-packages/PySide6/plugins/qmltooling/qmldbg_quick3dprofiler.dll": False,
            "Lib/site-packages/pkg_resources/__init__.py": False,
-           "Lib/site-packages/PySide6/Qt6Designer.dll": True, "Lib/site-packages/PySide6/QtDesigner.pyd": True,
-           "Lib/site-packages/PySide6/Qt6Core.dll": True, "Lib/site-packages/PySide6/plugins/designer/qaxwidget.dll": True,
-           "Lib/site-packages/PySide6/plugins/qmltooling/qmldbg_profiler.dll": True,
-           "Lib/site-packages/PySide6/qml/QtQuick/Controls/qtquickcontrols2plugin.dll": True}
+           "Lib/site-packages/PySide6/Qt6Designer.dll": True, "Lib/site-packages/PySide6/QtDesigner.pyd": False,
+           "Lib/site-packages/PySide6/Qt6Core.dll": True, "Lib/site-packages/PySide6/plugins/designer/qaxwidget.dll": False,
+           "Lib/site-packages/PySide6/plugins/qmltooling/qmldbg_profiler.dll": False,
+           "Lib/site-packages/PySide6/qml/QtQuick/Controls/qtquickcontrols2plugin.dll": False,
+           "Lib/site-packages/PySide6/QtWidgets.pyd": True,
+           "Lib/site-packages/PySide6/plugins/platforms/qwindows.dll": True}
     lib = "lib/python3.11/site-packages/PySide6"
     lin = {f"{lib}/designer": False, f"{lib}/Qt/libexec/rcc": False, f"{lib}/Qt/libexec/uic": False,
            f"{lib}/Qt/lib/libQt6QmlCompiler.so.6": False, f"{lib}/Qt/lib/libQt6DesignerComponents.so.6": False,
@@ -1090,13 +1093,15 @@ def test_the_setups_leave_out_the_qt_tools_and_plugins_that_cannot_load(tmp_path
            "lib/python3.11/site-packages/pkg_resources/__init__.py": False,
            f"{lib}/Qt/plugins/platforminputcontexts/libcomposeplatforminputcontextplugin.so": True,
            f"{lib}/Qt/plugins/platforminputcontexts/libibusplatforminputcontextplugin.so": True,
-           f"{lib}/Qt/lib/libQt6Designer.so.6": True, f"{lib}/Qt/lib/libQt6Core.so.6": True, f"{lib}/scripts/designer.py": True}
-    for files, patterns, dirs in ((win, bx.TRIM, bx.TRIM_DIRS), (lin, bl.TRIM, bl.TRIM_DIRS)):
+           f"{lib}/Qt/lib/libQt6Designer.so.6": True, f"{lib}/Qt/lib/libQt6Core.so.6": True,
+           f"{lib}/scripts/designer.py": False, f"{lib}/QtWidgets.abi3.so": True,
+           f"{lib}/Qt/plugins/platforms/libqxcb.so": True}
+    for files, patterns, dirs, keep in ((win, bx.TRIM, bx.TRIM_DIRS, bx.KEEP), (lin, bl.TRIM, bl.TRIM_DIRS, bl.KEEP)):
         py = tmp_path / ("w" if files is win else "l")
         for rel in files:
             (py / rel).parent.mkdir(parents=True, exist_ok=True)
             (py / rel).write_bytes(b"x")
-        bx.trim(py, patterns, dirs)
+        bx.trim(py, patterns, dirs, keep)
         assert {rel: (py / rel).exists() for rel in files} == files
 
 
@@ -1104,7 +1109,6 @@ def test_the_crate_licences_come_from_the_crates_of_the_sbom(tmp_path, monkeypat
     """installer/crate_licences.py: the crates of crates.io in an SBOM, the licence files of a crate (read in memory,
     nothing else of it; also the licences of code it vendors), the Apache-2.0 text once (a file that holds more stays
     whole), the MIT licence with the authors when a crate brings no file, a crate of git from its repository."""
-    import tarfile
     import urllib.error
     cl = _load("feab_crate_licences_sec", "crate_licences.py")
     sbom = tmp_path / "s.json"
@@ -1123,20 +1127,14 @@ def test_the_crate_licences_come_from_the_crates_of_the_sbom(tmp_path, monkeypat
                                       "git": ("https://github.com/o/g", "1" * 40)}]
     assert bx.crate_file("pydantic_core") == "pydantic-core.txt" and bx.crate_file("rpds-py") == "rpds-py.txt"
     apache = (ROOT / bx.RUST / "Apache-2.0.txt").read_text(encoding="utf-8")
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for name, text in (("a-1.0.0/LICENSE-MIT", "Copyright (c) 2024 Ann\r\nPermission ..."),
-                           ("a-1.0.0/LICENSE-APACHE", apache), ("a-1.0.0/src/lib.rs", "fn main() {}"),
-                           ("a-1.0.0/LICENSES/Unicode-3.0.txt", "Unicode"), ("other/LICENSE", "not of the crate"),
-                           ("a-1.0.0/c_src/lib/LICENSE", "Copyright (c) Vendored"), ("a-1.0.0/src/license.rs", "code"),
-                           ("a-1.0.0/tests/data/LICENSE", "a test"), ("a-1.0.0/benches/LICENSE", "a bench"),
-                           ("a-1.0.0/AUTHORS", "LICENSE: MIT\nCOPYRIGHT: Copyright (C) 2022 Ann"),
-                           ("a-1.0.0/AUTHORS.md", "Ann\nBob"), ("a-1.0.0/src/AUTHORS", "Copyright (C) Carl")):
-            data = text.encode()
-            info = tarfile.TarInfo(name)
-            info.size = len(data)
-            tar.addfile(info, io.BytesIO(data))
-    files = cl.licence_files(buf.getvalue(), "a", "1.0.0")
+    files = cl.licence_files(_tgz({"a-1.0.0/LICENSE-MIT": "Copyright (c) 2024 Ann\r\nPermission ...",
+                                   "a-1.0.0/LICENSE-APACHE": apache, "a-1.0.0/src/lib.rs": "fn main() {}",
+                                   "a-1.0.0/LICENSES/Unicode-3.0.txt": "Unicode", "other/LICENSE": "not of the crate",
+                                   "a-1.0.0/c_src/lib/LICENSE": "Copyright (c) Vendored", "a-1.0.0/src/license.rs": "code",
+                                   "a-1.0.0/tests/data/LICENSE": "a test", "a-1.0.0/benches/LICENSE": "a bench",
+                                   "a-1.0.0/AUTHORS": "LICENSE: MIT\nCOPYRIGHT: Copyright (C) 2022 Ann",
+                                   "a-1.0.0/AUTHORS.md": "Ann\nBob", "a-1.0.0/src/AUTHORS": "Copyright (C) Carl"}),
+                             "a", "1.0.0")
     # an AUTHORS file at the top is kept when it holds the licence or copyright (r-efi), not a list of names
     assert [rel for rel, _ in files] == ["AUTHORS", "LICENSE-APACHE", "LICENSE-MIT", "LICENSES/Unicode-3.0.txt",
                                          "c_src/lib/LICENSE"]
@@ -1147,6 +1145,7 @@ def test_the_crate_licences_come_from_the_crates_of_the_sbom(tmp_path, monkeypat
     spaced = " " + apache.replace("\n", "\n  ")
     assert cl.pick_apache(["Copyright 2020 X\n" + apache, apache + "\n---- LLVM Exceptions ----", apache, spaced,
                            apache.split("APPENDIX")[0]]) is apache
+    assert cl.pick_apache([apache.replace("http:", "https:"), apache, spaced]) is apache    # not a copy held less often
     assert cl.pick_apache(["MIT"]) is None
     # the copyright lines of a copy: also one without a year, never a line of the Apache text (its section 4(c))
     assert cl.copyrights(apache, ref) == []
@@ -1225,9 +1224,8 @@ def test_the_crate_licences_come_from_the_crates_of_the_sbom(tmp_path, monkeypat
                               "such Object form without complying with the conditions of Sections 4(a), 4(b) and 4(d) of "
                               "the License. In addition, if you combine or link compiled forms of this Software with "
                               "software that is licensed under the GPLv2 ...", ref)
-    assert cl.entry({"name": "libm", "version": "0.2.16", "licence": "MIT"}, [("LICENSE.txt", libm)], ref).endswith(
-        "Rich Felker\n") and "Apache-2.0.txt of this folder" not in cl.entry(
-        {"name": "libm", "version": "0.2.16", "licence": "MIT"}, [("LICENSE.txt", libm)], ref)
+    whole = cl.entry({"name": "libm", "version": "0.2.16", "licence": "MIT"}, [("LICENSE.txt", libm)], ref)
+    assert whole.endswith("Rich Felker\n") and "Apache-2.0.txt of this folder" not in whole
     # the notices that SOURCE_NOTICES names in the comments of the source (pyo3: the MIT licence of rust-cpython; libm:
     # Sun, FreeBSD, CORE-MATH), each once; the build stops when its files hold none
     assert set(cl.SOURCE_NOTICES) == {"pyo3", "libm", "lexical-parse-float", "lexical-util", "memoffset"}
@@ -1239,14 +1237,7 @@ def test_the_crate_licences_come_from_the_crates_of_the_sbom(tmp_path, monkeypat
            "// Redistribution and use ...\n\nuse super::x;\n")
 
     def crate(name, members):
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-            for rel, body in members.items():
-                data = body.encode()
-                info = tarfile.TarInfo(f"{name}-1.0.0/{rel}")
-                info.size = len(data)
-                tar.addfile(info, io.BytesIO(data))
-        return buf.getvalue()
+        return _tgz({f"{name}-1.0.0/{rel}": body for rel, body in members.items()})
 
     libm = crate("libm", {"src/math/acos.rs": sun, "src/math/asin.rs": sun.replace("acos", "asin"),
                           "src/math/cbrt.rs": core, "src/math/exp2.rs": bsd, "src/lib.rs": "// Copyright 2018 Jorge"})
@@ -1291,10 +1282,10 @@ def test_the_crate_licences_come_from_the_crates_of_the_sbom(tmp_path, monkeypat
     assert cl.comment_notices("/* a\n*/ /* b\n*/ /* Copyright 2020 X\n Permission ... preserved.\n*/\nfn f() {}") == [
         "/* a\n*/ /* b\n*/ /* Copyright 2020 X\n Permission ... preserved.\n*/"]
     # also raw C strings of Rust (cr"..."), a character literal with a longer escape or the escaped quote, a // comment
-    # of C that goes on over a backslash at the end of its line and a raw string of C++
+    # of C that goes on over a backslash at the end of its line and a raw string of C++ (none after a letter, é, _ or a digit)
     hidden = 'const H: &str = "\n/* x\n";\n// Copyright 2020 X\nfn f() {}\n// */\n'
     for code in ('let a = cr"\\";\n', 'let a = cr#"\\"#;\n', "let q = ['\\u{22}','\"'];\n",
-                 "matches!(c, '\\x7f'|'\"');\n", "let q = ['\\u{10_FFFF}','\"'];\n"):
+                 "matches!(c, '\\x7f'|'\"');\n", "let q = ['\\u{10_FFFF}','\"'];\n", 'f(ar#"a", ér#"b", _r#"c", 1r#"d");\n'):
         assert cl.comment_notices(code + hidden) == ["// Copyright 2020 X"], code
     assert cl.comment_notices("let d = '\\\"'; let s = \"/*\";\n// Copyright 2020 X\n// MIT\nfn f() {}\n") == [
         "// Copyright 2020 X\n// MIT"]
@@ -1305,7 +1296,7 @@ def test_the_crate_licences_come_from_the_crates_of_the_sbom(tmp_path, monkeypat
                  "char16_t q[] = {u'\\u00e9','\"'};\nchar *h = \"\\\n/* x\\\n\";\n",
                  'const char *s = R"(a"b)";\nconst char *h = "\n/* x\n";\n', 'const char *s = R"(\n/* y " \\\n)";\n',
                  'const char *s = R"x(a)" \\ )x";\nconst char *h = "\n/* x\n";\n', 'auto s = u8R"(a"b)";\nauto t = "/*";\n',
-                 'auto s = LR"(a"b)";\nauto t = "/*";\n', 'f(ABR"(a");\n'):
+                 'auto s = LR"(a"b)";\nauto t = "/*";\n', 'f(ABR"(a");\n', 'f(éR"(a", _R"(b", 1R"(c");\n'):
         assert cl.comment_notices(code + "/* Copyright 2020 X */\nint f;\n", rust=False) == ["/* Copyright 2020 X */"], code
     with pytest.raises(SystemExit, match="in a line with code"):              # Rust: a // comment ends with its line
         cl.comment_notices("// a \\\n/* x */ fn s() {} /* Copyright 2020 X */\nfn f() {}\n")
@@ -1450,84 +1441,81 @@ def test_the_crate_licences_come_from_the_crates_of_the_sbom(tmp_path, monkeypat
         raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
 
     g = bx.cargo_crates(sbom)[1]
-    old, cl.get = cl.get, get
-    try:
-        assert cl.git_licence_files(g) == [("LICENSE", "MIT License\n\nCopyright (c) 2026 Gus"),
-                                           ("vendor/x/COPYING", "Copyright (c) Vendor")]
-        assert asked[0].startswith("https://api.github.com/") and raw + "src/lib.rs" not in asked
-        assert raw + "tests/LICENSE" not in asked
-        for bad in (("https://gitlab.com/o/g", "1" * 40), ("https://github.com/o/g", "")):
-            with pytest.raises(SystemExit, match="crate of git without"):
-                cl.git_licence_files({**g, "git": bad})
-        tree["truncated"] = True
-        with pytest.raises(SystemExit, match="too large"):
+    monkeypatch.setattr(cl, "get", get)
+    assert cl.git_licence_files(g) == [("LICENSE", "MIT License\n\nCopyright (c) 2026 Gus"),
+                                       ("vendor/x/COPYING", "Copyright (c) Vendor")]
+    assert asked[0].startswith("https://api.github.com/") and raw + "src/lib.rs" not in asked
+    assert raw + "tests/LICENSE" not in asked
+    for bad in (("https://gitlab.com/o/g", "1" * 40), ("https://github.com/o/g", "")):
+        with pytest.raises(SystemExit, match="crate of git without"):
+            cl.git_licence_files({**g, "git": bad})
+    tree["truncated"] = True
+    with pytest.raises(SystemExit, match="too large"):
+        cl.git_licence_files(g)
+    tree.update(truncated=False, tree=[b for b in blobs if b["path"] in ("Cargo.toml", "src/lib.rs", "AUTHORS")])
+    with pytest.raises(SystemExit, match="no licence file"):
+        cl.git_licence_files(g)
+    # a workspace: the files of the folder of the crate (its Cargo.toml) and of the top, not of the other crates; a
+    # link is read where it leads in the tree; a name is quoted in the URL
+    work = {"Cargo.toml": b'[workspace]\nmembers = ["crates/*"]\n', "LICENSE-APACHE": b"Apache top",
+            "crates/g/Cargo.toml": b'[package]\nname = "g"\n', "crates/g/LICENSE-MIT": b"MIT of g",
+            "crates/g/LICENSE-APACHE": b"../../LICENSE-APACHE", "crates/g/LICENSE THIRD PARTY": b"third party",
+            "crates/h/Cargo.toml": b'[package]\nname = "h"\n', "crates/h/LICENSE": b"MIT of h",
+            "crates/g/inner/Cargo.toml": b'[package]\nname = "inner"\n', "crates/g/inner/LICENSE": b"MIT of inner",
+            "crates/h/broken.toml": b"[package"}
+    texts.clear()
+    texts.update({k.replace(" ", "%20"): v for k, v in work.items()})
+    tree["tree"] = [{"path": k, "type": "blob", "size": len(v), "mode": "120000" if k == "crates/g/LICENSE-APACHE"
+                     else "100644"} for k, v in work.items()]
+    assert cl.git_licence_files(g) == [("LICENSE-APACHE", "Apache top"), ("crates/g/LICENSE THIRD PARTY", "third party"),
+                                       ("crates/g/LICENSE-APACHE", "Apache top"), ("crates/g/LICENSE-MIT", "MIT of g")]
+    assert raw + "crates/g/LICENSE%20THIRD%20PARTY" in asked and raw + "crates/h/LICENSE" not in asked
+    # a link out of the tree, a submodule of the crate, no or two Cargo.toml files of the crate stop the build
+    texts["crates/g/LICENSE-APACHE"] = b"../../../elsewhere/LICENSE"
+    with pytest.raises(SystemExit, match=r"links to \.\./elsewhere/LICENSE, not a file of the tree"):
+        cl.git_licence_files(g)
+    texts["crates/g/LICENSE-APACHE"] = b"../../LICENSE-APACHE"
+    tree["tree"].append({"path": "crates/g/vendor/lib", "type": "commit"})
+    with pytest.raises(SystemExit, match="submodule"):
+        cl.git_licence_files(g)
+    tree["tree"][-1] = {"path": "crates/h/vendor/lib", "type": "commit"}             # of another crate: not its own
+    assert len(cl.git_licence_files(g)) == 4
+    # the source files of the crate that SOURCE_NOTICES names, read from the tree and scanned as those of a crate of
+    # crates.io (HAND for a file whose scan stops; not the files of another crate)
+    source = {"crates/g/src/a.rs": b"// Copyright 2020 A\n// MIT\nfn a() {}\n", "crates/g/src/b.rs": b"fn b() {}\n",
+              "crates/h/src/a.rs": b"// Copyright 2020 H\nfn h() {}\n"}
+    texts.update(source)
+    tree["tree"] += [{"path": k, "type": "blob", "size": len(v), "mode": "100644"} for k, v in source.items()]
+    monkeypatch.setitem(cl.SOURCE_NOTICES, "g", ("src/*.rs",))
+    notes = []
+    assert len(cl.git_licence_files(g, notes)) == 4 and notes == [("src/a.rs", "// Copyright 2020 A\n// MIT")]
+    assert cl.crate_texts(g, None) == (cl.git_licence_files(g), notes)
+    texts["crates/g/src/a.rs"] = b"fn a() {} // Copyright 2020 A\n"
+    with pytest.raises(SystemExit, match="g 0.1.0, src/a.rs: a copyright in a line with code"):
+        cl.git_licence_files(g, [])
+    monkeypatch.setitem(cl.HAND, ("g", "0.1.0", "src/a.rs"), ("// Copyright 2020 A",))
+    monkeypatch.setitem(cl.HAND, ("g", "0.1.0", "src/c.rs"), ("// Copyright 2020 C",))
+    with pytest.raises(SystemExit, match="g 0.1.0: HAND of installer/crate_licences.py names src/c.rs, which is no"):
+        cl.git_licence_files(g, [])
+    monkeypatch.delitem(cl.HAND, ("g", "0.1.0", "src/c.rs"))
+    assert cl.crate_texts(g, None)[1] == [("src/a.rs", "// Copyright 2020 A")]
+    # a licence the build cannot read (no licence file, a submodule, a link out of the tree): HAND "" holds it
+    base = [t for t in tree["tree"] if "LICENSE" not in t["path"] and t.get("type") != "commit"]
+    texts["crates/g/LICENSE-X"] = b"../../../out"
+    module = {"path": "crates/g/vendor/lib", "type": "commit"}
+    link = {"path": "crates/g/LICENSE-X", "type": "blob", "size": 9, "mode": "120000"}
+    for extra, why in (([], "no licence file"), ([module], "submodule"), ([link], "links to")):
+        tree["tree"] = base + extra
+        with pytest.raises(SystemExit, match=why + r".*: write its licence text into HAND of installer/crate_licences"
+                                                   r"\.py, key \('g', '0\.1\.0', ''\)"):
             cl.git_licence_files(g)
-        tree.update(truncated=False, tree=[b for b in blobs if b["path"] in ("Cargo.toml", "src/lib.rs", "AUTHORS")])
-        with pytest.raises(SystemExit, match="no licence file"):
-            cl.git_licence_files(g)
-        # a workspace: the files of the folder of the crate (its Cargo.toml) and of the top, not of the other crates; a
-        # link is read where it leads in the tree; a name is quoted in the URL
-        work = {"Cargo.toml": b'[workspace]\nmembers = ["crates/*"]\n', "LICENSE-APACHE": b"Apache top",
-                "crates/g/Cargo.toml": b'[package]\nname = "g"\n', "crates/g/LICENSE-MIT": b"MIT of g",
-                "crates/g/LICENSE-APACHE": b"../../LICENSE-APACHE", "crates/g/LICENSE THIRD PARTY": b"third party",
-                "crates/h/Cargo.toml": b'[package]\nname = "h"\n', "crates/h/LICENSE": b"MIT of h",
-                "crates/g/inner/Cargo.toml": b'[package]\nname = "inner"\n', "crates/g/inner/LICENSE": b"MIT of inner",
-                "crates/h/broken.toml": b"[package"}
-        texts.clear()
-        texts.update({k.replace(" ", "%20"): v for k, v in work.items()})
-        tree["tree"] = [{"path": k, "type": "blob", "size": len(v), "mode": "120000" if k == "crates/g/LICENSE-APACHE"
-                         else "100644"} for k, v in work.items()]
-        assert cl.git_licence_files(g) == [("LICENSE-APACHE", "Apache top"), ("crates/g/LICENSE THIRD PARTY", "third party"),
-                                           ("crates/g/LICENSE-APACHE", "Apache top"), ("crates/g/LICENSE-MIT", "MIT of g")]
-        assert raw + "crates/g/LICENSE%20THIRD%20PARTY" in asked and raw + "crates/h/LICENSE" not in asked
-        # a link out of the tree, a submodule of the crate, no or two Cargo.toml files of the crate stop the build
-        texts["crates/g/LICENSE-APACHE"] = b"../../../elsewhere/LICENSE"
-        with pytest.raises(SystemExit, match="links to"):
-            cl.git_licence_files(g)
-        texts["crates/g/LICENSE-APACHE"] = b"../../LICENSE-APACHE"
-        tree["tree"].append({"path": "crates/g/vendor/lib", "type": "commit"})
-        with pytest.raises(SystemExit, match="submodule"):
-            cl.git_licence_files(g)
-        tree["tree"][-1] = {"path": "crates/h/vendor/lib", "type": "commit"}             # of another crate: not its own
-        assert len(cl.git_licence_files(g)) == 4
-        # the source files of the crate that SOURCE_NOTICES names, read from the tree and scanned as those of a crate of
-        # crates.io (HAND for a file whose scan stops; not the files of another crate)
-        source = {"crates/g/src/a.rs": b"// Copyright 2020 A\n// MIT\nfn a() {}\n", "crates/g/src/b.rs": b"fn b() {}\n",
-                  "crates/h/src/a.rs": b"// Copyright 2020 H\nfn h() {}\n"}
-        texts.update(source)
-        tree["tree"] += [{"path": k, "type": "blob", "size": len(v), "mode": "100644"} for k, v in source.items()]
-        monkeypatch.setitem(cl.SOURCE_NOTICES, "g", ("src/*.rs",))
-        notes = []
-        assert len(cl.git_licence_files(g, notes)) == 4 and notes == [("src/a.rs", "// Copyright 2020 A\n// MIT")]
-        assert cl.crate_texts(g, None) == (cl.git_licence_files(g), notes)
-        texts["crates/g/src/a.rs"] = b"fn a() {} // Copyright 2020 A\n"
-        with pytest.raises(SystemExit, match="g 0.1.0, src/a.rs: a copyright in a line with code"):
-            cl.git_licence_files(g, [])
-        monkeypatch.setitem(cl.HAND, ("g", "0.1.0", "src/a.rs"), ("// Copyright 2020 A",))
-        monkeypatch.setitem(cl.HAND, ("g", "0.1.0", "src/c.rs"), ("// Copyright 2020 C",))
-        with pytest.raises(SystemExit, match="g 0.1.0: HAND of installer/crate_licences.py names src/c.rs, which is no"):
-            cl.git_licence_files(g, [])
-        monkeypatch.delitem(cl.HAND, ("g", "0.1.0", "src/c.rs"))
-        assert cl.crate_texts(g, None)[1] == [("src/a.rs", "// Copyright 2020 A")]
-        # a licence the build cannot read (no licence file, a submodule, a link out of the tree): HAND "" holds it
-        base = [t for t in tree["tree"] if "LICENSE" not in t["path"] and t.get("type") != "commit"]
-        texts["crates/g/LICENSE-X"] = b"../../../out"
-        module = {"path": "crates/g/vendor/lib", "type": "commit"}
-        link = {"path": "crates/g/LICENSE-X", "type": "blob", "size": 9, "mode": "120000"}
-        for extra, why in (([], "no licence file"), ([module], "submodule"), ([link], "links to")):
-            tree["tree"] = base + extra
-            with pytest.raises(SystemExit, match=why + r".*: write its licence text into HAND of installer/crate_licences"
-                                                       r"\.py, key \('g', '0\.1\.0', ''\)"):
-                cl.git_licence_files(g)
-        monkeypatch.setitem(cl.HAND, ("g", "0.1.0", ""), ("MIT of g, by hand",))
-        tree["tree"] = base + [module, link]
-        assert cl.git_licence_files(g) == []
-        assert cl.crate_texts(g, None) == ([], [("src/a.rs", "// Copyright 2020 A")])
-        texts["crates/g/Cargo.toml"] = b'[package]\nname = "x"\n'
-        with pytest.raises(SystemExit, match="0 Cargo.toml files of the crate"):
-            cl.git_licence_files(g)
-    finally:
-        cl.get = old
+    monkeypatch.setitem(cl.HAND, ("g", "0.1.0", ""), ("MIT of g, by hand",))
+    tree["tree"] = base + [module, link]
+    assert cl.git_licence_files(g) == []
+    assert cl.crate_texts(g, None) == ([], [("src/a.rs", "// Copyright 2020 A")])
+    texts["crates/g/Cargo.toml"] = b'[package]\nname = "x"\n'
+    with pytest.raises(SystemExit, match="0 Cargo.toml files of the crate"):
+        cl.git_licence_files(g)
     assert "its licence from HAND of installer/crate_licences.py)\nMIT of g, by hand" in cl.entry(g, [], ref)
     # HAND "" and no source read for notices: the repository is not read at all
     monkeypatch.delitem(cl.SOURCE_NOTICES, "g")

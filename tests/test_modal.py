@@ -4,17 +4,13 @@ import pytest
 
 from feab.analyses import modal
 from feab.discrete import build
-from feab.model import Analysis, Project, Selection, load_feature
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, face_project
 
 E, NU, RHO = 210000.0, 0.3, 7.85e-9
 
 
 def project(supports, modes=10):
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": %r, "nu": %r, "rho": %r}]}' % (E, NU, RHO))
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)]
-    p.analyses = [Analysis(name="M", type="modal", supports=[load_feature(s) for s in supports], settings={"modes": float(modes)})]
-    return p
+    return face_project({"E": E, "nu": NU, "rho": RHO}, "modal", supports, settings={"modes": float(modes)}, name="M")
 
 
 def run(p, mesh):

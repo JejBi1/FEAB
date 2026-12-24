@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 from feab import modules
+from feab.ui import i18n
 
 LANGS = ("cs", "en")
 
@@ -762,17 +763,9 @@ _HEAD = {"cs": {"fields": "Pole formuláře", "name": "Pole", "desc": "Význam",
                 "none": "No parameters."}}
 
 
-def _tr(text: str, lang: str) -> str:
-    """A text of the forms in `lang` (the catalogs of feab.ui.i18n), the text itself in English."""
-    if lang == "en":
-        return text
-    from feab.ui import i18n
-    return i18n.CATALOGS.get(lang, {}).get(text) or i18n.help_catalog(lang).get(text, text)
-
-
 def _title(cmd: str, lang: str) -> str:
     from feab.ui.tools_dialog import tool_title
-    return _tr(tool_title(cmd), lang).rstrip(".")
+    return i18n.lookup(tool_title(cmd), lang).rstrip(".")
 
 
 def summary(cmd: str, lang: str = "en") -> str:
@@ -784,23 +777,19 @@ def summary(cmd: str, lang: str = "en") -> str:
 def fields_markdown(cmd: str, lang: str = "en") -> str:
     """The table of the fields of the tool form: title, meaning (with the range), default."""
     from feab.ui.tools_dialog import _analysis_schema
-    sc = _analysis_schema(cmd, ["Static"], "Static", ["Load"], ["P1"], ["Part1"], None, [])
+    sc = _analysis_schema(cmd, ["Static"], "Static", ["Load"], ["P1"], [])
     props = sc.get("properties") or {}
     h = _HEAD[lang]
     if not props:
         return h["none"]
     rows = [f"| {h['name']} | {h['desc']} | {h['default']} |", "|---|---|---|"]
     for name, spec in props.items():
-        title = _tr(spec.get("title", name), lang) + (" *" if name in sc.get("required", []) else "")
-        desc = _tr(spec.get("description", ""), lang)
-        if name in ("analysis", "case", "case_min", "probe", "part", "name"):
-            pass                                             # the names of the project: no fixed list
-        elif spec.get("enum") and spec.get("x-labels"):
-            labels = spec["x-labels"]
-            desc += " (" + ", ".join(f"`{v}`" + (f" = {_tr(labels[v], lang)}" if v in labels else "")
+        title = i18n.lookup(spec.get("title", name), lang) + (" *" if name in sc.get("required", []) else "")
+        desc = i18n.lookup(spec.get("description", ""), lang)
+        if spec.get("enum") and name not in ("analysis", "case", "case_min", "probe", "part", "name"):  # project names: no fixed list
+            labels = spec.get("x-labels") or {}
+            desc += " (" + ", ".join(f"`{v}`" + (f" = {i18n.lookup(labels[v], lang)}" if v in labels else "")
                                      for v in spec["enum"] if v != "") + ")"
-        elif spec.get("enum"):
-            desc += " (" + ", ".join(f"`{v}`" for v in spec["enum"] if v != "") + ")"
         unit = spec.get("unit", "")
         dv = spec.get("default", "")
         if name in ("analysis", "case", "probe", "part") or (isinstance(dv, str) and len(dv) > 40):
@@ -837,7 +826,7 @@ def intro_markdown(lang: str = "en", with_modules: bool = True) -> str:
     title = "Nástroje: přehled" if lang == "cs" else "Tools: overview"
     lines = [f"## {title}", "", INTRO[lang], ""]
     for group, cmds in groups() if with_modules else GROUPS:
-        lines.append(f"**{_tr(group, lang)}**: " + ", ".join(_title(c, lang) for c in cmds))
+        lines.append(f"**{i18n.lookup(group, lang)}**: " + ", ".join(_title(c, lang) for c in cmds))
         lines.append("")
     return "\n".join(lines)
 
@@ -861,7 +850,7 @@ def guide_markdown(lang: str) -> str:
     title, nav, note = GUIDE_HEAD[lang]
     out = [title, "", nav, "", note, "", intro_markdown(lang, with_modules=False)]
     for group, cmds in GROUPS:
-        out += [f"## {_tr(group, lang)}", ""]
+        out += [f"## {i18n.lookup(group, lang)}", ""]
         for c in cmds:
             out.append(help_markdown(c, lang, level=3))
     return "\n".join(out).rstrip() + "\n"

@@ -32,7 +32,7 @@ CHUNK = 20000             # points per vectorized Newton batch
 NEWTON_ITERS = 25
 
 
-TET_FACES = np.array([[0, 1, 2], [0, 1, 3], [1, 2, 3], [0, 2, 3]])       # corners of the 4 faces of a tet (= feab.mesh.worker)
+TET_FACES = np.array([[0, 1, 2], [0, 1, 3], [1, 2, 3], [0, 2, 3]])       # corners of the 4 faces of a tet
 TET_OPPOSITE = np.array([3, 2, 0, 1])                                        # corner opposite each face
 FACES6 = np.array([[0, 1, 2, 4, 5, 6], [0, 1, 3, 4, 8, 7], [1, 2, 3, 5, 9, 8], [0, 2, 3, 6, 9, 7]])   # tet10 -> tri6 nodes
 

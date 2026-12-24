@@ -12,9 +12,9 @@ import dataclasses
 import json
 from typing import Any, Callable
 
-from feab.app.session import CommandError, Session, command
+from feab.app.session import CommandError, Session, _check_name, command, command_errors
 from feab.model import DEFAULT_MESH, Analysis, Project, SchemaError, dump, field_role, load_feature
-from feab.model.schema import InactiveFeature, check_name
+from feab.model.schema import InactiveFeature
 
 
 # ------------------------------------------------------------------------------------------------ references
@@ -31,10 +31,8 @@ def _drop_from(items: list, obj: Any) -> None:
 
 
 def _analysis_of(project: Project, cmd: str, name: str) -> Analysis:
-    try:
+    with command_errors(cmd):
         return project.analysis(name)
-    except SchemaError as e:
-        raise CommandError(f"{cmd}: {e}") from None
 
 
 def _feature_list(cmd: str, a: Analysis, domain: str, in_case: str) -> list:
@@ -209,11 +207,11 @@ def _use_refs(cmd: str, what: str, name: str, refs: list[_Ref], force: bool) -> 
     return texts
 
 
-def _require(what: str, name: str, names: list[str], new: str) -> None:
+def _require(cmd: str, what: str, name: str, names: list[str], new: str | None = None) -> None:
     if name not in names:
-        raise CommandError(f"rename: unknown {what} {name!r} ({what}s: {', '.join(names) or 'none'})")
+        raise CommandError(f"{cmd}: unknown {what} {name!r} ({what}s: {', '.join(names) or 'none'})")
     if new in names:
-        raise CommandError(f"rename: the {what} name {new!r} is used")
+        raise CommandError(f"{cmd}: the {what} name {new!r} is used")
 
 
 # ------------------------------------------------------------------------------------------------ commands
@@ -232,10 +230,8 @@ def remove_selection(self: Session, name: str, force: bool = False) -> dict:
     """Remove a face selection. A selection that a feature (support, load, connection, probe) or a face refinement of a
     mesh uses is refused with the list of the users; `force` removes it together with those features and refinements.
     Returns the removed users."""
-    s = next((x for x in self.project.selections if x.name == name), None)
-    if s is None:
-        raise CommandError(f"remove_selection: unknown selection {name!r} "
-                           f"(selections: {', '.join(x.name for x in self.project.selections) or 'none'})")
+    _require("remove_selection", "selection", name, [x.name for x in self.project.selections])
+    s = next(x for x in self.project.selections if x.name == name)
     dropped = _use_refs("remove_selection", "selection", name, _selection_refs(self.project, name), force)
     self.project.selections = [x for x in self.project.selections if x is not s]
     self.project.faces_keys.pop(name, None)
@@ -247,10 +243,8 @@ def remove_material(self: Session, name: str, force: bool = False) -> dict:
     """Remove a material. A material that a part (assignment or the default material) or a frame section uses is refused
     with the list of the users; `force` clears the assignments and the default, a frame section always has to be
     changed first (command set_frame). Returns what was cleared."""
-    m = next((x for x in self.project.materials if x.name == name), None)
-    if m is None:
-        raise CommandError(f"remove_material: unknown material {name!r} "
-                           f"(materials: {', '.join(x.name for x in self.project.materials) or 'none'})")
+    _require("remove_material", "material", name, [x.name for x in self.project.materials])
+    m = next(x for x in self.project.materials if x.name == name)
     dropped = _use_refs("remove_material", "material", name, _material_refs(self.project, name), force)
     self.project.materials = [x for x in self.project.materials if x is not m]
     return {"removed": name, "removed_users": dropped}
@@ -260,10 +254,8 @@ def remove_material(self: Session, name: str, force: bool = False) -> dict:
 def remove_coordinate_system(self: Session, name: str, force: bool = False) -> dict:
     """Remove a coordinate system. One that a material (orientation) or a feature (field csys) uses is refused with the list of
     the users; `force` sets those materials to the global axes and removes those features. Returns what was cleared."""
-    cs = next((x for x in self.project.coordinate_systems if x.name == name), None)
-    if cs is None:
-        raise CommandError(f"remove_coordinate_system: unknown coordinate system {name!r} "
-                           f"(coordinate systems: {', '.join(x.name for x in self.project.coordinate_systems) or 'none'})")
+    _require("remove_coordinate_system", "coordinate system", name, [x.name for x in self.project.coordinate_systems])
+    cs = next(x for x in self.project.coordinate_systems if x.name == name)
     dropped = _use_refs("remove_coordinate_system", "coordinate system", name, _csys_refs(self.project, name), force)
     self.project.coordinate_systems = [x for x in self.project.coordinate_systems if x is not cs]
     return {"removed": name, "removed_users": dropped}
@@ -319,10 +311,8 @@ def update_feature(self: Session, analysis: str, domain: str, index: int | None 
     old = items[i]
     if "kind" in fields and fields["kind"] != old.KIND:
         raise CommandError(f"update_feature: the kind of a feature cannot change ({old.KIND} -> {fields['kind']})")
-    try:
+    with command_errors("update_feature"):
         new = load_feature({**dump(old), **fields}, f"{analysis}.{domain}[{i}]", "tool" if domain == "probe" else domain)
-    except SchemaError as e:
-        raise CommandError(f"update_feature: {e}") from None
     nm = getattr(new, "name", "")
     if domain == "probe" and nm and any(getattr(p, "name", None) == nm for j, p in enumerate(items) if j != i):
         raise CommandError(f"update_feature: analysis {analysis!r} has a probe {nm!r} already")
@@ -340,34 +330,25 @@ def rename(self: Session, kind: str, name: str, new_name: str, analysis: str = "
     if not isinstance(new_name, str) or not new_name.strip():
         raise CommandError("rename: the new name must not be empty")
     new = new_name.strip()
-    try:
-        check_name(new, "rename")
-    except SchemaError as err:
-        raise CommandError(str(err)) from None
+    _check_name(new, "rename")
     if new == name:
         raise CommandError(f"rename: {name!r} already has that name")
     p = self.project
     hold = None
-    if kind == "selection":
-        _require("selection", name, [x.name for x in p.selections], new)
-        refs, hold = _selection_refs(self.project, name), next(x for x in p.selections if x.name == name)
-    elif kind == "material":
-        _require("material", name, [x.name for x in p.materials], new)
-        refs, hold = _material_refs(self.project, name), next(x for x in p.materials if x.name == name)
-    elif kind == "analysis":
-        _require("analysis", name, [x.name for x in p.analyses], new)
-        refs, hold = _analysis_refs(self.project, name), p.analysis(name)
-    elif kind == "csys":
-        _require("coordinate system", name, [x.name for x in p.coordinate_systems], new)
-        refs, hold = _csys_refs(self.project, name), p.csys(name)
+    kinds = {"selection": ("selection", p.selections, _selection_refs), "material": ("material", p.materials, _material_refs),
+             "analysis": ("analysis", p.analyses, _analysis_refs), "csys": ("coordinate system", p.coordinate_systems, _csys_refs)}
+    if isinstance(kind, str) and kind in kinds:
+        what, items, refs_of = kinds[kind]
+        _require("rename", what, name, [x.name for x in items], new)
+        refs, hold = refs_of(self.project, name), next(x for x in items if x.name == name)
     elif kind == "mesh":
         if name == DEFAULT_MESH:
             raise CommandError("rename: the default mesh cannot be renamed")
-        _require("mesh", name, p.mesh_names(), new)
+        _require("rename", "mesh", name, p.mesh_names(), new)
         refs = [_Ref(f"analysis {a.name!r}: mesh", lambda nm, a=a: setattr(a, "mesh", nm)) for a in p.analyses if a.mesh == name]
     elif kind == "case":
         a = _analysis_of(self.project, "rename", analysis)
-        _require("load case", name, [c.name for c in a.cases], new)
+        _require("rename", "load case", name, [c.name for c in a.cases], new)
         refs, hold = _case_refs(self.project, analysis, name), next(c for c in a.cases if c.name == name)
     elif kind in ("connection", "probe", "feature"):
         a = _analysis_of(self.project, "rename", analysis)
@@ -416,10 +397,7 @@ def duplicate_analysis(self: Session, name: str, new_name: str = "") -> dict:
             new = f"{name} copy {n}"
     elif new in taken:
         raise CommandError(f"duplicate_analysis: the analysis name {new!r} is used")
-    try:
-        check_name(new, "duplicate_analysis")
-    except SchemaError as e:
-        raise CommandError(str(e)) from None
+    _check_name(new, "duplicate_analysis")
     b = copy.deepcopy(a)
     b.name = new
     self.project.analyses.insert(self.project.analyses.index(a) + 1, b)
@@ -442,10 +420,8 @@ def add_library_material(self: Session, key: str, name: str = "") -> dict:
 @command
 def restore_project(self: Session, data: dict) -> dict:
     """Replace the current project in memory with a validated project snapshot (used for Undo/Redo)."""
-    try:
+    with command_errors("restore_project", (SchemaError, ValueError)):
         p = Project.from_json(json.dumps(data))
-    except (SchemaError, ValueError) as e:
-        raise CommandError(f"restore_project: {e}") from None
     self.project = p
     self._failed.clear()
     return {"restored": True}

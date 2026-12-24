@@ -10,21 +10,11 @@ from __future__ import annotations
 
 import numpy as np
 
+from feab.kernel.elements import tri6_dN, tri6_N
+
 K_NEAREST = 8
 K_WIDE = 128
 ITERATIONS = 12
-
-
-def _N(r, s):
-    u = 1 - r - s
-    return np.stack([u * (2 * u - 1), r * (2 * r - 1), s * (2 * s - 1), 4 * u * r, 4 * r * s, 4 * s * u], axis=-1)
-
-
-def _dN(r, s):
-    u = 1 - r - s
-    dr = np.stack([-(4 * u - 1), 4 * r - 1, 0 * r, 4 * (u - r), 4 * s, -4 * s], axis=-1)
-    ds = np.stack([-(4 * u - 1), 0 * r, 4 * s - 1, -4 * r, 4 * r, 4 * (u - s)], axis=-1)
-    return dr, ds
 
 
 def _step(r, s, a, b, c, gr, gs):
@@ -87,10 +77,10 @@ def _nearest(X: np.ndarray, P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     r = np.full(X.shape[:-2], 1 / 3)
     s = np.full(X.shape[:-2], 1 / 3)
     for _ in range(ITERATIONS):
-        dr, ds = _dN(r, s)
-        d = np.einsum("...i,...ic->...c", _N(r, s), X) - P
+        dr, ds = np.moveaxis(tri6_dN(r, s), -2, 0)
+        d = np.einsum("...i,...ic->...c", tri6_N(r, s), X) - P
         xr = np.einsum("...i,...ic->...c", dr, X)
         xs = np.einsum("...i,...ic->...c", ds, X)
         r, s = _step(r, s, (xr * xr).sum(-1), (xr * xs).sum(-1), (xs * xs).sum(-1), (xr * d).sum(-1), (xs * d).sum(-1))
-    N = _N(r, s)
+    N = tri6_N(r, s)
     return N, np.linalg.norm(np.einsum("...i,...ic->...c", N, X) - P, axis=-1)

@@ -3,8 +3,6 @@ point group `feab.modules` when the package feab-ansys is installed. The code is
 start of FEAB stays light."""
 from __future__ import annotations
 
-from pathlib import Path
-
 from feab.app.session import CommandError, Session, command, on_snapshot
 
 KINDS = {"static": "static", "shell_static": "static", "modal": "modal", "shell_modal": "modal", "heat": "heat"}
@@ -18,11 +16,6 @@ def _model(self: Session, analysis: str, cmd: str, solve: bool):
     if a.links:
         raise CommandError(f"{cmd}: an analysis with linked inputs (prestress) is not written yet")
     return a, *self.discrete_model(analysis, solve)
-
-
-def _path(self: Session, path: str) -> Path:
-    p = Path(path)
-    return (p if p.is_absolute() else self.base / p).resolve()
 
 
 @command(tet10=True)
@@ -60,7 +53,7 @@ def compare_ansys(self: Session, analysis: str, folder: str, tol: dict | None = 
     a, dm, own = _model(self, analysis, "compare_ansys", solve=True)
     compare = {"static": comparison.compare_static, "modal": comparison.compare_modal, "heat": comparison.compare_heat}[KINDS[a.type]]
     try:
-        out = compare(own, dm, _path(self, folder), tol)
+        out = compare(own, dm, (self.base / folder).resolve(), tol)
     except (comparison.ResultError, apdl.ApdlError) as e:
         raise CommandError(f"compare_ansys: {e}") from None
     return {"backend": "ansys", "type": a.type, **out}

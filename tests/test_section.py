@@ -4,26 +4,19 @@ import dataclasses as dc
 import numpy as np
 import pytest
 
-from feab.app import Session
 from feab.app.session import CommandError
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, box_session
 
 E, NU, ALPHA = 210000.0, 0.3, 12e-6
 L, H, P = 60.0, 10.0, 500.0
 
 
 def bar_session(tmp_path, supports, loads, two_parts=False):
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, H, H, L]])
-    s.run("add_material", name="Steel", E=E, nu=NU, rho=7.85e-9, alpha=ALPHA)
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
     m = box_mesh((H, H, L), (2, 2, 6))
     if two_parts:
         c = m.nodes[m.tets[:, :4]].mean(axis=1)
         m = dc.replace(m, tet_part=(c[:, 2] > 30.0).astype(np.int32), part_names=["Low", "High"])
-    m.key = s._mesh_key("default")
-    s._meshes["default"] = m
+    s = box_session(tmp_path, (H, H, L), mesh=m, E=E, nu=NU, rho=7.85e-9, alpha=ALPHA)
     s.run("add_analysis", name="S", type="static")
     for sup in supports:
         s.run("add_support", analysis="S", **sup)

@@ -4,9 +4,9 @@ import numpy as np
 
 from feab.analyses import heat
 from feab.discrete import Context, build
-from feab.model import Analysis, Project, Selection, load_feature
+from feab.model import Project
 from feab.analyses import static
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, face_project
 
 
 def test_a_dof_held_by_two_supports_keeps_the_first_value_and_warns():
@@ -42,10 +42,7 @@ def test_two_temperatures_on_a_shared_edge_keep_the_first():
 
 
 def _project(type_, supports):
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": 210000, "rho": 7.85e-9, "k": 50, "cp": 460, "alpha": 1.2e-5}]}')
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)]
-    p.analyses = [Analysis(name="A", type=type_, supports=[load_feature(s) for s in supports], cases=[], settings={})]
-    return p
+    return face_project({"E": 210000, "rho": 7.85e-9, "k": 50, "cp": 460, "alpha": 1.2e-5}, type_, supports)
 
 
 def test_the_warning_reaches_the_result_info():

@@ -5,21 +5,11 @@ import pytest
 from feab.analyses import static
 from feab.discrete import build
 from feab.kernel.assembly import assemble
-from feab.model import Project, load_feature
-from tests.helpers import box_mesh
+from tests.helpers import SYM, box_mesh, face_project
 
 
 def project(supports, loads, E=210000.0, nu=0.3, rho=7.85e-9, faces=range(1, 7)):
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": %r, "nu": %r, "rho": %r}]}' % (E, nu, rho))
-    from feab.model import Analysis, LoadCase, Selection
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in faces]
-    p.analyses = [Analysis(name="S", supports=[load_feature(s) for s in supports],
-                           cases=[LoadCase(name=n, loads=[load_feature(x) for x in ls]) for n, ls in loads.items()])]
-    return p
-
-
-SYM = [{"kind": "displacement", "selection": "F1", "ux": 0}, {"kind": "displacement", "selection": "F3", "uy": 0},
-       {"kind": "displacement", "selection": "F5", "uz": 0}]
+    return face_project({"E": E, "nu": nu, "rho": rho}, "static", supports, loads, name="S", faces=faces)
 
 
 def run(p, mesh):

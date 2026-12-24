@@ -1,9 +1,21 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    """The QApplication of the widget tests (skipped when another test made a bare QGuiApplication: widgets would crash)."""
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication(["feab"])
+    if not isinstance(app, QApplication):
+        pytest.skip("the Qt application of this process cannot show widgets")
+    return app
 
 
 def pytest_sessionfinish(session, exitstatus):

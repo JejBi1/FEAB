@@ -27,12 +27,7 @@ def compatible_roles(source_type: str, target_type: str, inputs_by_type: dict[st
     else:
         from feab.analyses import TYPES
         inputs = getattr(TYPES.get(target_type), "INPUTS", {})
-    out = []
-    for role, want in inputs.items():
-        allowed = [w.strip() for w in want.split("|")]
-        if source_type in allowed:
-            out.append(role)
-    return out
+    return [role for role, want in inputs.items() if source_type in [w.strip() for w in want.split("|")]]
 
 
 class SchematicWidget(QWidget):
@@ -44,7 +39,6 @@ class SchematicWidget(QWidget):
     checkRequested = Signal(str)
     duplicateRequested = Signal(str)
     deleteRequested = Signal(str)
-    addRequested = Signal()
     statusMessage = Signal(str)
     modelRequested = Signal(str, str)      # (what: geometry | materials | material | mesh | add_mesh | mesh_all | analysis, mesh)
     meshAssignRequested = Signal(str, str)  # (analysis, mesh)
@@ -82,16 +76,10 @@ class SchematicWidget(QWidget):
         return next((c for c in self._graph.get("analyses", []) if c["name"] == name), None)
 
     def _card_at(self, pos: QPointF) -> str:
-        for name, r in self._card_rects.items():
-            if r.contains(pos):
-                return name
-        return ""
+        return next((name for name, r in self._card_rects.items() if r.contains(pos)), "")
 
     def _model_row_at(self, pos: QPointF) -> tuple[str, str] | None:
-        for r, what, mesh in self._model_rows:
-            if r.contains(pos):
-                return what, mesh
-        return None
+        return next(((what, mesh) for r, what, mesh in self._model_rows if r.contains(pos)), None)
 
     def _row_rect_at(self, pos: QPointF) -> QRectF:
         """The clickable row (of the model or of an analysis) at the position; empty when there is none."""
@@ -202,10 +190,8 @@ class SchematicWidget(QWidget):
 
         start = self._card_rects.get(self._drag_from) or self._mesh_rows.get(self._drag_from.removeprefix("mesh:"))
         if self._dragging and start is not None and self._drag_pos is not None:
-            src = start
-            pen = QPen(QColor(pal["accent"]), 2.0, Qt.PenStyle.DashLine)
-            p.setPen(pen)
-            self._draw_bezier(p, QPointF(src.right(), src.center().y()), self._drag_pos)
+            p.setPen(QPen(QColor(pal["accent"]), 2.0, Qt.PenStyle.DashLine))
+            self._draw_bezier(p, QPointF(start.right(), start.center().y()), self._drag_pos)
 
     @staticmethod
     def _draw_bezier(p: QPainter, p1: QPointF, p2: QPointF) -> None:
@@ -215,16 +201,19 @@ class SchematicWidget(QWidget):
         p.setBrush(Qt.BrushStyle.NoBrush)                     # a line, not a filled shape
         p.drawPath(path)
 
-    def _draw_model(self, p: QPainter, r: QRectF, lines: list, pal: dict, head_h: float, row_h: float) -> None:
-        """The card of the model: geometry, materials and the meshes, each row with its state."""
+    def _draw_box(self, p: QPainter, r: QRectF, title: str, head: str, rows: list[tuple[str, str]], pal: dict, head_h: float,
+                  row_h: float, elide: bool = False) -> list[QRectF]:
+        """A card: the frame, the header (colour `pal[head]`) with the title and the (label, state) rows, each with its state
+        mark. Returns the rectangles of the rows."""
         p.setBrush(QColor(pal["input"]))
         p.setPen(QPen(QColor(pal["border"]), 1.0))
         p.drawRect(r)
         hr = QRectF(r.left(), r.top(), r.width(), head_h)
-        p.fillRect(hr, QColor(pal["accent"]))
+        p.fillRect(hr, QColor(pal[head]))
         p.setPen(QColor(pal["sel_fg"]))
-        p.drawText(hr.adjusted(8, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, i18n.tr("Model"))
-        for i, (label, st, what, mesh) in enumerate(lines):
+        p.drawText(hr.adjusted(8, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, title)
+        rects = []
+        for i, (label, st) in enumerate(rows):
             rr = QRectF(r.left(), r.top() + head_h + i * row_h, r.width(), row_h)
             if rr == self._hover:
                 p.fillRect(rr.adjusted(1, 1, -1, -1), QColor(pal["btn_hover"]))
@@ -232,10 +221,18 @@ class SchematicWidget(QWidget):
             p.drawLine(rr.bottomLeft(), rr.bottomRight())
             p.setPen(QColor(pal["text"]))
             p.drawText(rr.adjusted(8, 0, -24, 0), Qt.AlignmentFlag.AlignVCenter,
-                       p.fontMetrics().elidedText(f"{i + 1}. {label}", Qt.TextElideMode.ElideRight, int(rr.width() - 32)))
+                       p.fontMetrics().elidedText(label, Qt.TextElideMode.ElideRight, int(rr.width() - 32)) if elide else label)
             mark, col = _STATE_MARK.get(st, ("↻", pal["muted"]))
             p.setPen(QColor(col))
             p.drawText(rr.adjusted(0, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, mark)
+            rects.append(rr)
+        return rects
+
+    def _draw_model(self, p: QPainter, r: QRectF, lines: list, pal: dict, head_h: float, row_h: float) -> None:
+        """The card of the model: geometry, materials and the meshes, each row with its state."""
+        rects = self._draw_box(p, r, i18n.tr("Model"), "accent", [(f"{i + 1}. {label}", st) for i, (label, st, _w, _m) in enumerate(lines)],
+                               pal, head_h, row_h, elide=True)
+        for rr, (_label, _st, what, mesh) in zip(rects, lines):
             self._model_rows.append((rr, what, mesh))
             if what == "mesh":
                 self._mesh_rows[mesh] = rr
@@ -246,16 +243,6 @@ class SchematicWidget(QWidget):
         kind = card.get("type", "")
         state = card.get("state", "needs_update")
         meshed = card.get("meshed", False)
-
-        p.setBrush(QColor(pal["input"]))
-        p.setPen(QPen(QColor(pal["border"]), 1.0))
-        p.drawRect(r)
-
-        hr = QRectF(r.left(), r.top(), r.width(), head_h)
-        p.fillRect(hr, QColor(pal["sel_bg"]))
-        p.setPen(QColor(pal["sel_fg"]))
-        p.drawText(hr.adjusted(8, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter, f"{letter}: {name} ({kind})")
-
         steps = [
             (f"1. {i18n.tr('Geometry')}", "up_to_date", "geometry"),
             (f"2. {i18n.tr('Mesh')}: {card.get('mesh') or 'default'}",
@@ -264,18 +251,8 @@ class SchematicWidget(QWidget):
             (f"3. {i18n.tr('Setup')}", "input_missing" if state == "input_missing" else "up_to_date", "setup"),
             (f"4. {i18n.tr('Results')}", state, "results"),
         ]
-        for i, (label, st, phase) in enumerate(steps):
-            rr = QRectF(r.left(), r.top() + head_h + i * row_h, r.width(), row_h)
-            if rr == self._hover:
-                p.fillRect(rr.adjusted(1, 1, -1, -1), QColor(pal["btn_hover"]))
-            p.setPen(QColor(pal["border_soft"]))
-            p.drawLine(rr.bottomLeft(), rr.bottomRight())
-            p.setPen(QColor(pal["text"]))
-            p.drawText(rr.adjusted(8, 0, -24, 0), Qt.AlignmentFlag.AlignVCenter, label)
-            mark, col = _STATE_MARK.get(st, ("↻", pal["muted"]))
-            p.setPen(QColor(col))
-            p.drawText(rr.adjusted(0, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, mark)
-            self._hitboxes.append((rr, name, phase))
+        rects = self._draw_box(p, r, f"{letter}: {name} ({kind})", "sel_bg", [(label, st) for label, st, _ in steps], pal, head_h, row_h)
+        self._hitboxes += [(rr, name, phase) for rr, (_label, _st, phase) in zip(rects, steps)]
 
     def mousePressEvent(self, event) -> None:                # noqa: N802 (Qt name)
         if event.button() == Qt.MouseButton.LeftButton:
@@ -300,10 +277,10 @@ class SchematicWidget(QWidget):
     def mouseReleaseEvent(self, event) -> None:              # noqa: N802 (Qt name)
         if event.button() == Qt.MouseButton.LeftButton:
             pos = event.position()
-            if self._dragging and self._drag_from:
+            source = self._drag_from if self._dragging else ""
+            self._drag_from, self._dragging, self._drag_pos, self._press_pos = "", False, None, None
+            if source:
                 target = self._card_at(pos)
-                source = self._drag_from
-                self._drag_from, self._dragging, self._drag_pos, self._press_pos = "", False, None, None
                 self.update()
                 if source.startswith("mesh:"):
                     if target:
@@ -311,7 +288,6 @@ class SchematicWidget(QWidget):
                 elif target and target != source:
                     self._finish_link(source, target, event.globalPosition().toPoint())
                 return
-            self._drag_from, self._dragging, self._drag_pos, self._press_pos = "", False, None, None
             row = self._model_row_at(pos)
             if row is not None:
                 self.modelRequested.emit(*row)

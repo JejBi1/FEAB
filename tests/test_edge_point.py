@@ -7,7 +7,7 @@ from feab.discrete import DiscretizationError, build, selection_edges, selection
 from feab.kernel import integrate
 from feab.mesh import Mesh, generate
 from feab.model import Box, Selection
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, use_mesh
 from tests.test_static import project
 
 L = (10.0, 20.0, 30.0)
@@ -94,9 +94,7 @@ def test_setup_check_knows_curve_and_point_selections(tmp_path):
     s = Session(workdir=tmp_path, in_process=True)
     s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 20, 30]])
     s.run("add_material", name="Steel", E=210000.0, nu=0.3, rho=7.85e-9)
-    m = box_mesh(L, (1, 1, 1))
-    m.key = s._mesh_key("default")
-    s._meshes["default"] = m
+    use_mesh(s, box_mesh(L, (1, 1, 1)))
     s.run("add_selection", name="Hinge", edges=[5])
     s.run("add_selection", name="Tip", points=[8])
     s.run("add_selection", name="Ghost", edges=[99])

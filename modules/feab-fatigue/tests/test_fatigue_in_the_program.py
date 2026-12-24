@@ -9,6 +9,7 @@ from feab.analyses import excitation_kinds, users_of
 from feab.app import CommandError, Session
 from feab_fatigue import critical_plane as cpk
 from feab_fatigue import rainflow as rf
+from test_fatigue_critical_plane import run
 from tests.helpers import box_mesh
 from tests.test_session_edit import model
 from tests.test_temperature_coverage import STEEL, TAB
@@ -105,25 +106,15 @@ def test_fatigue_estimate_from_Rm_of_T():
 
 
 # ---------------------------------------------------------------------------------------------------- fatigue kernels
-def critical_plane(F, S, crit, SD=200.0, Rm=600.0, k2=0.0):
-    planes, one = 100, np.ones(1)
-    kf = cpk.findley_k(math.sqrt(3)) if crit == 0 else 0.0
-    out, N = [np.zeros(1) for _ in range(3)], np.zeros((1, 3))
-    cpk.critical_plane_nodes(np.ascontiguousarray(F, float), np.ascontiguousarray(S, float), np.arange(1),
-                             cpk.hemisphere(planes), 3, math.sqrt(2 * math.pi / planes), crit, kf, cpk.findley_lambda(kf),
-                             rf.MEAN_GOODMAN if crit else 0, SD * one, 1e6 * one, 5.0 * one, k2 * one, Rm * one, 1e6, True, 18,
-                             *out, N)
-    return [float(x[0]) for x in out], N[0]
-
-
 def test_the_normal_criterion_finds_the_plane_with_the_mean_stress_below_the_limit():
     """N5: x +-100 without mean, y +-90 about 300: no damage on either plane; the safety is the one of y,
     1 / (90 / 200 + 300 / 600) = 1.05, not 200 / 100 = 2 of x."""
     t = np.array([0.0, 1.0, 0.0, -1.0])
     S = np.zeros((1, 6, 3))
     S[0, 0, 0], S[0, 1, 1], S[0, 1, 2] = 100.0, 90.0, 300.0
-    (_, safety, _), n = critical_plane(np.column_stack([t, t, np.ones(4)]), S, 1)
-    assert safety == pytest.approx(1 / (90 / 200 + 300 / 600), rel=0.01) and abs(n[1]) > 0.98
+    _, sf, _, n = run(np.column_stack([t, t, np.ones(4)]), S, crit=cpk.CRIT_NORMAL, SD=200.0, k2=0.0, Rm=600.0,
+                      mean=rf.MEAN_GOODMAN)
+    assert sf[0] == pytest.approx(1 / (90 / 200 + 300 / 600), rel=0.01) and abs(n[0, 1]) > 0.98
 
 
 def test_the_lost_sign_of_a_shear_reversal_is_measured():

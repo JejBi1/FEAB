@@ -6,7 +6,7 @@ from feab.app import Session
 from feab.app.session import CommandError
 from feab.discrete import DiscretizationError
 from feab.mesh import generate
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, use_mesh
 
 E, NU = 210000.0, 0.3
 H, L, P = 10.0, 60.0, 400.0
@@ -22,9 +22,7 @@ def session(tmp_path, sub_n=(2, 2, 3)):
         s.run("add_selection", name=f"F{i}", faces=[i])
     s.run("add_mesh", name="sub", geometry={"kind": "boxes", "boxes": [[0, 0, 0, H, H, 30.0]]})
     for name, (dims, n) in {"default": ((H, H, L), (2, 2, 6)), "sub": ((H, H, 30.0), sub_n)}.items():
-        m = box_mesh(dims, n)
-        m.key = s._mesh_key(name)
-        s._meshes[name] = m
+        use_mesh(s, box_mesh(dims, n), name)
     s.run("add_analysis", name="Global", type="static")
     s.run("add_support", analysis="Global", kind="fixed", selection="F5")
     s.run("add_load", analysis="Global", case="T", kind="force", selection="F6", F=[P, 0, 0])

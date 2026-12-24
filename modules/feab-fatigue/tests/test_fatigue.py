@@ -162,10 +162,11 @@ def test_sine_channel_and_max_principal(tmp_path):
 def test_sn_estimate_from_rm_and_errors(tmp_path):
     c = _sn.sn_of({"name": "S355", "E": E, "Rm": 600.0})
     assert (c.SD, c.ND, c.k2) == (300.0, 1e6, 0.0)
-    assert c.N(0.9 * 600.0) == pytest.approx(1e3, rel=1e-12) and "ESTIMATE" in c.source
+    assert rf.cycles_to_failure(0.9 * 600.0, c.SD, c.ND, c.k, c.k2) == pytest.approx(1e3, rel=1e-12) and "ESTIMATE" in c.source
     assert _sn.sn_of({"name": "x", "E": E, "Rm": 2000.0}).SD == 700.0
     cm = _sn.sn_of({"name": "x", "E": E, "Rm": 600.0}, marin=0.8)
-    assert cm.SD == pytest.approx(240.0) and cm.N(540.0) == pytest.approx(1e3, rel=1e-12)   # 0.9 Rm at 1e3 stays
+    assert cm.SD == pytest.approx(240.0)
+    assert rf.cycles_to_failure(540.0, cm.SD, cm.ND, cm.k, cm.k2) == pytest.approx(1e3, rel=1e-12)   # 0.9 Rm at 1e3 stays
     with pytest.raises(_sn.SNError, match="steels only"):
         _sn.sn_of({"name": "Al", "E": 70000.0, "Rm": 300.0})
     with pytest.raises(_sn.SNError, match="no Rm"):
@@ -175,7 +176,7 @@ def test_sn_estimate_from_rm_and_errors(tmp_path):
     channel(s, "F", "CA", "Z", [[0, -2], [1, 2]])
     out = s.run("solve", analysis="F")
     assert any("ESTIMATE" in w for w in out["info"]["warnings"])
-    assert out["cases"]["CA"]["max_damage"] == pytest.approx(1 / c.N(200.0), rel=1e-12)
+    assert out["cases"]["CA"]["max_damage"] == pytest.approx(1 / rf.cycles_to_failure(200.0, c.SD, c.ND, c.k, c.k2), rel=1e-12)
     fatigue(s, "G")
     channel(s, "G", "CA", "nope", [[0, 0], [1, 1]])
     with pytest.raises((CommandError, ValueError), match="no load case"):

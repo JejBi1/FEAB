@@ -74,16 +74,6 @@ def width(p: Profile, s) -> np.ndarray:
     return b
 
 
-def width_table(rows) -> np.ndarray:
-    """A symmetric polygon (y lateral, z radial) from width samples [(s, b)] (linear between them) or strips
-    [(s1, s2, b1, b2)]."""
-    rows = [tuple(map(float, r)) for r in rows]
-    if rows and len(rows[0]) == 4:
-        rows = [p for s1, s2, b1, b2 in rows for p in ((s1, b1), (s2, b2))]
-    right = [(b / 2, s) for s, b in rows]
-    return np.array(right + [(-y, s) for y, s in reversed(right)])
-
-
 _GX, _GW = np.polynomial.legendre.leggauss(16)
 
 

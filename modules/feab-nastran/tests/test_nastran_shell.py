@@ -11,6 +11,7 @@ import pytest
 from feab.app import CommandError
 import feab_nastran as nastran
 from feab_nastran.comparison import shell_reactions
+from test_nastran import add_results
 from tests.test_shell import session
 
 pytest.importorskip("pyNastran")
@@ -103,10 +104,6 @@ def write_shell_op2(path, dm, U, R, M, shapes=None, freqs=None, with_cd=True):
     """An OP2 of the strip: GRID geometry (CD of the export when `with_cd`), displacements U, SPC forces R and moments M
     (n, 3, nc) in basic axes written in the local axes of the grids (as Nastran does), modes alike."""
     from pyNastran.op2.op2_geom import OP2Geom
-    from pyNastran.op2.tables.lama_eigenvalues.lama_objects import RealEigenvalues
-    from pyNastran.op2.tables.oqg_constraintForces.oqg_spc_forces import RealSPCForcesArray
-    from pyNastran.op2.tables.oug.oug_displacements import RealDisplacementArray
-    from pyNastran.op2.tables.oug.oug_eigenvectors import RealEigenvectorArray
     n = len(dm.nodes)
     T = dm.arrays["shell_frames"]
     local = ~np.isclose(T, np.eye(3), atol=1e-12).all(axis=(1, 2))
@@ -118,23 +115,9 @@ def write_shell_op2(path, dm, U, R, M, shapes=None, freqs=None, with_cd=True):
         op.add_grid(i + 1, dm.nodes[i], cd=(100 + i) if (local[i] and with_cd) else 0)
     ng = np.column_stack([np.arange(1, n + 1), np.ones(n, int)])
     if shapes is None:
-        for k in range(U.shape[2]):
-            d = np.zeros((1, n, 6), np.float32)
-            d[0, :, :3] = to_local(U)[:, :, k]
-            op.displacements[k + 1] = RealDisplacementArray.add_static_case("OUGV1", ng, d, k + 1, is_sort1=True)
-            f = np.zeros((1, n, 6), np.float32)
-            f[0, :, :3], f[0, :, 3:] = to_local(R)[:, :, k], to_local(M)[:, :, k]
-            op.spc_forces[k + 1] = RealSPCForcesArray.add_static_case("OQG1", ng, f, k + 1, is_sort1=True)
+        add_results(op, ng, to_local(U), np.concatenate([to_local(R), to_local(M)], axis=1))
     else:
-        k = shapes.shape[2]
-        d = np.zeros((k, n, 6), np.float32)
-        d[:, :, :3] = np.moveaxis(to_local(shapes), -1, 0)
-        lam = (2 * np.pi * freqs) ** 2
-        op.eigenvectors[1] = RealEigenvectorArray.add_modal_case("OUGV1", ng, d, 1, np.arange(1, k + 1), lam, freqs, is_sort1=True)
-        ev = RealEigenvalues("FEAB", "LAMA", k)
-        for j in range(k):
-            ev.add_f06_line([j + 1, j + 1, lam[j], 2 * np.pi * freqs[j], freqs[j], 1.0, lam[j]], j)
-        op.eigenvalues["FEAB"] = ev
+        add_results(op, ng, shapes=to_local(shapes), freqs=freqs)
     op.write_op2(str(path), nastran_format="nx")
     return path
 

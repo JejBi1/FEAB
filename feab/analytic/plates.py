@@ -162,13 +162,6 @@ def circular_closed_forms(a, D, nu, q, P, outer) -> dict:
             "w_P": (3 + nu) * P * a ** 2 / (16 * math.pi * (1 + nu) * D)}
 
 
-def circular_lambda2(edge: str, nu: float) -> float:
-    """Fundamental lambda^2 of a solid circular plate from the characteristic equation (Leissa 1969, ch. 2), by the
-    root search of the natural-frequency calculator (`frequencies.circular_plate`)."""
-    from feab.analytic.frequencies import circular_plate
-    return circular_plate(1, edge, nu)[0]["lam"] ** 2
-
-
 # ------------------------------------------------------------------------------------------------ rectangular plates
 
 def navier(a, b, D, nu, q=0.0, P=0.0, x0=None, y0=None, u=0.0, v=0.0, N=None):
@@ -388,7 +381,8 @@ class PlateCalc:
             if self.r_i > 0 or self.edge not in HELD:
                 warns.append("natural frequency: only for a solid clamped or simply supported circular plate")
             else:
-                lam2 = circular_lambda2(self.edge, nu)
+                from feab.analytic.frequencies import circular_plate      # here: frequencies imports plates
+                lam2 = circular_plate(1, self.edge, nu)[0]["lam"] ** 2     # fundamental lambda^2 (Leissa 1969, ch. 2)
                 res["lambda2"] = lam2
                 res["f1"] = lam2 / (2 * math.pi * a ** 2) * math.sqrt(pl.D / (self.rho * t))
                 if self.edge == "clamped":

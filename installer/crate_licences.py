@@ -32,7 +32,6 @@ import posixpath
 import re
 import tarfile
 import tomllib
-import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -76,8 +75,8 @@ LICENCE_TEXT = re.compile(r"\b(permission|permitted|copyright|licen[cs]|warrant|
 # '\042'); "'\" opens nothing else in Rust or C
 CHAR = re.compile(r"[bcLuU]?'(\\.[^\\'\n]{0,16}|[^\\'])'")
 DOC = re.compile(r"\s*//(/(?!/)|!)")                 # a doc comment of Rust: /// (not ////) or //!
-RAW_STRING = re.compile(r'[bc]?r(#*)"')             # the start of a raw string of Rust: r"...", r#"..."#, br"...", cr"..."
-RAW_CPP = re.compile(r'(u8|[uUL])?R"([^()\\\s]{0,16})\(')   # of C++: R"(...)", R"x(...)x", u8R"(...)"
+RAW_STRING = re.compile(r'(?<!\w)[bc]?r(#*)"')      # the start of a raw string of Rust: r"...", r#"..."#, br"...", cr"..."
+RAW_CPP = re.compile(r'(?<!\w)(?:u8|[uUL])?R"([^()\\\s]{0,16})\(')   # of C++: R"(...)", R"x(...)x", u8R"(...)"
 # the notices of a file that the scan cannot read whole (a stop of comment_notices), written here by hand after reading
 # the file: (crate, version, path of the file in the crate) -> its notices (none: ()), which then stand for the scan of
 # that file; the build stops when the scan reads such a file whole (the entry is no longer needed). Path "" for the
@@ -201,10 +200,8 @@ def scan_comments(lines: list[str], rust: bool = True) -> tuple[list[tuple[str, 
                 i += 2
             elif m := CHAR.match(line, i):
                 code, i = True, m.end()
-            elif rust and (m := RAW_STRING.match(line, i)) and not (i and (line[i - 1].isalnum() or line[i - 1] == "_")):
-                code, close, raw, i = True, '"' + m.group(1), True, m.end()
-            elif not rust and (m := RAW_CPP.match(line, i)) and not (i and (line[i - 1].isalnum() or line[i - 1] == "_")):
-                code, close, raw, i = True, ")" + m.group(2) + '"', True, m.end()
+            elif m := (RAW_STRING if rust else RAW_CPP).match(line, i):
+                code, close, raw, i = True, ('"' + m.group(1) if rust else ")" + m.group(1) + '"'), True, m.end()
             else:
                 if line[i] == '"':
                     close, raw = '"', False
@@ -258,13 +255,9 @@ def comment_notices(text: str, rust: bool = True) -> list[str]:
         if kinds[i][0] != "comment":
             continue
         if i in opened:                              # the /* */ comment, with those that share a line with it
-            start, end, grown = i, i, True
-            while grown:
-                grown = False
-                for k in range(start, end + 1):
-                    for f in opened.get(k, ()):
-                        if f < start or blocks[f] > end:
-                            start, end, grown = min(start, f), max(end, blocks[f]), True
+            start, end = i, i
+            while min(opened[start]) < start or max(blocks[f] for f in opened[end]) > end:
+                start, end = min(opened[start]), max(blocks[f] for f in opened[end])
             if any(kinds[k][0] == "code" for k in range(start, end + 1)):
                 raise SystemExit(f"a comment with a copyright shares a line with code: {ln.strip()!r}: {BY_HAND}")
         else:
@@ -274,9 +267,7 @@ def comment_notices(text: str, rust: bool = True) -> list[str]:
             while end + 1 < len(lines) and kinds[end + 1] == ("comment", "//"):
                 end += 1
             while True:                              # a paragraph of the licence after blank lines
-                nxt = end + 1
-                while nxt < len(lines) and kinds[nxt][0] == "blank":
-                    nxt += 1
+                nxt = skip(end + 1, 1)
                 if nxt == end + 1 or nxt >= len(lines) or not plain(nxt):
                     break
                 para = nxt
@@ -410,19 +401,17 @@ def git_licence_files(c: dict, notes: list[tuple[str, str]] | None = None) -> li
         return rel[len(home) + 1:] if home else rel
 
     def target(rel: str) -> str | None:              # a link (mode 120000): the file it leads to, in the tree
-        to = rel
+        to, why = rel, "is a chain of links"
         for _ in range(8):
             if items[to].get("mode") != "120000":
                 return to
             to = posixpath.normpath(posixpath.join(posixpath.dirname(to), raw(to).strip()))
             if to == ".." or to.startswith("../") or items.get(to, {}).get("type") != "blob":
-                if by_hand:
-                    return None
-                raise SystemExit(f"{name} {version}: {rel} of {repo} at {rev} links to {to}, not a file of the tree: "
-                                 f"{hint}")
+                why = f"links to {to}, not a file of the tree"
+                break
         if by_hand:
             return None
-        raise SystemExit(f"{name} {version}: {rel} of {repo} at {rev} is a chain of links: {hint}")
+        raise SystemExit(f"{name} {version}: {rel} of {repo} at {rev} {why}: {hint}")
 
     out, sources = [], []
     for rel, t in sorted(items.items()):
@@ -539,11 +528,8 @@ def pick_apache(texts: list[str]) -> str | None:
     """The plain Apache License 2.0 among the licence files of the crates: the text most of them hold (whitespace
     aside) that has the appendix, no exception (LLVM) and no copyright lines; of those copies, the first given."""
     plain = [t for t in texts if is_apache(t) and "APPENDIX" in t and "LLVM" not in t and not copyrights(t)]
-    if not plain:
-        return None
     norm = Counter(" ".join(t.split()) for t in plain)
-    best = max(norm.values())
-    return next(t for t in plain if norm[" ".join(t.split())] == best)
+    return max(plain, key=lambda t: norm[" ".join(t.split())], default=None)
 
 
 def entry(c: dict, files: list[tuple[str, str]], reference: list[str],

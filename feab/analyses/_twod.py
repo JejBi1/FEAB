@@ -21,7 +21,7 @@ from feab.analyses import _shell, _temperature
 from feab.backends.calculix import frd, twod as cct
 from feab.backends.calculix.deck import elastic_constants
 from feab.discrete import DiscreteModel, DiscretizationError, part_materials
-from feab.kernel.elements import iso_C
+from feab.kernel.elements import TRI_DN6, TRI_N6, TRI_W6, iso_C
 from feab.kernel.recovery import von_mises
 from feab.post import EquilibriumError, equilibrium_tol, StaticResults, support_reactions
 
@@ -29,19 +29,6 @@ PHYSICS = "twod"
 KINDS = ("axisymmetric", "plane_stress", "plane_strain")
 AXIS = "axis (r = 0)"           # label of the radial hold of the axis nodes
 PLANE_TOL = 1e-9                # |z| and the axis distance, relative to the size of the model
-G6 = (np.array([[0.445948490915965, 0.445948490915965], [0.108103018168070, 0.445948490915965],
-                [0.445948490915965, 0.108103018168070], [0.091576213509771, 0.091576213509771],
-                [0.816847572980459, 0.091576213509771], [0.091576213509771, 0.816847572980459]]),
-      np.array([0.223381589678011] * 3 + [0.109951743655322] * 3) / 2)     # Dunavant degree 4 on the unit triangle
-
-
-def tri6_shape(xi: float, eta: float) -> tuple[np.ndarray, np.ndarray]:
-    """Shape functions (6,) and their derivatives (2, 6) of tri6 (corners 0 1 2, mid-sides 01 12 20) at (xi, eta)."""
-    a, b, c = 1 - xi - eta, xi, eta
-    N = np.array([a * (2 * a - 1), b * (2 * b - 1), c * (2 * c - 1), 4 * a * b, 4 * b * c, 4 * c * a])
-    dN = np.array([[1 - 4 * a, 4 * b - 1, 0, 4 * (a - b), 4 * c, -4 * c],
-                   [1 - 4 * a, 0, 4 * c - 1, -4 * b, 4 * b, 4 * (a - c)]])
-    return N, dN
 
 
 class TwodContext(_shell.SurfaceContext):
@@ -116,8 +103,7 @@ class TwodContext(_shell.SurfaceContext):
         """Consistent nodal forces (n, 3) of a body force density(x (m, 2), element indices) -> (m, 2) per volume."""
         X = self.mesh.nodes[self.tris][:, :, :2]
         f = np.zeros((len(self.mesh.nodes), 3))
-        for (xi, eta), wg in zip(*G6):
-            N, dN = tri6_shape(xi, eta)
+        for N, dN, wg in zip(TRI_N6, TRI_DN6, TRI_W6):
             J = np.einsum("ai,kic->kac", dN, X)
             x = np.einsum("i,kic->kc", N, X)
             w = wg * (J[:, 0, 0] * J[:, 1, 1] - J[:, 0, 1] * J[:, 1, 0]) * self.weight(x)
@@ -251,16 +237,11 @@ def by_temperature(dm, solve) -> StaticResults:
     return res
 
 
-def run(dm, procedure: str, threads: int, modes: int = 10):
-    """`_shell.run_job` of the 2D deck."""
-    return _shell.run_job(dm, cct, procedure, threads, modes)
-
-
 def solve_static(dm, threads: int = 0) -> StaticResults:
     t0 = time.perf_counter()
     if not len(dm.case_names) or not (np.abs(dm.F).any() or np.abs(dm.arrays["twod_dT"]).any()):
         raise DiscretizationError("twod_static needs a load case with a load or a temperature change")
-    wd, winfo, rinfo = run(dm, "static", threads)
+    wd, winfo, rinfo = _shell.run_job(dm, cct, "static", threads)
     try:
         n, nc = len(dm.nodes), len(dm.case_names)
         U, RF = frd.read_dat_all(wd / f"{cct.JOB}.dat", n, nc)

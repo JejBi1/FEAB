@@ -17,12 +17,10 @@ import math
 
 import numpy as np
 
-from feab_fracture.solutions import (GEOMETRIES, HALF_PI, SOLUTIONS, SQM, Flaw, FractureError, edge_Y,
-                                          newman_raju_Y)
+from feab_fracture.solutions import GEOMETRIES, HALF_PI, SOLUTIONS, Flaw, FractureError, edge_Y, newman_raju_Y
 
-__all__ = ["GEOMETRIES", "SHAPES", "SOLUTIONS", "SQM", "Flaw", "FractureError", "assess", "critical_size", "edge", "fad",
+__all__ = ["GEOMETRIES", "SOLUTIONS", "Flaw", "FractureError", "assess", "critical_size", "edge", "fad",
            "fad_parameters", "flaw_of", "geometry_factors", "grow", "newman_raju", "ref_stress", "stress_intensity"]
-SHAPES = GEOMETRIES["plate"]
 C_LEADS = 0.05                             # growth of ln c within one step of a above which the steps run in ln c
 C_STEP = 0.02                              # the step of ln c
 E_STEEL = 210000.0                         # MPa, default modulus of mu
@@ -82,9 +80,6 @@ def fad(Lr, Lr_max=math.inf, mu=0.6, N=None):
     return np.where(Lr <= Lr_max, f, 0.0)
 
 
-_fad = fad
-
-
 def fad_parameters(Re, Rm, E=E_STEEL) -> tuple[float, float]:
     """(mu, N) of the Option 1 line of BS 7910:2019 for the yield and tensile strengths and the modulus."""
     return min(0.001 * E / Re, 0.6), 0.3 * (1 - Re / Rm)
@@ -98,7 +93,7 @@ def _fad_point(Y, sref, sm, sb, K_mat, Re, Rm, E) -> dict:
     mu, N = fad_parameters(Re, Rm, E)
 
     def line(x, cut=math.inf):
-        return _fad(x, cut, mu, N)
+        return fad(x, cut, mu, N)
     lam_max = Lmax / Lr if Lr > 0 else math.inf
     if Kr <= 0:
         lam = lam_max
@@ -256,5 +251,5 @@ def grow(crack, a0, c0, t=0.0, dsm=0.0, dsb=0.0, C=1.65e-8, m=3.0, dK_th=0.0, sm
         u0 = math.log(x)
         hist.append((N, x, y))
     H = np.array(hist)
-    a, c = zip(*(size(xx, yy) for xx, yy in H[:, 1:])) if len(H) else ((), ())
+    a, c = zip(*(size(xx, yy) for xx, yy in H[:, 1:]))
     return {"N": H[:, 0].tolist(), "a": [float(v) for v in a], "c": [float(v) for v in c], "life": float(N), "end": reason}

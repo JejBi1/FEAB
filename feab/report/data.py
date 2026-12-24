@@ -74,13 +74,16 @@ class Doc:
         self.problems: list[str] = []
         self.images = 0
         self._n = 0
+        self._num = [0, 0, 0]                    # the number of the current heading of each level
 
     def t(self, key: str) -> str:
         return tr(self.lang, key)
 
     def h(self, level: int, text: str) -> None:
         self._n += 1
-        self.blocks.append({"t": "h", "level": level, "text": text, "id": f"s{self._n}"})
+        self._num[level - 1] += 1
+        self._num[level:] = [0] * (3 - level)
+        self.blocks.append({"t": "h", "level": level, "text": text, "id": f"s{self._n}", "num": ".".join(map(str, self._num[:level]))})
 
     def p(self, text: str) -> None:
         self.blocks.append({"t": "p", "text": text})
@@ -136,11 +139,11 @@ def _selection_faces_area(mesh, sel) -> tuple[list[int], float | None]:
     """Geometry faces of a selection and their area (mm2) on the mesh; ([], None) without a mesh."""
     if mesh is None or not len(mesh.surface[0]):
         return [], None
-    from feab.discrete import DiscretizationError, resolve_selection
+    from feab.discrete import resolve_selection
     from feab.kernel import integrate
     try:
         idx = resolve_selection(sel, mesh)
-    except (DiscretizationError, Exception):                      # noqa: BLE001 - a selection of another model
+    except Exception:                                             # noqa: BLE001 - a selection of another model
         return [], None
     tris, tri_face, _ = mesh.surface
     return sorted({int(f) for f in tri_face[idx]}), float(integrate.face_area(mesh.nodes, tris[idx]))
@@ -158,20 +161,17 @@ def _feature_params(f, schema: dict) -> str:
 
 
 def _mesh_stats(mesh) -> dict:
-    face_id = mesh.surface[1]
-    out = {"nodes": mesh.n_nodes, "elements": int(len(mesh.elements)), "faces": int(len(np.unique(face_id))) if len(face_id) else 0}
+    out = {"nodes": mesh.n_nodes, "elements": int(len(mesh.elements)), "faces": int(len(np.unique(mesh.surface[1])))}
     if mesh.is_hex:                                       # the corner edges 0-1, 1-2, 0-4 of every hex20 / wedge15 (both: 0-1, 1-2, 0-3 / 0-4)
-        c = mesh.nodes[mesh.cells[:, :5]]
-        e = np.stack([np.linalg.norm(c[:, i] - c[:, j], axis=1) for i, j in ((0, 1), (1, 2), (0, 4))], axis=1)
-        out["edge"] = (float(e.min()), float(e.mean()), float(e.max()))
+        el, pairs = mesh.cells, ((0, 1), (1, 2), (0, 4))
     elif len(mesh.tets):
-        c = mesh.nodes[mesh.tets[:, :4]]
-        e = np.stack([np.linalg.norm(c[:, i] - c[:, j], axis=1) for i, j in ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))], axis=1)
-        out["edge"] = (float(e.min()), float(e.mean()), float(e.max()))
-    elif len(mesh.tris):
-        c = mesh.nodes[mesh.tris[:, :3]]
-        e = np.stack([np.linalg.norm(c[:, i] - c[:, j], axis=1) for i, j in ((0, 1), (0, 2), (1, 2))], axis=1)
-        out["elements"] = int(len(mesh.tris))
+        el, pairs = mesh.tets, ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))
+    else:                                                 # surface parts: the tri6 faces are the elements
+        el, pairs = mesh.tris, ((0, 1), (0, 2), (1, 2))
+        out["elements"] = int(len(el))
+    if len(el):
+        c = mesh.nodes[el[:, :5]]
+        e = np.stack([np.linalg.norm(c[:, i] - c[:, j], axis=1) for i, j in pairs], axis=1)
         out["edge"] = (float(e.min()), float(e.mean()), float(e.max()))
     return out
 
@@ -197,7 +197,7 @@ def _part_table(doc: Doc, session, mesh) -> None:
     shell = not len(mesh.elements)
     for i, pn in enumerate(mesh.part_names):
         mat = p.assignment.get(pn) or p.default_material or (p.materials[0].name if len(p.materials) == 1 else "-")
-        if len(mesh.elements):
+        if not shell:
             vol = float((integrate.cell_volumes(mesh.nodes, mesh.cells[mesh.cell_part == i]) if mesh.is_hex else
                          integrate.tet_volumes(mesh.nodes, mesh.tets[mesh.tet_part == i])).sum())
             rho = next((m.rho for m in p.materials if m.name == mat), 0.0)
@@ -205,8 +205,6 @@ def _part_table(doc: Doc, session, mesh) -> None:
         else:
             rows.append([pn, mat, "-", "-", p.shell_thickness.get(pn, "-")])
     head = [doc.t("part"), doc.t("material"), doc.t("volume"), doc.t("mass")] + ([doc.t("thickness")] if shell else [])
-    if shell:
-        rows = [r[:2] + ["-", "-", r[4]] for r in rows]
     doc.table(head, rows, doc.t("parts"))
 
 
@@ -319,15 +317,10 @@ def _setup_section(doc: Doc, session, a: Analysis, mesh, schema: dict, mod, surf
 
 
 # ------------------------------------------------------------------------------------------------ results
-def _case_dicts(summary: dict) -> dict[str, dict]:
-    c = summary.get("cases")
-    return c if isinstance(c, dict) else {}
-
-
 def _result_tables(doc: Doc, summary: dict, ov: dict) -> None:
     """The tables of the results. The per-case values of the result class (`summary`) are laid out as they are; what the result panel
     also shows - reactions with the equilibrium check, modes - comes from `result_overview` (`ov`), the one place that computes it."""
-    cases = _case_dicts(summary)
+    cases = summary.get("cases") if isinstance(summary.get("cases"), dict) else {}
     if cases:
         scal: dict[str, None] = {}
         for c in cases.values():
@@ -399,15 +392,15 @@ def _wanted(name: str, o: Options, default: set[str]) -> bool:
     return name in default
 
 
-def _result_pictures(doc: Doc, session, a: Analysis, mesh, surf: dict, finfo: dict, o: Options) -> None:
+def _result_pictures(doc: Doc, session, a: Analysis, mesh, surf: dict, view, o: Options) -> None:
     from feab.ui.scene import auto_scale
-    names = list(finfo["fields"])
-    default = {finfo.get("default_field", "")}
+    names = list(view.fields)
+    default = {view.default_field}
     default |= {n for n in names if n.startswith("|U|")}                  # displacement magnitude beside the stress
     if o.cases:
-        ks = [k for k, c in enumerate(finfo["cases"]) if c in o.cases]
+        ks = [k for k, c in enumerate(view.cases) if c in o.cases]
     else:
-        ks = list(range(min(len(finfo["cases"]), o.max_cases)))
+        ks = list(range(min(len(view.cases), o.max_cases)))
     for fname in names:
         if not _wanted(fname, o, default):
             continue
@@ -415,25 +408,20 @@ def _result_pictures(doc: Doc, session, a: Analysis, mesh, surf: dict, finfo: di
             if doc.images >= o.max_images:
                 return
             if o.progress:
-                o.progress(f"{a.name}: {fname} / {finfo['cases'][k]}")
+                o.progress(f"{a.name}: {fname} / {view.cases[k]}")
             try:
-                disp = finfo["disp"](k)
+                disp = view.displacement(k, -1)
                 scale = auto_scale(mesh.nodes, disp) if disp is not None else 0.0
-                png = images.render_result(surf, mesh.nodes, finfo["fields"][fname](k), fname, disp, scale)
-                cap = f"{a.name} - {fname}, {doc.t('case_label')} {finfo['cases'][k]}"
+                png = images.render_result(surf, mesh.nodes, view.field(fname, k, -1), fname, disp, scale)
+                cap = f"{a.name} - {fname}, {doc.t('case_label')} {view.cases[k]}"
                 doc.img(png, cap + (f"; {doc.t('deformed_note')[:-1]} x{scale:.3g}" if disp is not None and scale else ""))
             except Exception as e:                                # noqa: BLE001 - a picture must never stop a report
                 doc.problems.append(f"picture {a.name} {fname}: {e}")
                 return
 
 
-def _warnings(doc: Doc, ov: dict) -> None:
-    for w in ov.get("warnings", []):
-        doc.note("warning", w)
-
-
 def _results_section(doc: Doc, session, a: Analysis, mesh, surf: dict | None, o: Options) -> None:
-    from feab.ui.scene import extract_fields
+    from feab.app.results_api import describe
     st = session.state(a.name)
     doc.h(2, f"{doc.t('results')}: {a.name}")
     if st != "up_to_date":
@@ -443,16 +431,17 @@ def _results_section(doc: Doc, session, a: Analysis, mesh, surf: dict | None, o:
     summary = session.run("summary", analysis=a.name)
     ov = session.run("result_overview", analysis=a.name)
     _result_tables(doc, summary, ov)
-    finfo = extract_fields(res, mesh.n_nodes if mesh is not None else 0)
+    view = describe(res, mesh.n_nodes if mesh is not None else 0)
     _safety(doc, ov)
     info = summary.get("info") or {}
     solver = [(k, v) for k, v in (("engine", (info.get("plan") or {}).get("engine")), ("precision", (info.get("plan") or {}).get("precision")),
                                   ("DOF", info.get("dof")), ("free DOF", info.get("free_dof")),
                                   ("solve time [s]", sum((info.get("times_s") or {}).values()) or None)) if v is not None]
     doc.kv(solver, doc.t("solver"))
-    _warnings(doc, ov)
-    if o.images and surf is not None and mesh is not None and finfo["fields"] and finfo["cases"]:
-        _result_pictures(doc, session, a, mesh, surf, finfo, o)
+    for w in ov.get("warnings", []):
+        doc.note("warning", w)
+    if o.images and surf is not None and mesh is not None and view.fields and view.cases:
+        _result_pictures(doc, session, a, mesh, surf, view, o)
 
 
 # ------------------------------------------------------------------------------------------------ the whole report
@@ -503,13 +492,10 @@ def build_document(session, names: list[str], o: Options) -> Doc:
         _results_section(doc, session, a, mesh, surf, o)
     if o.checks:
         doc.h(1, doc.t("warnings"))
-        any_item = False
-        for a in analyses:
-            items = session.run("check_setup", analysis=a.name)
-            for it in items:
-                any_item = True
-                doc.note(it["level"], f"{a.name} - {it['item']}: {it['message']}")
-        if not any_item:
+        items = [(a.name, it) for a in analyses for it in session.run("check_setup", analysis=a.name)]
+        for name, it in items:
+            doc.note(it["level"], f"{name} - {it['item']}: {it['message']}")
+        if not items:
             doc.p(doc.t("no_warnings"))
     if o.verification:
         _verification(doc, session)

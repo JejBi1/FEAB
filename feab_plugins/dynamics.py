@@ -25,11 +25,7 @@ class InitialVelocity(Feature):
             raise SchemaError("initial_velocity: give parts or a selection, not both")
 
     def discretize(self, ctx: Context) -> None:
-        if self.selection:
-            nodes = ctx.nodes_of(self.selection)
-        else:
-            el = ctx.mesh.elements[ctx.elements_of(self.parts)]
-            nodes = np.unique(el[el >= 0])                     # a hex mesh: -1 = the padding of a wedge
+        nodes = ctx.nodes_of(self.selection) if self.selection else ctx.part_nodes(self.parts)
         if not len(nodes):
             raise DiscretizationError("initial_velocity: no node")
         ctx.add_excitation("initial_velocity", {"nodes": [int(i) for i in nodes], "v": [float(x) for x in self.v]})

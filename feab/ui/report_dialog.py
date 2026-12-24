@@ -22,9 +22,9 @@ def result_fields(session: Session, name: str) -> list[str]:
     """Names of the result fields that can be drawn for a solved analysis ([] when it is not solved)."""
     if session.state(name) != "up_to_date":
         return []
-    from feab.ui.scene import extract_fields
+    from feab.app.results_api import describe
     mesh = session.cached_mesh(session.project_data().analysis(name).mesh)
-    return list(extract_fields(session.results(name), mesh.n_nodes if mesh is not None else 0)["fields"])
+    return list(describe(session.results(name), mesh.n_nodes if mesh is not None else 0).fields)
 
 
 class ReportDialog(QDialog):

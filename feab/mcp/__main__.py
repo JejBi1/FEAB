@@ -82,13 +82,8 @@ def file_token(path: Path | None = None) -> str:
             return tok
     path.parent.mkdir(parents=True, exist_ok=True)
     tok = secrets.token_urlsafe(32)
-    tmp = path.with_suffix(".tmp")
-    if tmp.exists():
-        tmp.unlink()
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="ascii") as f:
-        f.write(tok + "\n")
-    os.replace(tmp, path)
+    from feab.modules import write_atomic
+    write_atomic(path, tok + "\n")          # mkstemp: a random name beside it, mode 0600
     return tok
 
 

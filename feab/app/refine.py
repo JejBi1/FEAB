@@ -4,20 +4,8 @@ quantity on a series of finer meshes). Registered from this module (`@command` f
 first parameter is the session, named `self` like a method)."""
 from __future__ import annotations
 
-import contextlib
-
-from feab.app.session import STATIC_RESULTS, CommandError, Session, command
+from feab.app.session import STATIC_RESULTS, CommandError, Session, command, command_errors
 from feab.model import MeshSettings, SchemaError, dump, load
-
-
-@contextlib.contextmanager
-def _command_errors():
-    """The errors of the numerics of `feab.post.convergence` as command errors (the same text)."""
-    from feab.post.convergence import ConvergenceError
-    try:
-        yield
-    except ConvergenceError as e:
-        raise CommandError(str(e)) from None
 
 
 @command(results=STATIC_RESULTS, tet10=True)
@@ -34,15 +22,13 @@ def refine_hot_spots(self: Session, analysis: str, count: int = 3, radius: float
     if not (hasattr(res, "vm") and hasattr(res, "reactions")):
         raise CommandError(f"refine_hot_spots: {analysis!r} is a {a.type} analysis (a static result is required)")
     target = mesh or a.mesh
-    try:
+    with command_errors("refine_hot_spots"):
         ms = self.project.mesh_settings(target)
-    except SchemaError as e:
-        raise CommandError(f"refine_hot_spots: {e}") from None
     if count < 1:
         raise CommandError("refine_hot_spots: count must be at least 1")
     radius = float(radius) if radius > 0 else 2.0 * ms.size
     size = float(size) if size > 0 else ms.size / 4.0
-    with _command_errors():
+    with command_errors("", (conv.ConvergenceError,)):
         vm = res.vm[:, conv.case_index(res, case)] if case or len(res.case_names) == 1 else res.vm.max(axis=1)
         X = conv.result_points(res, self._mesh_for(a.mesh))
     picked = conv.pick_peaks(vm, X, count, radius)
@@ -98,7 +84,7 @@ def convergence(self: Session, analysis: str, quantity: str = "max_von_mises", l
             self.solve(analysis)
             seconds = time.perf_counter() - t0
             res, mesh = self._results[analysis][1], self._meshes[name]
-            with _command_errors():
+            with command_errors("", (conv.ConvergenceError,)):
                 value, where = conv.quantity(res, mesh, a, quantity, case, part, selection, point, component, mode,
                                              self.project.selection)
             h = conv.element_size(mesh)
@@ -121,7 +107,7 @@ def convergence(self: Session, analysis: str, quantity: str = "max_von_mises", l
                     pass
             if keep[1].key == self._mesh_key(name):
                 self._meshes[name] = keep[1]
-    with _command_errors():
+    with command_errors("", (conv.ConvergenceError,)):
         out = conv.assess(rows, quantity, p_th)
     return {"analysis": analysis, "quantity": quantity, "mesh": name, "refine": refine, "ratio": ratio, "levels": rows,
             **out, "total_seconds": round(sum(r["seconds"] for r in rows), 3)}

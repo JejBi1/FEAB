@@ -157,19 +157,12 @@ def plane_damage(H, lam, eq, n0, n1, n2, th, crit, E, nu, K, n, notch, sf, b, ef
     r, p = mapping(lam * eq, E, K, n, notch)
     local_fill(H, lam, r, p, E, nu, L, Ep)
     cpk._project(L, n0, n1, n2, sn, t1, t2)
-    snmax, snmin = sn[0], sn[0]
-    for t in range(1, sn.shape[0]):
-        snmax = max(snmax, sn[t])
-        snmin = min(snmin, sn[t])
+    snmax, snmin = sn.max(), sn.min()
     cpk._project(Ep, n0, n1, n2, sn, t1, t2)
-    enmax, enmin = sn[0], sn[0]
-    for t in range(1, sn.shape[0]):
-        enmax = max(enmax, sn[t])
-        enmin = min(enmin, sn[t])
-    cs, ss = math.cos(th), math.sin(th)
-    for t in range(x.shape[0]):
-        x[t] = 2.0 * (cs * t1[t] + ss * t2[t])
-    nc = cpk._count(x, closed, rng, mean, cnt, wk)
+    enmax, enmin = sn.max(), sn.min()
+    cpk._direction(t1, t2, th, x)
+    x *= 2.0
+    nc = rf.count_into(x, closed, rng, mean, cnt, wk)
     D, amax = 0.0, 0.0
     for i in range(nc):
         ga = 0.5 * rng[i]
@@ -202,12 +195,6 @@ def _tie_plane(H, eq, n0, n1, n2, ndirs, lim, args, r, p, L, Ep, sn, t1, t2, x, 
         return -1.0, gam, th
     D, a = plane_damage(H, 1.0, eq, n0, n1, n2, th, *args, L, Ep, sn, t1, t2, x, rng, mean, cnt, wk)
     return D, a, th
-
-
-@nb.njit(cache=True)
-def _cone_damage(H, eq, V, ka, kb, kc, phi, ndirs, lim, args, r, p, L, Ep, sn, t1, t2, x, rng, mean, cnt, wk):
-    m0, m1, m2 = _cone_normal(V, ka, kb, kc, phi)
-    return _tie_plane(H, eq, m0, m1, m2, ndirs, lim, args, r, p, L, Ep, sn, t1, t2, x, rng, mean, cnt, wk)[0]
 
 
 @nb.njit(cache=True)
@@ -272,15 +259,10 @@ def node_plane(H, planes, ncand, spacing, ndirs, crit, E, nu, K, n, notch, sf, b
     # amplitude; the plane with the largest damage decides
     local_fill(H, 1.0, r, p, E, nu, L, Ep)
     cpk._project(Ep, g0, g1, g2, sn, t1, t2)
-    cs, ss = math.cos(th), math.sin(th)
-    i1, i2, mx, mn = 0, 0, -math.inf, math.inf
-    for t in range(T):
-        v = 2.0 * (cs * t1[t] + ss * t2[t])
-        if v > mx:
-            mx, i1 = v, t
-        if v < mn:
-            mn, i2 = v, t
-    gam = 0.5 * (mx - mn)
+    cpk._direction(t1, t2, th, x)
+    x *= 2.0
+    i1, i2 = np.argmax(x), np.argmin(x)
+    gam = 0.5 * (x[i1] - x[i2])
     A = np.empty((3, 3))
     for cc in range(3):
         A[cc, cc] = Ep[i1, cc] - Ep[i2, cc]
@@ -302,11 +284,15 @@ def node_plane(H, planes, ncand, spacing, ndirs, crit, E, nu, K, n, notch, sf, b
             if (w[1] - w[0] if axis == 0 else w[2] - w[1]) > DEGENERATE_REL * spread:
                 continue
             ka, kb, kc = (0, 1, 2) if axis == 0 else (1, 2, 0)
+
+            def cone(phi):
+                cn0, cn1, cn2 = _cone_normal(V, ka, kb, kc, phi)
+                return _tie_plane(H, eq, cn0, cn1, cn2, ndirs, lim, args, r, p, L, Ep, sn, t1, t2, x, rng, mean, cnt, wk)[0]
+
             best_k, best_D = -1, -1.0
             for kk in range(CONE_SAMPLES):
                 phi = 2.0 * math.pi * kk / CONE_SAMPLES
-                Dc = _cone_damage(H, eq, V, ka, kb, kc, phi, ndirs, lim, args, r, p, L, Ep, sn, t1, t2, x, rng, mean,
-                                  cnt, wk)
+                Dc = cone(phi)
                 if Dc > best_D:
                     best_k, best_D = kk, Dc
             if best_k < 0:
@@ -315,19 +301,16 @@ def node_plane(H, planes, ncand, spacing, ndirs, crit, E, nu, K, n, notch, sf, b
             half = 2.0 * math.pi / CONE_SAMPLES
             lo_, hi_ = 2.0 * math.pi * best_k / CONE_SAMPLES - half, 2.0 * math.pi * best_k / CONE_SAMPLES + half
             pc, pd = hi_ - gg * (hi_ - lo_), lo_ + gg * (hi_ - lo_)
-            fc = _cone_damage(H, eq, V, ka, kb, kc, pc, ndirs, lim, args, r, p, L, Ep, sn, t1, t2, x, rng, mean, cnt, wk)
-            fd = _cone_damage(H, eq, V, ka, kb, kc, pd, ndirs, lim, args, r, p, L, Ep, sn, t1, t2, x, rng, mean, cnt, wk)
+            fc, fd = cone(pc), cone(pd)
             for _ in range(cpk.GOLDEN_STEPS):
                 if fc > fd:
                     hi_, pd, fd = pd, pc, fc
                     pc = hi_ - gg * (hi_ - lo_)
-                    fc = _cone_damage(H, eq, V, ka, kb, kc, pc, ndirs, lim, args, r, p, L, Ep, sn, t1, t2, x, rng, mean,
-                                      cnt, wk)
+                    fc = cone(pc)
                 else:
                     lo_, pc, fc = pc, pd, fd
                     pd = lo_ + gg * (hi_ - lo_)
-                    fd = _cone_damage(H, eq, V, ka, kb, kc, pd, ndirs, lim, args, r, p, L, Ep, sn, t1, t2, x, rng, mean,
-                                      cnt, wk)
+                    fd = cone(pd)
             for phi in (0.5 * (lo_ + hi_), 2.0 * math.pi * best_k / CONE_SAMPLES):
                 m0_, m1_, m2_ = _cone_normal(V, ka, kb, kc, phi)
                 Dc, ac, thc = _tie_plane(H, eq, m0_, m1_, m2_, ndirs, lim, args, r, p, L, Ep, sn, t1, t2, x, rng, mean,

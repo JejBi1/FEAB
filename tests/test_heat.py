@@ -3,27 +3,17 @@ import numpy as np
 import pytest
 
 from feab.analyses import heat, static, transient_heat
-from feab.app import Session
 from feab.discrete import DiscretizationError, build
-from feab.model import Analysis, LoadCase, Project, Selection, load_feature
-from tests.helpers import box_mesh
+from feab.model import load_feature
+from tests.helpers import box_mesh, box_session, face_project
+from tests.helpers import solve_first as run
 
 K, RHO, CP, ALPHA, E = 50.0, 7.85e-9, 460.0, 12e-6, 210000.0
+MAT = {"E": E, "rho": RHO, "k": K, "cp": CP, "alpha": ALPHA}
 
 
-def project(type_, supports, cases, settings=None):
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": %r, "rho": %r, "k": %r, "cp": %r, "alpha": %r}]}'
-                          % (E, RHO, K, CP, ALPHA))
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)]
-    p.analyses = [Analysis(name="A", type=type_, supports=[load_feature(s) for s in supports],
-                           cases=[LoadCase(name=n, loads=[load_feature(x) for x in ls]) for n, ls in cases.items()],
-                           settings=settings or {})]
-    return p
-
-
-def run(mod, p, mesh, inputs=None):
-    dm = build(p, mesh, p.analyses[0], mod.PHYSICS, inputs, {**mod.SETTINGS, **p.analyses[0].settings})
-    return mod.solve(dm)
+def project(type_, supports, cases, settings=None, faces=range(1, 7)):
+    return face_project(MAT, type_, supports, cases, settings, faces=faces)
 
 
 def test_linear_conduction_is_exact():
@@ -117,15 +107,8 @@ def test_a_thermal_feature_in_a_static_analysis_is_refused():
         run(static, p, m)
 
 
-def _session(tmp_path) -> Session:
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 40]])
-    s.run("add_material", name="Steel", E=E, rho=RHO, k=K, cp=CP, alpha=ALPHA)
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    mesh = box_mesh((10, 10, 40), (2, 2, 8))
-    mesh.key = s._mesh_key()
-    s._mesh = mesh                                                   # structured mesh instead of Gmsh
+def _session(tmp_path):
+    s = box_session(tmp_path, (10, 10, 40), (2, 2, 8), **MAT)        # structured mesh instead of Gmsh
     s.run("add_analysis", name="Heat", type="heat")
     s.run("add_support", analysis="Heat", kind="temperature", selection="F5", value=20)
     s.run("add_support", analysis="Heat", kind="temperature", selection="F6", value=120)
@@ -193,12 +176,10 @@ def test_missing_settings_are_reported(tmp_path):
 
 # ------------------------------------------------------------------------------------------------ contact conductance
 def _two_block_project(type_, h, settings=None):
-    p = project(type_, [{"kind": "temperature", "selection": "F5", "value": 0.0},
-                        {"kind": "temperature", "selection": "F12", "value": 100.0},
-                        {"kind": "contact_conductance", "slave": "F11", "master": "F6", "h": h, "name": "Joint"}],
-                {"C": []}, settings)
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 13)]
-    return p
+    return project(type_, [{"kind": "temperature", "selection": "F5", "value": 0.0},
+                           {"kind": "temperature", "selection": "F12", "value": 100.0},
+                           {"kind": "contact_conductance", "slave": "F11", "master": "F6", "h": h, "name": "Joint"}],
+                   {"C": []}, settings, faces=range(1, 13))
 
 
 def test_contact_conductance_in_series_on_non_matching_meshes():

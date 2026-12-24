@@ -397,7 +397,7 @@ for cmd in ("feature_kinds", "analysis_types", "calculator_kinds"):
 for cmd in modules.tools_of(m):
     t = modules.tools()[cmd]
     texts.update(dict.fromkeys([t.title, *(t.ribbon or ())[:1]]))
-    for spec in _analysis_schema(cmd, ["A"], "A", ["C"], ["P"], ["B"], None, [])["properties"].values():
+    for spec in _analysis_schema(cmd, ["A"], "A", ["C"], ["P"], [])["properties"].values():
         texts.update(dict.fromkeys([spec["title"], spec["description"], *(spec.get("x-labels") or {}).values()]))
 texts.update(dict.fromkeys(label for label, _ in modules.styles().values()))
 missing = [t for t in texts if t not in cat]

@@ -84,7 +84,6 @@ def blocks(lines: list[str]):
 def eigen_notices(archive: Path) -> str:
     """The text of Eigen-src-notices.txt from the source archive of Gmsh."""
     found: dict[str, tuple[str, list[str]]] = {}
-    top = ""
     with tarfile.open(archive, "r:gz") as tar:
         for m in sorted(tar.getmembers(), key=lambda m: m.name):
             top, _, rel = m.name.partition("/")
@@ -108,7 +107,7 @@ def eigen_notices(archive: Path) -> str:
                     found.setdefault(key, (text, []))[1].append(f"{rel[len('contrib/eigen/'):]}:{a + 1}-{b + 1}")
     if not found:
         raise SystemExit(f"{archive}: no notice in contrib/eigen/Eigen/src (not a source archive of Gmsh?)")
-    source = top.removesuffix("-source") if top.endswith("-source") else top
+    source = top.removesuffix("-source")
     out = [f"The licence and copyright notices in the comments of the headers of Eigen (contrib/eigen/Eigen/src of the "
            f"source of {source.replace('gmsh-', 'Gmsh ')}) other than its MPL-2.0 header, each once, with the files and "
            f"lines that hold it. Written by installer/eigen_notices.py from https://gmsh.info/src/{top}.tgz.\n"]

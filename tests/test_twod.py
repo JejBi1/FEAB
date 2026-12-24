@@ -6,8 +6,6 @@ the held ring under a uniform temperature change, the weight under gravity, the 
 the refusals. The geometry is written as STEP by Gmsh (planar faces in the x-y plane). The ccx tests are skipped when
 ccx is not found."""
 import math
-import subprocess
-import sys
 
 import numpy as np
 import pytest
@@ -16,20 +14,11 @@ pytestmark = pytest.mark.slow
 from feab.app.session import CommandError, Session
 from feab.backends import calculix
 from feab.discrete import DiscretizationError
+from tests.helpers import occ_step
 
 needs_ccx = pytest.mark.skipif(calculix.find_ccx() is None, reason="CalculiX (ccx) not found: set FEAB_CCX")
 E, NU, RHO, ALPHA = 210000.0, 0.3, 7.85e-9, 1.2e-5
 
-STEP_SCRIPT = """
-import sys, gmsh
-gmsh.initialize(["-noenv"], readConfigFiles=False)
-gmsh.option.setNumber("General.Terminal", 0)
-occ = gmsh.model.occ
-exec(sys.argv[2])
-occ.synchronize()
-gmsh.write(sys.argv[1])
-gmsh.finalize()
-"""
 QUARTER_RING = ("q, _ = occ.intersect([(2, occ.addDisk(0, 0, 0, {b}, {b}))], [(2, occ.addRectangle(0, 0, 0, {b}, {b}))]); "
                 "occ.cut(q, [(2, occ.addDisk(0, 0, 0, {a}, {a}))])")
 
@@ -41,9 +30,7 @@ def kt_plate_hole(d: float, H: float) -> float:
     return 3.0 - 3.140 * x + 3.667 * x ** 2 - 1.527 * x ** 3
 
 def session(tmp_path, code, size, nu=NU, spheres=()):
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    path = tmp_path / "g.step"
-    subprocess.run([sys.executable, "-c", STEP_SCRIPT, str(path), code], check=True)
+    path = occ_step(tmp_path / "g.step", code)
     s = Session(workdir=tmp_path / "w")
     s.run("set_geometry", kind="step", path=str(path))
     s.run("set_mesh", size=size, spheres=list(spheres))

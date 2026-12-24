@@ -32,7 +32,6 @@ FIELD_TITLES: dict[str, str] = {
     # common: members, supports, loads, output
     "length": "Length L",
     "L": "Length L",
-    "t": "Thickness t",
     "left": "Left end support",
     "right": "Right end support",
     "settlement": "Support settlements",
@@ -44,7 +43,6 @@ FIELD_TITLES: dict[str, str] = {
     "loads[].value_end": "Load intensity at the end q_end",
     "points": "Output positions",
     "diagram": "Return the diagrams",
-    "shear": "Shear deformation",
     "N": "Normal force N",
     "V_y": "Shear force V_y",
     "V_z": "Shear force V_z",
@@ -75,14 +73,12 @@ FIELD_TITLES: dict[str, str] = {
     # beam
     "beam.length": "Beam length L",
     # beam_torsion
-    "beam_torsion.length": "Length L",
     "beam_torsion.loads": "Bending loads",
     "beam_torsion.torques": "Torques",
     "beam_torsion.torques[].value": "Torque T",
     "beam_torsion.torques[].x": "Position x",
     "beam_torsion.twist_held": "Twist held at",
     "beam_torsion.criterion": "Equivalent stress",
-    "beam_torsion.Re": "Yield strength R_e",
     "beam_torsion.safety": "Required safety factor S",
     "beam.inner": "Interior supports",
     "beam.shear": "Timoshenko shear deflection",
@@ -94,7 +90,6 @@ FIELD_TITLES: dict[str, str] = {
     "curved_beam.R": "Centroidal radius R",
     "curved_beam.r_inner": "Inner fibre radius r_i",
     "curved_beam.M": "Bending moment M",
-    "curved_beam.N": "Normal force N",
     # column
     "column.length": "Column length L",
     "column.axis": "Buckling axis",

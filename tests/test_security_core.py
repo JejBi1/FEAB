@@ -2,23 +2,43 @@
 characters, the CalculiX deck, project ZIPs, Python children and the confinement of the MCP tools."""
 from __future__ import annotations
 
+import collections
+import inspect
+import io
 import json
 import os
+import struct
+import subprocess
 import sys
+import time
+import types
 import zipfile
 from pathlib import Path
 
+import numpy as np
 import pytest
+from numpy.lib import format as npf
 
+import feab.app.session as session_mod
+import feab.app.verification as verification
+import feab.mesh as mesh_mod
+import feab.mesh.from_mesh as fm
+import feab.mesh.preview as preview
+import feab.mesh.worker as worker
+import feab.post as post
 from feab.app import CommandError, Session
 from feab.app import results_file as rf
-from feab.app.results_api import csv_text
-from feab.app.session import confined, inside
+from feab.app.results_api import csv_cell, csv_text
+from feab.app.session import confined, inside, plain_path, too_wide
 from feab.backends.calculix.deck import text
-from feab.mesh import MeshError, child_env, resolved_geometry
+from feab.cli import main
+from feab.mesh import GMSH_ARGV, MeshError, NpzArrays, _step_digest, child_env, child_failed, generate, resolved_geometry
 from feab.mesh.from_mesh import mergeable, mesh_file_problem
 from feab.model import Geometry, Project, SchemaError, load
 from feab.model.project import remote_path
+from feab.model.schema import MAX_NAME, check_name
+from feab.post.combinations import en1990
+from feab.post.probes import load_arrays, save_arrays
 
 UNC = "\\\\attacker.example\\share\\x"
 SCRIPT = 'SystemCall "echo pwned > pwned.txt";\n'
@@ -59,8 +79,6 @@ def test_gmsh_reads_a_lone_lower_case_copy_of_a_mesh_file(tmp_path):
 
 def test_a_gmsh_option_file_beside_a_mesh_file_does_not_run(tmp_path):
     gmsh = pytest.importorskip("gmsh")
-    import subprocess
-    import sys
     marker = (tmp_path / "opt_ran.txt").as_posix()
     stl = tmp_path / "box.stl"
     stl.write_text("solid x\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\n"
@@ -91,7 +109,6 @@ def test_set_geometry_refuses_a_msh_script_and_a_project_file_with_one_does_not_
 
 
 def test_the_geometry_digest_reads_regular_files_only(tmp_path):
-    from feab.mesh import _step_digest
     with pytest.raises(OSError, match="regular"):
         _step_digest(tmp_path)
 
@@ -155,8 +172,11 @@ def test_confined_commands_write_only_into_the_allowed_folders(tmp_path, session
     with confined([allowed]):
         assert session.output_path(allowed / "x.feab.json", (".json",), "save") == (allowed / "x.feab.json").resolve()
         assert session.output_path(session.workdir / "r.csv", (".csv",), "t")
-        for bad in (elsewhere / "x.feab.json", allowed / ".." / "elsewhere" / "x.feab.json", UNC + ".json", "//host/share/x.json"):
-            with pytest.raises(CommandError, match="outside|network"):
+        for bad in (elsewhere / "x.feab.json", allowed / ".." / "elsewhere" / "x.feab.json"):
+            with pytest.raises(CommandError, match="outside"):
+                session.output_path(bad, (".json",), "save")
+        for bad in ("\\\\?\\" + str(allowed / "x.feab.json"), UNC + ".json", "//host/share/x.json"):   # the first one inside
+            with pytest.raises(CommandError, match="network"):
                 session.output_path(bad, (".json",), "save")
         with pytest.raises(CommandError, match="network"):
             session.run("open", path=UNC + ".feab.json")
@@ -219,10 +239,7 @@ def test_a_name_in_the_calculix_deck_never_begins_a_card(name):
 # ------------------------------------------------------------------------------------------- project ZIPs
 @pytest.mark.parametrize("entry", ["/abs.txt", "C:/x.txt", "c:x.txt", "//host/share/x.txt", "a/../../x.txt", "a//b.txt", "./a.txt"])
 def test_unpacking_checks_every_entry_name_before_it_looks_at_the_folder(tmp_path, entry, monkeypatch):
-    zp = tmp_path / "p.feabpack.zip"
-    with zipfile.ZipFile(zp, "w") as z:
-        z.writestr("p.feab.json", "{}")
-        z.writestr(entry, "x")
+    zp = _zip(tmp_path / "p.feabpack.zip", {"p.feab.json": "{}", entry: "x"})
     looked = []
     monkeypatch.setattr(rf, "_other_files", lambda z, dest: looked.append(dest) or [])
     with pytest.raises(CommandError, match="outside the folder"):
@@ -241,20 +258,36 @@ def test_entry_names():
 
 
 def test_entries_that_differ_only_in_the_case_of_their_letters_are_refused(tmp_path):
-    zp = tmp_path / "p.feabpack.zip"
-    with zipfile.ZipFile(zp, "w") as z:
-        z.writestr("p.feab.json", "{}")
-        z.writestr("geometry/a.step", "first")
-        z.writestr("geometry/A.step", "second")             # on Windows the second would replace the first
+    zp = _zip(tmp_path / "p.feabpack.zip", {"p.feab.json": "{}", "geometry/a.step": "first",
+                                            "geometry/A.step": "second"})   # on Windows the second would replace the first
     with pytest.raises(CommandError, match="case"):
         rf.unpack_project(zp)
     assert not (tmp_path / "p").exists()
 
 
+def test_unpacking_into_a_given_folder_writes_over_no_other_file(tmp_path):
+    zp = _zip(tmp_path / "p.feabpack.zip", {"p.feab.json": "{}", "geometry/a.step": "new"})
+    dest = tmp_path / "dest"
+    (dest / "geometry").mkdir(parents=True)
+    (dest / "geometry" / "a.step").write_text("old")           # of the same size
+    with pytest.raises(CommandError, match="holds other versions of its files"):
+        rf.unpack_project(zp, dest)
+    assert (dest / "geometry" / "a.step").read_text() == "old" and not (dest / "p.feab.json").exists()
+
+
+def test_unpacking_follows_no_link_that_lies_in_the_folder(tmp_path):
+    dest, elsewhere = tmp_path / "dest", tmp_path / "dest2"   # its name begins as that of the folder
+    dest.mkdir()
+    elsewhere.mkdir()
+    junction(dest / "geometry", elsewhere)                  # there already: the names in the ZIP are plain
+    zp = _zip(tmp_path / "p.feabpack.zip", {"p.feab.json": "{}", "geometry/a.step": "x"})
+    with pytest.raises(CommandError, match="'geometry/a.step' lies outside the folder"):
+        rf.unpack_project(zp, dest)
+    assert not list(elsewhere.iterdir()) and not (dest / "p.feab.json").exists()
+
+
 # ------------------------------------------------------------------------------------------- Python children
 def test_children_of_the_program_do_not_get_the_current_folder_on_their_path(monkeypatch, tmp_path):
-    import types
-    import feab.mesh as mesh_mod
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join(["", ".", "rel", " ", str(tmp_path), ""]))
     path = child_env(X="1")["PYTHONPATH"].split(os.pathsep)
     assert path[0] == str(Path(__file__).resolve().parents[1]) and path[1:] == [str(tmp_path)]
@@ -269,17 +302,21 @@ def test_children_of_the_program_do_not_get_the_current_folder_on_their_path(mon
 
 
 def test_the_children_are_started_with_minus_p():
-    import inspect
-    import feab.app.session as session_mod
-    import feab.app.verification as verification
-    import feab.mesh as mesh
     assert '"-P", "-m", "feab.analyses.worker"' in inspect.getsource(session_mod.Session._start_worker)
     assert "cwd=self.workdir" in inspect.getsource(session_mod.Session._start_worker)     # not the folder of a project
-    assert '"-P", "-m", module' in inspect.getsource(mesh.run_child)
-    assert "cwd=wd" in inspect.getsource(mesh.run_child)
+    assert '"-P", "-m", module' in inspect.getsource(mesh_mod.run_child)
+    assert "cwd=wd" in inspect.getsource(mesh_mod.run_child)
     src = inspect.getsource(verification)
     assert src.count('sys.executable, "-P", "-c"') == src.count("sys.executable,") == src.count("env=child_env()") == 1
-    assert "cwd=path.parent" in inspect.getsource(verification._gmsh_child) and src.count("_gmsh_child(") == 5
+    assert "cwd=path.parent" in inspect.getsource(verification._gmsh_child) and src.count("_gmsh_child(") == 3
+
+
+def _zip(path: Path, members: dict, method: int = zipfile.ZIP_STORED) -> Path:
+    """A ZIP file of the members (name: text or bytes)."""
+    with zipfile.ZipFile(path, "w", method) as z:
+        for name, data in members.items():
+            z.writestr(name, data)
+    return path
 
 
 def junction(link: Path, target: Path) -> None:
@@ -292,7 +329,6 @@ def junction(link: Path, target: Path) -> None:
 
 
 def test_a_gmsh_child_does_not_read_the_option_files_of_the_current_folder(tmp_path, monkeypatch):
-    from feab.mesh import generate
     here = tmp_path / "download"
     here.mkdir()
     leak = tmp_path / "leak.txt"
@@ -310,11 +346,6 @@ def test_a_gmsh_child_does_not_read_the_option_files_of_the_current_folder(tmp_p
 
 
 def test_gmsh_gets_noenv_first_and_petsc_skips_its_option_files():
-    import inspect
-    import feab.app.verification as verification
-    import feab.mesh.preview as preview
-    import feab.mesh.worker as worker
-    from feab.mesh import GMSH_ARGV
     assert GMSH_ARGV == ["-noenv", "-skip_petscrc"]         # GmshInitialize reads -noenv in argv[0], PETSc skips argv[0]
     for mod in (worker, preview):
         assert "gmsh.initialize(GMSH_ARGV, readConfigFiles=False)" in inspect.getsource(mod.main)
@@ -323,14 +354,12 @@ def test_gmsh_gets_noenv_first_and_petsc_skips_its_option_files():
 
 
 def test_the_gmsh_log_without_the_option_line_in_an_error(tmp_path):
-    from feab.mesh import child_failed
     log = tmp_path / "mesh.log"
     log.write_text("Warning : Skipping unknown option '-skip_petscrc'\nError : boom\n")
     assert str(child_failed(log, 1, "meshing")) == "meshing failed: Error : boom"
 
 
 def test_the_copy_of_a_mesh_file_is_checked_again(tmp_path, monkeypatch):
-    import feab.mesh.from_mesh as fm
     f = tmp_path / "a.msh"
     f.write_text(MSH)
     monkeypatch.setattr(fm.shutil, "copyfile", lambda src, dst: Path(dst).write_text(SCRIPT))   # changed after the check
@@ -388,7 +417,6 @@ def test_a_link_of_the_project_file_keeps_the_project_where_it_lies(tmp_path):
 
 
 def test_files_of_the_default_names_and_the_autosave_obey_the_write_folders(tmp_path, monkeypatch):
-    import feab.app.session as session_mod
     with Session(workdir=tmp_path / "w", in_process=True) as s:
         s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 10]])
         s.run("save", path=str(tmp_path / "p.feab.json"))
@@ -408,7 +436,6 @@ def test_files_of_the_default_names_and_the_autosave_obey_the_write_folders(tmp_
 
 
 def test_wide_folders_of_users_and_of_var(tmp_path):
-    from feab.app.session import too_wide
     if os.name == "nt":
         drive = os.environ.get("SystemDrive", "C:")
         assert too_wide(Path(drive + "\\Users\\somebody")) and too_wide(Path(drive + "\\Users"))
@@ -426,8 +453,6 @@ def test_a_project_file_nested_too_deeply_is_no_project(tmp_path, session):
 
 
 def test_a_project_folder_that_is_too_wide_is_no_write_folder(tmp_path, monkeypatch):
-    import feab.app.session as session_mod
-    from feab.app.session import too_wide
     assert too_wide(Path(sys.prefix)) and not too_wide(tmp_path)
     with Session(workdir=tmp_path / "w", in_process=True) as s:
         s.path = tmp_path / "p.feab.json"
@@ -454,11 +479,8 @@ def test_relative_paths_of_the_files_a_command_reads_count_from_the_project_fold
 
 
 def test_generated_combination_names_fit_a_project_file():
-    from types import SimpleNamespace
-    from feab.model.schema import MAX_NAME, check_name
-    from feab.post.combinations import en1990
-    cases = [SimpleNamespace(name="G" * 200, category="permanent", psi_class="A", exclusive="")]
-    cases += [SimpleNamespace(name=f"{i}" + "Q" * 200, category="variable", psi_class="A", exclusive="") for i in range(3)]
+    cases = [types.SimpleNamespace(name="G" * 200, category="permanent", psi_class="A", exclusive="")]
+    cases += [types.SimpleNamespace(name=f"{i}" + "Q" * 200, category="variable", psi_class="A", exclusive="") for i in range(3)]
     out = en1990(cases, ["uls"])
     names = [c["name"] for c in out]
     assert len(set(names)) == len(names) and max(map(len, names)) <= MAX_NAME
@@ -476,9 +498,9 @@ def test_mcp_tools_refuse_network_paths_and_write_only_into_allowed_folders(tmp_
     (tmp_path / "work").mkdir()
     allowed = tmp_path / "allowed"
     allowed.mkdir()
-    host = Host(session=Session(workdir=tmp_path / "work", in_process=True), allow_dirs=[allowed])
-    specs = {s.command: s for s in tools.tool_specs()}
-    try:
+    with Session(workdir=tmp_path / "work", in_process=True) as session:
+        host = Host(session=session, allow_dirs=[allowed])
+        specs = {s.command: s for s in tools.tool_specs()}
         outside = tmp_path.parent / f"{tmp_path.name}_outside" / "x.feab.json"
         with pytest.raises(ToolError, match="outside"):
             host.call(specs["save"], {"path": str(outside)})
@@ -486,7 +508,7 @@ def test_mcp_tools_refuse_network_paths_and_write_only_into_allowed_folders(tmp_
         with pytest.raises(ToolError, match="network"):
             host.call(specs["save"], {"path": UNC + ".feab.json"})
         for nt in ("\\??\\UNC\\attacker.example\\share\\p.feab.json", "\\??\\" + str(tmp_path / "p.feab.json")):
-            with pytest.raises(ToolError, match="network"):
+            with pytest.raises(ToolError, match=r"network \(UNC\) or device path"):   # the tmp folder holds "network"
                 host.call(specs["open"], {"path": nt})
         with pytest.raises(ToolError, match="network"):
             host.call(specs["set_mesh"], {"settings": {"geometry": {"kind": "mesh", "path": "//host/share/x.msh"}}})
@@ -495,8 +517,13 @@ def test_mcp_tools_refuse_network_paths_and_write_only_into_allowed_folders(tmp_
         assert json.loads(host.call(specs["save"], {"path": str(allowed / "x.feab.json")})).endswith("x.feab.json")
         assert json.loads(host.call(specs["save"], {"path": str(tmp_path / "cwd.feab.json")})).endswith("cwd.feab.json")  # start folder
         assert (allowed / "x.feab.json").is_file()
-    finally:
-        host.session.close()
+    seen: list = []                                         # refused by the server before any command sees them
+    host = Host(session=types.SimpleNamespace(run=lambda command, **kw: seen.append(command)), allow_dirs=[allowed])
+    for command, args in (("save", {"path": UNC + ".feab.json"}),
+                          ("set_mesh", {"settings": {"geometry": {"kind": "mesh", "path": "//host/share/x.msh"}}})):
+        with pytest.raises(ToolError, match="network.*not used by this server"):
+            host.call(specs[command], args)
+    assert seen == []
     assert remote_argument({"name": "//not a path"}) == "" and remote_argument({"name": UNC}) == UNC
     assert remote_argument({"rules": [{"csv_path": "//h/s/x.csv"}]}) == "//h/s/x.csv"
     assert remote_argument({"name": "\\??\\UNC\\h\\s"}) == "\\??\\UNC\\h\\s"
@@ -505,7 +532,7 @@ def test_mcp_tools_refuse_network_paths_and_write_only_into_allowed_folders(tmp_
 def test_a_wide_start_folder_is_no_write_folder(tmp_path, monkeypatch, capsys):
     pytest.importorskip("mcp")
     from feab.mcp import server
-    assert server.too_wide(Path(Path.home().anchor)) and server.too_wide(Path.home()) and not server.too_wide(tmp_path)
+    assert too_wide(Path(Path.home().anchor)) and too_wide(Path.home()) and not too_wide(tmp_path)
     monkeypatch.chdir(Path.home())
     monkeypatch.delenv("FEAB_MCP_ALLOW_DIRS", raising=False)
     assert server.allowed_dirs([tmp_path]) == [tmp_path] and "--allow-dir" in capsys.readouterr().err
@@ -541,7 +568,6 @@ def test_mcp_tools_that_write_files_are_marked_destructive(tmp_path):
 
 # ------------------------------------------------------------------------------------------- CSV of studies, results files, CLI
 def test_study_csv_cells_are_no_formulas_and_its_path_is_checked_first(session):
-    from feab.app.results_api import csv_cell
     assert csv_cell("=1+2") == "'=1+2" and csv_cell("@SUM(1)") == "'@SUM(1)" and csv_cell("a\nb") == "a b" and csv_cell(-3.5) == -3.5
     session.run("add_analysis", name="A")
     solved = []
@@ -552,49 +578,39 @@ def test_study_csv_cells_are_no_formulas_and_its_path_is_checked_first(session):
 
 
 def test_a_results_file_that_does_not_fit_on_the_disk_is_not_unpacked(tmp_path, monkeypatch):
-    import collections
-    zp = tmp_path / "r.feabres"
-    with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("m.npz", b"\0" * 100_000)
+    zp = _zip(tmp_path / "r.feabres", {"m.npz": b"\0" * 100_000}, zipfile.ZIP_DEFLATED)
     usage = collections.namedtuple("usage", "total used free")
-    monkeypatch.setattr(rf.shutil, "disk_usage", lambda p: usage(10 ** 6, 10 ** 6, 1000))
+    monkeypatch.setattr(rf.shutil, "disk_usage", lambda p: usage(10 ** 6, 10 ** 6, 110_000))   # a tenth stays free
     with zipfile.ZipFile(zp) as z, pytest.raises(CommandError, match="free"):
         rf._check_members(z, zp, ["m.npz"], tmp_path)
+    pp = _zip(tmp_path / "p.feabpack.zip", {"p.feab.json": "{}", "zeros.bin": b"\0" * 100_000}, zipfile.ZIP_DEFLATED)
+    with pytest.raises(CommandError, match="GB are free in"):      # a project ZIP alike, before its folder is made
+        rf.unpack_project(pp)
+    assert not (tmp_path / "p").exists()
     monkeypatch.undo()
     with zipfile.ZipFile(zp) as z:
         rf._check_members(z, zp, ["m.npz"], tmp_path)             # 100 kB: fine
 
 
 def test_a_results_file_is_read_only_as_far_as_it_holds_plain_arrays(tmp_path, monkeypatch):
-    import io
-    import numpy as np
-    from numpy.lib import format as npf
-
-    def npz(path, header=None, obj=False):
-        with zipfile.ZipFile(path, "w") as z:
-            buf = io.BytesIO()
-            if header is not None:                              # a header that declares far more data than follows
-                npf.write_array_header_1_0(buf, header)
-                buf.write(b"\0" * 64)
-            else:
-                np.save(buf, np.array([{"a": 1}], dtype=object) if obj else np.arange(10.0), allow_pickle=True)
-            z.writestr("a.npy", buf.getvalue())
-
-    npz(tmp_path / "ok.npz")
+    _one_array(tmp_path / "ok.npz", np.arange(10.0))
     rf._check_npz(tmp_path / "ok.npz", tmp_path, 100)
-    npz(tmp_path / "big.npz", header={"descr": "<f8", "fortran_order": False, "shape": (10 ** 9,)})
-    with pytest.raises(CommandError, match="not one of FEAB"):
+    _one_array(tmp_path / "big.npz", header={"descr": "<f8", "fortran_order": False, "shape": (10 ** 9,)}, tail=bytes(64))
+    with pytest.raises(CommandError, match="not one of FEAB"):      # a header that declares far more data than follows
         rf._check_npz(tmp_path / "big.npz", tmp_path, 100)
-    npz(tmp_path / "obj.npz", obj=True)
+    for shape, tail in (((8,), b""), ((2,), bytes(17))):    # 64 bytes declared, none behind the header of 128 (the size
+        _one_array(tmp_path / "size.npz", header={"descr": "<f8", "fortran_order": False, "shape": shape}, tail=tail)
+        with pytest.raises(CommandError, match=r"not one of FEAB \(size\)"):     # counts the header); one byte more than
+            rf._check_npz(tmp_path / "size.npz", tmp_path, 100)                # declared
+    _one_array(tmp_path / "obj.npz", np.array([{"a": 1}], dtype=object))
     with pytest.raises(CommandError, match="not one of FEAB"):
         rf._check_npz(tmp_path / "obj.npz", tmp_path, 100)
-    npz(tmp_path / "neg.npz", header={"descr": "<f8", "fortran_order": False, "shape": (-2 ** 40,)})
+    _one_array(tmp_path / "neg.npz", header={"descr": "<f8", "fortran_order": False, "shape": (-2 ** 40,)}, tail=bytes(64))
     with pytest.raises(CommandError, match="not one of FEAB"):      # a negative size would cancel the sum of the others
         rf._check_npz(tmp_path / "neg.npz", tmp_path, 100)
     buf = io.BytesIO()                                     # a header of format 2.0 (FEAB writes 1.0)
     npf.write_array(buf, np.arange(3.0), version=(2, 0))
-    with zipfile.ZipFile(tmp_path / "v2.npz", "w") as z:
-        z.writestr("a.npy", buf.getvalue())
+    _zip(tmp_path / "v2.npz", {"a.npy": buf.getvalue()})
     with pytest.raises(CommandError, match="format"):
         rf._check_npz(tmp_path / "v2.npz", tmp_path, 100)
     one = io.BytesIO()                                     # one .npy array with a ZIP end record behind it: np.load would
@@ -602,51 +618,49 @@ def test_a_results_file_is_read_only_as_far_as_it_holds_plain_arrays(tmp_path, m
     (tmp_path / "poly.npz").write_bytes(one.getvalue() + b"PK\x05\x06" + b"\0" * 18)
     with pytest.raises(CommandError, match="not a ZIP of arrays"):
         rf._check_npz(tmp_path / "poly.npz", tmp_path, 100)
-    with zipfile.ZipFile(tmp_path / "bz.npz", "w", zipfile.ZIP_BZIP2) as z:
-        z.writestr("a.npy", (tmp_path / "ok.npz").read_bytes())
+    _zip(tmp_path / "bz.npz", {"a.npy": (tmp_path / "ok.npz").read_bytes()}, zipfile.ZIP_BZIP2)
     with pytest.raises(CommandError, match="method"):
         rf._check_npz(tmp_path / "bz.npz", tmp_path, 100)
     monkeypatch.setattr(rf, "MAX_ARRAYS", 0)
     with pytest.raises(CommandError, match="1 arrays"):
         rf._check_npz(tmp_path / "ok.npz", tmp_path, 100)
     monkeypatch.undo()
-    zp = tmp_path / "r.feabres"
-    with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("manifest.json", json.dumps({"meshes": {}, "results": {}, "pad": " " * 5000}))
+    zp = _zip(tmp_path / "r.feabres", {"manifest.json": json.dumps({"meshes": {}, "results": {}, "pad": " " * 5000})},
+              zipfile.ZIP_DEFLATED)
     monkeypatch.setattr(rf, "MAX_MANIFEST", 4000)
     with zipfile.ZipFile(zp) as z, pytest.raises(CommandError, match="manifest of"):
         rf._manifest(z, zp)
+
+    class Uncut(zipfile.ZipFile):                           # a reader that hands more than the member declares (the
+        def open(self, name, *args, **kwargs):              # zipfile of Python cuts a member to its declared size)
+            return io.BytesIO(b'{"meshes": {}, "results": {}}' + b" " * 5000)
+    _zip(zp, {"manifest.json": "{}"}, zipfile.ZIP_DEFLATED)
+    with Uncut(zp) as z, pytest.raises(CommandError, match=r"manifest cannot be read \(ValueError\)"):
+        rf._manifest(z, zp)
     for method in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):   # unpacked in whole chunks before the declared size counts
-        with zipfile.ZipFile(zp, "w", method) as z:
-            z.writestr("manifest.json", json.dumps({"meshes": {}, "results": {}}))
+        _zip(zp, {"manifest.json": json.dumps({"meshes": {}, "results": {}})}, method)
         with zipfile.ZipFile(zp) as z, pytest.raises(CommandError, match="method"):
             rf._manifest(z, zp)
         assert rf.stored_analyses(zp) is None
     monkeypatch.undo()
-    with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("manifest.json", "[" * 100_000)
+    _zip(zp, {"manifest.json": "[" * 100_000}, zipfile.ZIP_DEFLATED)
     with zipfile.ZipFile(zp) as z, pytest.raises(CommandError, match="cannot be read"):
         rf._manifest(z, zp)
     assert rf.stored_analyses(zp) is None
 
 
-def _one_array(path, arr=None, header=None):
-    """A .npz of one member: the array `arr`, or a bare header that declares the array (nothing behind it)."""
-    import io
-    import numpy as np
-    from numpy.lib import format as npf
+def _one_array(path, arr=None, header=None, tail=b""):
+    """A .npz of one member: the array `arr`, or a header that declares the array with the bytes `tail` behind it."""
     buf = io.BytesIO()
     if header is None:
         np.save(buf, arr)
     else:
         npf.write_array_header_1_0(buf, header)
-    with zipfile.ZipFile(path, "w") as z:
-        z.writestr("a.npy", buf.getvalue())
-    return path
+        buf.write(tail)
+    return _zip(path, {"a.npy": buf.getvalue()})
 
 
 def test_only_arrays_of_the_kinds_feab_writes_are_read(tmp_path, monkeypatch):
-    import numpy as np
     bad = [np.array([b"ab"]), np.zeros(3, ">f8"), np.zeros(2, [("a", "<f8")]), np.array(["2026-01-01"], "datetime64[D]"),
            np.zeros(1, "V4"), np.array(["1", "2"])]               # text only as one string (the meta)
     for i, arr in enumerate(bad):
@@ -672,19 +686,16 @@ def test_only_arrays_of_the_kinds_feab_writes_are_read(tmp_path, monkeypatch):
 
 def _raw_array(path, header: bytes, data: bytes = b""):
     """A .npz of one member of format 1.0 with the header text `header` as it stands."""
-    with zipfile.ZipFile(path, "w") as z:
-        z.writestr("a.npy", b"\x93NUMPY\x01\x00" + len(header).to_bytes(2, "little") + header + data)
-    return path
+    return _zip(path, {"a.npy": b"\x93NUMPY\x01\x00" + len(header).to_bytes(2, "little") + header + data})
 
 
 def test_the_header_of_an_array_is_read_by_feab(tmp_path):
-    import time
     ok = _raw_array(tmp_path / "ok.npz", b"{'descr': '<f8', 'fortran_order': False, 'shape': (2,), }\n", bytes(16))
     assert rf._check_npz(ok, tmp_path, 100) == 16 + 128
     # numpy would read the header of a Python 2 array (0L) through its slow filter: thousands of them took hours
     py2 = b"{'descr': '<f8', 'fortran_order': False, 'shape': (" + b"0L, " * 2400 + b"), }"
     t0 = time.perf_counter()
-    with pytest.raises(CommandError, match="header"):              # longer than MAX_HEADER
+    with pytest.raises(CommandError, match=r"not one of FEAB \(header\)"):     # longer than MAX_HEADER, never parsed
         rf._check_npz(_raw_array(tmp_path / "long.npz", py2), tmp_path, 100)
     with pytest.raises(CommandError, match="SyntaxError"):
         rf._check_npz(_raw_array(tmp_path / "l.npz", b"{'descr': '<f8', 'fortran_order': False, 'shape': (0L,), }"), tmp_path, 100)
@@ -695,6 +706,7 @@ def test_the_header_of_an_array_is_read_by_feab(tmp_path):
                    b"{'descr': '<f8', 'fortran_order': 0, 'shape': (0,), }",
                    b"{'descr': '<f8', 'fortran_order': False, 'shape': (0,), 'x': 1}",
                    b"{'descr': '<f8', 'fortran_order': False, 'shape': (True,), }",
+                   b"{'descr': '<f8', 'fortran_order': False, 'shape': (0, -1), }",   # a negative dimension (no data)
                    b"[1, 2]", b"(((((((((((((((((((((((((((((((((((((((((((((((((((("):
         with pytest.raises(CommandError):
             rf._check_npz(_raw_array(tmp_path / "bad.npz", header), tmp_path, 100)
@@ -702,8 +714,6 @@ def test_the_header_of_an_array_is_read_by_feab(tmp_path):
 
 def _directory_bomb(path, copies: int):
     """A ZIP of one entry whose central directory repeats that entry `copies` times (zipfile makes an object of each)."""
-    import io
-    import struct
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr("a.npy", b"x")
@@ -731,24 +741,21 @@ def test_the_directory_of_a_zip_is_counted_before_zipfile_reads_it(tmp_path, mon
         rf._open_zip(bomb, 10 ** 6, "arrays")
     monkeypatch.undo()
     monkeypatch.setattr(rf, "MAX_ENTRIES", 10)
-    zp = tmp_path / "p.feabpack.zip"
-    with zipfile.ZipFile(zp, "w") as z:
-        z.writestr("p.feab.json", "{}")
-        for i in range(20):
-            z.writestr(f"geometry/g{i}.step", "x")
+    zp = _zip(tmp_path / "p.feabpack.zip", {"p.feab.json": "{}", **{f"geometry/g{i}.step": "x" for i in range(20)}})
     with pytest.raises(CommandError, match="20 entries|21 entries"):
         rf.unpack_project(zp)
     (tmp_path / "r.feabres").write_bytes(zp.read_bytes())
     assert rf.stored_analyses(tmp_path / "r.feabres") is None
+    mp = _zip(tmp_path / "m.feabres", {"manifest.json": json.dumps({"meshes": {}, "results": {}}),
+                                       **{f"r{i}.npz": "x" for i in range(10)}})
+    with zipfile.ZipFile(mp) as z, pytest.raises(CommandError, match="11 entries is not a results file"):
+        rf._manifest(z, mp)                                 # one too many, also when the ZIP was opened without _open_zip
 
 
 def test_members_are_unpacked_under_names_of_their_own(tmp_path):
-    import numpy as np
-    zp = tmp_path / "r.feabres"
     first, second = _one_array(tmp_path / "1.npz", np.zeros(2)), _one_array(tmp_path / "2.npz", np.zeros(5))
-    with zipfile.ZipFile(zp, "w") as z:                     # zipfile.extract writes both to r.npz
-        z.writestr("r.npz", first.read_bytes())
-        z.writestr("./r.npz", second.read_bytes())
+    zp = _zip(tmp_path / "r.feabres", {"r.npz": first.read_bytes(),          # zipfile.extract writes both to r.npz
+                                       "./r.npz": second.read_bytes()})
     tmp = tmp_path / "tmp"
     tmp.mkdir()
     budget = [0, 0, 0, 0]
@@ -759,13 +766,9 @@ def test_members_are_unpacked_under_names_of_their_own(tmp_path):
 
 
 def test_the_arrays_of_one_load_are_counted_together(tmp_path, monkeypatch):
-    import numpy as np
-    zp = tmp_path / "r.feabres"
     three = tmp_path / "3.npz"
     np.savez(three, a=np.zeros(1), b=np.zeros(1), c=np.zeros(1))
-    with zipfile.ZipFile(zp, "w") as z:
-        z.writestr("m1.npz", three.read_bytes())
-        z.writestr("m2.npz", three.read_bytes())
+    zp = _zip(tmp_path / "r.feabres", {"m1.npz": three.read_bytes(), "m2.npz": three.read_bytes()})
     monkeypatch.setattr(rf, "MAX_ARRAYS", 5)
     (tmp_path / "tmp").mkdir()
     budget = [0, 0, 0, 0]
@@ -776,9 +779,6 @@ def test_the_arrays_of_one_load_are_counted_together(tmp_path, monkeypatch):
 
 
 def test_the_arrays_of_a_file_are_found_by_name_at_once(tmp_path):
-    import time
-    import numpy as np
-    from feab.mesh import NpzArrays
     np.savez(tmp_path / "a.npz", meta=np.array('{"a": 1}'), U=np.arange(6.0).reshape(2, 3), **{f"f_{i}": np.zeros(1) for i in range(20_000)})
     with np.load(tmp_path / "a.npz", allow_pickle=False) as ref, NpzArrays(tmp_path / "a.npz") as z:
         assert z.files == ref.files and "U" in z and "x" not in z and str(z["meta"]) == '{"a": 1}'
@@ -789,14 +789,11 @@ def test_the_arrays_of_a_file_are_found_by_name_at_once(tmp_path):
 
 
 def test_odd_zip_files_are_command_errors(tmp_path):
-    import struct
     end = struct.pack("<4sLQL", b"PK\x06\x07", 0, 0, 1) + struct.pack("<4s4H2LH", b"PK\x05\x06", 0, 0, 0, 0, 0, 0, 0)
     (tmp_path / "end.zip").write_bytes(end)                 # a ZIP64 locator and an end record: nothing else
     with pytest.raises(CommandError, match="not a project ZIP"):
         rf.unpack_project(tmp_path / "end.zip")
-    zp = tmp_path / "v64.zip"
-    with zipfile.ZipFile(zp, "w") as z:
-        z.writestr("p.feab.json", "{}")
+    zp = _zip(tmp_path / "v64.zip", {"p.feab.json": "{}"})
     data = bytearray(zp.read_bytes())
     data[data.index(b"PK\x01\x02") + 6] = 64               # version 6.4 needed: zipfile raises NotImplementedError
     zp.write_bytes(bytes(data))
@@ -813,8 +810,7 @@ def test_the_fields_of_the_manifest_of_a_results_file(tmp_path):
 
     def manifest(result=None, **top):
         r = {"key": "k", "type": "static", "file": "a.npz", **(result or {})}
-        with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr("manifest.json", json.dumps({"meshes": {}, "results": {"A": r}, **top}))
+        _zip(zp, {"manifest.json": json.dumps({"meshes": {}, "results": {"A": r}, **top})}, zipfile.ZIP_DEFLATED)
         with zipfile.ZipFile(zp) as z:
             return rf._manifest(z, zp)
 
@@ -830,9 +826,6 @@ def test_the_fields_of_the_manifest_of_a_results_file(tmp_path):
 
 
 def test_the_lists_of_a_saved_result_must_fit_its_arrays(tmp_path, monkeypatch):
-    import numpy as np
-    import feab.post as post
-    from feab.post.probes import load_arrays, save_arrays
     arrays, meta = save_arrays({"P1": {"t": np.arange(3.0)}})
     np.savez(tmp_path / "p.npz", **arrays)
     with np.load(tmp_path / "p.npz") as z:
@@ -862,14 +855,18 @@ def test_the_lists_of_a_saved_result_must_fit_its_arrays(tmp_path, monkeypatch):
 
 
 def test_windows_drives_in_wsl_mounted_disks_and_a_network_home_are_wide(tmp_path, monkeypatch):
-    import feab.app.session as session_mod
-    from feab.app.session import too_wide
     drive = "Q:\\" if os.name == "nt" else "/mnt/q"         # a Windows drive (in WSL: its drvfs mount)
     monkeypatch.setattr(session_mod, "_windows_drives", lambda: [drive])
     d = Path(drive)
     assert too_wide(d) and too_wide(d / "Users") and too_wide(d / "Users" / "somebody")
     assert too_wide(d / "Windows" / "System32") and too_wide(d / "Program Files" / "x") and too_wide(d / "ProgramData")
     assert not too_wide(d / "Users" / "somebody" / "projects") and not too_wide(d / "work")
+    mount = tmp_path / "mnt" / "q"                          # a drive mounted in a folder (WSL): not the root of its path
+    mount.mkdir(parents=True)
+    monkeypatch.setattr(session_mod, "_windows_drives", lambda: [str(mount)])
+    assert too_wide(mount) == "the root of a drive" and not too_wide(mount / "work")
+    monkeypatch.setattr(session_mod, "_windows_drives", lambda: [])
+    assert too_wide(Path(Path.home().anchor)) == "the root of a drive"   # in no list, not only as a folder above the home
     if os.name != "nt":
         assert too_wide(Path("/mnt")) and too_wide(Path("/media/somebody")) and too_wide(Path("/run/media/somebody"))
         assert not too_wide(Path("/media/somebody/disk/projects"))
@@ -888,7 +885,6 @@ def test_windows_drives_in_wsl_mounted_disks_and_a_network_home_are_wide(tmp_pat
 
 @pytest.mark.skipif(not Path("/mnt/c/Users").is_dir() or os.name == "nt", reason="WSL with the Windows drive C:")
 def test_wide_folders_on_a_disk_that_ignores_the_case_of_the_letters():
-    from feab.app.session import too_wide
     for p in ("/mnt/c/users", "/mnt/c/USERS", "/mnt/c/windows/system32", "/mnt/c/program files", "/mnt/c/programdata"):
         assert too_wide(Path(p)), p
     for short in ("/mnt/c/PROGRA~1", "/mnt/c/PROGRA~3"):
@@ -927,7 +923,6 @@ def test_a_memory_budget_of_zero_is_automatic(session):
 
 @pytest.mark.skipif(os.name != "nt", reason="verbatim paths of Windows")
 def test_a_wide_folder_in_its_verbatim_form_is_wide(tmp_path):
-    from feab.app.session import plain_path, too_wide
     assert plain_path(Path("\\\\?\\C:\\x")) == Path("C:\\x") and plain_path(Path("\\\\?\\UNC\\h\\s\\x")) == Path("\\\\h\\s\\x")
     home = Path.home()
     for p in (home, home.parent, Path(os.environ.get("SystemRoot", "C:\\Windows"))):
@@ -943,7 +938,6 @@ def test_a_wide_folder_in_its_verbatim_form_is_wide(tmp_path):
 
 
 def test_the_network_home_is_compared_without_asking_its_server(tmp_path, monkeypatch):
-    import feab.app.session as session_mod
     net = tmp_path / "server" / "home"
     net.mkdir(parents=True)
     monkeypatch.setattr(session_mod, "_network_home", lambda: net)
@@ -985,16 +979,12 @@ def test_a_saved_project_keeps_the_form_of_its_path(tmp_path):
 
 
 def test_a_project_zip_that_unpacks_a_thousand_times_is_refused(tmp_path, monkeypatch):
-    zp = tmp_path / "p.feabpack.zip"
-    with zipfile.ZipFile(zp, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("p.feab.json", "{}")
-        z.writestr("zeros.bin", b"\0" * 1_000_000)
+    zp = _zip(tmp_path / "p.feabpack.zip", {"p.feab.json": "{}", "zeros.bin": b"\0" * 1_000_000}, zipfile.ZIP_DEFLATED)
     monkeypatch.setattr(rf, "BIG", 100_000)
     with pytest.raises(CommandError, match="not a project ZIP"):
         rf.unpack_project(zp)
     assert not (tmp_path / "p").exists()
-    with zipfile.ZipFile(zp, "w", zipfile.ZIP_BZIP2) as z:
-        z.writestr("p.feab.json", "{}")
+    _zip(zp, {"p.feab.json": "{}"}, zipfile.ZIP_BZIP2)
     with pytest.raises(CommandError, match="method"):
         rf.unpack_project(zp)
     assert rf._entry_safe("bracket_2026-12-22T10:30") == "bracket_2026-12-22T10_30" and rf._entry_safe('a<b>"|?*\\c') == "a_b______c"
@@ -1002,7 +992,6 @@ def test_a_project_zip_that_unpacks_a_thousand_times_is_refused(tmp_path, monkey
 
 
 def test_a_relative_output_of_the_command_line_counts_from_the_working_folder(tmp_path, monkeypatch):
-    from feab.cli import main
     (tmp_path / "sub").mkdir()
     with Session(workdir=tmp_path / "w", in_process=True) as s:
         s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 10]])

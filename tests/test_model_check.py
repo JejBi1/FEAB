@@ -4,20 +4,16 @@ import numpy as np
 import pytest
 
 from feab.analyses import model_check
-from feab.app import Session
 from feab.discrete import build
-from feab.model import Analysis, Project, Selection, load_feature
-from tests.helpers import box_mesh
+from feab.model import load_feature
+from tests.helpers import box_mesh, box_session, face_project
 
 E, NU, RHO = 210000.0, 0.3, 7.85e-9
 
 
 def project(supports, **settings):
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": %r, "nu": %r, "rho": %r}]}' % (E, NU, RHO))
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)]
-    p.analyses = [Analysis(name="C", type="model_check", supports=[load_feature(s) for s in supports],
-                           settings={k: float(v) for k, v in settings.items()})]
-    return p
+    return face_project({"E": E, "nu": NU, "rho": RHO}, "model_check", supports,
+                        settings={k: float(v) for k, v in settings.items()}, name="C")
 
 
 def discrete(p, mesh):
@@ -143,16 +139,8 @@ def test_results_round_trip(tmp_path):
     assert r.check("cutoff")["status"] == "not_applicable"
 
 
-def session(tmp_path, L=(8.0, 16.0, 200.0), n=(2, 2, 20)) -> Session:
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, *L]])
-    s.run("add_material", name="Steel", E=E, nu=NU, rho=RHO)
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    mesh = box_mesh(L, n)
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
-    return s
+def session(tmp_path, L=(8.0, 16.0, 200.0), n=(2, 2, 20)):
+    return box_session(tmp_path, L, n, E=E, nu=NU, rho=RHO)
 
 
 def test_session_without_and_with_a_modal_basis(tmp_path):

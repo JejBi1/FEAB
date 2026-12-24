@@ -12,27 +12,20 @@ import pytest
 pytestmark = pytest.mark.slow
 
 from feab.analyses import modal, static
-from feab.app import CommandError, Session
+from feab.app import CommandError
 from feab.backends import calculix
 from feab.backends.calculix import deck, frd
 from feab.discrete import build
-from feab.model import Analysis, LoadCase, Project, Selection, load_feature
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, box_session, face_project
 
 E, NU, RHO, ALPHA = 210000.0, 0.3, 7.85e-9, 1.2e-5
 CCX = calculix.find_ccx()
 needs_ccx = pytest.mark.skipif(CCX is None, reason="CalculiX (ccx) not found: set FEAB_CCX")
 
 
-def project(supports, cases=None, kind="static", modes=6, case_names=None):
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": %r, "nu": %r, "rho": %r, "alpha": %r}]}' % (E, NU, RHO, ALPHA))
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)]
-    a = Analysis(name="A", type=kind, supports=[load_feature(s) for s in supports],
-                 cases=[LoadCase(name=n, loads=[load_feature(x) for x in ls]) for n, ls in (cases or {}).items()])
-    if kind == "modal":
-        a.settings = {"modes": float(modes)}
-    p.analyses = [a]
-    return p
+def project(supports, cases=None, kind="static", modes=6):
+    return face_project({"E": E, "nu": NU, "rho": RHO, "alpha": ALPHA}, kind, supports, cases,
+                        {"modes": float(modes)} if kind == "modal" else None)
 
 
 def static_dm(p, mesh):
@@ -153,14 +146,7 @@ def test_prescribed_displacement_and_uniform_temperature_own_vs_ccx(tmp_path):
 
 @needs_ccx
 def test_thermal_field_from_a_heat_analysis_through_the_session(tmp_path):
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 40]])
-    s.run("add_material", name="Steel", E=E, nu=NU, rho=RHO, k=50.0, cp=460.0, alpha=ALPHA)
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    mesh = box_mesh((10, 10, 40), (2, 2, 8))
-    mesh.key = s._mesh_key()
-    s._mesh = mesh                                                   # structured mesh instead of Gmsh
+    s = box_session(tmp_path, (10, 10, 40), (2, 2, 8), E=E, nu=NU, rho=RHO, k=50.0, cp=460.0, alpha=ALPHA)   # no Gmsh
     s.run("add_analysis", name="Heat", type="heat")
     s.run("add_support", analysis="Heat", kind="temperature", selection="F5", value=20)
     s.run("add_support", analysis="Heat", kind="temperature", selection="F2", value=220)

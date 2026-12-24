@@ -43,14 +43,12 @@ frames up to the stop with a warning.
 from __future__ import annotations
 
 import dataclasses as dc
-import os
-import tempfile
 import time
-from pathlib import Path
 
 import numpy as np
 
 from feab.analyses._dynamics import SettingsError, curve_factor
+from feab.analyses._hex import _workdir, nodal_mass
 from feab.discrete import DiscreteModel
 from feab.kernel.recovery import von_mises
 from feab.kernel.solver import add_warnings
@@ -201,16 +199,7 @@ def settings(dm: DiscreteModel) -> dict:
     return out | {"_raw": s}
 
 
-def nodal_mass(dm: DiscreteModel) -> np.ndarray:
-    """(n,) row sums of the consistent mass (rho dV shared by the shape functions): exact for the momentum and the kinetic
-    energy of a rigid translation."""
-    from feab.kernel.integrate import body_force
-    el = dm.arrays["cells"] if "cells" in dm.arrays else dm.tets
-    return body_force(dm.nodes, el, dm.density, np.array([1.0, 0.0, 0.0])).reshape(-1, 3)[:, 0]
-
-
-def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0,
-          workdir: str | Path | None = None, keep_files: bool = False) -> NonlinearDynamicResults:
+def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0) -> NonlinearDynamicResults:
     from feab.analyses.nonlinear_static import NLGEOM_FORCED, NLGEOM_HYPER, material_models
     from feab.backends.calculix import dynamic as ccxdyn
     from feab.backends.calculix import nonlinear as ccxnl
@@ -231,30 +220,20 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     forced = [m for m, on in ((NLGEOM_FORCED, ccxnl.needs_nlgeom(rules)), (NLGEOM_HYPER, any(x[0] for x in extras))) if on]
     nlgeom_forced = bool(forced) and not float(st["nlgeom"])
     opts = {**s, "nlgeom": bool(float(st["nlgeom"])) or nlgeom_forced, "rules": rules, "extras": extras}
-    base = Path(workdir) if workdir else Path(os.environ.get("FEAB_CCX_WORKDIR") or tempfile.gettempdir())
-    base.mkdir(parents=True, exist_ok=True)
     nthreads = int(threads or float(st["threads"]) or 0)
     n, nc = len(dm.nodes), len(dm.case_names)
     mass = nodal_mass(dm)
-    runs, kept = [], []
+    runs = []
     for k, name in enumerate(dm.case_names):
         v0 = initial_velocity(dm, name)
-        wd = Path(tempfile.mkdtemp(prefix="feab_ccx_dyn_", dir=base))
-        r = ccxdyn.solve_dynamic(dm, wd, k, case_loads(dm, k, s["end_time"]), tables, title=name, keep_files=keep_files,
-                                 deck_options={**opts, "velocity": v0}, threads=nthreads)
-        runs.append(r)
-        if keep_files:
-            kept.append(str(wd))
+        runs.append(ccxdyn.solve_dynamic(dm, _workdir("feab_ccx_dyn_"), k, case_loads(dm, k, s["end_time"]), tables, title=name,
+                                         deck_options={**opts, "velocity": v0}, threads=nthreads))
     nf = min(len(r["times"]) for r in runs)
     times = runs[0]["times"][:nf]
-    if any(len(r["times"]) != nf or not np.allclose(r["times"][:nf], times, rtol=1e-6, atol=1e-12 * s["end_time"])
-           for r in runs):
-        if any(not np.allclose(r["times"][:nf], times, rtol=1e-6, atol=1e-12 * s["end_time"]) for r in runs):
-            raise SettingsError("the load cases have different output times (automatic increments with output_interval 0): "
-                                "give an output_interval or fixed increments")
-    U = np.stack([r["U"][:, :, :nf] for r in runs], axis=3)
-    V = np.stack([r["V"][:, :, :nf] for r in runs], axis=3)
-    S = np.stack([r["S"][:, :, :nf] for r in runs], axis=3)
+    if any(not np.allclose(r["times"][:nf], times, rtol=1e-6, atol=1e-12 * s["end_time"]) for r in runs):
+        raise SettingsError("the load cases have different output times (automatic increments with output_interval 0): "
+                            "give an output_interval or fixed increments")
+    U, V, S = (np.stack([r[key][:, :, :nf] for r in runs], axis=3) for key in "UVS")
     PE = np.stack([r["PEEQ"][:, :nf] for r in runs], axis=2)
     vm = von_mises(S.reshape(n, 6, nf * nc)).reshape(n, nf, nc)
     umax = np.linalg.norm(U, axis=1).max(axis=0)                          # (nf, nc)
@@ -272,8 +251,6 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
                           "seconds": round(sum(r["run"]["seconds"] for r in runs), 3), "threads": runs[0]["run"]["threads"]},
                   "note": "U, V, S and PEEQ from the .frd (6 significant digits); energies, reactions and contact forces from the .dat",
                   **{k: v for k, v in dm.info.items() if k not in ("settings", "material_data", "excitation")}}
-    if kept:
-        info["workdir"] = kept
     energy, momentum, reactions, bolts = {}, {}, {}, {}
     for k, (name, r) in enumerate(zip(dm.case_names, runs)):
         energy[name] = _energy(dm, k, r, nf, s["end_time"], mass)

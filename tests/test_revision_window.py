@@ -16,7 +16,7 @@ from feab.model import dump  # noqa: E402
 from feab.ui.editors import FrameEditorDialog  # noqa: E402
 from feab.ui.jobs import Job  # noqa: E402
 from feab.ui.movie import write_animation  # noqa: E402
-from tests.test_ui_window import messages, qapp, quick  # noqa: E402, F401
+from tests.test_ui_window import messages, quick  # noqa: E402, F401
 
 APP = QApplication.instance() or QApplication([])
 B = QMessageBox.StandardButton

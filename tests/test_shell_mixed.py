@@ -1,9 +1,6 @@
 """Mixed models (S2 of the satellite plan): solids (tet10 -> C3D10) and shells (tri6 -> S6) in one mesh and one CalculiX
 analysis. A vertical plate (the shell part) stands on the top face of a block (the solid part); the mesher fragments them
 together, so the plate edge shares the nodes of the block face."""
-import subprocess
-import sys
-
 import numpy as np
 import pytest
 pytestmark = pytest.mark.slow
@@ -12,28 +9,21 @@ from feab.app.session import Session
 from feab.backends import calculix
 from feab.discrete import DiscretizationError
 from feab.post import EquilibriumError
+from tests.helpers import occ_step
 
 needs_ccx = pytest.mark.skipif(calculix.find_ccx() is None, reason="CalculiX (ccx) not found: set FEAB_CCX")
 E, RHO, T, B, L = 210000.0, 7.85e-9, 2.0, 20.0, 30.0
 
 GEOMETRY = """
-import sys, gmsh
-gmsh.initialize(["-noenv"], readConfigFiles=False)
-gmsh.option.setNumber("General.Terminal", 0)
-occ = gmsh.model.occ
 occ.addBox(0, 0, 0, 20, 20, 10)
 r = occ.addRectangle(0, 0, 0, 20, 30)
 occ.rotate([(2, r)], 0, 0, 0, 1, 0, 0, 3.141592653589793 / 2)
 occ.translate([(2, r)], 0, 10, 10)
-occ.synchronize()
-gmsh.write(sys.argv[1])
-gmsh.finalize()
 """
 
 
 def model(tmp_path, size=2.5, rigid=True):
-    path = tmp_path / "m.step"
-    subprocess.run([sys.executable, "-c", GEOMETRY, str(path)], check=True, capture_output=True)
+    path = occ_step(tmp_path / "m.step", GEOMETRY)
     s = Session(workdir=tmp_path / "w", in_process=True)
     s.run("set_geometry", kind="step", path=str(path))
     s.run("set_mesh", size=size)

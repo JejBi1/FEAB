@@ -11,20 +11,17 @@ import pytest
 from feab.analyses import modal, nonlinear_static as nls, static
 from feab.backends import calculix
 from feab.discrete import DiscretizationError, build
-from feab.model import Analysis, LoadCase, Project, Selection, load_feature
-from tests.helpers import box_mesh, two_blocks
+from feab.model import load_feature
+from tests.helpers import box_mesh, face_project, two_blocks
 
 E, NU = 210000.0, 0.3
 
 
 def model(supports, loads, mesh, tied=None, kind="static", nsel=12):
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": %r, "nu": %r, "rho": 7.85e-9}]}' % (E, NU))
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, nsel + 1)]
-    a = Analysis(name="A", type=kind, supports=[load_feature(s) for s in supports],
-                 cases=[LoadCase(name="L", loads=[load_feature(x) for x in loads])])
+    p = face_project({"E": E, "nu": NU, "rho": 7.85e-9}, kind, supports, {"L": loads}, faces=range(1, nsel + 1))
+    a = p.analyses[0]
     if tied:
         a.connections = [load_feature({"kind": "tied", **tied}, "A", "connection")]
-    p.analyses = [a]
     return p, build(p, mesh, a)
 
 

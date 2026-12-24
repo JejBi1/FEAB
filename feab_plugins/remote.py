@@ -18,7 +18,6 @@ import numpy as np
 from feab.discrete import Context, DiscretizationError
 from feab.kernel import integrate
 from feab.kernel.csys import local_axes
-from feab.model import CoordinateSystem
 from feab.model.schema import Feature, SchemaError, Vec3, feature, field
 from feab_plugins.common import CURVE_HELP, Curve, csys_of, curve_json, cylinder_axis
 
@@ -144,12 +143,8 @@ class CylindricalSupport(Feature):
         if not (self.radial or self.tangential or self.axial):
             raise SchemaError(f"cylindrical_support on {self.selection!r}: hold at least one direction")
 
-    def axis(self, ctx: Context) -> CoordinateSystem:
-        """The cylindrical coordinate system of the support: `csys`, or the one fitted to the faces."""
-        return cylinder_axis(ctx, self.selection, self.csys, f"cylindrical_support on {self.selection!r}")
-
     def discretize(self, ctx: Context) -> None:
-        cs = self.axis(ctx)
+        cs = cylinder_axis(ctx, self.selection, self.csys, f"cylindrical_support on {self.selection!r}")
         nodes = ctx.nodes_of(self.selection)
         A, on = local_axes(cs, ctx.mesh.nodes[nodes])
         if on.any():

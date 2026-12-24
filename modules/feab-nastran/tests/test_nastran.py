@@ -70,10 +70,6 @@ def write_op2(path, nodes, *, static_res=None, dm=None, modal_res=None, ids=None
     the internal minus the external forces on the constrained DOFs), or the modes of `modal_res` (order `perm`, sign or
     scale `scale`, frequencies x (1 + df))."""
     from pyNastran.op2.op2_geom import OP2Geom
-    from pyNastran.op2.tables.lama_eigenvalues.lama_objects import RealEigenvalues
-    from pyNastran.op2.tables.oqg_constraintForces.oqg_spc_forces import RealSPCForcesArray
-    from pyNastran.op2.tables.oug.oug_displacements import RealDisplacementArray
-    from pyNastran.op2.tables.oug.oug_eigenvectors import RealEigenvectorArray
     n = len(nodes)
     ids = np.arange(1, n + 1) if ids is None else np.asarray(ids)
     order = np.argsort(ids)
@@ -85,29 +81,40 @@ def write_op2(path, nodes, *, static_res=None, dm=None, modal_res=None, ids=None
         U = static_res.U.reshape(3 * n, -1)
         _, Fint = recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, U, dm.arrays.get("alpha"), dm.arrays.get("dT"))
         R = np.where(dm.fixed[:, None], Fint - dm.F, 0.0).reshape(n, 3, -1)
-        for k in range(U.shape[1]):
-            d = np.zeros((1, n, 6), np.float32)
-            d[0, :, :3] = static_res.U[order, :, k]
-            op.displacements[k + 1] = RealDisplacementArray.add_static_case("OUGV1", ng, d, k + 1, is_sort1=True)
-            s = np.zeros((1, n, 6), np.float32)
-            s[0, :, :3] = R[order, :, k]
-            op.spc_forces[k + 1] = RealSPCForcesArray.add_static_case("OQG1", ng, s, k + 1, is_sort1=True)
+        add_results(op, ng, static_res.U[order], R[order])
     if modal_res is not None:
         k = len(modal_res.frequencies)
         perm = np.arange(k) if perm is None else np.asarray(perm)
         sc = np.ones(k) if scale is None else np.asarray(scale, float)
-        sh = modal_res.shapes[:, :, perm] * sc
-        d = np.zeros((k, n, 6), np.float32)
-        d[:, :, :3] = np.moveaxis(sh[order], -1, 0)
-        f = np.asarray(modal_res.frequencies, float)[perm] * (1 + df)
-        lam = (2 * np.pi * f) ** 2
-        op.eigenvectors[1] = RealEigenvectorArray.add_modal_case("OUGV1", ng, d, 1, np.arange(1, k + 1), lam, f, is_sort1=True)
-        ev = RealEigenvalues("FEAB", "LAMA", k)
-        for j in range(k):
-            ev.add_f06_line([j + 1, j + 1, lam[j], 2 * np.pi * f[j], f[j], 1.0, lam[j]], j)
-        op.eigenvalues["FEAB"] = ev
+        add_results(op, ng, shapes=(modal_res.shapes[:, :, perm] * sc)[order],
+                    freqs=np.asarray(modal_res.frequencies, float)[perm] * (1 + df))
     op.write_op2(str(path), nastran_format="nx")
     return path
+
+
+def add_results(op, ng, U=None, R=None, shapes=None, freqs=None):
+    """Into the pyNastran OP2 model `op` (grids `ng`): the static displacements U (n, 3, nc) with the SPC forces R
+    (n, 3 or 6, nc), or the modes `shapes` (n, 3, k) at `freqs` with their LAMA table."""
+    from pyNastran.op2.tables.lama_eigenvalues.lama_objects import RealEigenvalues
+    from pyNastran.op2.tables.oqg_constraintForces.oqg_spc_forces import RealSPCForcesArray
+    from pyNastran.op2.tables.oug.oug_displacements import RealDisplacementArray
+    from pyNastran.op2.tables.oug.oug_eigenvectors import RealEigenvectorArray
+    n = len(ng)
+    for k in range(0 if U is None else U.shape[2]):
+        d, s = np.zeros((1, n, 6), np.float32), np.zeros((1, n, 6), np.float32)
+        d[0, :, :3], s[0, :, :R.shape[1]] = U[:, :, k], R[:, :, k]
+        op.displacements[k + 1] = RealDisplacementArray.add_static_case("OUGV1", ng, d, k + 1, is_sort1=True)
+        op.spc_forces[k + 1] = RealSPCForcesArray.add_static_case("OQG1", ng, s, k + 1, is_sort1=True)
+    if shapes is not None:
+        k = shapes.shape[2]
+        d = np.zeros((k, n, 6), np.float32)
+        d[:, :, :3] = np.moveaxis(shapes, -1, 0)
+        lam = (2 * np.pi * freqs) ** 2
+        op.eigenvectors[1] = RealEigenvectorArray.add_modal_case("OUGV1", ng, d, 1, np.arange(1, k + 1), lam, freqs, is_sort1=True)
+        ev = RealEigenvalues("FEAB", "LAMA", k)
+        for j in range(k):
+            ev.add_f06_line([j + 1, j + 1, lam[j], 2 * np.pi * freqs[j], freqs[j], 1.0, lam[j]], j)
+        op.eigenvalues["FEAB"] = ev
 
 
 # ------------------------------------------------------------------------------------------------ BDF writer
@@ -350,7 +357,7 @@ def test_ctetra_corner_stresses_are_averaged_per_grid(tmp_path, monkeypatch):
     monkeypatch.setattr(nastran.op2, "_load", lambda path, mode: (fake, False))
     (tmp_path / "f.op2").write_bytes(b"")
     op = nastran.read_op2(tmp_path / "f.op2")
-    assert op.labels == ["L0", "L1", "L2"] and op.xyz is None and op.stress_centroid["S"].shape == (m, 6, nc)
+    assert op.labels == ["L0", "L1", "L2"] and op.xyz is None
     corners = np.unique(dm.tets[:, :4])
     assert np.allclose(op.stress_corner[corners], own.S[corners], rtol=0, atol=1e-9 * np.abs(own.S).max())
     assert np.isnan(op.stress_corner[np.setdiff1d(np.arange(n), corners)]).all()     # mid-side grids: no stress

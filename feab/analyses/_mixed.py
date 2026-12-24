@@ -31,17 +31,15 @@ import time
 import numpy as np
 import scipy.sparse as sp
 
+from feab.analyses._beams import force_summary
 from feab.analytic import frame as F
+from feab.backends import elastic_constants
 from feab.discrete import DiscretizationError
 from feab.kernel import shell as SH
+from feab.kernel.constraints import rigid_motions
 from feab.kernel.recovery import von_mises
 
 RES_TOL = 1e-8           # residual of the free DOFs (relative to the load scale)
-
-
-def _elastic(C):
-    from feab.backends import elastic_constants
-    return elastic_constants(C, DiscretizationError, "the own shell element")
 
 
 # ------------------------------------------------------------------------------------------------ element data
@@ -60,7 +58,7 @@ def _shell_sections(dm):
     plain = lay < 0
     for mi in np.unique(mat[plain]):
         sel = plain & (mat == mi)
-        E, nu = _elastic(dm.Ctab[mi])
+        E, nu = elastic_constants(dm.Ctab[mi], DiscretizationError, "the own shell element")
         Cm = SH.plane_stress([E], [nu])[0]
         C[sel] = Cm
         A[sel] = t[sel, None, None] * Cm
@@ -129,11 +127,10 @@ def _beam_elements(dm):
     mem = [r[0] for r in rows]
     col = lambda key: np.array([r[5][key] for r in rows], float)      # noqa: E731
     J = np.where([r[7] for r in rows], 0.0, col("J"))
-    el = F.Elements([bm["members"][i]["name"] for i in mem], np.array([r[1] for r in rows]), np.array([r[2] for r in rows]),
-                    np.array([r[3] for r in rows]), np.array([r[4] for r in rows]), np.zeros(len(rows)), np.array(mem),
-                    col("E"), col("G"), col("rho"), np.zeros(len(rows)), col("A"), col("Iy"), col("Iz"), J, col("Asy"),
-                    col("Asz"), np.array([r[6] for r in rows]))
-    return el
+    return F.Elements([bm["members"][i]["name"] for i in mem], np.array([r[1] for r in rows]), np.array([r[2] for r in rows]),
+                      np.array([r[3] for r in rows]), np.array([r[4] for r in rows]), np.zeros(len(rows)), np.array(mem),
+                      col("E"), col("G"), col("rho"), np.zeros(len(rows)), col("A"), col("Iy"), col("Iz"), J, col("Asy"),
+                      col("Asz"), np.array([r[6] for r in rows]))
 
 
 def _beam_matrices(el):
@@ -244,8 +241,7 @@ def _offset_moments(dm, F: np.ndarray) -> np.ndarray:
         return out
     n = len(dm.nodes)
     ot = node_mean(tris, np.repeat((off * dm.arrays["shell_t"])[:, None, None], 6, axis=1), n)[:, 0]
-    nrm = np.zeros((n, 3))
-    nrm[:len(dm.nodes)] = node_normals(dm.nodes, tris)
+    nrm = node_normals(dm.nodes, tris)
     arm = -ot[:, None] * nrm
     F6, O6 = F.reshape(n, 6, -1), out.reshape(n, 6, -1)
     O6[:, 3:] = np.cross(arm[:, :, None], F6[:, :3], axisa=1, axisb=1, axisc=1)
@@ -304,18 +300,8 @@ def _frames(dm) -> sp.csr_matrix:
     """Q (6n, 6n): global DOFs = Q local DOFs (block per node of the node axes `shell_frames`)."""
     n = len(dm.nodes)
     T = dm.arrays.get("shell_frames")
-    blocks = np.zeros((n, 2, 3, 3))
-    blocks[:] = np.eye(3)
-    if T is not None:
-        blocks[:, 0] = blocks[:, 1] = T
-    data, rows, cols = [], [], []
-    for g in range(2):
-        r = 6 * np.arange(n)[:, None, None] + 3 * g + np.arange(3)[None, :, None]
-        c = 6 * np.arange(n)[:, None, None] + 3 * g + np.arange(3)[None, None, :]
-        rows.append(np.broadcast_to(r, (n, 3, 3)).ravel())
-        cols.append(np.broadcast_to(c, (n, 3, 3)).ravel())
-        data.append(blocks[:, g].ravel())
-    return sp.coo_matrix((np.concatenate(data), (np.concatenate(rows), np.concatenate(cols))), shape=(6 * n, 6 * n)).tocsr()
+    blocks = np.broadcast_to(np.eye(3) if T is None else T[:, None], (n, 2, 3, 3)).reshape(2 * n, 3, 3)
+    return sp.bsr_matrix((blocks, np.arange(2 * n), np.arange(2 * n + 1)), shape=(6 * n, 6 * n)).tocsr()
 
 
 def _joint_rows(dm, nodes_rot: np.ndarray) -> tuple[np.ndarray, sp.csr_matrix]:
@@ -527,12 +513,12 @@ def solve_static(dm, budget_gb=None):
         solid_only = np.setdiff1d(np.unique(dm.tets), shell_nodes)
         for A_ in (St, Sm, Sb):
             A_[solid_only] = Ssol[solid_only]
-    beam_forces = _beam_forces(dm, s, ug, Fg) if "beam_el" in s else None
+    beam_forces = _beam_forces(dm, s, ug) if "beam_el" in s else None
     lam = _laminate(dm, s, ug) if "layups" in dm.info else None
     info = {"backend": "feab", "solver": "own mixed model (feab.analyses._mixed)", "balance": moments, **dm.info,
             "times_s": {"total": round(time.perf_counter() - t0, 3)}, "unknowns": int(Kr.shape[0]),
             "joint": dm.info.get("settings", {}).get("joint", "hinge"), "rigid_joint_nodes": int(len(r["joint_nodes"])),
-            **({"beam_forces": _force_summary(beam_forces)} if beam_forces else {}), **({"laminate": lam} if lam else {}),
+            **({"beam_forces": force_summary(beam_forces)} if beam_forces else {}), **({"laminate": lam} if lam else {}),
             "solve": sinfo,
             "note": "own shell element (membrane LST on the corner plane, DKT facets, drilling penalty), tet10, exact "
                     "Timoshenko frame elements; stresses at the nodes as the mean of the facet corners"}
@@ -553,6 +539,7 @@ def _shell_stresses(dm, s, ug):
     t = dm.arrays["shell_t"]
     lay = dm.arrays["shell_layup"]
     Qtop, Qbot = _layup_faces(dm)
+    Qz = (Qtop, 0.5 * (Qtop + Qbot), Qbot)
     dT = dm.arrays.get("dT")                                                   # minus the free thermal strain alpha dT (1 1 0)
     if dT is not None:
         lps = [L["plies"] for L in dm.info.get("layups", [])]
@@ -570,9 +557,7 @@ def _shell_stresses(dm, s, ug):
             if dT is not None:
                 a = (a_top, 0.5 * (a_top + a_bot), a_bot)[which]
                 e = e - (a[:, None, None] * dT[tris[:, SH.TRI6_SUB], k])[..., None] * np.array([1.0, 1.0, 0.0])
-            Cz = np.where((lay >= 0)[:, None, None], Qtop if which == 0 else (Qbot if which == 2 else Qtop), C)
-            if which == 1:
-                Cz = np.where((lay >= 0)[:, None, None], 0.5 * (Qtop + Qbot), C)
+            Cz = np.where((lay >= 0)[:, None, None], Qz[which], C)
             sig = np.einsum("mij,mfcj->mfci", Cz, e)                           # (m, 4, 3, 3) s11 s22 s12 in the element axes
             Rb = axes[:, 0]
             e1, e2 = Rb[:, 0], Rb[:, 1]
@@ -605,6 +590,7 @@ def _layup_faces(dm):
 def _laminate(dm, s, ug) -> dict:
     """Ply stresses and first-ply failure as `feab.analyses._shell.laminate_results`, from the strains of the own element
     (the mean over the facet corners of an element, at the bottom and top of the laminate, in the layup axes)."""
+    from feab.analyses._shell import ply_record
     from feab.kernel import laminate as lm
     crit = str(dm.info.get("settings", {}).get("failure_criterion") or "tsai_wu")
     tris, lay_el = dm.arrays["shell_tris"], dm.arrays["shell_layup"]
@@ -628,25 +614,13 @@ def _laminate(dm, s, ug) -> dict:
                 Tm = dm.arrays["dT"][tris[els], k].mean(axis=1)
                 for j, p in enumerate(plies):
                     sig[:, j] -= p["alpha"] * Tm[:, None, None] * (Qs[j][:, 0] + Qs[j][:, 1])
-            R = np.full(sig.shape[:3], np.inf)
-            for j, p in enumerate(plies):
-                if p["strengths"]:
-                    R[:, j] = lm.reserve_factor(sig[:, j], p["strengths"], crit)
-            rec = {"elements": int(len(els)), "plies": [{"ply": j + 1, "material": p["material"], "angle": p["angle"],
-                                                         "min_reserve_factor": float(R[:, j].min()) if p["strengths"] else None,
-                                                         "max_abs_stress_MPa": [float(v) for v in np.abs(sig[:, j]).max(axis=(0, 1))]}
-                                                        for j, p in enumerate(plies)]}
-            if np.isfinite(R).any():
-                e, j, f = np.unravel_index(int(np.argmin(R)), R.shape)
-                rec.update({"min_reserve_factor": float(R[e, j, f]), "element": int(els[e]), "ply": int(j) + 1,
-                            "face": ("bottom", "top")[f], "stress_ply_MPa": [float(v) for v in sig[e, j, f]]})
-            parts[L["part"]] = rec
+            parts[L["part"]] = ply_record(els, plies, sig, crit)
         rs = [p["min_reserve_factor"] for p in parts.values() if "min_reserve_factor" in p]
         out["cases"][name] = {"parts": parts, "min_reserve_factor": min(rs) if rs else None}
     return out
 
 
-def _beam_forces(dm, s, ug, Fg) -> dict:
+def _beam_forces(dm, s, ug) -> dict:
     """{case: {member: {s, N Vy Vz T My Mz}}} at the ends of the frame elements (FEAB signs: the start = minus the end force
     on the element there), the element loads of the accelerations taken off."""
     el, Kl, P, bdofs = s["beam_el"], s["beam_Kloc"], s["beam_P"], s["beam_dofs"]
@@ -672,11 +646,6 @@ def _beam_forces(dm, s, ug, Fg) -> dict:
     return out
 
 
-def _force_summary(forces: dict) -> dict:
-    from feab.analyses._beams import force_summary
-    return force_summary(forces)
-
-
 # ------------------------------------------------------------------------------------------------ modal
 def solve_modal(dm, budget_gb=None):
     from feab.analyses._eigen import modal_modes
@@ -700,14 +669,10 @@ def solve_modal(dm, budget_gb=None):
     trans = (np.nonzero(r["kept"])[0] % 6) < 3                          # the rigid-mode bound: the median K_ii / M_ii of the
     ratio = Kr.diagonal() / Mr.diagonal()                               # translations (the light rotations would lift a max)
     nn = len(dm.nodes)
-    rg = np.zeros((6 * nn, 6))
-    X = dm.nodes
-    for j in range(3):
-        rg[j::6, j] = 1.0
-        e = np.zeros(3)
-        e[j] = 1.0
-        rg.reshape(nn, 6, 6)[:, :3, 3 + j] = np.cross(e, X)
-        rg.reshape(nn, 6, 6)[:, 3 + j, 3 + j] = 1.0
+    rg = np.zeros((nn, 6, 6))                                           # rigid motions about the origin (x y z rx ry rz)
+    rg[:, :3] = rigid_motions(dm.nodes).reshape(nn, 3, 6)
+    rg[:, 3:, 3:] = np.eye(3)
+    rg = rg.reshape(6 * nn, 6)
     rl = Q.T @ rg
     rl[r["fixed"]] = 0.0
     modes = modal_modes(Upper(n, indptr, indices, dK), Upper(n, indptr, indices, dM), n, indptr, indices, dK, dM, want,

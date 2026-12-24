@@ -18,7 +18,7 @@ JSON_FIELDS = {"factors_json": "factors", "plies_json": "plies", "parameters_jso
 
 
 def _schema(cmd):
-    return _analysis_schema(cmd, ["Static"], "Static", ["Load", "Wind"], ["P1"], ["Part1"], None, ["C1"])
+    return _analysis_schema(cmd, ["Static"], "Static", ["Load", "Wind"], ["P1"], ["C1"])
 
 
 def test_every_menu_tool_has_a_title_and_help_in_both_languages():

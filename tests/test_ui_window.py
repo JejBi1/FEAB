@@ -12,10 +12,7 @@ pytestmark = pytest.mark.slow
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets")
-_rc = pytest.importorskip("vtkmodules.vtkRenderingCore")
-if not hasattr(_rc, "vtkLookupTable"):                      # VTK 9.7: the class moved to vtkCommonCore
-    from vtkmodules.vtkCommonCore import vtkLookupTable
-    _rc.vtkLookupTable = vtkLookupTable
+pytest.importorskip("vtkmodules.vtkRenderingCore")
 
 from PySide6.QtCore import QSettings, Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog, QDockWidget, QMessageBox, QToolBar  # noqa: E402
@@ -25,14 +22,6 @@ from feab.ui import jobs  # noqa: E402
 from feab.ui.window import MainWindow  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-@pytest.fixture(scope="module")
-def qapp():
-    app = QApplication.instance() or QApplication(["feab"])
-    if not isinstance(app, QApplication):               # another test made a bare QGuiApplication: widgets would crash
-        pytest.skip("the Qt application of this process cannot show widgets")
-    return app
 
 
 @pytest.fixture

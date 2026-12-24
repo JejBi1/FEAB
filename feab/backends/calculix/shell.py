@@ -291,45 +291,35 @@ def expansion_of_text(txt: str, m: int, label: str = "") -> tuple[np.ndarray, np
             np.concatenate(xyz) if xyz else np.zeros((0, 3)))
 
 
-def expansion(path: str | Path, m: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(expanded node ids (m, L, 15) in the C3D15 order, ids of the .frd node block, their coordinates) of the m elements."""
-    return expansion_of_text(frd.read_text(path), m, str(path))
-
-
 def read_expanded(path: str | Path, m: int, names, dm=None):
     """The expansion (m, L, 15) of the m shell elements, the result blocks named in `names` ({name: [Block]}) and the
-    expanded nodes (ids, coordinates), the .frd read once; with the discrete model `dm` of a model with beams also the
-    beam expansion (`beam_expansion`: pairs of beam node and expanded node, and the expanded elements X20) as the fourth
-    and fifth item."""
+    expanded nodes (ids, coordinates); with the discrete model `dm` of a model with beams also the beam expansion
+    (`beam_expansion`: pairs of beam node and expanded node, and the expanded elements X20) as the fourth and fifth item."""
     txt = frd.read_text(path)
     got = {k: [] for k in names}
-    for b in frd.parse_frd(txt, tuple(names), str(path)):
+    for b in frd.read_frd(path, tuple(names)):
         got[b.name].append(b)
     conn, ids, xyz = expansion_of_text(txt, m, str(path))
     if dm is not None:
-        return conn, got, (ids, xyz), *beam_expansion(txt, dm)
+        return conn, got, (ids, xyz), *beam_expansion(txt, dm, ids, xyz)
     return conn, got, (ids, xyz)
 
 
 FRD_HE20 = np.r_[0:12, 16:20, 12:16]      # CalculiX node k of a C3D20 = node FRD_HE20[k] of the .frd element (type 4)
 
 
-def beam_expansion(txt: str, dm) -> tuple[tuple[np.ndarray, np.ndarray], np.ndarray]:
+def beam_expansion(txt: str, dm, ids: np.ndarray, xyz: np.ndarray) -> tuple[tuple[np.ndarray, np.ndarray], np.ndarray]:
     """The expanded nodes of the B32R beams (frd type 4, 20 nodes per element) assigned to their beam nodes: ((beam node
     ids (k,), expanded node ids (k,)), each pair once; the coordinates (e, 20, 3) of the expanded elements in the CalculiX
     node order). An expanded node belongs to the beam node of its element nearest along the element axis (CalculiX expands
-    a beam node into the nodes of its cross-section)."""
+    a beam node into the nodes of its cross-section). `ids`, `xyz` = the .frd node block (`expansion_of_text`)."""
     els = dm.arrays.get("beam_elements")
     if els is None or not len(els):
         return (np.zeros(0, np.int64), np.zeros(0, np.int64)), np.zeros((0, 20, 3))
     want = {int(e): k for k, e in enumerate(beam_ids(dm))}
-    conn, cur, ids, xyz = {}, None, [], []
+    conn, cur = {}, None
     for kind, _, body in frd.iter_blocks(txt):
-        if kind == "2C":
-            i, x = _frd_nodes(body)
-            ids.append(i)
-            xyz.append(x)
-        elif kind == "3C":
+        if kind == "3C":
             for ln in body.splitlines():
                 if ln.startswith(" -1"):
                     f = ln.split()
@@ -339,7 +329,6 @@ def beam_expansion(txt: str, dm) -> tuple[tuple[np.ndarray, np.ndarray], np.ndar
             break
     if len(conn) != len(els) or any(len(v) != 20 for v in conn.values()):
         raise DeckError("the expanded B32R elements (20 nodes) are missing or incomplete in the .frd")
-    ids, xyz = np.concatenate(ids), np.concatenate(xyz)
     lut = np.full(int(ids.max()) + 1, -1, np.int64)
     lut[ids] = np.arange(len(ids))
     bn, xn, X20 = [], [], []

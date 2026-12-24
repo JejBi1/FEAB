@@ -5,19 +5,15 @@ import numpy as np
 import pytest
 
 from feab.analyses import static, topology
-from feab.app import Session
 from feab.discrete import build
-from feab.model import Analysis, LoadCase, Project, Selection, load_feature
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, box_session, face_project
 
 
 def model(**settings):
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": 210000.0, "nu": 0.3}]}')
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)]
-    a = Analysis(name="T", type="topology", supports=[load_feature({"kind": "fixed", "selection": "F1"})],
-                 cases=[LoadCase("Tip", [load_feature({"kind": "force", "selection": "F2", "F": [0, 0, -1000.0]})])],
-                 settings={k: float(v) for k, v in settings.items()})
-    p.analyses = [a]
+    p = face_project({"E": 210000.0, "nu": 0.3}, "topology", [{"kind": "fixed", "selection": "F1"}],
+                     {"Tip": [{"kind": "force", "selection": "F2", "F": [0, 0, -1000.0]}]},
+                     {k: float(v) for k, v in settings.items()}, name="T")
+    a = p.analyses[0]
     mesh = box_mesh((60.0, 10.0, 20.0), (12, 2, 4))
     return p, mesh, build(p, mesh, a, "structural", None, {**topology.SETTINGS, **a.settings})
 
@@ -42,20 +38,13 @@ def test_cantilever_layout():
 
 
 def test_session_and_refusals(tmp_path):
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 60, 10, 20]])
-    s.run("add_material", name="Steel", E=210000.0, nu=0.3)
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    m = box_mesh((60.0, 10.0, 20.0), (6, 1, 2))
-    m.key = s._mesh_key()
-    s._mesh = m
+    s = box_session(tmp_path, (60, 10, 20), (6, 1, 2), E=210000.0, nu=0.3)
     s.run("add_analysis", name="T", type="topology", volume_fraction=0.5, iterations=5)
     s.run("add_support", analysis="T", kind="fixed", selection="F1")
     s.run("add_load", analysis="T", case="Tip", kind="force", selection="F2", F=[0, 0, -1000.0])
     s.run("solve", analysis="T")
     from feab.app.results_api import describe
-    v = describe(s.results("T"), m.n_nodes)
+    v = describe(s.results("T"), s._mesh.n_nodes)
     assert "density [-]" in v.fields and np.all(v.field("density [-]", 0) <= 1.0)
     with pytest.raises(Exception, match="volume_fraction"):
         topology.solve(model(volume_fraction=1.5)[2])

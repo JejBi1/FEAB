@@ -37,6 +37,7 @@ import numpy as np
 
 from feab.backends import elastic_constants, groups, is_isotropic
 from feab_nastran import extras
+from feab_nastran.extras import BdfError     # defined in extras, which this module imports
 from feab.discrete import DiscreteModel
 
 CTETRA_ORDER = list(range(10))      # FEAB (C3D10) local node j -> Nastran CTETRA G(j + 1)
@@ -44,12 +45,6 @@ MAT9_ORDER = [0, 1, 2, 3, 5, 4]      # FEAB Voigt xx yy zz xy xz yz -> the MAT9 
 SPC_SID, METHOD_SID = 1, 1
 LOAD_SID0 = 100                     # LOAD set of case k = 100 + k; TEMP set = 100 + n_cases + k (all set ids unique)
 _CTRL = re.compile(r"[^\x20-\x7e]")
-
-
-class BdfError(ValueError):
-    """The model has something the bulk data file cannot express (yet)."""
-
-
 LABEL_CHARS = 62     # "  LABEL = " + 62 characters = 72 columns, the columns of a case control line Nastran reads
 
 
@@ -107,37 +102,28 @@ class _Cards:
         self._n += 1
         return char + np.base_repr(self._n, 36).rjust(6, "0")
 
-    def small(self, name: str, fields: list) -> None:
-        f = ["" if v is None else str(v) for v in fields]
-        if any(len(x) > 8 for x in f):
-            raise BdfError(f"{name}: a field does not fit into 8 characters ({f})")
-        chunks = [f[i:i + 8] for i in range(0, max(len(f), 1), 8)]
-        head = name.ljust(8)
+    def small(self, name: str, fields: list, large: bool = False) -> None:
+        """One card in small fields (8 characters, 8 per line) or, `large`, in large fields (16 characters, 4 per line,
+        reals as `real16`)."""
+        w, per, char = (16, 4, "*") if large else (8, 8, "+")
+        f = ["" if v is None else (real16(v) if large and isinstance(v, float) else str(v)) for v in fields]
+        if any(len(x) > w for x in f):
+            raise BdfError(f"{name}: a field does not fit into {w} characters ({f})")
+        chunks = [f[i:i + per] for i in range(0, max(len(f), 1), per)]
+        if large and len(chunks) % 2:
+            chunks.append([])                              # a large-field entry has an even number of lines
+        head = (name + "*" if large else name).ljust(8)
         for i, ch in enumerate(chunks):
-            body = "".join(x.rjust(8) for x in ch)
+            body = "".join(x.rjust(w) for x in ch)
             if i + 1 < len(chunks):
-                m = self._marker("+")
+                m = self._marker(char)
                 self.lines.append(head + body.ljust(64) + m)
                 head = m.ljust(8)
             else:
-                self.lines.append(head + body)
+                self.lines.append((head + body).rstrip() if large else head + body)
 
     def large(self, name: str, fields: list) -> None:
-        f = ["" if v is None else (real16(v) if isinstance(v, float) else str(v)) for v in fields]
-        if any(len(x) > 16 for x in f):
-            raise BdfError(f"{name}: a field does not fit into 16 characters ({f})")
-        chunks = [f[i:i + 4] for i in range(0, max(len(f), 1), 4)]
-        if len(chunks) % 2:
-            chunks.append([])                              # a large-field entry has an even number of lines
-        head = (name + "*").ljust(8)
-        for i, ch in enumerate(chunks):
-            body = "".join(x.rjust(16) for x in ch)
-            if i + 1 < len(chunks):
-                m = self._marker("*")
-                self.lines.append(head + body.ljust(64) + m)
-                head = m.ljust(8)
-            else:
-                self.lines.append((head + body).rstrip())
+        self.small(name, fields, True)
 
     def many(self, name: str, cols: list, large: bool = False) -> None:
         """The cards `small` (or `large`) of every row at once, the same as one call per row; a column = None (blank),
@@ -169,7 +155,7 @@ class _Cards:
         if any(s is not None and max(map(len, s)) > w for s in f) or k and self._n + m * k >= 36 ** 6 \
                 or large and last is not None and "" in last:     # (a blank last field: `large` strips the line)
             for j in range(m):                                      # card by card (raises for a field that does not fit)
-                (self.large if large else self.small)(name, [x[j] if isinstance(x, np.ndarray) else x for x in cols])
+                self.small(name, [x[j] if isinstance(x, np.ndarray) else x for x in cols], large)
             return
         mk = _base36(np.arange(self._n + 1, self._n + 1 + m * k, dtype=np.int64)) if k else []
         self._n += m * k
@@ -292,10 +278,7 @@ def model_cards(c: _Cards, dm: DiscreteModel, sol: str, lo, alpha, load_sid: dic
     nonzero = spc_cards(c, dm, sol == "static")
     xinfo = None
     if lo is not None:
-        try:
-            xinfo = extras.write(c, dm, lo, sol, len(dm.tets), list(dm.case_names), load_sid)
-        except extras.ExtrasError as e:
-            raise BdfError(str(e)) from None
+        xinfo = extras.write(c, dm, lo, sol, load_sid)
     return mats_info, nonzero, xinfo
 
 
@@ -322,10 +305,7 @@ def write_bdf(dm: DiscreteModel, path: str | Path, sol: str = "static", modes: i
     alpha = dm.arrays.get("alpha")
     if dT is not None and alpha is None:
         raise BdfError("a temperature change needs the thermal expansion coefficients (alpha)")
-    try:
-        lo = extras.layout(dm)
-    except extras.ExtrasError as e:
-        raise BdfError(str(e)) from None
+    lo = extras.layout(dm)
     fixed = np.nonzero(dm.fixed)[0]
     held_extra = lo is not None and lo.con is not None and bool(lo.con.extra_fixed.any())
     c, load_sid, temp_sid = start(dm, sol, modes, title, bool(len(fixed)) or held_extra,
@@ -336,13 +316,11 @@ def write_bdf(dm: DiscreteModel, path: str | Path, sol: str = "static", modes: i
     # ------------------------------------------------------------------ loads and temperatures
     n_force = 0
     if sol == "static":
-        F3 = dm.F.reshape(len(dm.nodes), 3, -1)
         for k in range(nc):
-            nz = np.nonzero(np.abs(F3[:, :, k]).sum(axis=1) > 0)[0]
-            c.many("FORCE", [load_sid[k], nz + 1, None, 1.0, *F3[nz, :, k].T], large=True)
-            if not len(nz):                                  # an empty case: one zero force, so LOAD names a set
+            nf = extras.write_vector(c, load_sid[k], dm.F[:, k], len(dm.nodes))
+            if not nf:                                       # an empty case: one zero force, so LOAD names a set
                 c.large("FORCE", [load_sid[k], 1, None, 0.0, 1.0, 0.0, 0.0])
-            n_force += int(len(nz))
+            n_force += nf
             if dT is not None:
                 c.small("TEMPD", [temp_sid[k], "0."])
                 nt = np.nonzero(dT[:, k])[0]

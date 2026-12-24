@@ -169,6 +169,15 @@ def confined(roots=()):
         _WRITE_ROOTS.reset(token)
 
 
+@contextlib.contextmanager
+def command_errors(cmd: str = "", errors: tuple = (SchemaError,)):
+    """The `errors` raised inside as a CommandError with the same text (prefixed by `cmd: ` when given)."""
+    try:
+        yield
+    except errors as e:
+        raise CommandError(f"{cmd}: {e}" if cmd else str(e)) from None
+
+
 def is_confined() -> bool:
     return _WRITE_ROOTS.get() is not None
 
@@ -262,12 +271,11 @@ def _windows_drives() -> list[str]:
     return out
 
 
-def _removable_root(p: Path, same: Callable[[Path, Path], bool] | None = None) -> bool:
+def _removable_root(p: Path, same: Callable[[Path, Path], bool]) -> bool:
     """POSIX: whether `p` is the root of a mounted drive (/mnt/<disk>, /media/<user>/<disk>, /run/media/<user>/<disk>,
     /Volumes/<disk>) or a folder that holds them."""
     if os.name == "nt":
         return False
-    same = same or _identity()
     holders = [Path(x) for x in ("/mnt", "/media", "/run/media", "/Volumes")]
     if any(same(p, h) for h in holders) or any(same(p.parent, h) for h in holders[1:3]):
         return True
@@ -385,10 +393,8 @@ def _check_name(name: Any, what: str) -> None:
     """CommandError for a name the project file would refuse (`check_name`: a control character, too long)."""
     if not isinstance(name, str):
         raise CommandError(f"{what}: a name must be a text, got {name!r}")
-    try:
+    with command_errors():
         check_name(name, what)
-    except SchemaError as e:
-        raise CommandError(str(e)) from None
 
 
 def _absolute(path: str | Path) -> Path:
@@ -707,10 +713,8 @@ class Session:
         """Set the geometry: kind 'step' = a CAD file (STEP, IGES, BREP), kind 'mesh' = a mesh file whose boundary becomes
         the solid (STL, MSH, BDF, UNV, VTK, INP; split into faces at `feature_angle`, meshed again), or boxes (x, y, z,
         dx, dy, dz). A file must exist; a relative path is read from the folder of the project file."""
-        try:
+        with command_errors("set_geometry"):
             g = load(Geometry, {"kind": kind, "path": path, "boxes": boxes or [], "feature_angle": feature_angle}, "geometry")
-        except SchemaError as e:
-            raise CommandError(f"set_geometry: {e}") from None
         if g.kind in ("step", "mesh"):
             f = Path(g.path)
             f = f if f.is_absolute() else self.base / f
@@ -805,12 +809,10 @@ class Session:
         if not plies:
             self.project.shell_layups.pop(part, None)
             return {"part": part, "layup": None}
-        try:
+        with command_errors("set_shell_layup"):
             lay = load(ShellLayup, {"plies": list(plies), "reference": list(reference)}, f"layup of {part}")
             for p in lay.plies:
                 self.project.material(p.material)
-        except SchemaError as e:
-            raise CommandError(f"set_shell_layup: {e}") from None
         self.project.shell_layups[part] = lay
         return {"part": part, "layup": dump(lay), "thickness_mm": lay.thickness}
 
@@ -878,10 +880,8 @@ class Session:
         mesh = settings.pop("mesh", DEFAULT_MESH)
         if not isinstance(mesh, str):
             raise CommandError(f"add_analysis: the mesh name must be a text, got {mesh!r}")
-        try:
+        with command_errors("add_analysis"):
             self.project.mesh_settings(mesh)
-        except SchemaError as e:
-            raise CommandError(f"add_analysis: {e}") from None
         a.mesh = mesh
         self._check_settings(a, settings)
         a.settings.update(settings)
@@ -1243,10 +1243,7 @@ class Session:
     def mesh(self, name: str = DEFAULT_MESH) -> dict:
         """Mesh the geometry with a named mesh (kept until the geometry, its settings or the selections of its face
         refinements change)."""
-        try:
-            m = self._mesh_for(name)
-        except SchemaError as e:
-            raise CommandError(f"mesh: {e}") from None
+        m = self.mesh_object(name)
         out = m.summary()
         if len(getattr(m, "tets", ())):
             from feab.mesh.quality import mesh_quality_of
@@ -1351,10 +1348,8 @@ class Session:
         from feab.analyses import physics_of
         mesh = self._mesh_for(a.mesh)
         if mesh.is_hex and not getattr(mod, "HEX20", False):
-            try:
+            with command_errors("", (MeshError,)):
                 mesh.require_tet10(f"analysis {a.name!r} ({a.type})")
-            except MeshError as e:
-                raise CommandError(str(e)) from None
         if not len(mesh.tets) and not mesh.is_hex and physics_of(self.project, a) not in ("shell", "twod", "thermal"):
             raise CommandError(f"analysis {a.name!r} ({a.type}): the geometry has only surface parts (shells); use "
                                "shell_static, shell_modal or a response analysis on a shell_modal basis (twod_static or twod_modal for a planar 2D section). Solids "
@@ -1430,10 +1425,8 @@ class Session:
 
     def mesh_object(self, name: str = DEFAULT_MESH) -> Mesh:
         """The generated Mesh object of a named mesh (meshes when missing or out of date)."""
-        try:
+        with command_errors("mesh"):
             return self._mesh_for(name)
-        except SchemaError as e:
-            raise CommandError(f"mesh: {e}") from None
 
     def cached_mesh(self, name: str = DEFAULT_MESH) -> Mesh | None:
         """Up-to-date Mesh object in memory without triggering Gmsh, or None."""
@@ -1491,11 +1484,9 @@ class Session:
         self.solve(analysis)
         own = self._results[analysis][1]
         dm = self._discrete(a)
-        try:
+        with command_errors("cross_check", (calculix.CcxError, calculix.DeckError)):
             return calculix.cross_check(dm, own, a.type, self.workdir / f"ccx_{_hash(a.name)[:8]}", title=a.name,
                                         keep_files=keep_files, threads=threads)
-        except (calculix.CcxError, calculix.DeckError) as e:
-            raise CommandError(f"cross_check: {e}") from None
 
     @command(results=STATIC_RESULTS, tet10=True)
     @_on_snapshot
@@ -1513,12 +1504,10 @@ class Session:
         origin, Phi_FE against the VDI Phi, and a table bolt x case."""
         from feab.post.bolt_assessment import BoltAssessmentError, assess
         a, mesh, dm, names = self.static_assessment(analysis, "assess_bolts", cases)
-        try:
+        with command_errors("assess_bolts", (BoltAssessmentError,)):
             from feab.mesh.split import model_mesh     # the copied nodes of open weld roots, as in the results
             return assess(self.project, model_mesh(mesh, dm), a, dm, self._results[analysis][1], names, overrides, per_bolt,
                           preload_meaning, pairs)
-        except BoltAssessmentError as e:
-            raise CommandError(f"assess_bolts: {e}") from None
 
     @command(results=STATIC_RESULTS, tet10=True)
     @_on_snapshot
@@ -1531,10 +1520,8 @@ class Session:
         (default): the contact is bonded only in the weld strips; see `limitation` and `open_root` in the result."""
         from feab.post.weld_assessment import WeldError, assess
         a, mesh, dm, names = self.static_assessment(analysis, "assess_welds", cases)
-        try:
+        with command_errors("assess_welds", (WeldError,)):
             return assess(self.project, mesh, a, dm, self._results[analysis][1], names, pairs)
-        except WeldError as e:
-            raise CommandError(f"assess_welds: {e}") from None
 
     @command(readonly=True)
     def summary(self, analysis: str) -> dict:

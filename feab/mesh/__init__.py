@@ -32,6 +32,12 @@ class MeshError(RuntimeError):
     pass
 
 
+# the optional arrays of a Mesh: name, shape when absent, dtype
+_OPTIONAL = (("edges", (0, 3), np.int64), ("edge_id", (0,), np.int32), ("vertex_node", (0,), np.int64), ("vertex_id", (0,), np.int32),
+             ("cells", (0, 20), np.int64), ("cell_part", (0,), np.int32), ("quads", (0, 8), np.int64), ("quad_face", (0,), np.int32),
+             ("quad_parts", (0, 2), np.int32))
+
+
 @dc.dataclass
 class Mesh:
     nodes: np.ndarray            # (n, 3) float64
@@ -54,12 +60,7 @@ class Mesh:
     quad_parts: np.ndarray = None    # (k, 2) int32 part on each side (-1 = outside)
 
     def __post_init__(self):
-        self.edges = np.zeros((0, 3), np.int64) if self.edges is None else np.asarray(self.edges, np.int64).reshape(-1, 3)
-        self.edge_id = np.zeros(0, np.int32) if self.edge_id is None else np.asarray(self.edge_id, np.int32)
-        self.vertex_node = np.zeros(0, np.int64) if self.vertex_node is None else np.asarray(self.vertex_node, np.int64)
-        self.vertex_id = np.zeros(0, np.int32) if self.vertex_id is None else np.asarray(self.vertex_id, np.int32)
-        for k, shape, dt in (("cells", (0, 20), np.int64), ("cell_part", (0,), np.int32), ("quads", (0, 8), np.int64),
-                             ("quad_face", (0,), np.int32), ("quad_parts", (0, 2), np.int32)):
+        for k, shape, dt in _OPTIONAL:
             v = getattr(self, k)
             setattr(self, k, np.zeros(shape, dt) if v is None else np.asarray(v, dt).reshape((-1, *shape[1:])))
 
@@ -117,10 +118,7 @@ class Mesh:
                     part_names=list(meta["parts"]), tris=z["tris"].astype(np.int64), tri_face=z["tri_face"].astype(np.int32),
                     tri_parts=z["tri_parts"].astype(np.int32), key=meta.get("key", ""),
                     info={k: v for k, v in meta.items() if k not in ("parts", "key")},
-                    edges=z["edges"] if "edges" in z else None, edge_id=z["edge_id"] if "edge_id" in z else None,
-                    vertex_node=z["vertex_node"] if "vertex_node" in z else None,
-                    vertex_id=z["vertex_id"] if "vertex_id" in z else None,
-                    **{k: z[k] for k in ("cells", "cell_part", "quads", "quad_face", "quad_parts") if k in z})
+                    **{k: z[k] for k, _, _ in _OPTIONAL if k in z})
         m.check()
         return m
 

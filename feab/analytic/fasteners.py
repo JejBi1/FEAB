@@ -119,17 +119,6 @@ def clearance(d: float, fit: str = "medium") -> float:
     return float(r[fit])
 
 
-def clearance_class(d: float, hole: float, tol: float = 0.02) -> str:
-    """ISO 273 class of a hole: fine, medium, coarse, or 'smaller than fine' / 'larger than coarse'."""
-    r = _row("clearance", d, "clearance hole (ISO 273)")
-    if hole < r["fine"] - tol:
-        return "smaller than fine"
-    for k in ("fine", "medium", "coarse"):
-        if hole <= r[k] + tol:
-            return k
-    return "larger than coarse"
-
-
 @dataclass(frozen=True)
 class BoltMaterial:
     """Bolt material: minimum Rm and Rp0.2 [MPa], E [MPa], alpha [1/K], tau_B / Rm; fub, fyb of EN 1993-1-8 (None =

@@ -25,13 +25,6 @@ THERMAL_STRAIN_LOADS = ("uniform_temperature", "temperature_expression", "temper
                         "member_temperature")
 
 
-def _mesh_refs(project) -> set[str]:
-    refs = set()
-    for name in project.mesh_names():
-        refs |= {fs.selection for fs in project.mesh_settings(name).face_sizes}
-    return refs
-
-
 FACE_FEATURES = {"shell_pressure"}       # shell / 2D: acts on faces; the other features there take the nodes of a selection
 NODE_FEATURES = {"temperature"}          # thermal: takes nodes; the other thermal features act on faces
 
@@ -48,7 +41,7 @@ def _file_changed(project, base) -> bool:
 
 def used_selections(project) -> set[str]:
     """Selections used by any analysis feature or by a face refinement of a mesh."""
-    out = _mesh_refs(project)
+    out = {fs.selection for n in project.mesh_names() for fs in project.mesh_settings(n).face_sizes}
     for a in project.analyses:
         for f in [*a.supports, *a.connections, *a.probes, *(ld for c in a.cases for ld in c.loads)]:
             out |= set(selection_names(f))
@@ -164,11 +157,10 @@ def _mesh_quality(out: "_Items", mesh, name: str) -> None:
     n_flat = int(flat.sum())
     if n_flat:
         idx = np.flatnonzero(flat)
-        parts = getattr(mesh, "tet_part", None)
-        names = list(getattr(mesh, "part_names", []) or [])
+        names = list(mesh.part_names)
         in_parts = ""
-        if parts is not None and names:
-            ids, cnt = np.unique(np.asarray(parts)[idx], return_counts=True)
+        if names:
+            ids, cnt = np.unique(mesh.tet_part[idx], return_counts=True)
             in_parts = " in " + ", ".join(f"'{names[i] if 0 <= i < len(names) else i}' ({c})" for i, c in zip(ids, cnt))
         e = int(idx[np.argmin(q.radius_ratio[idx])])
         box = q.centroid[idx]
@@ -250,8 +242,7 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
         out.error("unknown_type", f"analysis '{a.name}'", modules.missing_text(f"the analysis type {a.type!r}", p.modules.get(a.type, "")))
         return out.rows
     physics = physics_of(p, a)
-    solves_project = bool(getattr(mod, "SOLVES_PROJECT", False))
-    needs_mesh = not solves_project
+    needs_mesh = not getattr(mod, "SOLVES_PROJECT", False)
     where = f"analysis '{a.name}'"
 
     # ---- settings and links
@@ -327,10 +318,12 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
         for s in selection_names(f):
             refs.append((role, case, f, s))
     reported, checked = set(), set()
-    surface = physics in ("shell", "twod") and faces is not None and faces.mesh is not None
-    if physics == "thermal" and faces is not None and faces.mesh is not None:      # shells: a temperature takes nodes
+    meshed = faces is not None and faces.mesh is not None
+    shells = None                                                    # the shell parts of a meshed shell or thermal model
+    if meshed and physics in ("shell", "thermal"):
         from feab.discrete import shell_part_ids
-        surface = bool(len(shell_part_ids(faces.mesh)))
+        shells = [faces.mesh.part_names[i] for i in shell_part_ids(faces.mesh)]
+    surface = bool(shells) if physics == "thermal" else physics in ("shell", "twod") and meshed   # thermal shells: a temperature takes nodes
     for role, case, f, s in refs:
         if s not in sel_by_name:
             out.error("selection_unknown", _label(role, f, case), f"{f.KIND} uses the selection {s!r}, which does not exist")
@@ -476,10 +469,7 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
         else:
             used: dict[str, list[str]] = {}
             of_plies: set[str] = set()
-            shell_parts = set(part_names or []) if physics == "shell" else set()
-            if physics in ("shell", "thermal") and faces is not None and faces.mesh is not None:
-                from feab.discrete import shell_part_ids
-                shell_parts = {faces.mesh.part_names[i] for i in shell_part_ids(faces.mesh)}
+            shell_parts = set(shells) if shells is not None else set(part_names or []) if physics == "shell" else set()
             for pn in (part_names if part_names is not None else []):
                 lay = p.shell_layups.get(pn) if pn in shell_parts else None
                 if lay is not None:                    # a laminate: the materials of its plies, none of the part itself
@@ -541,24 +531,19 @@ def check_setup(self: Session, analysis: str) -> list[dict]:
     tabbed = sorted(nm for nm in (used if physics in ("structural", "shell", "twod", "thermal") and p.materials else {})
                     if mats[nm].temperature_table)
     if physics == "frame":
-        tabbed = (sorted({m.material for m in getattr(p.frame, "sections", []) or []} & {m.name for m in p.materials if m.temperature_table})
-                  if getattr(p, "frame", None) is not None else [])
+        tabbed = (sorted({s.material for s in p.frame.sections} & {m.name for m in p.materials if m.temperature_table})
+                  if p.frame is not None else [])
     if tabbed:                                    # temperature-dependent materials that the analysis does not evaluate
         from feab.analyses import temperature_coverage as coverage
         why = coverage(p, a)
         if why:
             out.warn("temperature_table", where, f"material(s) {', '.join(map(repr, tabbed))} have a temperature table; "
                                                  f"{a.type} uses the constants or the values at T_ref ({why})")
-    thin = part_names or [] if physics == "shell" else []
-    if physics == "thermal" and faces is not None and faces.mesh is not None:
-        from feab.discrete import shell_part_ids
-        thin = [faces.mesh.part_names[i] for i in shell_part_ids(faces.mesh)]
-    if thin:
-        layups = getattr(p, "shell_layups", None) or {}
-        for pn in thin:
-            if p.shell_thickness.get(pn, 0.0) <= 0 and pn not in layups:    # a layup gives the thickness (sum of plies)
-                out.error("shell_thickness", f"part '{pn}'", f"the surface part {pn!r} has no shell thickness "
-                                                             "(command set_shell_thickness or set_shell_layup)")
+    thin = (shells or []) if physics == "thermal" else (part_names or []) if physics == "shell" else []
+    for pn in thin:
+        if p.shell_thickness.get(pn, 0.0) <= 0 and pn not in p.shell_layups:    # a layup gives the thickness (sum of plies)
+            out.error("shell_thickness", f"part '{pn}'", f"the surface part {pn!r} has no shell thickness "
+                                                         "(command set_shell_thickness or set_shell_layup)")
 
     # ---- selections nobody uses
     for s in p.selections:

@@ -58,8 +58,6 @@ from __future__ import annotations
 
 import dataclasses as dc
 import json
-import os
-import tempfile
 import time
 from pathlib import Path
 
@@ -154,10 +152,7 @@ class NonlinearResults(StaticResults):
         return out
 
     def save(self, path: str | Path) -> None:
-        extra = {} if self.dT is None else {"dT": self.dT}
-        extra.update({k: v for k, v in (("peeq", self.peeq), ("ceeq", self.ceeq)) if v is not None})
-        for k, v in (self.contact or {}).items():
-            extra[k] = v
+        extra = {k: v for k, v in (("dT", self.dT), ("peeq", self.peeq), ("ceeq", self.ceeq)) if v is not None} | (self.contact or {})
         np.savez(path, U=self.U, S=self.S, vm=self.vm, **extra,
                  meta=np.array(json.dumps({"cases": self.case_names, "reactions": self.reactions,
                                            "equilibrium": self.equilibrium, "info": self.info})))
@@ -291,6 +286,7 @@ def deck_plan(dm: DiscreteModel) -> dict:
 
 def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str = "auto", threads: int = 0,
           workdir: str | Path | None = None, keep_files: bool = False) -> NonlinearResults:
+    from feab.analyses._hex import _workdir
     from feab.backends.calculix import nonlinear as ccxnl
     t0 = time.perf_counter()
     pl = deck_plan(dm)
@@ -298,9 +294,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     creeping, seq, snames, opts, forced, nlgeom_forced = (pl[k] for k in ("creeping", "seq", "snames", "opts", "forced",
                                                                            "nlgeom_forced"))
     imp, deck_dm = pl["imperfection"], pl["deck_dm"]
-    base = Path(workdir) if workdir else Path(os.environ.get("FEAB_CCX_WORKDIR") or tempfile.gettempdir())
-    base.mkdir(parents=True, exist_ok=True)
-    wd = Path(tempfile.mkdtemp(prefix="feab_ccx_nl_", dir=base))
+    wd = _workdir("feab_ccx_nl_", workdir)
     nthreads = int(threads or st["threads"] or 0)
     r = ccxnl.solve_nonlinear(deck_dm, wd, seq, tables, keep_files=keep_files, deck_options=opts, threads=nthreads)
     n, ns = len(dm.nodes), r["frames_done"]
@@ -349,8 +343,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
             "hyperelastic": {nm: mdata[nm]["hyperelastic"] for nm, x in zip(names, extras) if x[0]},
             "creep": {nm: {k: float(mdata[nm][f"creep_{k}"]) for k in "Anm"} for nm in creeping},
             "increments": r["log"]["steps"], "deck": {k: v for k, v in r["deck"].items() if k != "materials"},
-            "ccx": {"exe": r["run"]["exe"], "version": r["run"]["version"], "seconds": r["run"]["seconds"],
-                    "threads": r["run"]["threads"]},
+            "ccx": {k: r["run"][k] for k in ("exe", "version", "seconds", "threads")},
             "times_s": {"total": round(time.perf_counter() - t0, 3)}, "equilibrium_tol": tol,
             "note": "U and RF from the .dat (7 significant digits), S and PEEQ / CEEQ from the .frd (6 significant digits)",
             **{k: v for k, v in dm.info.items() if k not in ("settings", "material_data")}}
@@ -371,9 +364,8 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         info["load_path"] = r["load_path"]
         if stop is not None:
             j = int(step_of[-1])
-            full = [s for s in steps_seq]
-            prev = full[j - 1][1] if j > 0 and full[j - 1][0] == full[j][0] else 0.0
-            info["limit_load_factor"] = float(prev + float(frac[-1]) * (full[j][1] - prev))
+            prev = steps_seq[j - 1][1] if j > 0 and steps_seq[j - 1][0] == steps_seq[j][0] else 0.0
+            info["limit_load_factor"] = float(prev + float(frac[-1]) * (steps_seq[j][1] - prev))
             info["limit_step"] = steps_names[j]
             add_warnings(info, "FEAB", [f"CalculiX stopped ({r['run']['incomplete']}): the limit load factor "
                                         f"{info['limit_load_factor']:.6g} of step {snames[-1]!r} (the last converged increment)"])

@@ -78,7 +78,6 @@ class Solution:
     growth: str = "ac"                   # 'ac': a from A, c from C; 'a': c fixed; 'c': a fixed; 'similar': a / c kept
     points: tuple = ("deepest", "surface")
     source: str = ""
-    weld: bool = False                   # a weld toe M_k may multiply it
 
 
 def _need(cond, msg):
@@ -100,7 +99,7 @@ def _tables() -> dict:
     inv = {"Ri / t", "l / a"}                                   # interpolated in the inverse (0 = infinite)
     out = {}
     for name, tb in raw.items():
-        F = np.array(json.loads(json.dumps(tb["F"]).replace("null", "NaN")), float)
+        F = np.array(tb["F"], float)
         axes = []
         for k, (nm, vals) in enumerate(tb["axes"]):
             v = np.array(vals, float)
@@ -118,18 +117,14 @@ def _tables() -> dict:
                 row[:] = row[ok[np.abs(np.arange(len(row))[:, None] - ok[None, :]).argmin(1)]]
         out[name] = (axes, F, mask)
     # cylinders: add the flat plate (t / Ri = 0) where the table stops at Ri / t = 10
-    pa, pF, _ = out["plate_surface"]
-    for name in ("axial_inside", "axial_outside"):
-        axes, F, mask = out[name]
-        P = np.array([[_lerp(pa, pF, (al, at)) for at in axes[2]] for al in axes[1]])
-        out[name] = ([np.r_[0.0, axes[0]], axes[1], axes[2]], np.concatenate([P[None], F]),
+    for name, src, lead in (("axial_inside", "plate_surface", ()), ("axial_outside", "plate_surface", ()),
+                            ("circumferential_outside", "circumferential_inside", (0.0,))):
+        (sa, sF, _), (axes, F, mask) = out[src], out[name]
+        P = np.array([[_lerp(sa, sF, (*lead, al, at)) for at in axes[2]] for al in axes[1]])
+        out[name] = ([np.r_[0.0, axes[0]], *axes[1:]], np.concatenate([P[None], F]),
                      np.concatenate([np.ones_like(mask[:1], bool), mask]))
     ca, cF, _ = out["circumferential_inside"]
     out["circumferential_inside"] = ([ca[0], ca[1][1:], ca[2]], cF[:, 1:], np.ones_like(cF[:, 1:], bool))   # no l/a = inf
-    axes, F, mask = out["circumferential_outside"]
-    P = np.array([[_lerp(ca, cF, (0.0, al, at)) for at in axes[2]] for al in axes[1]])
-    out["circumferential_outside"] = ([np.r_[0.0, axes[0]], axes[1], axes[2]], np.concatenate([P[None], F]),
-                                      np.concatenate([np.ones_like(mask[:1], bool), mask]))
     return out
 
 
@@ -381,20 +376,20 @@ def _plate_surface_Y(f, a, c):
     return Y * weld_toe_mk(a, c, f.t, f.weld_L) if f.weld_L > 0 else Y
 
 
-def _embedded_geom(f, a):
+def _embedded_geom(f):
     d = f.d if f.d > 0 else f.t / 2
     return (d, False) if d <= f.t / 2 else (f.t - d, True)
 
 
 def _embedded_Y(f, a, c):
-    d, flip = _embedded_geom(f, a)
+    d, flip = _embedded_geom(f)
     fA = table("embedded", a / c, 2 * a / f.t, a / d)
     Y = np.stack([fA[:, 0], (1 - 2 * d / f.t) * fA[:, 0] - 2 * a / f.t * fA[:, 1]], 1) * math.sqrt(a) * SQM
     return Y * [1, -1] if flip else Y
 
 
 def _embedded_sref(f, a, c, sm, sb):
-    d, _ = _embedded_geom(f, a)
+    d, _ = _embedded_geom(f)
     t, pm, pb = f.t, abs(sm), abs(sb)
     z = 4 * a * c / (t * (2 * c + 2 * t))
     g = 0.5 - a / t - abs(t / 2 - d) / t
@@ -404,18 +399,14 @@ def _embedded_sref(f, a, c, sm, sb):
 
 
 def _embedded_check(f, a, c):
-    d, _ = _embedded_geom(f, a)
+    d, _ = _embedded_geom(f)
     return _first(_need(a <= c, f"embedded crack: a/c = {a / c:.4g} above 1 (the tables stop at the circle)"),
                   _need(2 * a / f.t <= 0.5, f"embedded crack: 2a/t = {2 * a / f.t:.4g} above 0.5"),
                   _need(a / d <= 0.9, f"embedded crack: a/d = {a / d:.4g} above 0.9 (d = {d:.4g} mm to the nearer surface)"))
 
 
-def _cyl_name(f):
-    return f"{f.orientation}_{f.location}"
-
-
 def _cyl_surface_Y(f, a, c):
-    F = table(_cyl_name(f), f.t / f.Ri, a / (2 * c), a / f.t)
+    F = table(f"{f.orientation}_{f.location}", f.t / f.Ri, a / (2 * c), a / f.t)
     Y = _poly_Y(F, a, f.t, a)
     return Y * weld_toe_mk(a, c, f.t, f.weld_L) if f.weld_L > 0 else Y
 
@@ -440,17 +431,10 @@ def _cyl_check(f, a, c):
                   _weld_check(f, a, c))
 
 
-def _through_tables(f, c):
-    Rm = f.Ri + f.t / 2
-    if f.orientation == "axial":
-        F = table("axial_through", f.t / f.Ri, 2 * c / f.t)
-    else:
-        F = table("circumferential_through", f.t / f.Ri, 2 * c / Rm, strict=True)
-    return F
-
-
 def _cyl_through_Y(f, a, c):
-    Y = _poly_Y(_through_tables(f, c), f.t, f.t, c)            # rows: inner (u = 0), outer surface
+    F = (table("axial_through", f.t / f.Ri, 2 * c / f.t) if f.orientation == "axial" else
+         table("circumferential_through", f.t / f.Ri, 2 * c / (f.Ri + f.t / 2), strict=True))
+    Y = _poly_Y(F, f.t, f.t, c)                                 # rows: inner (u = 0), outer surface
     if f.location == "outside":                                  # start on the outer surface: bending sign and rows swap
         Y = (Y * [1, -1])[::-1]
     return Y
@@ -514,9 +498,7 @@ def _hole_through_Y(f, a, c):
 
 def _hole_sref(f, a, c, sm, sb):
     """Net section of a plate with the hole and the through crack(s) (BS 7910 P.3 with alpha = (2r + n c) / W)."""
-    pm, pb = abs(sm), abs(sb)
-    al = (2 * f.hole_radius + f.cracks * c) / f.W if f.W > 0 else 0.0
-    return (pb + math.sqrt(pb * pb + 9 * pm * pm)) / (3 * (1 - min(al, 0.999)))
+    return plate_sref("through", a, f.hole_radius + f.cracks * c / 2, f.t, sm, sb, f.W)
 
 
 def _plate_check(f, a, c):
@@ -534,10 +516,10 @@ def _hole_through_limit(f):
 SOLUTIONS: dict[tuple[str, str], Solution] = {
     ("plate", "surface"): Solution(
         _plate_surface_Y, lambda f, a, c, sm, sb: plate_sref("surface", a, c, f.t, sm, sb, f.W), _plate_check,
-        lambda f: 0.8 * f.t, source="Newman & Raju 1981 (NASA TM-85793 eq. 14-36); BS 7910 Annex P", weld=True),
+        lambda f: 0.8 * f.t, source="Newman & Raju 1981 (NASA TM-85793 eq. 14-36); BS 7910 Annex P"),
     ("plate", "embedded"): Solution(
         _embedded_Y, _embedded_sref, _embedded_check,
-        lambda f: min(0.25 * f.t, 0.9 * _embedded_geom(f, 0)[0]), growth="similar", points=("near surface", "far surface"),
+        lambda f: min(0.25 * f.t, 0.9 * _embedded_geom(f)[0]), growth="similar", points=("near surface", "far surface"),
         source="SSM 2018:18 tables K4, K5 (Le Delliou & Barthelet 2007); L7 (Willoughby & Davey 1989)"),
     ("plate", "corner"): Solution(
         lambda f, a, c: corner_Y(a, c, f.t, f.W), lambda f, a, c, sm, sb: plate_sref("surface", a, c, f.t, sm, sb, f.W),
@@ -559,7 +541,7 @@ SOLUTIONS: dict[tuple[str, str], Solution] = {
         lambda f: 0.8 * f.t, growth="a", points=("tip", "tip"),
         source="Tada (0.5 %); free to bend SSM 2018:18 L4, restrained BS 7910 Annex P (alpha = a/t)"),
     ("cylinder", "surface"): Solution(
-        _cyl_surface_Y, _cyl_surface_sref, _cyl_check, lambda f: 0.8 * f.t, weld=True,
+        _cyl_surface_Y, _cyl_surface_sref, _cyl_check, lambda f: 0.8 * f.t,
         source="SSM 2018:18 tables K7-K8, K10-K11, K15-K16, K18-K19; L13, L19, L28-L29, L34-L35"),
     ("cylinder", "through"): Solution(
         _cyl_through_Y, _cyl_through_sref, _cyl_through_check,

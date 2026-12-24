@@ -107,19 +107,10 @@ class CurvePlot(QWidget):
         super().__init__(parent)
         self.setMinimumHeight(140)
         self._series: dict[str, np.ndarray] = {}
-        self._xlabel = ""
-        self._ylabel = ""
-        self._title = ""
-        self._logx = False
-        self._logy = False
-        self._xrange: tuple[float, float] = (0.0, 1.0)
-        self._yrange: tuple[float, float] = (0.0, 1.0)
+        self.clear()
 
     def title(self) -> str:
         return self._title
-
-    def xlabel(self) -> str:
-        return self._xlabel
 
     def ylabel(self) -> str:
         return self._ylabel
@@ -131,8 +122,8 @@ class CurvePlot(QWidget):
         self._title = ""
         self._logx = False
         self._logy = False
-        self._xrange = (0.0, 1.0)
-        self._yrange = (0.0, 1.0)
+        self._xrange: tuple[float, float] = (0.0, 1.0)
+        self._yrange: tuple[float, float] = (0.0, 1.0)
         self.update()
 
     def set_series(self, x, series: dict[str, np.ndarray], xlabel: str = "", ylabel: str = "", title: str = "",
@@ -187,25 +178,19 @@ class CurvePlot(QWidget):
     def save_png(self, path: str) -> bool:
         return self.grab().save(str(path), "PNG")
 
-    def _map_x(self, v: np.ndarray, rect: QRectF) -> np.ndarray:
-        lo, hi = self._xrange
-        if self._logx:
-            lo, hi = np.log10(lo), np.log10(hi)
-            val = np.log10(v)
-        else:
-            val = v
-        span = hi - lo or 1.0
-        return rect.left() + (val - lo) / span * rect.width()
+    @staticmethod
+    def _frac(v: np.ndarray, rng: tuple[float, float], log: bool) -> np.ndarray:
+        """Position 0..1 of the values v on an axis of this range (log10 on a log axis)."""
+        lo, hi = rng
+        if log:
+            lo, hi, v = np.log10(lo), np.log10(hi), np.log10(v)
+        return (v - lo) / (hi - lo or 1.0)
 
-    def _map_y(self, v: np.ndarray, rect: QRectF) -> np.ndarray:
-        lo, hi = self._yrange
-        if self._logy:
-            lo, hi = np.log10(lo), np.log10(hi)
-            val = np.log10(v)
-        else:
-            val = v
-        span = hi - lo or 1.0
-        return rect.bottom() - (val - lo) / span * rect.height()
+    @staticmethod
+    def _value_at(t: float, rng: tuple[float, float], log: bool) -> float:
+        """The value at the position t (0..1) of an axis."""
+        lo, hi = rng
+        return 10 ** (np.log10(lo) + t * (np.log10(hi) - np.log10(lo))) if log else lo + t * (hi - lo)
 
     def paintEvent(self, event) -> None:                      # noqa: N802 (Qt name)
         p = QPainter(self)
@@ -248,10 +233,8 @@ class CurvePlot(QWidget):
             p.drawLine(QPointF(gx, plot.top()), QPointF(gx, plot.bottom()))
             p.drawLine(QPointF(plot.left(), gy), QPointF(plot.right(), gy))
             if has_pts:
-                xv = (10 ** (np.log10(self._xrange[0]) + t * (np.log10(self._xrange[1]) - np.log10(self._xrange[0])))
-                      if self._logx else self._xrange[0] + t * (self._xrange[1] - self._xrange[0]))
-                yv = (10 ** (np.log10(self._yrange[0]) + t * (np.log10(self._yrange[1]) - np.log10(self._yrange[0])))
-                      if self._logy else self._yrange[0] + t * (self._yrange[1] - self._yrange[0]))
+                xv = self._value_at(t, self._xrange, self._logx)
+                yv = self._value_at(t, self._yrange, self._logy)
                 p.setPen(fg)
                 p.drawText(QRectF(gx - 34, plot.bottom() + 2, 68, fm.height()), Qt.AlignmentFlag.AlignCenter, f"{xv:.4g}")
                 p.drawText(QRectF(4, gy - fm.height() / 2, left_pad - 10, fm.height()),
@@ -279,8 +262,8 @@ class CurvePlot(QWidget):
                 continue
             col = QColor(_CURVE_COLORS[idx % len(_CURVE_COLORS)])
             p.setPen(QPen(col, 1.8))
-            xs = self._map_x(pts[:, 0], plot)
-            ys = self._map_y(pts[:, 1], plot)
+            xs = plot.left() + self._frac(pts[:, 0], self._xrange, self._logx) * plot.width()
+            ys = plot.bottom() - self._frac(pts[:, 1], self._yrange, self._logy) * plot.height()
             if len(pts) == 1:
                 p.drawEllipse(QPointF(float(xs[0]), float(ys[0])), 3.0, 3.0)
             else:

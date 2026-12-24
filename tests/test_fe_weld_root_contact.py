@@ -19,8 +19,7 @@ from feab.mesh import split
 from feab.model import Analysis, LoadCase, Plane, Project, Selection, load_feature
 from feab.model.schema import dump
 from feab.post.bolt_assessment import CaseState
-from tests.helpers import box_mesh
-from tests.test_weld_hot_spot import _carve
+from tests.helpers import box_mesh, carve
 
 CCX = calculix.find_ccx()
 needs_ccx = pytest.mark.skipif(CCX is None, reason="CalculiX (ccx) not found: set FEAB_CCX")
@@ -31,7 +30,7 @@ def t_joint():
     m = box_mesh((60.0, 20.0, 40.0), (12, 2, 8))
     c = m.nodes[m.tets[:, :4]].mean(axis=1)
     keep = (c[:, 2] < 10.0) | ((c[:, 0] > X0) & (c[:, 0] < X1))
-    return _carve(m, keep, lambda cc: cc[:, 2] > 10.0, ["Flange", "Web"], "weld_root_contact")
+    return carve(m, keep, lambda cc: cc[:, 2] > 10.0, ["Flange", "Web"], "weld_root_contact")
 
 
 def model(mesh, root_contact: bool):

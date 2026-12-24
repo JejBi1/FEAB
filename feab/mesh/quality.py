@@ -96,11 +96,6 @@ class Quality:
         """Valid but flat elements (radius ratio < RADIUS_RATIO_DEGENERATE or a dihedral > DIHEDRAL_MAX_DEGENERATE)."""
         return ~self.invalid & ((self.radius_ratio < RADIUS_RATIO_DEGENERATE) | (self.max_dihedral > DIHEDRAL_MAX_DEGENERATE))
 
-    @property
-    def poor(self) -> np.ndarray:
-        """Valid elements that are poor by any measure."""
-        return self.jacobian_poor | self.shape_poor
-
 
 def _dot(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return a[:, 0] * b[:, 0] + a[:, 1] * b[:, 1] + a[:, 2] * b[:, 2]

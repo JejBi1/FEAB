@@ -144,14 +144,11 @@ def margins(self: Session, analysis: str, cases: str = "", FOSY: float = 1.1, FO
         keep &= np.isin(part, want)
     mats = [self.project.material_of(pn) for pn in mesh.part_names]
     Re, Rm = [m.Re for m in mats], [m.Rm for m in mats]
-
-    def stress(k):
-        return pn_.stress(k)
     loads: list[tuple[str, np.ndarray]] = []
     if unit_cases:
         if set(unit_cases) != set("xyz"):
             raise CommandError("margins: unit_cases must name the 1 g cases of x, y and z")
-        S1 = np.stack([stress(case_index(view, unit_cases[c])) for c in "xyz"], axis=2)
+        S1 = np.stack([pn_.stress(case_index(view, unit_cases[c])) for c in "xyz"], axis=2)
         try:
             loads = [(name, superpose(S1, g)) for name, g in qsl_vectors(axial_g, lateral_g, axis, directions)]
         except MarginError as e:
@@ -160,7 +157,7 @@ def margins(self: Session, analysis: str, cases: str = "", FOSY: float = 1.1, FO
             raise CommandError("margins: give axial_g and / or lateral_g with unit_cases")
     else:
         names = [c.strip() for c in cases.split(",") if c.strip()] or list(view.cases)
-        loads = [(nm, stress(case_index(view, nm))) for nm in names]
+        loads = [(nm, pn_.stress(case_index(view, nm))) for nm in names]
     Tn = node_temperatures(res)                        # temperature-dependent materials: Re(T), Rm(T) at the nodes
     hot = Tn is not None and any(m.temperature_table for m in mats)
     if hot:

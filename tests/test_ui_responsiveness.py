@@ -26,10 +26,7 @@ import pytest
 pytestmark = pytest.mark.slow
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets")
-_rc = pytest.importorskip("vtkmodules.vtkRenderingCore")
-if not hasattr(_rc, "vtkLookupTable"):                      # VTK 9.7: the class moved to vtkCommonCore
-    from vtkmodules.vtkCommonCore import vtkLookupTable
-    _rc.vtkLookupTable = vtkLookupTable
+pytest.importorskip("vtkmodules.vtkRenderingCore")
 
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings  # noqa: E402
 from PySide6.QtGui import QDesktopServices  # noqa: E402
@@ -45,14 +42,6 @@ PHASE_BUDGET = 0.3 * SLOWER          # s, a click on a phase tab
 ACTION_BUDGET = 0.75 * SLOWER        # s, a ribbon button or a menu item (opens a dialog or a window)
 JOB_KEYS = {"mesh", "mesh_all", "check", "solve"}           # start background jobs: not a click to time here
 SKIP_MENU = {"E&xit", "&Language"}                         # closes the window / switches the language of the process
-
-
-@pytest.fixture(scope="module")
-def qapp():
-    app = QApplication.instance() or QApplication(["feab"])
-    if not isinstance(app, QApplication):
-        pytest.skip("the Qt application of this process cannot show widgets")
-    return app
 
 
 @pytest.fixture
@@ -153,11 +142,8 @@ def _click_everything(win: MainWindow) -> tuple[dict[str, float], dict[str, floa
 def test_every_click_of_an_empty_window_is_fast(qapp, quiet, tmp_path):
     win = _window(tmp_path)
     try:
-        sp = win.start_page if hasattr(win, "start_page") else None
-        times = {}
-        if sp is not None:
-            for sig in ("newRequested", "openRequested", "importRequested"):
-                times[f"start page {sig}"] = _timed(getattr(sp, sig).emit)
+        times = {f"start page {sig}": _timed(getattr(win.start_page, sig).emit)
+                 for sig in ("newRequested", "openRequested", "importRequested")}
         phases, actions = _click_everything(win)
         actions.update(times)
         assert len(actions) > 40, f"too few clicks reached ({len(actions)}): {sorted(actions)}"

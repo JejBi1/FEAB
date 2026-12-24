@@ -30,7 +30,7 @@ from shiboken6 import isValid
 
 from feab import modules
 from feab.app.session import CommandError, Session
-from feab.model import SchemaError, dump
+from feab.model import SchemaError
 from feab.modules import ToolContext, prop, vector
 from feab.ui import i18n, tool_help
 from feab.ui.dialogs import QMessageBox                    # plain text: errors quote the values of the form
@@ -40,7 +40,7 @@ from feab.ui.plots import CurvePlot
 # commands that solve or mesh several times: they run in the background when the window gives a runner
 LONG = {"cross_check", "verification", "convergence", "adapt_mesh", "parametric_study"}
 # commands that work without an analysis of the project
-NO_ANALYSIS = {"verification", "reproducibility", "set_memory_budget", "parametric_study", "set_frame", "set_shell_layup"}
+NO_ANALYSIS = {"verification", "reproducibility", "set_memory_budget", "parametric_study"}
 
 
 def tool_title(cmd: str) -> str:
@@ -60,15 +60,13 @@ def needs_analysis(cmd: str) -> bool:
 
 
 def _analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str], probes: list[str],
-                     parts: list[str], frame_data: dict | None, combinations: list[str] | None = None) -> dict:
+                     combinations: list[str] | None = None) -> dict:
     """Build a JSON schema for the parameters of `cmd`."""
     first = active if active in analyses else (analyses[0] if analyses else "")
     an_prop = prop("string", first, "Analysis", "The analysis to evaluate. It must be solved and its result up to date.",
                  **({"enum": analyses} if analyses else {}))
     probe_prop = prop("string", probes[0] if probes else "", "Probe", "The probe (a point of the model) whose response is evaluated.",
                     **({"enum": probes} if probes else {}))
-    part_prop = prop("string", parts[0] if parts else "", "Part", "The shell part that gets the layup.",
-                   **({"enum": parts} if parts else {}))
     case_prop = prop("string", cases[0] if cases else "", "Load case", "The load case to evaluate.",
                    **({"enum": cases} if cases else {}))
     any_case = prop("string", "", "Load case", "The load case to evaluate (empty = the case with the extreme value).",
@@ -80,10 +78,6 @@ def _analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str
     combos = list(combinations or [])
     watch_default = json.dumps([f"{first}:cases.{cases[0]}.max_von_mises_MPa"] if first and cases else [])
     factors_default = json.dumps({c: 1.35 if i == 0 else 1.5 for i, c in enumerate(cases[:2])} if cases else {"Load": 1.35})
-    frame_default = json.dumps(frame_data or {
-        "nodes": [{"name": "A", "xyz": [0.0, 0.0, 0.0]}, {"name": "B", "xyz": [1000.0, 0.0, 0.0]}],
-        "members": [{"name": "M1", "start": "A", "end": "B", "section": {"kind": "rect", "b": 40.0, "h": 80.0, "material": "Steel"}}],
-    }, indent=2)
     specs: dict[str, dict[str, Any]] = {
         "cross_check": {"properties": {"analysis": an_prop,
                                        "keep_files": prop("boolean", False, "Keep the CalculiX files",
@@ -220,16 +214,6 @@ def _analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str
                                                              "same group name never act together (for example the wind "
                                                              "directions). Empty = no group.")},
                               "required": ["analysis", "case", "category"]},
-        "set_shell_layup": {"properties": {"part": part_prop,
-                                           "plies_json": prop("string", '[{"material": "Steel", "thickness": 1.0, "angle": 0.0}]',
-                                                            "Plies (JSON)", "Plies from the bottom: material, thickness "
-                                                            "[mm], angle [deg] to the reference direction."),
-                                           "reference": vector([1.0, 0.0, 0.0], "Reference direction",
-                                                             "The direction of the angle 0 of the plies.")},
-                            "required": ["part", "plies_json"]},
-        "set_frame": {"properties": {"frame_json": prop("string", frame_default, "Frame (JSON)",
-                                                      "Nodes and members of the frame.")},
-                      "required": ["frame_json"]},
         "export_calculix": {"properties": {"analysis": an_prop,
                                            "path": prop("string", "calculix/model.inp", "File", "The CalculiX input file to write "
                                                       "(relative = the folder of the project).")},
@@ -500,8 +484,7 @@ class CommandRunnerDialog(QDialog):
         analyses = [x.name for x in p.analyses]
         ctx = FormContext(selections=[s.name for s in p.selections], materials=[m.name for m in p.materials], cases=cases,
                           analyses=analyses, parts=parts)
-        return _analysis_schema(self.cmd, analyses, an, cases, probes, parts, dump(p.frame) if p.frame is not None else None,
-                                combos), ctx
+        return _analysis_schema(self.cmd, analyses, an, cases, probes, combos), ctx
 
     def _follow_analysis(self) -> None:
         """Another analysis was chosen: the form offers its cases, combinations and probes. A value that was typed stays when
@@ -549,10 +532,6 @@ class CommandRunnerDialog(QDialog):
                     return None
             elif self.cmd == "add_combination":
                 kw = {**kw, "factors": json.loads(kw.pop("factors_json", "{}"))}
-            elif self.cmd == "set_shell_layup":
-                kw = {**kw, "plies": json.loads(kw.pop("plies_json", "[]"))}
-            elif self.cmd == "set_frame":
-                kw = json.loads(kw.get("frame_json", "{}"))
             elif self.cmd == "set_memory_budget" and kw.get("gb") == 0:
                 kw = {"gb": None}
             elif self.cmd == "convergence":

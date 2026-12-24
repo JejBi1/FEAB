@@ -31,8 +31,8 @@ import numpy as np
 
 from feab.kernel.assembly import add_blocks
 from feab.kernel.elements import TRI_N6
+from feab.kernel.shell import TRI6_SUB as SUB      # the 4 flat sub-triangles of a tri6 (mid 3 = 0-1, 4 = 1-2, 5 = 2-0)
 
-SUB = np.array([[0, 3, 5], [3, 1, 4], [5, 4, 2], [3, 4, 5]])     # the 4 flat sub-triangles of a tri6 (mid 3 = 0-1, 4 = 1-2, 5 = 2-0)
 # low-discrepancy barycentric points for the visibility samples (inside the triangle)
 _R = np.array([[(0.5 + i * 0.6180339887) % 1.0, (0.5 + i * 0.7548776662) % 1.0] for i in range(64)])
 SAMPLES = np.where((_R.sum(1) <= 1.0)[:, None], _R, 1.0 - _R[:, ::-1])
@@ -563,7 +563,6 @@ class Cavity:
         F, Fs, _, self.stats = view_factors(V, np.repeat(patch, 4), npch, closed=closed, rays=rays, obstruction=obstruction,
                                             patch_area=self.A, patch_group=pgroup)
         eps = np.bincount(patch, self.Af * np.asarray(eps_face, float), minlength=npch) / self.A
-        self.eps = eps
         self.Q, self.c = radiosity_operator(F, Fs, self.A, eps)
         self.set_space(T_space)
         self.F, self.Fs = (F if keep_factors else None), Fs
@@ -583,13 +582,9 @@ class Cavity:
             raise ViewFactorError("the space temperature is below absolute zero")
         self.s = self.c * self.sigma * self.T_space ** 4
 
-    def emissive(self, T):
+    def evaluate(self, T, tangent: bool = False):
         Tk = np.einsum("ki,qi->kq", T[self.tris], TRI_N6) + self.z
         Eb = np.bincount(self.patch, self.sigma * (self.da * Tk ** 4).sum(axis=1), minlength=len(self.A)) / self.A
-        return Eb, Tk
-
-    def evaluate(self, T, tangent: bool = False):
-        Eb, Tk = self.emissive(T)
         qout = self.Q @ Eb - self.s
         f = -(self.W.T @ qout)
         qface = -qout[self.patch] * self.Af / self.A[self.patch]
@@ -628,8 +623,6 @@ class _Tangents:
 
     def __rmul__(self, c):
         return _Tangents(None if self.amb is None else c * self.amb, [h.scaled(c) for h in self.cav])
-
-    __mul__ = __rmul__
 
 
 class RadiationSet:

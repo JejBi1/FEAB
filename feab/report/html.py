@@ -46,8 +46,6 @@ def _e(x) -> str:
 
 def _is_num(text: str) -> bool:
     t = text.strip()
-    if not t or t == "-":
-        return False
     try:
         float(t.replace(",", "."))
         return True
@@ -59,16 +57,7 @@ def render_html(doc: Doc, title: str, *, qt: bool = False) -> str:
     """The report as HTML. `qt=True`: no CSS and no data URIs - tables with attributes and pictures `<img src="imgN">`
     (QTextDocument resources), as the PDF writer needs them."""
     out: list[str] = []
-    toc = [(b["level"], b["id"], b["text"]) for b in doc.blocks if b["t"] == "h"]
-    n1 = n2 = 0
-    numbered: dict[str, str] = {}
-    for lvl, hid, text in toc:
-        if lvl == 1:
-            n1, n2 = n1 + 1, 0
-            numbered[hid] = f"{n1}"
-        else:
-            n2 += 1
-            numbered[hid] = f"{n1}.{n2}"
+    toc = [b for b in doc.blocks if b["t"] == "h"]
     tattr = ' border="1" cellspacing="0" cellpadding="4" width="100%"' if qt else ""
     for b in doc.blocks:
         k = b["t"]
@@ -77,14 +66,14 @@ def render_html(doc: Doc, title: str, *, qt: bool = False) -> str:
             out.append(f'<table class="kv meta"{tattr}>' + "".join(f"<tr><th>{_e(a)}</th><td>{_e(v)}</td></tr>" for a, v in b["rows"]) + "</table>")
             if toc and not qt:
                 out.append(f'<nav class="toc"><strong>{_e(doc.t("contents"))}</strong><ol>')
-                for lvl, hid, text in toc:
-                    if lvl == 1:
-                        out.append(f'<li><a href="#{hid}">{_e(numbered[hid])}&nbsp; {_e(text)}</a></li>')
+                for h in toc:
+                    if h["level"] == 1:
+                        out.append(f'<li><a href="#{h["id"]}">{_e(h["num"])}&nbsp; {_e(h["text"])}</a></li>')
                 out.append("</ol></nav>")
             out.append("</header>")
         elif k == "h":
             tag = f"h{b['level'] + 1}"
-            out.append(f'<{tag} id="{b["id"]}">{_e(numbered[b["id"]])}&nbsp; {_e(b["text"])}</{tag}>')
+            out.append(f'<{tag} id="{b["id"]}">{_e(b["num"])}&nbsp; {_e(b["text"])}</{tag}>')
         elif k == "p":
             out.append(f"<p>{_e(b['text'])}</p>")
         elif k == "note":

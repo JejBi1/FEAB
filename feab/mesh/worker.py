@@ -1,10 +1,10 @@
 """Gmsh meshing process: `python -m feab.mesh.worker job.json` writes mesh.npz.
 
-Imports only numpy, gmsh (no OCP: Gmsh carries its own OpenCASCADE) and the numpy rules of `feab.mesh.rules`. Several volumes are fragmented together,
-so touching parts share nodes (conforming assembly mesh). A geometry of solids and faces without a solid (shells) is a
-mixed mesh: the volumes and the loose faces are fragmented together (a shell edge on a solid face is imprinted into it:
-shared nodes), the solids get tet10, the loose faces tri6 shell elements; the shell parts follow the solid parts in
-`parts` and have no tet10 (tri_parts = (shell part, -1)).
+Imports only numpy, gmsh (no OCP: Gmsh carries its own OpenCASCADE) and the numpy code of `feab.mesh.rules` and
+`feab.mesh.transfer`. Several volumes are fragmented together, so touching parts share nodes (conforming assembly mesh).
+A geometry of solids and faces without a solid (shells) is a mixed mesh: the volumes and the loose faces are fragmented
+together (a shell edge on a solid face is imprinted into it: shared nodes), the solids get tet10, the loose faces tri6
+shell elements; the shell parts follow the solid parts in `parts` and have no tet10 (tri_parts = (shell part, -1)).
 
 Setting element = "hex20": structured meshing (`structure`): every volume needs 6 four-sided faces (hex20) or 2 three-sided
 and 3 four-sided faces (wedge15); the mesh has `cells` (hex20, wedge15 padded with -1) and `quads` (quad8 faces, the tri6
@@ -19,21 +19,15 @@ import sys
 import numpy as np
 
 from feab.mesh.rules import satisfies
+from feab.mesh.transfer import TET_FACES, TET_OPPOSITE, face_keys
 
 # Gmsh tet10 -> CalculiX C3D10: Gmsh mid-sides 8 = (2,3), 9 = (1,3); C3D10 8 = (1,3), 9 = (2,3)
 GMSH_TO_CCX = np.array([0, 1, 2, 3, 4, 5, 6, 7, 9, 8])
-TET_FACES = np.array([[0, 1, 2], [0, 1, 3], [1, 2, 3], [0, 2, 3]])
-TET_OPPOSITE = np.array([3, 2, 0, 1])
 # Gmsh hex20 / prism15 -> CalculiX C3D20 / C3D15 (corners equal; the mid-side nodes in another order)
 GMSH_TO_CCX_HEX = np.array([0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 13, 9, 16, 18, 19, 17, 10, 12, 14, 15])
 GMSH_TO_CCX_WEDGE = np.array([0, 1, 2, 3, 4, 5, 6, 9, 7, 12, 14, 13, 8, 10, 11])
 HEX_FACES = np.array([[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]])
 WEDGE_FACES = [[0, 2, 1], [3, 4, 5], [0, 1, 4, 3], [1, 2, 5, 4], [2, 0, 3, 5]]
-
-
-def _face_keys(tri: np.ndarray, n: int) -> np.ndarray:
-    s = np.sort(tri, axis=1).astype(np.int64)
-    return (s[:, 0] * n + s[:, 1]) * n + s[:, 2]
 
 
 def orient(nodes: np.ndarray, tets: np.ndarray, tet_part: np.ndarray, tris: np.ndarray):
@@ -42,10 +36,10 @@ def orient(nodes: np.ndarray, tets: np.ndarray, tet_part: np.ndarray, tris: np.n
     if n >= 2_000_000:
         raise RuntimeError("more than 2 million nodes: face keys would overflow")
     tf = tets[:, TET_FACES].reshape(-1, 3)
-    keys = _face_keys(tf, n)
+    keys = face_keys(tf, n)
     order = np.argsort(keys, kind="stable")
     sk = keys[order]
-    tk = _face_keys(tris[:, :3], n)
+    tk = face_keys(tris[:, :3], n)
     lo = np.searchsorted(sk, tk, side="left")
     hi = np.searchsorted(sk, tk, side="right")
     if np.any(hi == lo):
@@ -108,42 +102,33 @@ def refinement_fields(gmsh, s: dict, vol_part: dict, part_names: list) -> dict:
         return report
     fl = []
     for sp in spheres:
-        f = gmsh.model.mesh.field.add("Ball")
         cx, cy, cz = (float(x) for x in sp["center"])
-        gmsh.model.mesh.field.setNumber(f, "XCenter", cx)
-        gmsh.model.mesh.field.setNumber(f, "YCenter", cy)
-        gmsh.model.mesh.field.setNumber(f, "ZCenter", cz)
-        gmsh.model.mesh.field.setNumber(f, "Radius", float(sp["radius"]))
-        gmsh.model.mesh.field.setNumber(f, "Thickness", _transition(sp, size))
-        gmsh.model.mesh.field.setNumber(f, "VIn", float(sp["size"]))
-        gmsh.model.mesh.field.setNumber(f, "VOut", size)
-        fl.append(f)
+        fl.append(_field(gmsh, "Ball", XCenter=cx, YCenter=cy, ZCenter=cz, Radius=float(sp["radius"]),
+                         Thickness=_transition(sp, size), VIn=float(sp["size"]), VOut=size))
     if faces:
-        if any(fs["rule"].get(k) is not None for fs in faces for k in ("plane", "box", "sphere")):
+        on_nodes = any(fs["rule"].get(k) is not None for fs in faces for k in ("plane", "box", "sphere"))
+        if on_nodes:                                       # face numbers and parts alone need no mesh
             gmsh.model.mesh.generate(2)                    # surface mesh at the global size: nodes to test the rules on
-            found = [_surfaces_of_rule(gmsh, fs["rule"], vol_part, part_names) for fs in faces]
+        found = [_surfaces_of_rule(gmsh, fs["rule"], vol_part, part_names) for fs in faces]
+        if on_nodes:
             gmsh.model.mesh.clear()
-        else:                                              # face numbers and parts alone need no mesh
-            found = [_surfaces_of_rule(gmsh, fs["rule"], vol_part, part_names) for fs in faces]
         for fs, surf in zip(faces, found):
             report["face_sizes"].append({"selection": fs["selection"], "surfaces": surf})
             if not surf:
                 raise RuntimeError(f"face refinement: the selection {fs['selection']!r} has no geometry face")
-            h = float(fs["size"])
-            d = gmsh.model.mesh.field.add("Distance")
-            gmsh.model.mesh.field.setNumbers(d, "SurfacesList", surf)
-            gmsh.model.mesh.field.setNumber(d, "Sampling", 100)
-            th = gmsh.model.mesh.field.add("Threshold")
-            gmsh.model.mesh.field.setNumber(th, "InField", d)
-            gmsh.model.mesh.field.setNumber(th, "SizeMin", h)
-            gmsh.model.mesh.field.setNumber(th, "SizeMax", size)
-            gmsh.model.mesh.field.setNumber(th, "DistMin", 0.0)
-            gmsh.model.mesh.field.setNumber(th, "DistMax", max(_transition(fs, size), 1e-9))
-            fl.append(th)
-    mn = gmsh.model.mesh.field.add("Min")
-    gmsh.model.mesh.field.setNumbers(mn, "FieldsList", fl)
-    gmsh.model.mesh.field.setAsBackgroundMesh(mn)
+            d = _field(gmsh, "Distance", SurfacesList=surf, Sampling=100)
+            fl.append(_field(gmsh, "Threshold", InField=d, SizeMin=float(fs["size"]), SizeMax=size, DistMin=0.0,
+                             DistMax=max(_transition(fs, size), 1e-9)))
+    gmsh.model.mesh.field.setAsBackgroundMesh(_field(gmsh, "Min", FieldsList=fl))
     return report
+
+
+def _field(gmsh, kind: str, **values) -> int:
+    """A Gmsh size field of a kind with its numbers (a list: setNumbers)."""
+    f = gmsh.model.mesh.field.add(kind)
+    for k, v in values.items():
+        (gmsh.model.mesh.field.setNumbers if isinstance(v, list) else gmsh.model.mesh.field.setNumber)(f, k, v)
+    return f
 
 
 def imprint_curves(gmsh, imprints: list[dict]) -> bool:
@@ -251,6 +236,22 @@ def fragment_mixed(gmsh, vols: list, loose: list) -> dict:
     return out
 
 
+def solid_parts(gmsh, vols: list, loose: list) -> tuple[list, list[str], dict, dict, dict]:
+    """Fragment and name the volumes (with the loose faces: `fragment_mixed`); the shell parts (the STEP name of a loose
+    face, 'Shell<t>' when unnamed) follow the solid parts. Returns the volumes, the part names, volume tag -> part index,
+    volume tag -> the name before it was numbered and loose face tag -> part index."""
+    shell_names = fragment_mixed(gmsh, vols, loose) if loose else {}
+    vols, part_names, vol_part, vol_base = name_volumes(gmsh, gmsh.model.getEntities(3), fragment=not loose)
+    shell_part = {}
+    for _, t in gmsh.model.getEntities(2):
+        if not len(gmsh.model.getAdjacencies(2, t)[0]):
+            nm = shell_names.get(t) or f"Shell{t}"
+            if nm not in part_names:
+                part_names.append(nm)
+            shell_part[t] = part_names.index(nm)
+    return vols, part_names, vol_part, vol_base, shell_part
+
+
 def structure(gmsh, size: float, part_sizes: dict, vol_part: dict, vol_base: dict, part_names: list) -> list[int]:
     """Transfinite constraints for a structured mesh of every volume: 6 four-sided faces -> hexahedra, 2 three-sided and 3
     four-sided faces -> wedges. Opposite curves of a four-sided face, and the two curves at the collapsed corner of a
@@ -338,13 +339,13 @@ def orient_cells(nodes: np.ndarray, cells: np.ndarray, cell_part: np.ndarray, fa
         for f in flist:
             ef.append(np.sort(cells[rows][:, f], axis=1)[:, :3])
             owner.append(rows)
-    keys = _face_keys(np.concatenate(ef), n)
+    keys = face_keys(np.concatenate(ef), n)
     owner = np.concatenate(owner)
     order = np.argsort(keys, kind="stable")
     sk = keys[order]
     quad = faces[:, 7] >= 0
     corners = np.where(quad[:, None], faces[:, :4], faces[:, [0, 1, 2, 2]])
-    fk = _face_keys(_corner_key(faces), n)
+    fk = face_keys(_corner_key(faces), n)
     lo, hi = np.searchsorted(sk, fk, "left"), np.searchsorted(sk, fk, "right")
     if np.any(hi == lo):
         raise RuntimeError("a surface face does not belong to any element")
@@ -416,26 +417,22 @@ def hex_mesh(gmsh, s: dict, out: str, vols: list, part_names: list, vol_part: di
         remap[keep_p] = np.arange(len(keep_p))
         sel = np.isin(cell_part, keep_p)
         cells, cell_part, part_names = cells[sel], remap[cell_part[sel]], [part_names[i] for i in keep_p]
-    edges, edge_id, vtx, vtx_id = curves_and_points(gmsh)
     used = np.unique(cells[cells >= 0])
     lut = np.full(int(tags.max()) + 1, -1, np.int64)
     lut[tags.astype(np.int64)] = np.arange(len(tags))
     coord = xyz.reshape(-1, 3)[lut[used]]
     new = np.full(int(tags.max()) + 2, -1, np.int64)      # the last entry: -1 (padding) stays -1
     new[used] = np.arange(len(used))
-    cells, faces, edges, vtx = new[cells], new[faces], new[edges], new[vtx]
+    cells, faces = new[cells], new[faces]
     keep = (faces[:, :6] >= 0).all(axis=1)                # faces of dropped parts out
     faces, face_id = faces[keep], face_id[keep]
     if want or skip:                                      # also a face whose nodes stay but whose element went
         ek = [np.sort(cells[r][:, f], axis=1)[:, :3] for r, fl in ((cells[:, 15] >= 0, HEX_FACES), (cells[:, 15] < 0, WEDGE_FACES))
               for f in fl]
-        known = np.isin(_face_keys(_corner_key(faces), len(coord)), _face_keys(np.concatenate(ek), len(coord)))
+        known = np.isin(face_keys(_corner_key(faces), len(coord)), face_keys(np.concatenate(ek), len(coord)))
         faces, face_id = faces[known], face_id[known]
     faces, face_parts = orient_cells(coord, cells, cell_part, faces)
-    keep = (edges >= 0).all(axis=1)
-    edges, edge_id = edges[keep], edge_id[keep]
-    keep = vtx >= 0
-    vtx, vtx_id = vtx[keep], vtx_id[keep]
+    edges, edge_id, vtx, vtx_id = _renumbered(new, *curves_and_points(gmsh))
     np.savez(out, nodes=coord, tets=np.zeros((0, 10), np.int32), tet_part=np.zeros(0, np.int32), tris=np.zeros((0, 6), np.int32),
              tri_face=np.zeros(0, np.int32), tri_parts=np.zeros((0, 2), np.int32), cells=cells.astype(np.int32),
              cell_part=cell_part, quads=faces.astype(np.int32), quad_face=face_id, quad_parts=face_parts,
@@ -500,12 +497,7 @@ def shell_mesh(gmsh, s: dict, out: str) -> int:
     new[used] = np.arange(len(used))
     tri_parts = np.full((len(tris), 2), -1, np.int32)
     tri_parts[:, 0] = [surf_part[int(t)] for t in tri_face]
-    edges, edge_id, vtx, vtx_id = curves_and_points(gmsh)          # the curves and points of edge / point selections
-    edges, vtx = new[edges], new[vtx]
-    keep = (edges >= 0).all(axis=1)
-    edges, edge_id = edges[keep], edge_id[keep]
-    keep = vtx >= 0
-    vtx, vtx_id = vtx[keep], vtx_id[keep]
+    edges, edge_id, vtx, vtx_id = _renumbered(new, *curves_and_points(gmsh))   # the curves and points of edge / point selections
     np.savez(out, nodes=xyz.reshape(-1, 3)[lut[used]], tets=np.zeros((0, 10), np.int32), tet_part=np.zeros(0, np.int32),
              tris=new[tris].astype(np.int32), tri_face=tri_face, tri_parts=tri_parts, edges=edges.astype(np.int32),
              edge_id=edge_id, vertex_node=vtx.astype(np.int32), vertex_id=vtx_id,
@@ -538,18 +530,7 @@ def main(job_path: str) -> int:
                 print("hex20: the geometry has faces without a solid (shells); use element tet10 for solids with shells", flush=True)
                 return 2
             return hex_mesh(gmsh, s, job["out"], *name_volumes(gmsh, vols))
-        shell_names = {}
-        if loose:                                             # mixed: the loose faces join the fragmentation of the solids
-            shell_names = fragment_mixed(gmsh, vols, loose)
-            vols = gmsh.model.getEntities(3)
-        vols, part_names, vol_part, vol_base = name_volumes(gmsh, vols, fragment=not loose)
-        shell_surfs = [t for _, t in gmsh.model.getEntities(2) if not len(gmsh.model.getAdjacencies(2, t)[0])]
-        shell_part = {}
-        for t in shell_surfs:
-            nm = shell_names.get(t) or f"Shell{t}"
-            if nm not in part_names:
-                part_names.append(nm)
-            shell_part[t] = part_names.index(nm)
+        vols, part_names, vol_part, vol_base, shell_part = solid_parts(gmsh, vols, loose)   # loose faces: mixed mesh
 
         size = float(s.get("size", 5.0))
         gmsh.option.setNumber("Mesh.MeshSizeMax", size)
@@ -619,7 +600,6 @@ def main(job_path: str) -> int:
                     tri_face.append(np.full(len(c), t, np.int32))
         tris = np.concatenate(tris) if tris else np.zeros((0, 6), np.int64)
         tri_face = np.concatenate(tri_face) if tri_face else np.zeros(0, np.int32)
-        edges, edge_id, vtx, vtx_id = curves_and_points(gmsh)
         is_shell = np.isin(tri_face, list(shell_part))
         skip = set(s.get("ignore_parts") or [])
         want = set(s.get("parts") or [])
@@ -640,7 +620,7 @@ def main(job_path: str) -> int:
             keep = (tris >= 0).all(axis=1)
             tris, tri_face = tris[keep], tri_face[keep]
         if (s.get("parts") or s.get("ignore_parts")) and len(tris):   # faces of the dropped parts whose nodes stay
-            known = np.isin(_face_keys(tris[:, :3], len(coord)), _face_keys(tets[:, TET_FACES].reshape(-1, 3), len(coord)))
+            known = np.isin(face_keys(tris[:, :3], len(coord)), face_keys(tets[:, TET_FACES].reshape(-1, 3), len(coord)))
             known |= np.isin(tri_face, list(shell_part))
             tris, tri_face = tris[known], tri_face[known]
         is_shell = np.isin(tri_face, list(shell_part))
@@ -659,11 +639,7 @@ def main(job_path: str) -> int:
             tet_part = remap[tet_part]
             tri_parts = np.where(tri_parts >= 0, remap[np.maximum(tri_parts, 0)], -1).astype(np.int32)
             part_names = [part_names[i] for i in kept]
-        edges, vtx = new[edges], new[vtx]
-        keep = (edges >= 0).all(axis=1)
-        edges, edge_id = edges[keep], edge_id[keep]
-        keep = vtx >= 0
-        vtx, vtx_id = vtx[keep], vtx_id[keep]
+        edges, edge_id, vtx, vtx_id = _renumbered(new, *curves_and_points(gmsh))
         np.savez(job["out"], nodes=coord, tets=tets.astype(np.int32), tet_part=tet_part, tris=tris.astype(np.int32),
                  tri_face=tri_face, tri_parts=tri_parts, edges=edges.astype(np.int32), edge_id=edge_id,
                  vertex_node=vtx.astype(np.int32), vertex_id=vtx_id,
@@ -676,15 +652,17 @@ def main(job_path: str) -> int:
         gmsh.finalize()
 
 
-def curves_and_points(gmsh) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def curves_and_points(gmsh, line_type: int = 8) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """(line3 elements (k, 3) as Gmsh node tags: end, end, middle; their curve numbers (k,); the node tag of every geometry
-    point (p,); the point numbers (p,)): the edges and vertices that edge and point selections refer to."""
+    point (p,); the point numbers (p,)): the edges and vertices that edge and point selections refer to. line_type=1:
+    the linear segments (k, 2) of a first-order mesh (the preview)."""
+    width = 3 if line_type == 8 else 2                        # 8: 3-node second-order line
     edges, edge_id = [], []
     for _, t in gmsh.model.getEntities(1):
         types, _, conn = gmsh.model.mesh.getElements(1, t)
         for ty, c in zip(types, conn):
-            if ty == 8:                                       # 3-node second-order line
-                c = c.reshape(-1, 3)
+            if ty == line_type:
+                c = c.reshape(-1, width)
                 edges.append(c)
                 edge_id.append(np.full(len(c), t, np.int32))
     vtx, vtx_id = [], []
@@ -694,9 +672,16 @@ def curves_and_points(gmsh) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndar
             if ty == 15 and len(c):
                 vtx.append(int(c[0]))
                 vtx_id.append(t)
-    return (np.concatenate(edges).astype(np.int64) if edges else np.zeros((0, 3), np.int64),
+    return (np.concatenate(edges).astype(np.int64) if edges else np.zeros((0, width), np.int64),
             np.concatenate(edge_id) if edge_id else np.zeros(0, np.int32),
             np.asarray(vtx, np.int64), np.asarray(vtx_id, np.int32))
+
+
+def _renumbered(new: np.ndarray, edges, edge_id, vtx, vtx_id):
+    """The curves and points renumbered by `new` (Gmsh tag -> node, -1 = dropped), without those that touch a dropped node."""
+    edges, vtx = new[edges], new[vtx]
+    keep, kv = (edges >= 0).all(axis=1), vtx >= 0
+    return edges[keep], edge_id[keep], vtx[kv], vtx_id[kv]
 
 
 if __name__ == "__main__":

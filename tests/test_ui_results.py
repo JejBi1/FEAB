@@ -15,16 +15,13 @@ pytest.importorskip("PySide6.QtWidgets")
 
 from PySide6.QtWidgets import QApplication
 
-from feab.app import Session
 from feab.app.results_api import describe
 from feab.ui.animation import AnimationBar, ResultAnimation, ramp_factor, sine_factor, step_of_phase
 from feab.ui.plots import CurvePlot, PlotsWidget, axis_label, bolt_series, history_series, probe_series
 from feab.ui.results_panel import ResultsPanel, fmt
 from feab.ui.scene import surface_triangles
 from feab.ui.viewer import VtkViewer
-from tests.helpers import box_mesh
-
-L = (10.0, 10.0, 60.0)
+from tests.test_results_api import solved_bar
 
 
 @pytest.fixture(scope="module")
@@ -34,30 +31,7 @@ def app():
 
 @pytest.fixture(scope="module")
 def sess(tmp_path_factory):
-    s = Session(workdir=tmp_path_factory.mktemp("widgets"), in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, *L]])
-    s.run("add_material", name="Steel", E=210000.0, nu=0.3, rho=7.85e-9, Re=235.0, Rm=360.0)
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    mesh = box_mesh(L, (2, 2, 8))
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
-    s.run("add_analysis", name="Static", type="static")
-    s.run("add_support", analysis="Static", kind="fixed", selection="F5")
-    s.run("add_load", analysis="Static", case="Pull", kind="force", selection="F6", F=[0, 100, 0])
-    s.run("add_load", analysis="Static", case="Press", kind="pressure", selection="F6", value=2.0)
-    s.run("add_analysis", name="Modal", type="modal", modes=5)
-    s.run("add_support", analysis="Modal", kind="fixed", selection="F5")
-    s.run("add_analysis", name="H", type="harmonic", f_min=10.0, f_max=3000.0, points=30)
-    s.run("link_analysis", analysis="H", role="basis", source="Modal")
-    s.run("add_load", analysis="H", case="Sine", kind="sine_base", direction=[0, 1, 0], g=1.0)
-    s.run("add_probe", analysis="H", name="Tip", point=[5.0, 5.0, 60.0], quantities=["displacement", "acceleration"])
-    T = 4 * L[2] / np.sqrt(210000.0 / 7.85e-9)
-    s.run("add_analysis", name="Trans", type="transient", end_time=2 * T, dt=T / 40, frames=8)
-    s.run("add_support", analysis="Trans", kind="fixed", selection="F5")
-    s.run("add_load", analysis="Trans", case="Step", kind="force", selection="F6", F=[0, 0, 400])
-    for a in ("Static", "Modal", "H", "Trans"):
-        s.run("solve", analysis=a)
+    s = solved_bar(tmp_path_factory.mktemp("widgets"), harmonic=True)
     yield s
     s.close()
 

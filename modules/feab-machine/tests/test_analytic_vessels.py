@@ -79,7 +79,7 @@ def test_fe_thick_cylinder_matches_lame():
     p.analyses = [Analysis(name="S", supports=[load_feature(s) for s in sup],
                            cases=[LoadCase("P", [load_feature({"kind": "pressure", "selection": "F1", "value": 100.0})])])]
     res = static.solve(build(p, m, p.analyses[0]))
-    a, _, u, _ = vessels.cylinder(50.0, 100.0, 100.0, 0.0, E, NU, ends="open")              # Lame
+    a, u = vessels.cylinder(50.0, 100.0, 100.0, 0.0, E, NU)                               # Lame
     lame = {"u_r_inner": float(u(50.0)), "u_r_outer": float(u(100.0)), "sigma_theta_inner": float(a.st(50.0)),
             "sigma_theta_outer": float(a.st(100.0))}
     x = m.nodes

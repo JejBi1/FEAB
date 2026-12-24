@@ -37,9 +37,10 @@ import scipy.sparse as sp
 
 from feab.kernel.assembly import (ElementError, _batch_K, _find, add_blocks, chunks, dof_pattern, free_numbering,
                                    group_pairs_csr, node_pattern, owners)
+from feab.kernel.blocks import BlockError, insert_upper
 from feab.kernel.cache import memo
 from feab.kernel.elements import TET_DN4, TET_DN64, TET_MREF, TET_N64, TET_W4, TET_W64, TET_WSUM
-from feab.kernel.mass import batch_m
+from feab.kernel.mass import batch_m, full_csr
 
 PREFIX = "con_"
 FIELDS = ("extra_xyz", "dep", "ptr", "col", "val", "c", "beam_dofs", "beam_k", "beam_R", "beam_axial", "beam_preload",
@@ -340,6 +341,18 @@ def _scatter_mapped_M(tets, start, count, coef, mptr, mcol, mval, indptr, indice
                                     data[_find(indices, indptr[ri], indptr[ri + 1], rj)] += mij * mval[q]
 
 
+def beam_end_forces(con: Constraints, U: np.ndarray, gaps: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Forces of the beams on their end nodes: (global (b, 12, nc), local (b, 12, nc)) = K u_e - k g B, g (b, nc)."""
+    ue = U[con.beam_dofs]                                           # (b, 12, nc)
+    fg = np.einsum("bij,bjc->bic", con.beam_k, ue)
+    e = con.beam_R[:, 0]
+    kg = con.beam_axial[:, None] * gaps                             # (b, nc)
+    fg[:, 0:3] += e[:, :, None] * kg[:, None, :]
+    fg[:, 6:9] -= e[:, :, None] * kg[:, None, :]
+    T = np.stack([np.kron(np.eye(4), R) for R in con.beam_R]) if len(con.beam_R) else np.zeros((0, 12, 12))
+    return fg, np.einsum("bij,bjc->bic", T, fg)
+
+
 @dc.dataclass
 class System:
     """The reduced system of a mesh with constraint equations."""
@@ -390,26 +403,21 @@ class System:
         return U
 
     def beam_forces(self, U: np.ndarray, gaps: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Forces of the beams on their end nodes: (global (b, 12, nc), local (b, 12, nc)) = K u_e - k g B, g (b, nc)."""
-        con = self.con
-        ue = U[con.beam_dofs]                                       # (b, 12, nc)
-        fg = np.einsum("bij,bjc->bic", con.beam_k, ue)
-        e = con.beam_R[:, 0]
-        kg = con.beam_axial[:, None] * gaps                         # (b, nc)
-        fg[:, 0:3] += e[:, :, None] * kg[:, None, :]
-        fg[:, 6:9] -= e[:, :, None] * kg[:, None, :]
-        T = np.stack([np.kron(np.eye(4), R) for R in con.beam_R]) if len(con.beam_R) else np.zeros((0, 12, 12))
-        return fg, np.einsum("bij,bjc->bic", T, fg)
+        return beam_end_forces(self.con, U, gaps)
 
-    def rigid_motions(self, origin=(0.0, 0.0, 0.0)) -> np.ndarray:
-        """(nr, 6) unit translations x y z and rotations rx ry rz about `origin` in the reduced unknowns: the mesh DOFs
-        move rigidly, the displacement extra node of a pair at p moves like a mesh point at p, the rotation extra node
-        carries the rotation. T r = the rigid motion of every free and dependent mesh DOF (constrained DOFs: 0)."""
+    def extended_rigid(self, origin=(0.0, 0.0, 0.0)) -> np.ndarray:
+        """(n_dof, 6) unit translations x y z and rotations rx ry rz about `origin` of every extended DOF (not reduced): the mesh
+        DOFs and the displacement extra node of a pair move rigidly, the rotation extra node of a pair carries the rotation."""
         R = rigid_motions(np.vstack([self.con_nodes, self.con.extra_xyz]) - np.asarray(origin, float)).reshape(-1, 3, 6)
         rot = self.con.n_mesh + 1 + 2 * np.arange(self.con.n_extra // 2)
         R[rot] = 0.0
         R[rot, :, 3:] = np.eye(3)
-        R = R.reshape(-1, 6)
+        return R.reshape(-1, 6)
+
+    def rigid_motions(self, origin=(0.0, 0.0, 0.0)) -> np.ndarray:
+        """(nr, 6) `extended_rigid` in the reduced unknowns: T r = the rigid motion of every free and dependent mesh DOF
+        (constrained DOFs: 0)."""
+        R = self.extended_rigid(origin)
         out = np.zeros((self.nr, 6))
         keep = self.free >= 0
         out[self.free[keep]] = R[keep]
@@ -435,20 +443,10 @@ class System:
         """Data of T^T A T on the reduced pattern for a symmetric A of the mesh DOFs given by its upper CSR of ALL
         3 n_mesh DOFs (`all_dof_pattern`); the extra DOFs get nothing (beam blocks: `add_beams`)."""
         n3 = 3 * self.con.n_mesh
-        U = sp.csr_matrix((data0, idx0, ptr0), shape=(n3, n3))
-        A = (U + U.T - sp.diags(U.diagonal())).tocsr()
-        P = sp.triu((self.M.T @ A @ self.M).tocsr()).tocsr()
-        P.sum_duplicates()
-        P.sort_indices()
-        nr = np.int64(self.nr)
-        key = np.repeat(np.arange(nr, dtype=np.int64), np.diff(P.indptr)) * nr + P.indices
-        pkey = np.repeat(np.arange(nr, dtype=np.int64), np.diff(self.indptr)) * nr + self.indices
-        pos = np.searchsorted(pkey, key)
-        if len(key) and (pos.max() >= len(pkey) or not np.array_equal(pkey[pos], key)):
-            raise ConstraintError("the reduced matrix has an entry outside the pattern of T^T K T")
-        out = np.zeros(len(self.indices))
-        out[pos] = P.data
-        return out
+        try:
+            return insert_upper(self.indptr, self.indices, self.M.T @ full_csr(n3, ptr0, idx0, data0) @ self.M, "reduced")
+        except BlockError:
+            raise ConstraintError("the reduced matrix has an entry outside the pattern of T^T K T") from None
 
     def add_beams(self, blocks: np.ndarray, data: np.ndarray, scale: np.ndarray | None = None) -> None:
         """data += the beam blocks (b, 12, 12) (times `scale` (b,), e.g. the axial forces for K_G) on their extra DOFs."""

@@ -31,6 +31,10 @@ FEATURE_KINDS = ("support", "load", "connection", "probe")
 GROUP_HINT = {"materials": "material", "selections": "selection", "coordinate_systems": "csys", "meshes": "mesh", "analyses": "analysis", "supports": "support",
               "loads": "load", "connections": "connection", "probes": "probe"}
 ERRORS = (CommandError, SchemaError, ValueError, KeyError, IndexError)
+# the named items with a page of their own: kind -> (model, noun, project list, command); Project.<kind>(name) reads one
+NAMED = {"selection": (Selection, "selection", "selections", "add_selection"),
+         "csys": (CoordinateSystem, "coordinate system", "coordinate_systems", "add_coordinate_system")}
+CSYS_INFO = "Origin, z axis and x axis (made normal to z). Cylindrical: r, theta, z about the z axis."
 
 
 def _features(project: dict, kind: str, key: tuple) -> list:
@@ -258,10 +262,6 @@ class Inspector(QWidget):
         except ERRORS as e:
             self.clear(f"{kind}: {e}")
 
-    def set_picked_faces(self, faces: list[int]) -> bool:
-        """Put face numbers picked in the viewer into the `faces` field of the open selection form; False when none is open."""
-        return self.set_picked(faces=faces)
-
     def set_picked(self, **items: list[int]) -> bool:
         """Put what was picked in the viewer (faces=, edges=, points=: geometry numbers) into those fields of the open
         selection form; False when none is open."""
@@ -366,60 +366,39 @@ class Inspector(QWidget):
             return "add", "material", name
         self._set_page(build(), "New material", "", apply)
 
-    def _selection_page(self, name: str | None, initial: dict | None) -> None:
+    def _named_page(self, kind: str, name: str | None, initial: dict | None, title: str, info: str) -> None:
+        """The page of a selection or a coordinate system (`NAMED`): a new one (name None) or an existing one (name fixed)."""
+        cls, noun, group, command = NAMED[kind]
         adding = name is None
 
         def build():
-            init = {"name": ""} if adding else dump(self.session.project_data().selection(name))
+            init = {"name": ""} if adding else dump(getattr(self.session.project_data(), kind)(name))
             init.update(initial or {})
-            return SchemaForm(describe(Selection), initial=init, context=self.context(), disabled=() if adding else ("name",),
-                              validator=lambda v: load(Selection, v, "selection"))
+            return SchemaForm(describe(cls), initial=init, context=self.context(), disabled=() if adding else ("name",),
+                              validator=lambda v: load(cls, v, noun))
 
         def apply():
             v = self.form.values()
             nm = v.pop("name")
             if not nm:
                 raise ValueError("name: a name is required")
-            if adding and any(s.name == nm for s in self.session.project_data().selections):
-                raise ValueError(f"name: the selection {nm!r} exists (it would be replaced)")
-            self.session.run("add_selection", name=nm, **v)
-            return ("add" if adding else "update"), "selection", nm
-        self._set_page(build(), "New selection" if adding else i18n.tr("Selection {name}", name=name),
-                       "Faces, parts, a plane or a box; every given rule must hold." if adding else "Rename it from the context menu of the tree.",
-                       apply)
+            if adding and any(x.name == nm for x in getattr(self.session.project_data(), group)):
+                raise ValueError(f"name: the {noun} {nm!r} exists (it would be replaced)")
+            self.session.run(command, name=nm, **v)
+            return ("add" if adding else "update"), kind, nm
+        self._set_page(build(), title, info, apply)
 
     def _edit_selection(self, kind: str, key: Any) -> None:
-        self._selection_page(key, None)
-
-    def _csys_page(self, name: str | None, initial: dict | None) -> None:
-        adding = name is None
-
-        def build():
-            init = {"name": ""} if adding else dump(self.session.project_data().csys(name))
-            init.update(initial or {})
-            return SchemaForm(describe(CoordinateSystem), initial=init, context=self.context(), disabled=() if adding else ("name",),
-                              validator=lambda v: load(CoordinateSystem, v, "coordinate system"))
-
-        def apply():
-            v = self.form.values()
-            nm = v.pop("name")
-            if not nm:
-                raise ValueError("name: a name is required")
-            if adding and any(c.name == nm for c in self.session.project_data().coordinate_systems):
-                raise ValueError(f"name: the coordinate system {nm!r} exists (it would be replaced)")
-            self.session.run("add_coordinate_system", name=nm, **v)
-            return ("add" if adding else "update"), "csys", nm
-        self._set_page(build(), "New coordinate system" if adding else i18n.tr("Coordinate system {name}", name=name),
-                       "Origin, z axis and x axis (made normal to z). Cylindrical: r, theta, z about the z axis.", apply)
-
-    def _edit_csys(self, kind: str, key: Any) -> None:
-        self._csys_page(key, None)
-
-    def _new_csys(self, kind: str, key: Any, initial: dict | None) -> None:
-        self._csys_page(None, initial)
+        self._named_page("selection", key, None, i18n.tr("Selection {name}", name=key), "Rename it from the context menu of the tree.")
 
     def _new_selection(self, kind: str, key: Any, initial: dict | None) -> None:
-        self._selection_page(None, initial)
+        self._named_page("selection", None, initial, "New selection", "Faces, parts, a plane or a box; every given rule must hold.")
+
+    def _edit_csys(self, kind: str, key: Any) -> None:
+        self._named_page("csys", key, None, i18n.tr("Coordinate system {name}", name=key), CSYS_INFO)
+
+    def _new_csys(self, kind: str, key: Any, initial: dict | None) -> None:
+        self._named_page("csys", None, initial, "New coordinate system", CSYS_INFO)
 
     def _mesh_page(self, name: str | None, initial: dict | None) -> None:
         adding = name is None

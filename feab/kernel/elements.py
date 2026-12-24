@@ -58,17 +58,17 @@ TET_EXTRAP = np.ascontiguousarray(np.linalg.inv(_L))                            
 TET_EDGES = np.array([[0, 1], [1, 2], [2, 0], [0, 3], [1, 3], [2, 3]])          # mid-side nodes 4..9
 
 
-def tri6_N(r: float, s: float) -> np.ndarray:
+def tri6_N(r, s) -> np.ndarray:
+    """(..., 6) shape functions at the points (r, s) (scalars or arrays of one shape)."""
     u = 1 - r - s
-    return np.array([u * (2 * u - 1), r * (2 * r - 1), s * (2 * s - 1), 4 * u * r, 4 * r * s, 4 * s * u])
+    return np.stack([u * (2 * u - 1), r * (2 * r - 1), s * (2 * s - 1), 4 * u * r, 4 * r * s, 4 * s * u], axis=-1)
 
 
-def tri6_dN(r: float, s: float) -> np.ndarray:
+def tri6_dN(r, s) -> np.ndarray:
+    """(..., 2, 6): derivatives by r, s."""
     u = 1 - r - s
-    return np.array([
-        [-(4 * u - 1), 4 * r - 1, 0, 4 * (u - r), 4 * s, -4 * s],
-        [-(4 * u - 1), 0, 4 * s - 1, -4 * r, 4 * r, 4 * (u - s)],
-    ])
+    return np.stack([np.stack([-(4 * u - 1), 4 * r - 1, 0 * r, 4 * (u - r), 4 * s, -4 * s], axis=-1),
+                     np.stack([-(4 * u - 1), 0 * r, 4 * s - 1, -4 * r, 4 * r, 4 * (u - s)], axis=-1)], axis=-2)
 
 
 _a1, _w1 = 0.445948490915965, 0.223381589678011
@@ -123,14 +123,17 @@ def rotate_C(C_local: np.ndarray, R: np.ndarray) -> np.ndarray:
     return 0.5 * (C + C.T)
 
 
-def iso_C(E: float, nu: float) -> np.ndarray:
-    """Isotropic elasticity (6, 6), Voigt xx yy zz xy xz yz, engineering shear."""
+def iso_C(E, nu) -> np.ndarray:
+    """Isotropic elasticity, Voigt xx yy zz xy xz yz, engineering shear: (6, 6) of scalars E, nu, (m, 6, 6) of arrays (m,)
+    (E and nu of the same shape)."""
+    E, nu = np.asarray(E, float), np.asarray(nu, float)
     lam = E * nu / ((1 + nu) * (1 - 2 * nu))
     mu = E / (2 * (1 + nu))
-    C = np.zeros((6, 6))
-    C[:3, :3] = lam
-    C[range(3), range(3)] += 2 * mu
-    C[range(3, 6), range(3, 6)] = mu
+    C = np.zeros(E.shape + (6, 6))
+    C[..., :3, :3] = lam[..., None, None]
+    for i in range(3):
+        C[..., i, i] += 2 * mu
+        C[..., i + 3, i + 3] = mu
     return C
 
 
@@ -142,7 +145,6 @@ HEX20_XI = np.array([[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1
                      [0, -1, -1], [1, 0, -1], [0, 1, -1], [-1, 0, -1], [0, -1, 1], [1, 0, 1], [0, 1, 1], [-1, 0, 1],
                      [-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], float)
 QUAD8_XI = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [1, 0], [0, 1], [-1, 0]], float)
-WEDGE15_TRI = np.array([[0, 1, 2], [3, 4, 5]])            # corner of the triangle (L, r, s) and level (-1, +1) of every corner
 WEDGE15_EDGES = np.array([[0, 1], [1, 2], [2, 0], [3, 4], [4, 5], [5, 3], [0, 3], [1, 4], [2, 5]])     # mid-side nodes 6..14
 
 

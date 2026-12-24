@@ -7,7 +7,7 @@ position, never split at spaces. The width of the node number follows from the l
 
 The .frd is not read as a whole: `FrdFile` maps it, finds the result blocks by their headers and parses only the blocks
 asked for (`read_frd`, `blocks` and the nonlinear / dynamic readers use it), straight from the bytes when the value lines
-are uniform (LF or CRLF line ends, as ccx writes them on Windows), else through the text route of `parse_frd`.
+are uniform (LF or CRLF line ends, as ccx writes them on Windows), else through the text route (`_values_of_text`).
 
 .dat: *NODE PRINT writes blocks ' displacements (vx,vy,vz) for set NALL and time ...' / ' forces (fx,fy,fz) ...'
 with 7 significant digits (better than the .frd); the eigenvalue table of *FREQUENCY lists the mode number, the
@@ -143,19 +143,6 @@ def uniform_lines(body: str) -> np.ndarray | None:
     return raw if (raw[:, k] == 10).all() else None
 
 
-def _fast_values(body: str, nval: int) -> tuple[np.ndarray, np.ndarray] | None:
-    """The values of a result block of ' -1' lines only (<= 6 components) in one piece, or None for anything else."""
-    raw = uniform_lines(body)
-    if raw is None or body.count("\n -1") != len(raw) - 1 or not body.startswith(" -1"):
-        return None
-    L = raw.shape[1] - 1
-    n1 = min(nval, 6)
-    wid = L - 3 - W * n1
-    if wid < 1 or n1 < nval:
-        return None
-    return _integers(raw[:, 3:3 + wid]), _columns(raw, 3 + wid, n1)
-
-
 _BLOCK = re.compile(r"^ *(2C|3C|100C)", re.M)
 
 
@@ -163,66 +150,39 @@ def read_text(path: str | Path) -> str:
     return Path(path).read_text(encoding="latin-1")
 
 
+def _spans(data, rx, nl, end):
+    """(header match, end of its line, start and end of the body) of every block of `data` (str, bytes or mmap); the body =
+    the lines between the header and the `end` (' -3') line that ends the block (without it)."""
+    n, pos = len(data), 0
+    while (m := rx.search(data, pos)) is not None:
+        eol = data.find(nl, m.end())
+        eol = n if eol < 0 else eol
+        b0 = min(eol + 1, n)
+        k = b0 - 1 if data[b0:b0 + 3] == end else data.find(nl + end, b0)     # the newline before the end line
+        b1 = n if k < 0 else k + 1
+        e = data.find(nl, b1)
+        pos = n if e < 0 else e + 1
+        yield m, eol, b0, b1
+
+
 def iter_blocks(txt: str):
     """(kind, header line, body) of every node ('2C'), element ('3C') and result ('100C') block of the text of an .frd;
     the body = the lines between the header and the ' -3' line that ends the block (without it)."""
-    n, pos = len(txt), 0
-    while True:
-        m = _BLOCK.search(txt, pos)
-        if m is None:
-            return
-        eol = txt.find("\n", m.end())
-        if eol < 0:
-            eol = n
-        b0 = min(eol + 1, n)
-        if txt.startswith(" -3", b0):
-            b1 = b0
-        else:
-            k = txt.find("\n -3", b0)
-            b1 = n if k < 0 else k + 1
-        e = txt.find("\n", b1)
-        pos = n if e < 0 else e + 1
+    for m, eol, b0, b1 in _spans(txt, _BLOCK, "\n", " -3"):
         yield m.group(1), txt[m.start():eol], txt[b0:b1]
 
 
 def parse_frd(txt: str, names=None, label: str = "") -> list[Block]:
     """The nodal result blocks of the text of an ASCII .frd in file order (only those named in `names` when it is given)."""
-    out: list[Block] = []
-    for kind, ln, body in iter_blocks(txt):
-        if kind != "100C":
-            continue
-        try:
-            time = float(ln[12:24])
-        except ValueError:
-            time = 0.0
-        try:
-            numstp = int(ln[58:63])
-        except ValueError:
-            numstp = 0
-        p, end = 0, len(body)
-        k = body.find("\n")
-        head = body[:k if k >= 0 else None].split()
-        if not head or head[0] != "-4":
-            raise ValueError(f"{label}: no ' -4' line after a result header")
-        name, ncomp = head[1], int(head[2])
-        p = end if k < 0 else k + 1
-        comps = []
-        while body.startswith(" -5", p):
-            k = body.find("\n", p)
-            comps.append(body[p:k if k >= 0 else None].split()[1])
-            p = end if k < 0 else k + 1
-        if names is not None and name not in names:
-            continue
-        comps, ids, vals = _values_of_text(body[p:], comps, ncomp)
-        out.append(Block(name, comps, numstp, time, ids, vals))
-    return out
+    data = txt.encode("latin-1")
+    return [_read_block(data, r) for r in _scan(data, label) if names is None or r.name in names]
 
 
 def _values_of_text(rest: str, comps: list[str], ncomp: int) -> tuple[list[str], np.ndarray, np.ndarray]:
     """Components, node ids and values of the value lines `rest` of a result block (text with LF line ends); `comps` = the
     components of the ' -5' lines before them (extended in place by ' -5' lines among the values)."""
     nval = sum(1 for c in comps if c != "ALL") or ncomp
-    fast = _fast_values(rest, nval) if "\n -5" not in rest else None
+    fast = _fast_values_b(rest.encode("latin-1"), nval) if "\n -5" not in rest else None
     if fast is None:
         data = []
         for line in rest.splitlines():
@@ -266,22 +226,8 @@ def _line(data, a: int, b: int) -> bytes:
 def _scan(data, label: str) -> list[BlockRef]:
     """The result blocks of the bytes of an .frd, block by block as `iter_blocks` (the value lines are skipped by a find;
     only the header, ' -4' and ' -5' lines are decoded)."""
-    out, n, pos = [], len(data), 0
-    while True:
-        m = _BLOCK_B.search(data, pos)
-        if m is None:
-            return out
-        eol = data.find(b"\n", m.end())
-        if eol < 0:
-            eol = n
-        b0 = min(eol + 1, n)
-        if data[b0:b0 + 3] == b" -3":
-            b1 = b0
-        else:
-            k = data.find(b"\n -3", b0)
-            b1 = n if k < 0 else k + 1
-        e = data.find(b"\n", b1)
-        pos = n if e < 0 else e + 1
+    out = []
+    for m, eol, b0, b1 in _spans(data, _BLOCK_B, b"\n", b" -3"):
         if m.group(1) != b"100C":
             continue
         ln = _line(data, m.start(), eol).decode("latin-1")
@@ -305,11 +251,12 @@ def _scan(data, label: str) -> list[BlockRef]:
             comps.append(_line(data, p, b1 if k < 0 else k).split()[1].decode("latin-1"))
             p = b1 if k < 0 else k + 1
         out.append(BlockRef(name, comps, ncomp, numstp, time, p, b1))
+    return out
 
 
 def _fast_values_b(rest: bytes, nval: int) -> tuple[np.ndarray, np.ndarray] | None:
-    """`_fast_values` of the bytes of the value lines: one length, all ending in LF or all in CRLF (read in place, the
-    line ends left out of the columns), else None."""
+    """The values of a result block of ' -1' lines only (<= 6 components) in one piece: one line length, all ending in LF
+    or all in CRLF (read in place, the line ends left out of the columns), else None."""
     k = rest.find(b"\n")
     if k < 0 or not rest.startswith(b" -1"):
         return None
@@ -325,6 +272,18 @@ def _fast_values_b(rest: bytes, nval: int) -> tuple[np.ndarray, np.ndarray] | No
     if wid < 1 or n1 < nval:
         return None
     return _integers(raw[:, 3:3 + wid]), _columns(raw, 3 + wid, n1)
+
+
+def _read_block(data, ref: BlockRef) -> Block:
+    """The values of one located block of `data` (bytes or the mmap; a copy of its bytes only)."""
+    rest = data[ref.values:ref.end]
+    nval = sum(1 for c in ref.components if c != "ALL") or ref.ncomp
+    fast = _fast_values_b(rest, nval) if b"\n -5" not in rest else None
+    if fast is not None:
+        return Block(ref.name, ref.components[:nval], ref.numstp, ref.time, *fast)
+    txt = rest.decode("latin-1").replace("\r\n", "\n").replace("\r", "\n")   # as a text-mode read
+    comps, ids, vals = _values_of_text(txt, list(ref.components), ref.ncomp)
+    return Block(ref.name, comps, ref.numstp, ref.time, ids, vals)
 
 
 class FrdFile:
@@ -362,14 +321,7 @@ class FrdFile:
 
     def read(self, ref: BlockRef) -> Block:
         """The values of one block (a copy of its bytes only)."""
-        rest = self._data[ref.values:ref.end]
-        nval = sum(1 for c in ref.components if c != "ALL") or ref.ncomp
-        fast = _fast_values_b(rest, nval) if b"\n -5" not in rest else None
-        if fast is not None:
-            return Block(ref.name, ref.components[:nval], ref.numstp, ref.time, *fast)
-        txt = rest.decode("latin-1").replace("\r\n", "\n").replace("\r", "\n")   # as a text-mode read
-        comps, ids, vals = _values_of_text(txt, list(ref.components), ref.ncomp)
-        return Block(ref.name, comps, ref.numstp, ref.time, ids, vals)
+        return _read_block(self._data, ref)
 
 
 def read_nodes(path: str | Path) -> tuple[np.ndarray, np.ndarray]:

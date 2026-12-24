@@ -133,16 +133,9 @@ class Space:
             self._T = (T, c)
         return self._T
 
-    def extended_rigid(self, origin=(0.0, 0.0, 0.0)) -> np.ndarray:
-        """(n_dof, 6) unit translations and rotations about `origin` of every extended DOF (not reduced): the mesh nodes and
-        the displacement node of every pair move rigidly, the rotation node of a pair carries the rotation."""
-        X = self.dm.nodes if self.sysm is None else np.vstack([self.dm.nodes, self.sysm.con.extra_xyz])
-        R = cs.rigid_motions(X - np.asarray(origin, float)).reshape(-1, 3, 6)
-        if self.sysm is not None:
-            rot = len(self.dm.nodes) + 1 + 2 * np.arange(self.sysm.con.n_extra // 2)
-            R[rot] = 0.0
-            R[rot, :, 3:] = np.eye(3)
-        return R.reshape(-1, 6)
+    def extended_rigid(self) -> np.ndarray:
+        """(n_dof, 6) unit translations and rotations about the origin of every extended DOF (not reduced): `System.extended_rigid`."""
+        return cs.rigid_motions(np.asarray(self.dm.nodes, float)) if self.sysm is None else self.sysm.extended_rigid()
 
     def block_forces(self, U: np.ndarray, labels=None) -> np.ndarray:
         """Forces A u (n_dof, m) of the stiffness blocks (of the label indices `labels`, None = all) for the displacements
@@ -308,14 +301,9 @@ class Space:
             T, _ = self.block_map()
             ML = (ML + T.T @ Bl @ T).tocsr()
         con = s.con
-        if len(con.beam_dofs):
-            r, c, v = [], [], []
-            for d, Mb in zip(con.beam_dofs, con.beam_m):
-                idx = s.free[d]
-                r.append(np.repeat(idx, 12))
-                c.append(np.tile(idx, 12))
-                v.append(Mb.ravel())
-            ML = (ML + sp.csr_matrix((np.concatenate(v), (np.concatenate(r), np.concatenate(c))), shape=ML.shape)).tocsr()
+        if len(con.beam_dofs):                                # the bolt beam mass blocks
+            from feab.analyses._mixed import _coo
+            ML = (ML + _coo(np.asarray(con.beam_m), s.free[np.asarray(con.beam_dofs)], ML.shape[0])).tocsr()
         ML.sum_duplicates()
         off = ML - sp.diags(ML.diagonal())
         off.eliminate_zeros()

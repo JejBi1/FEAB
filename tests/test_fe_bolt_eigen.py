@@ -23,16 +23,9 @@ from feab.mesh.worker import orient
 from feab.model import Analysis, Box, LoadCase, Project, Selection, load_feature
 from feab_plugins.bolt import STEEL_DENSITY, beam_mass_and_kg
 from tests.helpers import box_mesh
-from tests.test_fe_bolt import bolted_project, dense_K, dense_T, two_plates
+from tests.test_fe_bolt import bolted_project, dense_K, dense_T, two_plates, upper_to_dense
 
 E, NU, RHO = 210000.0, 0.3, 7.85e-9
-
-
-def upper_to_dense(n, indptr, indices, data):
-    A = np.zeros((n, n))
-    for r in range(n):
-        A[r, indices[indptr[r]:indptr[r + 1]]] = data[indptr[r]:indptr[r + 1]]
-    return A + np.triu(A, 1).T
 
 
 def mesh_matrix(m, data_fn):

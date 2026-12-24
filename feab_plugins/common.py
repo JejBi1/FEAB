@@ -1,5 +1,5 @@
-"""Helpers that several plugins share (no feature is registered here): the load-time curve of the time integrations, the
-lookup of a coordinate system, the axis of cylindrical faces and a prescribed displacement in a coordinate system."""
+"""Helpers that several plugins share (no feature is registered here): the load-time curve of the time integrations, the lookup of a
+coordinate system, the axis of cylindrical faces, a prescribed displacement in a coordinate system and nodes that follow tri6 faces."""
 from __future__ import annotations
 
 import dataclasses as dc
@@ -102,3 +102,18 @@ def displacement_in_csys(ctx: Context, selection: str, csys: str, values) -> Non
                                       "(no radial or tangential direction there)")
     comps = [i for i, v in enumerate(values) if v is not None]
     ctx.fix_local(selection, nodes, A, comps, [values[i] for i in comps])
+
+
+def follow_faces(ctx: Context, nodes, masters, N, R: np.ndarray, what: str) -> int:
+    """Constraint equations u = R sum N_i u_i of every DOF of `nodes` on the tri6 faces `masters` (shape function values N, rotation R);
+    a DOF held by a support (consistent when the support repeats) or already dependent is skipped. -> the number of skipped DOFs."""
+    b, skipped = ctx.constraint_builder(), 0
+    for n, m6, w in zip(nodes, masters, N):
+        for i in range(3):
+            d = 3 * int(n) + i
+            if ctx.fixed[d] or b.is_dependent(d):
+                skipped += 1
+                continue
+            b.equation(d, [(3 * int(m) + j, float(R[i, j] * wk)) for m, wk in zip(m6, w) for j in range(3)
+                           if abs(R[i, j] * wk) > 1e-14], 0.0, what)
+    return skipped

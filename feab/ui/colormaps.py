@@ -20,7 +20,6 @@ import numpy as np
 COLORMAPS = ("rainbow", "jet", "turbo", "viridis", "coolwarm", "grey")
 DEFAULT_BANDS = 12                 # colour bands of a new view (0 = smooth): the band edges are the legend labels
 DEFAULT = "rainbow"
-DIVERGING = frozenset({"coolwarm"})       # maps meant for a range symmetric about 0
 
 _JET = [(0.0, (0.0, 0.0, 0.5)), (0.125, (0.0, 0.0, 1.0)), (0.375, (0.0, 1.0, 1.0)), (0.625, (1.0, 1.0, 0.0)),
         (0.875, (1.0, 0.0, 0.0)), (1.0, (0.5, 0.0, 0.0))]

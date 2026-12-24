@@ -32,8 +32,8 @@ MPC_SID = 2
 MODE_TOL = 1e-12
 
 
-class ExtrasError(ValueError):
-    pass
+class BdfError(ValueError):
+    """The model has something the bulk data file cannot express (yet)."""
 
 
 @dc.dataclass
@@ -43,9 +43,6 @@ class Layout:
     con: Constraints | None
     K: BlockSet | None
     M: BlockSet | None
-    ground: int = 0                         # grounded GRID of the springs (0 = none)
-    next_grid: int = 0
-    next_eid: int = 0
 
     def grid_of(self, d) -> tuple[int, int]:
         """(GRID id, component 1..6) of an extended DOF."""
@@ -64,8 +61,8 @@ def layout(dm: DiscreteModel) -> Layout | None:
     if con is None and K is None and M is None:
         return None
     if con is not None and np.any(con.c != 0.0):
-        raise ExtrasError("a constraint equation with an offset (a non-zero prescribed value through a rigid face or a "
-                          "support in local axes) is not written to the bulk data file")
+        raise BdfError("a constraint equation with an offset (a non-zero prescribed value through a rigid face or a "
+                       "support in local axes) is not written to the bulk data file")
     pairs = 0 if con is None else con.n_extra // 2
     return Layout(n, pairs, con, K, M)
 
@@ -96,7 +93,7 @@ def _mpc_fields(sid: int, terms: list[tuple[int, int, float]]) -> list:
     for i, (g, c, a) in enumerate(terms):
         if i and i % 2 == 0:
             out += [None, None]                          # end of a row (field 8), the next row starts with a blank
-        out += [g, c, float(a)]
+        out += [g, c, a]
     return out
 
 
@@ -121,32 +118,27 @@ def _dependent_mpcs(c, lo: Layout, con) -> int:
     cuts = np.r_[0, np.nonzero(np.diff(cnt))[0] + 1, m]
     for a, b in zip(cuts[:-1].tolist(), cuts[1:].tolist()):    # equations a..b-1 with t terms each
         t, s = int(cnt[a]), start[a:b]
-        cols = [MPC_SID]
-        for p in range(t):
-            if p and p % 2 == 0:
-                cols += [None, None]
-            cols += [grid[s + p], comp[s + p], coef[s + p]]
-        c.many("MPC", cols, large=True)
+        c.many("MPC", _mpc_fields(MPC_SID, [(grid[s + p], comp[s + p], coef[s + p]) for p in range(t)]), large=True)
     return m
 
 
-def write(c, dm: DiscreteModel, lo: Layout, sol: str, n_elements: int, case_names: list[str], load_sid: dict) -> dict:
+def write(c, dm: DiscreteModel, lo: Layout, sol: str, load_sid: dict) -> dict:
     """Add the cards of the extras to the card writer `c` (`bdf._Cards`); returns counts."""
     con = lo.con
     nodes = dm.nodes
     if con is not None:
         if "con_th_dof" in dm.arrays or np.any(dm.arrays.get("con_beam_gth", 0.0)):
-            raise ExtrasError("the thermal expansion of rigid faces and FE bolts is not written to the bulk data file")
+            raise BdfError("the thermal expansion of rigid faces and FE bolts is not written to the bulk data file")
         for p in range(lo.pairs):
             x, y, z = con.extra_xyz[2 * p]
             c.large("GRID", [lo.n + p + 1, None, float(x), float(y), float(z)])
     gid = lo.n + lo.pairs + 1
     k_blocks, m_blocks = _blocks(lo, "K", sol), _blocks(lo, "M", sol)
     if k_blocks:
-        lo.ground = gid
+        ground = gid                                     # the grounded GRID of the springs
         c.large("GRID", [gid, None, 0.0, 0.0, 0.0, None, "123456"])
         gid += 1
-    eid = n_elements + 1
+    eid = len(dm.tets) + 1
     mpc = 0
     if con is not None:
         mpc = _dependent_mpcs(c, lo, con)
@@ -156,14 +148,14 @@ def write(c, dm: DiscreteModel, lo: Layout, sol: str, n_elements: int, case_name
             try:
                 modes = eigen_modes(A, MODE_TOL)
             except BlockError as e:
-                raise ExtrasError(str(e)) from None
+                raise BdfError(str(e)) from None
             for lam, ph in modes:
                 c.large("GRID", [gid, None, *(float(v) for v in nodes[0]), None, "23456"])
                 nz = np.abs(ph) > 1e-14
                 c.large("MPC", _mpc_fields(MPC_SID, [(gid, 1, 1.0)] + [(*lo.grid_of(d), -float(a)) for d, a in zip(dofs[nz], ph[nz])]))
                 mpc += 1
                 if kind == "K":
-                    c.large("CELAS2", [eid, lam, gid, 1, lo.ground, 1])
+                    c.large("CELAS2", [eid, lam, gid, 1, ground, 1])
                     springs += 1
                 else:
                     c.large("CONM2", [eid, gid, 0, lam])
@@ -178,8 +170,7 @@ def write(c, dm: DiscreteModel, lo: Layout, sol: str, n_elements: int, case_name
     inertia = 0
     acc = dm.arrays.get("con_accel")
     if sol == "static" and acc is not None:
-        inertia = _inertia(c, dm, lo, np.asarray(acc, float).reshape(3, -1), case_names, load_sid)
-    lo.next_grid, lo.next_eid = gid, eid
+        inertia = _inertia(c, dm, lo, np.asarray(acc, float).reshape(3, -1), load_sid)
     return {"extra_grids": lo.pairs, "mpc": mpc, "mode_springs": springs, "mode_masses": masses, "held_dofs": int(len(held)),
             "inertia_cards": inertia, "mpc_sid": MPC_SID if mpc else None}
 
@@ -195,34 +186,25 @@ def inertia_forces(dm: DiscreteModel, lo: Layout, a3) -> np.ndarray:
     nodes not. The mesh part of the blocks is included (the caller drops it when the FEAB loads hold it)."""
     nd = extended_size(lo)
     n3 = 3 * lo.n
-    blocks = []
-    if lo.con is not None:
-        blocks += [(d, A) for d, A in zip(lo.con.beam_dofs, lo.con.beam_m) if np.any(A)]
-    if lo.M is not None:
-        for b in range(len(lo.M)):
-            d = lo.M.dof[lo.M.ptr[b]:lo.M.ptr[b + 1]]
-            blocks.append((d, lo.M.val[lo.M.vptr[b]:lo.M.vptr[b + 1]].reshape(len(d), len(d))))
     trans = np.zeros(nd, bool)
     trans[:n3] = True
     ex = np.arange(n3, nd)
     trans[ex[((ex // 3 - lo.n) % 2) == 0]] = True
     a = np.where(trans, np.tile(np.asarray(a3, float), nd // 3), 0.0)
     f = np.zeros(nd)
-    for d, A in blocks:
+    for d, A in _blocks(lo, "M", "modal"):                      # every mass block
         np.add.at(f, d, A @ a[d])
     return f
 
 
-def write_vector(c, sid: int, f: np.ndarray, n_mesh: int, lo: Layout | None, scale: float = 1.0) -> int:
+def write_vector(c, sid: int, f: np.ndarray, n_mesh: int, scale: float = 1.0) -> int:
     """FORCE (mesh nodes; components 1-3 of an extra GRID) and MOMENT (components 4-6 of an extra GRID) cards of the set
-    `sid` for the extended force vector f x scale; returns the number of cards."""
-    count = 0
+    `sid` for the extended force vector f x scale (3 values per mesh node, then 6 per extra GRID); returns the number of
+    cards."""
     F3 = f[:3 * n_mesh].reshape(n_mesh, 3) * scale
     nz = np.nonzero(np.abs(F3).sum(axis=1) > 0)[0]
     c.many("FORCE", [sid, nz + 1, None, 1.0, *F3[nz].T], large=True)
-    count += len(nz)
-    if lo is None or len(f) == 3 * n_mesh:
-        return count
+    count = len(nz)
     for x in range((len(f) - 3 * n_mesh) // 6):
         v = f[3 * (n_mesh + 2 * x):3 * (n_mesh + 2 * x) + 6] * scale
         g = n_mesh + x + 1
@@ -235,7 +217,7 @@ def write_vector(c, sid: int, f: np.ndarray, n_mesh: int, lo: Layout | None, sca
     return count
 
 
-def _inertia(c, dm, lo: Layout, acc: np.ndarray, case_names, load_sid) -> int:
+def _inertia(c, dm, lo: Layout, acc: np.ndarray, load_sid) -> int:
     """FORCE / MOMENT of the masses on the extra DOFs under the uniform acceleration of every case."""
     count = 0
     for k in range(acc.shape[1]):
@@ -243,5 +225,5 @@ def _inertia(c, dm, lo: Layout, acc: np.ndarray, case_names, load_sid) -> int:
             continue
         f = inertia_forces(dm, lo, acc[:, k])
         f[:3 * lo.n] = 0.0                                      # the mesh part is in the FEAB loads already
-        count += write_vector(c, load_sid[k], f, lo.n, lo)
+        count += write_vector(c, load_sid[k], f, lo.n)
     return count

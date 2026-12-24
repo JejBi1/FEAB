@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import numpy as np
 
-PROPS = ("E", "nu", "alpha", "k", "cp", "Re", "Rm")
 MEAN_W10 = np.array([-0.05] * 4 + [0.2] * 6)       # volume mean of a straight tet10 field from its 10 nodal values
 
 
@@ -73,22 +72,11 @@ def element_mean(tets: np.ndarray, T: np.ndarray) -> np.ndarray:
     return np.einsum("mi...,i->m...", T[tets], MEAN_W10)
 
 
-def iso_C(E: np.ndarray, nu: np.ndarray) -> np.ndarray:
-    """(m, 6, 6) isotropic elasticity (Voigt xx yy zz xy xz yz, engineering shear) of the moduli E (m,) and ratios nu (m,)."""
-    lam = E * nu / ((1 + nu) * (1 - 2 * nu))
-    mu = E / (2 * (1 + nu))
-    C = np.zeros((len(E), 6, 6))
-    C[:, :3, :3] = lam[:, None, None]
-    for i in range(3):
-        C[:, i, i] += 2 * mu
-        C[:, i + 3, i + 3] = mu
-    return C
-
-
 def element_elasticity(Ctab: np.ndarray, mat_of: np.ndarray, alpha: np.ndarray, tables: list, consts: list[dict], Te: np.ndarray):
     """Per element (Ctab_e (m, 6, 6), alpha_e (m,)) at the element temperatures Te (m,): the elasticity from E(T), nu(T)
     of an isotropic material with a table (an orthotropic one keeps its Ctab: its table gives no E, nu), the secant
     alpha(T); the elements of a material without a table keep its constants."""
+    from feab.kernel.elements import iso_C
     C = Ctab[mat_of].copy()
     a = np.asarray(alpha, float)[mat_of].copy()
     for mi, tab in enumerate(tables):

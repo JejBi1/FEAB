@@ -49,15 +49,12 @@ def test_winkler_closed_forms():
     c = cb(shapes.tube_rings(50, 5), R=60)
     S = 2 * pi * ((60 - sqrt(60 ** 2 - 25 ** 2)) - (60 - sqrt(60 ** 2 - 20 ** 2)))
     assert rel(c.r_n, pi * (25 ** 2 - 20 ** 2) / S) < 1e-12
-    # I of the section = the table of strips = polygon
+    # I of the section = polygon
     ci = cb(shapes.i_rings(80, 30, 6, 8, b2=50, tf2=10), r_inner=30)
-    ct = cb([an.width_table([(0, 10, 50, 50), (10, 72, 6, 6), (72, 80, 30, 30)])], r_inner=30)
     pts = [(-25, 0), (25, 0), (25, 10), (3, 10), (3, 72), (15, 72), (15, 80), (-15, 80), (-15, 72), (-3, 72),
            (-3, 10), (-25, 10)]
     cp = cb([pts], r_inner=30)
-    assert rel(ci.e, ct.e) < 1e-12 and rel(ci.e, cp.e) < 1e-10 and rel(ci.I, cp.I) < 1e-10
-    cs = cb([an.width_table([(0, 30), (60, 10)])], r_inner=ri)   # samples of the width = trapezium
-    assert rel(cs.r_n, 20 * h / (10 - 30 + (30 * ro - 10 * ri) / h * log(ro / ri))) < 1e-12
+    assert rel(ci.e, cp.e) < 1e-12 and rel(ci.I, cp.I) < 1e-10
 
 
 def test_winkler_large_radius_stable():

@@ -76,15 +76,6 @@ def rhs_rings(h, b, t, ro, ri, nseg=NSEG):
     return [rounded(o, [ro] * 4, nseg), rounded(i, [ri] * 4, nseg)[::-1]]
 
 
-OUTLINES = {"i": i_rings, "channel": channel_rings, "sheet_channel": sheet_channel_rings, "angle": angle_rings,
-            "tee": tee_rings, "rect": rect_rings, "circle": circle_rings, "tube": tube_rings, "rhs": rhs_rings}
-
-
-def outline(shape: str, dims: dict, nseg: int = NSEG) -> list:
-    """Outline of a shape in its input frame from the stored dimensions."""
-    return OUTLINES[shape](**dims, nseg=nseg)
-
-
 # ------------------------------------------------------------------------------------------------ helper formulas
 def _spandrel(r: float):
     """Corner fillet (square r x r minus the quarter circle): area, centroid distance from the corner, own I."""

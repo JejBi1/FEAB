@@ -185,8 +185,7 @@ def grid(s: dict, lam: np.ndarray, dense: bool) -> np.ndarray:
     z = np.maximum(float(s["damping"]) + 0.5 * float(s["eta"]) + 0.5 * float(s["rayleigh_a"]) / w + 0.5 * float(s["rayleigh_b"]) * w, 1e-4)
     x = np.tan(np.linspace(-1.45, 1.45, 41)) * 2 if dense else np.array([-3, -1, -0.5, 0, 0.5, 1, 3.0])
     extra = (fj[:, None] * (1 + z[:, None] * x[None, :])).ravel()
-    f = np.unique(np.concatenate([base, extra[(extra >= f0) & (extra <= f1)]]))
-    return f
+    return np.unique(np.concatenate([base, extra[(extra >= f0) & (extra <= f1)]]))
 
 
 class System:
@@ -261,20 +260,16 @@ class System:
         self.R_red = X - phi @ (p / lam[:, None])
         return self.space.expand(self.R_red, offsets=False), plan
 
-
     def stresses(self, vectors: np.ndarray, unknowns: np.ndarray) -> np.ndarray:
-        """Nodal stresses (layers n, 6, m) of real displacement fields, given on the mesh DOFs (3n, m) and in the unknowns."""
-        return modal_stresses(self.dm, vectors) if self.layers == 1 else self.space.stresses(unknowns)
+        """Nodal stresses (layers n, 6, m) of real displacement fields, given on the mesh DOFs (3n, m) and in the unknowns;
+        linear, so they superpose like the fields."""
+        if self.layers > 1:
+            return self.space.stresses(unknowns)
+        return recover(self.dm.nodes, self.dm.tets, self.dm.mat_of, self.dm.Ctab, np.ascontiguousarray(vectors))[0]
 
     def worst(self, a: np.ndarray) -> np.ndarray:
         """The largest value over the layers of nodal values (..., layers n) -> (..., n)."""
         return a if self.layers == 1 else a.reshape(*a.shape[:-1], self.layers, -1).max(axis=-2)
-
-
-def modal_stresses(dm: DiscreteModel, vectors: np.ndarray) -> np.ndarray:
-    """Nodal stresses (n, 6, m) of displacement vectors (3n, m) - linear, so they superpose like the vectors."""
-    S, _ = recover(dm.nodes, dm.tets, dm.mat_of, dm.Ctab, np.ascontiguousarray(vectors))
-    return S
 
 
 def vm_parts(a: np.ndarray, b: np.ndarray):
@@ -290,11 +285,6 @@ def vm_envelope(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     """Largest von Mises stress over one period of the harmonic stress a cos - b sin (real and imaginary part, Voigt (..., 6))."""
     A, B, C = vm_parts(a, b)
     return np.sqrt(np.maximum(0.5 * (A + B) + np.sqrt(0.25 * (A - B) ** 2 + C ** 2), 0.0))
-
-
-def vm_max_over_phase(s: np.ndarray) -> np.ndarray:
-    """Largest von Mises stress over one period of a complex (harmonic) stress s (..., 6)."""
-    return vm_envelope(s.real, s.imag)
 
 
 def mass_check(dm: DiscreteModel, directions: list) -> list[str]:
@@ -321,6 +311,5 @@ def bolt_results(info: dict, kind: str, space: Space, B: np.ndarray | None, axis
     info["bolt_kind"] = kind
     info["bolts"] = {"components": list(bd.COMPONENTS), "units": list(bd.UNITS),
                      "static_state": (info.get("bolt_preload") or {}).get("source"), "peaks": pk}
-    info.setdefault("warnings", [])
-    info["warnings"] = list(info["warnings"]) + warn
+    info["warnings"] = [*info.get("warnings", []), *warn]
     return bolts

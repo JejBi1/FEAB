@@ -6,12 +6,6 @@ import pytest
 from feab.backends.calculix import frd, shell as ccs
 
 
-def reference_values(lines, wid, nval):
-    ids = [int(ln[3:3 + wid]) for ln in lines]
-    vals = [[float(ln[3 + wid + 12 * j:3 + wid + 12 * (j + 1)]) for j in range(nval)] for ln in lines]
-    return np.array(ids, np.int64), np.array(vals, float)
-
-
 def e125(x):
     return f"{x:12.5E}"
 
@@ -199,4 +193,4 @@ def test_expansion_of_the_text(tmp_path):
         ccs.expansion_of_text(head, 5)
     f = tmp_path / "e.frd"
     f.write_text(head + elem_block([1, 2, 3, 4, 5], nodes), encoding="latin-1")
-    assert np.array_equal(ccs.expansion(f, 5)[0][:, 0], [nodes[e] for e in range(1, 6)])
+    assert np.array_equal(ccs.expansion_of_text(frd.read_text(f), 5, str(f))[0][:, 0], [nodes[e] for e in range(1, 6)])

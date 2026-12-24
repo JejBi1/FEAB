@@ -4,9 +4,9 @@ import pytest
 
 _trapz = getattr(np, "trapezoid", None) or np.trapz          # numpy 2 renamed trapz
 
-from feab.app import Session
 from feab.app.session import CommandError
 from feab.post.path import PathError, linearize, points, simpson, tresca
+from tests.helpers import box_mesh, box_session
 from tests.test_remote import tube_sector
 
 E, NU = 210000.0, 0.3
@@ -32,14 +32,7 @@ def test_simpson_and_the_linearization_of_known_fields():
 
 
 def tube_session(tmp_path, a, b, p):
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 1, 1, 1]])
-    s.run("add_material", name="Steel", E=E, nu=NU, rho=7.85e-9)
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    m = tube_sector(a, b, n=(8, 12, 1))
-    m.key = s._mesh_key("default")
-    s._meshes["default"] = m
+    s = box_session(tmp_path, (1, 1, 1), mesh=tube_sector(a, b, n=(8, 12, 1)), E=E, nu=NU, rho=7.85e-9)
     s.run("add_analysis", name="S", type="static")
     for sel, comp in (("F3", "uy"), ("F4", "ux"), ("F5", "uz"), ("F6", "uz")):
         s.run("add_support", analysis="S", kind="displacement", selection=sel, **{comp: 0.0})
@@ -83,7 +76,6 @@ def test_the_shear_fields_carry_the_kernel_order(tmp_path):
     from feab.kernel.elements import iso_C
     from feab.kernel.recovery import recover, von_mises
     from feab.post import StaticResults
-    from tests.helpers import box_mesh
     m = box_mesh((1.0, 1.0, 1.0), (1, 1, 1))
     U = np.zeros((len(m.nodes), 3))
     U[:, 0] = 1e-3 * m.nodes[:, 2]

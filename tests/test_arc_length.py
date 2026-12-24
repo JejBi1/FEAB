@@ -7,12 +7,12 @@ pytestmark = pytest.mark.slow
 import scipy.sparse as sp
 
 from feab.analyses.arc_length import ArcLengthError
-from feab.app import CommandError, Session
+from feab.app import CommandError
 from feab.backends import calculix
 from feab.kernel.assembly import assemble
 from feab.kernel.elements import iso_C
 from feab.kernel.nonlinear import tangent
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, box_session
 
 needs_ccx = pytest.mark.skipif(calculix.find_ccx() is None, reason="CalculiX (ccx) not found: set FEAB_CCX")
 
@@ -45,14 +45,7 @@ def test_tangent_is_the_derivative_of_the_internal_forces():
 
 
 def bar(tmp_path, **settings):
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 40]])
-    s.run("add_material", name="M", E=1000.0, nu=0.0, rho=1e-9)
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    mesh = box_mesh((10.0, 10.0, 40.0), (1, 1, 2))
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
+    s = box_session(tmp_path, (10, 10, 40), (1, 1, 2), name="M", E=1000.0, nu=0.0, rho=1e-9)
     s.run("add_analysis", name="R", type="arc_length", **settings)
     s.run("add_support", analysis="R", kind="displacement", selection="F5", uz=0.0)
     s.run("add_support", analysis="R", kind="displacement", selection="F1", ux=0.0)
@@ -102,14 +95,7 @@ def test_refusals(tmp_path):
 @needs_ccx
 def test_cantilever_large_deflection_against_calculix(tmp_path):
     L, b, h = 200.0, 10.0, 4.0
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, b, h, L]])
-    s.run("add_material", name="Steel", E=210000.0, nu=0.3, rho=7.85e-9)
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    mesh = box_mesh((b, h, L), (2, 1, 20))
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
+    s = box_session(tmp_path, (b, h, L), (2, 1, 20), E=210000.0, nu=0.3, rho=7.85e-9)
     for name, typ, st in (("R", "arc_length", {}), ("N", "nonlinear_static", {"nlgeom": 1.0, "plasticity": 0.0})):
         s.run("add_analysis", name=name, type=typ, **st)
         s.run("add_support", analysis=name, kind="fixed", selection="F5")
@@ -117,7 +103,7 @@ def test_cantilever_large_deflection_against_calculix(tmp_path):
         s.run("solve", analysis=name)
     r, n = s.results("R"), s.results("N")
     assert r.path["load_factor"][-1] == 1.0 and r.info["arc_length"]["stopped_by"] == "load_factor_max"
-    tip = np.nonzero(np.isclose(mesh.nodes[:, 2], L))[0]
+    tip = np.nonzero(np.isclose(s._mesh.nodes[:, 2], L))[0]
     ua, un = r.U[tip, :, -1], n.U[tip, :, -1]
     assert np.abs(ua - un).max() < 1e-5 * np.abs(un).max()           # ccx .dat: 7 digits
     assert ua[:, 2].mean() < -0.5                                      # the tip moves back: large rotation

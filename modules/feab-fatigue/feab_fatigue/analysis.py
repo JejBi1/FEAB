@@ -39,6 +39,7 @@ except the Marin factor `marin` on S_D).
 """
 from __future__ import annotations
 
+import dataclasses as dc
 import math
 import time
 
@@ -110,7 +111,7 @@ def attach(dm: DiscreteModel, inputs: dict) -> None:
         if T is not None:                                 # temperature-dependent materials: the hottest case of a node
             dm.arrays["src_T"] = T[:, [res.case_names.index(c) for c in used]].max(axis=1)
         return
-    mom = getattr(res, "moments", {}).get("vm_eq") if hasattr(res, "moments") else None
+    mom = getattr(res, "moments", {}).get("vm_eq")
     if mom is not None:
         if mom.shape[0] != n:
             raise FatigueError("the source analysis belongs to another mesh")
@@ -258,9 +259,9 @@ def _reduce(nn: int, node: np.ndarray, D: np.ndarray, sf: np.ndarray, values: di
     return out, pick
 
 
-def _worst(dm, fields, pick, mat, names, k: int, key: str = "damage") -> list[dict]:
-    d = np.nan_to_num(fields[key], nan=-1.0)
-    safety = np.nan_to_num(fields.get("safety", np.zeros(len(d))), nan=np.inf)
+def _worst(dm, fields, pick, mat, names, k: int) -> list[dict]:
+    d = np.nan_to_num(fields["damage"], nan=-1.0)
+    safety = np.nan_to_num(fields["safety"], nan=np.inf)
     idx = np.lexsort((safety, -d))[:k]                        # no damage anywhere: the smallest safety first
     return [{"node": int(i), "x_mm": [float(x) for x in dm.nodes[i]], "material": names[mat[pick[i]]],
              **{f: float(v[i]) for f, v in fields.items()}} for i in idx if pick[i] >= 0]
@@ -289,7 +290,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         node, mat, sn = node[pair], mat[pair], {k: v[pair] for k, v in sn.items()}
     names = dm.info["materials"]
     hot = _at_temperature(dm, node, mat, sn, curves, float(s["marin"]), not strain)
-    info = {"mode": mode, "sn_curves": None if strain else {nm: c.as_dict() for nm, c in zip(names, curves)}, "warnings": [],
+    info = {"mode": mode, "sn_curves": None if strain else {nm: dc.asdict(c) for nm, c in zip(names, curves)}, "warnings": [],
             "validity": "linear elastic high-cycle fatigue at the nodal stresses (no notch, size or plasticity correction "
                         "besides the Marin factor); check by the design code as well", **dm.info}
     if strain:
@@ -325,11 +326,9 @@ def _history(dm, s, node, row, mat, sn, names, info) -> FatigueResults:
         mean = rf.MEAN_NONE                                   # Findley: sigma_n term; strain-life: en_mean_stress
     if mean != rf.MEAN_NONE and not (sn["Rm"] > 0).all():
         raise FatigueError("a mean-stress correction needs Rm of every material (or mean_stress none)")
-    extra = {}
-    if cp:
-        extra = _cp_setup(s)
+    extra = _cp_setup(s) if cp else {}
     if strain:
-        extra = {**extra, **_en_setup(dm, s, mat, names, info, node)} if cp else _en_setup(dm, s, mat, names, info, node)
+        extra.update(_en_setup(dm, s, mat, names, info, node))
     if cp and strain:
         extra.update(_ecp_setup(dm, s, mat, names, info))
     S = dm.arrays["src_S"]
@@ -347,21 +346,19 @@ def _history(dm, s, node, row, mat, sn, names, info) -> FatigueResults:
         Sc = np.ascontiguousarray(S[:, :, [used.index(x) for x in cases]])
         D, sf, amp = np.zeros(npair), np.zeros(npair), np.zeros(npair)
         more = {}
-        if cp and strain:
-            nrm = _ecp_run(np.ascontiguousarray(F), Sc, row, extra, blocks, closed, D, sf, amp)
-            more = {"plane_nx": nrm[:, 0], "plane_ny": nrm[:, 1], "plane_nz": nrm[:, 2]}
-        elif cp:
-            nrm = _cp_run(np.ascontiguousarray(F), Sc, row, extra, mean, sn, blocks, closed, D, sf, amp)
-            more = {"plane_nx": nrm[:, 0], "plane_ny": nrm[:, 1], "plane_nz": nrm[:, 2]}
+        if cp:
+            nrm = (_ecp_run(F, Sc, row, extra, blocks, closed, D, sf, amp) if strain
+                   else _cp_run(F, Sc, row, extra, mean, sn, blocks, closed, D, sf, amp))
+            more = dict(zip(("plane_nx", "plane_ny", "plane_nz"), nrm.T))
         elif strain:
-            _en_run(np.ascontiguousarray(F), Sc, row, eq, extra, blocks, closed, D, sf, amp)
+            _en_run(F, Sc, row, eq, extra, blocks, closed, D, sf, amp)
         else:
             args = (row, eq, mean, sn["SD"], sn["ND"], sn["k"], sn["k2"], sn["Rm"], blocks, closed, D, sf, amp)
             if len(cases) == 1:
                 rf.proportional_nodes(np.ascontiguousarray(F[:, 0]), np.ascontiguousarray(Sc[:, :, 0]), *args)
             else:
-                rf.history_nodes(np.ascontiguousarray(F), Sc, *args)
-        if not cp and len(cases) > 1 and (w := _sign_warning(np.ascontiguousarray(F), Sc, eq, cname)):
+                rf.history_nodes(F, Sc, *args)
+        if not cp and len(cases) > 1 and (w := _sign_warning(F, Sc, eq, cname)):
             info["warnings"].append(w)
         with np.errstate(divide="ignore"):
             life = np.where(D > 0, 1.0 / np.where(D > 0, D, 1.0), np.inf)
@@ -435,7 +432,7 @@ def _cp_run(F, Sc, node, x, mean, sn, blocks, closed, D, sf, amp) -> np.ndarray:
         *(c(sn[f]) for f in ("SD", "ND", "k", "k2", "Rm")), blocks, closed, x["directions"], *o))
 
 
-def _en_setup(dm, s, mat, names, info, node=None) -> dict:
+def _en_setup(dm, s, mat, names, info, node) -> dict:
     from feab_fatigue import en as _en
     from feab_fatigue import strain_life as enk
     data = dm.info["material_data"]
@@ -443,7 +440,7 @@ def _en_setup(dm, s, mat, names, info, node=None) -> dict:
         par = [_en.en_of(data[nm], str(s["en_estimate"])) for nm in names]
     except _en.ENError as e:
         raise FatigueError(str(e)) from None
-    info["en_parameters"] = {nm: p.as_dict() for nm, p in zip(names, par)}
+    info["en_parameters"] = {nm: dc.asdict(p) for nm, p in zip(names, par)}
     if any("ESTIMATE" in p.source for p in par):
         info["warnings"].append("strain-life parameters are an ESTIMATE by the uniform material law (Baeumel and Seeger); "
                                 "give measured parameters of the material for a design value")
@@ -485,7 +482,7 @@ def _ecp_setup(dm, s, mat, names, info) -> dict:
     except _en.ENError as e:
         raise FatigueError(str(e)) from None
     fs = s["cp_criterion"] == "fatemi_socie"
-    info["cp_strain_parameters"] = {nm: p.as_dict() for nm, p in zip(names, mp)}
+    info["cp_strain_parameters"] = {nm: dc.asdict(p) for nm, p in zip(names, mp)}
     if fs and any(p.estimates for p in mp):
         info["warnings"].append("Fatemi-Socie: the shear strain-life parameters are an ESTIMATE from the axial ones "
                                 "(tau'_f = sigma'_f / sqrt(3), gamma'_f = sqrt(3) eps'_f, b0 = b, c0 = c); give en_tau_f, "

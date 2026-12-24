@@ -8,8 +8,8 @@ from feab.analyses import static
 from feab.backends import calculix
 from feab.discrete import build
 from feab.kernel.expression import ExpressionError, compile_expression, node_field
-from feab.model import Analysis, LoadCase, Project, SchemaError, Selection, load_feature
-from tests.helpers import box_mesh
+from feab.model import SchemaError, load_feature
+from tests.helpers import box_mesh, face_project
 
 E, NU, ALPHA = 210000.0, 0.3, 1.2e-5
 needs_ccx = pytest.mark.skipif(calculix.find_ccx() is None, reason="CalculiX (ccx) not found: set FEAB_CCX")
@@ -45,11 +45,7 @@ def test_bad_expression_is_a_schema_error():
 
 
 def project(loads, supports):
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": %r, "nu": %r, "rho": 7.85e-9, "alpha": %r}]}' % (E, NU, ALPHA))
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)]
-    p.analyses = [Analysis(name="A", type="static", supports=[load_feature(s) for s in supports],
-                           cases=[LoadCase(name=n, loads=[load_feature(x) for x in ls]) for n, ls in loads.items()])]
-    return p
+    return face_project({"E": E, "nu": NU, "rho": 7.85e-9, "alpha": ALPHA}, "static", supports, loads)
 
 
 def solve(p, m):

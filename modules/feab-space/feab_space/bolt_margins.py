@@ -80,8 +80,7 @@ def case_margins(F_V: float, F_SA: float, F_PA: float, F_Q: float, A_s: float, R
            "F_bolt_yield_design_N": hi + f.FOSY * k * sa, "F_bolt_ultimate_design_N": hi + f.FOSU * k * sa,
            "MoS_separation": lo / (f.FOS_sep * k * pa) - 1.0 if pa > 0 else None,
            "MoS_yield": strength(Rp, f.FOSY), "MoS_ultimate": strength(Rm, f.FOSU), "MoS_slip": slip}
-    ms = [v for kk, v in out.items() if kk.startswith("MoS_") and v is not None]
-    out["MoS_min"] = min(ms)
-    out["governing"] = min((kk for kk, v in out.items() if kk.startswith("MoS_") and kk != "MoS_min" and v is not None),
-                           key=lambda kk: out[kk])
+    mos = {kk: v for kk, v in out.items() if kk.startswith("MoS_") and v is not None}
+    out["MoS_min"] = min(mos.values())
+    out["governing"] = min(mos, key=mos.get)
     return out

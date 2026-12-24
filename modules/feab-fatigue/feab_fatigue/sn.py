@@ -41,16 +41,6 @@ class SNCurve:
     k2: float
     source: str
 
-    def N(self, s: float) -> float:
-        if s <= 0:
-            return math.inf
-        if s >= self.SD:
-            return self.ND * (self.SD / s) ** self.k
-        return math.inf if self.k2 <= 0 else self.ND * (self.SD / s) ** self.k2
-
-    def as_dict(self) -> dict:
-        return dc.asdict(self)
-
 
 def sn_of(material: dict, marin: float = 1.0) -> SNCurve:
     """The S-N curve of a material (dict of `Material` fields) with the Marin factor applied to S_D."""
@@ -107,48 +97,43 @@ def dirlik_coefficients(m: np.ndarray) -> dict:
             "Q": np.abs(Q), "R": np.abs(R)}
 
 
-def _rayleigh_terms(sigma, k, k2) -> dict:
-    """What E[1 / N(s)] for Rayleigh amplitudes (parameter sigma) takes from sigma and the S-N exponents alone."""
+def _terms(scale, k, k2, f):
+    """(positive scale, what E[1 / N(s)] takes from the scale and the S-N exponents alone): f = 1/2 for Rayleigh amplitudes
+    (parameter sigma), f = 1 for exponential amplitudes (mean mu)."""
     from scipy.special import gammaln
-    sigma = np.asarray(sigma, float)
-    ok = sigma > 0
-    s = np.where(ok, sigma, 1.0)
+    scale = np.asarray(scale, float)
+    ok = scale > 0
     k2s = np.where(k2 > 0, k2, 1.0)
-    return {"ok": ok, "twos2": 2.0 * s * s, "rs": math.sqrt(2.0) * s, "k": k, "a": 1.0 + k / 2.0, "ga": gammaln(1.0 + k / 2.0),
-            "low": k2 > 0, "k2s": k2s, "a2": 1.0 + k2s / 2.0, "ga2": gammaln(1.0 + k2s / 2.0)}
+    return np.where(ok, scale, 1.0), {"ok": ok, "k": k, "a": 1.0 + f * k, "ga": gammaln(1.0 + f * k), "low": k2 > 0,
+                                      "k2s": k2s, "a2": 1.0 + f * k2s, "ga2": gammaln(1.0 + f * k2s)}
 
 
-def _rayleigh(t: dict, SD, ND):
-    """E[1 / N(s)] for Rayleigh amplitudes: the terms `_rayleigh_terms`, the S-N amplitude SD and the cycles ND."""
-    from scipy.special import gammainc, gammaincc
-    x = SD ** 2 / t["twos2"]
-    lr = np.log(t["rs"] / SD)
-    with np.errstate(over="ignore", invalid="ignore"):
-        hi = np.exp(t["k"] * lr + t["ga"]) * gammaincc(t["a"], x)
-        lo = np.where(t["low"], np.exp(t["k2s"] * lr + t["ga2"]) * gammainc(t["a2"], x), 0.0)
-    return np.where(t["ok"], np.nan_to_num(hi, nan=0.0) + np.nan_to_num(lo, nan=0.0), 0.0) / ND
+def _rayleigh_terms(sigma, k, k2) -> dict:
+    s, t = _terms(sigma, k, k2, 0.5)
+    return {**t, "twos2": 2.0 * s * s, "rs": math.sqrt(2.0) * s}
 
 
 def _exponential_terms(mu, k, k2) -> dict:
-    """The same for exponential amplitudes with the mean mu."""
-    from scipy.special import gammaln
-    mu = np.asarray(mu, float)
-    ok = mu > 0
-    u = np.where(ok, mu, 1.0)
-    k2s = np.where(k2 > 0, k2, 1.0)
-    return {"ok": ok, "u": u, "k": k, "a": 1.0 + k, "ga": gammaln(1.0 + k), "low": k2 > 0, "k2s": k2s, "a2": 1.0 + k2s,
-            "ga2": gammaln(1.0 + k2s)}
+    u, t = _terms(mu, k, k2, 1.0)
+    return {**t, "u": u}
 
 
-def _exponential(t: dict, SD, ND):
-    """E[1 / N(s)] for exponential amplitudes (`_exponential_terms`)."""
+def _expected(t: dict, x, lr, ND):
+    """E[1 / N(s)] from the terms t, x = S_D^2 / (2 sigma^2) (Rayleigh) or S_D / mu (exponential), lr = log(scale / S_D)
+    with the scale sqrt(2) sigma or mu, and the cycles ND."""
     from scipy.special import gammainc, gammaincc
-    x = SD / t["u"]
-    lr = np.log(t["u"] / SD)
     with np.errstate(over="ignore", invalid="ignore"):
         hi = np.exp(t["k"] * lr + t["ga"]) * gammaincc(t["a"], x)
         lo = np.where(t["low"], np.exp(t["k2s"] * lr + t["ga2"]) * gammainc(t["a2"], x), 0.0)
     return np.where(t["ok"], np.nan_to_num(hi, nan=0.0) + np.nan_to_num(lo, nan=0.0), 0.0) / ND
+
+
+def _rayleigh(t: dict, SD, ND):
+    return _expected(t, SD ** 2 / t["twos2"], np.log(t["rs"] / SD), ND)
+
+
+def _exponential(t: dict, SD, ND):
+    return _expected(t, SD / t["u"], np.log(t["u"] / SD), ND)
 
 
 class _Damage:

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from feab.app.session import CommandError, Session, command
+from feab.app.session import CommandError, Session, command, command_errors
 from feab.mesh import MeshError
 from feab.mesh.preview import Preview, changed_in_place, faces_key, make_preview, match_faces, preview_by_key
 from feab.model import Geometry, SchemaError, dump, load
@@ -13,14 +13,12 @@ from feab.model import Geometry, SchemaError, dump, load
 
 def preview_of(self: Session) -> Preview:
     """The Preview object of the geometry of the session (arrays; made or read from the cache). Not a command."""
-    try:
+    with command_errors("geometry_preview", (SchemaError, MeshError, OSError)):
         g = self.project.geometry
         g.validate()
         if g.kind == "step" and not (self.base / g.path).is_file():
             raise MeshError(f"STEP file not found: {(self.base / g.path).resolve()}")
         return make_preview(dump(self.project.geometry), self.base, self.workdir, cancel=None)
-    except (SchemaError, MeshError, OSError) as e:
-        raise CommandError(f"geometry_preview: {e}") from None
 
 
 @command

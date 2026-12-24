@@ -139,13 +139,6 @@ def face_alpha(ctx: Context, selection: str) -> np.ndarray:
     return a[ctx.nodes_of(selection)]
 
 
-def face_centroid(nodes: np.ndarray, tris: np.ndarray) -> np.ndarray:
-    """Area centroid of curved tri6 faces (6-point rule)."""
-    x, a = integrate.face_geometry(nodes, tris)
-    w = np.linalg.norm(a, axis=2)
-    return (x * w[:, :, None]).sum(axis=(0, 1)) / w.sum()
-
-
 @feature("bolt", "connection", "Bolt (FE, preload)")
 class Bolt(Feature):
     """Bolt between two bearing faces: a beam with the VDI 2230 stiffness between two rigid faces, optional preload."""
@@ -192,7 +185,7 @@ class Bolt(Feature):
         b = ctx.constraint_builder()
         name = self.name or f"Bolt {len(b.beams) + 1}"
         nodes = ctx.mesh.nodes
-        pa, pb = face_centroid(nodes, ctx.faces(self.head)), face_centroid(nodes, ctx.faces(self.nut))
+        pa, pb = (integrate.area_properties(nodes, ctx.faces(s))[1] for s in (self.head, self.nut))
         L = float(np.linalg.norm(pb - pa))
         if L < 1e-6 * max(self.d, 1.0):
             raise DiscretizationError(f"{name}: the head and the nut faces have the same centroid (no grip length)")

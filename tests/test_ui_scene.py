@@ -9,28 +9,21 @@ pytestmark = pytest.mark.slow
 pytest.importorskip("vtkmodules.vtkRenderingCore")
 pytest.importorskip("PySide6.QtWidgets")
 
-from feab.app import Session
-from feab.ui.scene import (arrow_mesh, barycentric, extract_fields, legend_entries, legend_range, legend_ticks, reference_point,
-                           setup_markers, surface_triangles, value_extrema)
+from feab.app.results_api import describe
+from feab.ui.scene import (arrow_mesh, barycentric, legend_entries, legend_range, legend_ticks, reference_point, setup_markers,
+                           surface_triangles, value_extrema)
 from feab.ui.colormaps import DEFAULT as DEFAULT_COLORMAP, DEFAULT_BANDS, colormap_rgb
 from feab.ui.viewer import VtkScene
 from vtkmodules.vtkRenderingCore import vtkTextRenderer
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, box_session
 
 L = (10.0, 10.0, 60.0)
 
 
 @pytest.fixture(scope="module")
 def sess(tmp_path_factory):
-    s = Session(workdir=tmp_path_factory.mktemp("scene"), in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, *L]])
-    s.run("add_material", name="Steel", E=210000.0, nu=0.3, rho=7.85e-9)
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
+    s = box_session(tmp_path_factory.mktemp("scene"), L, (2, 2, 8), E=210000.0, nu=0.3, rho=7.85e-9)
     s.run("add_selection", name="Nowhere", plane={"point": [0, 0, 500], "normal": [0, 0, 1]})
-    mesh = box_mesh(L, (2, 2, 8))
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
     s.run("add_analysis", name="Static", type="static")
     s.run("add_support", analysis="Static", kind="fixed", selection="F5")
     s.run("add_load", analysis="Static", case="Pull", kind="force", selection="F6", F=[0, 100, 0])
@@ -53,18 +46,18 @@ def by_kind(markers, kind, i=0):
     return [m for m in markers if m["kind"] == kind][i]
 
 
-def test_surface_and_extract_fields(sess):
+def test_surface_and_describe(sess):
     mesh = sess._mesh
     surf = surface_triangles(mesh)
     assert len(surf["triangles"]) == len(surf["face_id"]) == 4 * len(surf["edges"]) and len(surf["edges"]) == int((mesh.tri_parts[:, 1] == -1).sum())
     res = sess.results("Static")
-    f = extract_fields(res, mesh.n_nodes)
-    assert f["cases"] == list(res.case_names) == ["Pull", "Suck", "G"]
-    assert f["default_field"] == "von Mises [MPa]" and f["animation"] == "static" and f["times"] is None
-    assert np.array_equal(f["fields"]["von Mises [MPa]"](1), res.vm[:, 1])
-    assert np.array_equal(f["disp"](0), res.U[:, :, 0]) and f["view"].cases == f["cases"]
-    empty = extract_fields(object(), 5)
-    assert empty["cases"] == [] and empty["fields"] == {} and empty["disp"](0) is None and empty["default_field"] == ""
+    v = describe(res, mesh.n_nodes)
+    assert v.cases == list(res.case_names) == ["Pull", "Suck", "G"]
+    assert v.default_field == "von Mises [MPa]" and v.animation == "static" and v.times is None
+    assert np.array_equal(v.field("von Mises [MPa]", 1), res.vm[:, 1])
+    assert np.array_equal(v.displacement(0), res.U[:, :, 0])
+    empty = describe(object(), 5)
+    assert empty.cases == [] and empty.fields == {} and empty.displacement(0) is None and empty.default_field == ""
 
 
 def test_markers_of_supports_and_loads(sess):
@@ -143,7 +136,7 @@ def test_legend_and_probe_helpers():
 
 def test_stale_clear_and_scalar_bar(sess, scene):
     res = sess.results("Static")
-    view = extract_fields(res, sess._mesh.n_nodes)["view"]
+    view = describe(res, sess._mesh.n_nodes)
     info = scene.show_result(view, 0, "von Mises [MPa]")
     assert scene.scalar_bar.GetVisibility() and info["scale"] > 0 and scene.deform_scale == pytest.approx(info["scale"])
     assert scene.scale_actor.GetVisibility() and "x" in scene.scale_actor.GetInput()
@@ -182,7 +175,7 @@ def test_the_same_values_after_part_colours_are_uploaded_again(scene):
 
 def test_legend_options(sess, scene, tmp_path):
     res = sess.results("Static")
-    view = extract_fields(res, sess._mesh.n_nodes)["view"]
+    view = describe(res, sess._mesh.n_nodes)
     scene.show_result(view, 0, "von Mises [MPa]")
     vm = view.field("von Mises [MPa]", 0)
     assert scene.lut.GetTableRange() == (vm.min(), vm.max()) and scene.lut.GetNumberOfTableValues() == DEFAULT_BANDS
@@ -217,7 +210,7 @@ def test_legend_options(sess, scene, tmp_path):
 
 
 def test_undeformed_outline_and_scale(sess, scene):
-    view = extract_fields(sess.results("Static"), sess._mesh.n_nodes)["view"]
+    view = describe(sess.results("Static"), sess._mesh.n_nodes)
     scene.show_result(view, 0, "|U| [mm]", scale_mult=2.0)
     s2 = scene.deform_scale
     scene.show_result(view, 0, "|U| [mm]", scale_mult=1.0)
@@ -255,7 +248,7 @@ def test_show_setup_and_pick_point(sess, scene):
 
 
 def test_pick_point_maps_a_deformed_hit_back(sess, scene):
-    view = extract_fields(sess.results("Static"), sess._mesh.n_nodes)["view"]
+    view = describe(sess.results("Static"), sess._mesh.n_nodes)
     scene.show_result(view, 0, "|U| [mm]", scale_mult=1.0)
     scene.set_view("iso")
     hit = scene.pick_point(400, 300)
@@ -267,7 +260,7 @@ def test_pick_point_maps_a_deformed_hit_back(sess, scene):
 
 def test_png_pixels(sess, scene, tmp_path):
     from PIL import Image
-    view = extract_fields(sess.results("Static"), sess._mesh.n_nodes)["view"]
+    view = describe(sess.results("Static"), sess._mesh.n_nodes)
     scene.show_result(view, 0, "von Mises [MPa]")
     scene.set_view("iso")
     scene.set_stale(True)

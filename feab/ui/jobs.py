@@ -112,14 +112,9 @@ class Job(QObject):
     @classmethod
     def mesh(cls, session: Session, names: list[str], parent: QObject | None = None) -> "Job":
         names = list(names)
-
-        def run():
-            out = {}
-            for n in names:
-                out[n] = session.run("mesh", name=n)
-            return out
         label = tr("Meshing all {n} meshes", n=len(names)) if len(names) > 1 else tr("Meshing {name!r}", name=names[0])
-        return cls(session, "mesh", label, run, names=tuple(names), parent=parent)
+        return cls(session, "mesh", label, lambda: {n: session.run("mesh", name=n) for n in names}, names=tuple(names),
+                   parent=parent)
 
     @classmethod
     def solve(cls, session: Session, analysis: str, parent: QObject | None = None) -> "Job":
@@ -170,72 +165,55 @@ class Job(QObject):
             except Exception:                                        # noqa: BLE001 - nothing to stop yet
                 pass
 
-    def wait(self, timeout_ms: int = 60_000, *, pump: bool = True) -> bool:
+    def wait(self, timeout_ms: int = 60_000) -> bool:
         """Block (processing GUI events) until the job ends; True when it has ended."""
         from PySide6.QtWidgets import QApplication
         end = time.monotonic() + timeout_ms / 1000
         while self._thread is not None and self.result is None and time.monotonic() < end:
-            if pump:
-                QApplication.processEvents()
-            self._thread.wait(20)
-        if pump:
             QApplication.processEvents()
+            self._thread.wait(20)
+        QApplication.processEvents()
         return self.result is not None
 
     # ------------------------------------------------------------------------------------ progress
     def _tick(self) -> None:
-        if self.cancelled:
-            self.progress.emit(tr("Cancelling: {job}...", job=self.label) + f" ({time.monotonic() - self._t0:.0f} s)", -1.0)
-            return
-        text, frac = self.describe()
+        text, frac = (tr("Cancelling: {job}...", job=self.label), -1.0) if self.cancelled else self.describe()
         self.progress.emit(f"{text} ({time.monotonic() - self._t0:.0f} s)", frac)
 
     def describe(self) -> tuple[str, float]:
         """(text, fraction) of the job now, from the logs of the child processes."""
-        s, n = self.session, max(len(self.names), 1)
-        if self.kind == "mesh":
-            done = sum(1 for k in self.names if s.stored("mesh", k) is not self._before.get(k))
-            logs = [p for p in s.workdir.glob("mesh*/mesh.log") if _fresh(p, self._wall0)]
-            frac, msg = (0.0, "")
-            if logs:
-                frac, msg = parse_mesh_log(_tail(max(logs, key=lambda p: p.stat().st_mtime)))
-            cur = self.names[min(done, n - 1)] if self.names else DEFAULT_MESH
-            head = tr("Meshing {name!r}", name=cur) + (f" ({done + 1}/{n})" if n > 1 else "")
-            return (f"{head}: {msg}" if msg else f"{head}..."), min((done + frac) / n, 0.99)
-        if self.kind == "solve":
-            done = sum(1 for k in self.names if s.stored("result", k) is not self._before.get(k))
-            cur = self.names[min(done, n - 1)] if self.names else ""
-            head = tr("Solving {name!r}", name=cur) + (f" ({done + 1}/{n})" if n > 1 else "")
-            phase = ""
-            logs = [p for p in s.workdir.glob("mesh*/mesh.log") if _fresh(p, self._wall0)]
-            wlog = s.workdir / "worker.log"
-            if logs:                                                # the mesh of the analysis, while it is made
-                frac, msg = parse_mesh_log(_tail(max(logs, key=lambda p: p.stat().st_mtime)))
-                if frac < 1.0 and (not _fresh(wlog, self._wall0) or "stage:" not in _tail(wlog)):
-                    phase = tr("meshing") + (f": {msg}" if msg else "")
-            if not phase and _fresh(wlog, self._wall0):
-                st = parse_worker_log(_tail(wlog))
-                phase = st or tr("building the model")
-            elif not phase:
-                phase = tr("building the model")
-            return f"{head}: {phase}", (done / n if n > 1 else -1.0)
-        return self.label + "...", -1.0
+        if self.kind not in ("mesh", "solve"):
+            return self.label + "...", -1.0
+        s, n, mesh = self.session, max(len(self.names), 1), self.kind == "mesh"
+        done = sum(1 for k in self.names if s.stored("mesh" if mesh else "result", k) is not self._before.get(k))
+        cur = self.names[min(done, n - 1)] if self.names else (DEFAULT_MESH if mesh else "")
+        head = (tr("Meshing {name!r}", name=cur) if mesh else tr("Solving {name!r}", name=cur)) + (f" ({done + 1}/{n})" if n > 1 else "")
+        logs = [p for p in s.workdir.glob("mesh*/mesh.log") if _fresh(p, self._wall0)]
+        frac, msg = parse_mesh_log(_tail(max(logs, key=lambda p: p.stat().st_mtime))) if logs else (None, "")
+        if mesh:
+            return (f"{head}: {msg}" if msg else f"{head}..."), min((done + (frac or 0.0)) / n, 0.99)
+        wlog = s.workdir / "worker.log"
+        worker = _fresh(wlog, self._wall0)
+        if frac is not None and frac < 1.0 and (not worker or "stage:" not in _tail(wlog)):  # the mesh of the analysis, while it is made
+            phase = tr("meshing") + (f": {msg}" if msg else "")
+        else:
+            phase = (parse_worker_log(_tail(wlog)) if worker else "") or tr("building the model")
+        return f"{head}: {phase}", (done / n if n > 1 else -1.0)
 
     # ------------------------------------------------------------------------------------ end
     def _finished(self) -> None:
         th = self._thread
         self._poll.stop()
         self._kill.stop()
-        err = th.error if th is not None else ""
+        err = th.error
         if self.cancelled:                                           # the error of a killed child is no failure of the analysis
             for n in self.names:
                 self.session.clear_failure(n)
             err = ""
-        self.result = JobResult(self.kind, ok=not err and not self.cancelled, value=th.value if th is not None else None,
+        self.result = JobResult(self.kind, ok=not err and not self.cancelled, value=th.value,
                                 error=err, cancelled=self.cancelled, seconds=time.monotonic() - self._t0)
         self.done.emit(self.result)
-        if th is not None:
-            th.deleteLater()
+        th.deleteLater()
 
 
 class JobBar(QWidget):

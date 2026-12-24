@@ -52,6 +52,7 @@ import numpy as np
 
 from feab.analytic import frame as F
 from feab.discrete import DiscretizationError
+from feab.kernel.elements import HEX20_XI, complex_step, serendipity_N
 from feab.mesh.small import inv3
 
 JOIN_TOL = 1e-6               # a frame node on a mesh node / a mesh node on a member: distance below JOIN_TOL x the model size
@@ -73,10 +74,6 @@ class Beams:
     trusses: np.ndarray         # (t, 2) node ids (start, end) of the SPRINGA elements
     truss_member: np.ndarray    # (t,) member index
     ties: np.ndarray            # (r, 2) released end node, frame node: tied in the three translations
-
-    @property
-    def n_nodes(self) -> int:
-        return self.first + len(self.xyz)
 
 
 def ccx_section(sec) -> tuple[str, list[float]]:
@@ -233,7 +230,7 @@ def build(project, mesh, shell_nodes: np.ndarray, own: bool = False) -> Beams | 
                 raise DiscretizationError(f"member {m.name!r}: {ex}") from None
             axes.append(R)
             el_axes.append(R)
-            Le = float(_element_lengths(np.array([[p0, p1, p2]]), {})[0])
+            Le = float(_element_lengths(np.array([[p0, p1, p2]]))[0])
             for n, w in zip(chain[j:j + 3], (1 / 6, 2 / 3, 1 / 6)):
                 bmass[n] = bmass.get(n, 0.0) + w * mat.rho * sec.A * Le
         R0 = el_axes[0]
@@ -272,34 +269,6 @@ def info(b: Beams) -> dict:
 # on the 8 nodes of an end face of the element, summed and taken about the beam node, are the end forces of the element;
 # in the member axes they are the section forces N Vy Vz T My Mz (sign of FEAB: N tension, M_y = int z sigma dA,
 # M_z = -int y sigma dA). Equilibrium of an element holds to the 7 digits of the .dat.
-
-C3D20_NAT = np.array([(-1, -1, -1), (1, -1, -1), (1, 1, -1), (-1, 1, -1), (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1),
-                      (0, -1, -1), (1, 0, -1), (0, 1, -1), (-1, 0, -1), (0, -1, 1), (1, 0, 1), (0, 1, 1), (-1, 0, 1),
-                      (-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0)], float)       # CalculiX node order of the C3D20(R)
-
-
-def c3d20_shape(p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Shape functions (k, 20) and their natural derivatives (k, 20, 3) of the 20-node hexahedron at the points p (k, 3)."""
-    p = np.atleast_2d(np.asarray(p, float))
-    x, y, z = (p[:, i][:, None] for i in range(3))
-    a, b, c = (C3D20_NAT[:, i][None, :] for i in range(3))
-    N = np.zeros((len(p), 20))
-    dN = np.zeros((len(p), 20, 3))
-    corner = (a != 0) & (b != 0) & (c != 0)
-    fx, fy, fz = 1 + a * x, 1 + b * y, 1 + c * z
-    Nc = fx * fy * fz * (a * x + b * y + c * z - 2) / 8
-    dc = [a * fy * fz * (2 * a * x + b * y + c * z - 1) / 8, b * fx * fz * (a * x + 2 * b * y + c * z - 1) / 8,
-          c * fx * fy * (a * x + b * y + 2 * c * z - 1) / 8]
-    gx, gy, gz = np.where(a == 0, 1 - x * x, fx), np.where(b == 0, 1 - y * y, fy), np.where(c == 0, 1 - z * z, fz)
-    hx, hy, hz = np.where(a == 0, -2 * x, a), np.where(b == 0, -2 * y, b), np.where(c == 0, -2 * z, c)
-    Nm = gx * gy * gz / 4
-    dm = [hx * gy * gz / 4, gx * hy * gz / 4, gx * gy * hz / 4]
-    cm = np.broadcast_to(corner, N.shape)
-    N[:] = np.where(cm, Nc, Nm)
-    for i in range(3):
-        dN[:, :, i] = np.where(cm, dc[i], dm[i])
-    return N, dN
-
 
 def integration_points(ccx_section: str, dims) -> np.ndarray:
     """(k, 4) natural coordinates (xi along the beam, eta, zeta across) and weights of the integration points of an expanded
@@ -350,7 +319,9 @@ def element_forces(X20: np.ndarray, S: np.ndarray, scheme: np.ndarray, R: np.nda
     """Internal nodal forces (e, 20, 3) of expanded elements: X20 (e, 20, 3) node coordinates in the CalculiX order, S (e, k, 6)
     the printed stresses (xx yy zz xy xz yz in the member axes R (3, 3), rows x y z), `scheme` (k, 4) their points and
     weights; `body` (3,) = a body force per volume (rho a): its consistent nodal forces are subtracted."""
-    N, dN = c3d20_shape(scheme[:, :3])
+    x = scheme[:, :3]
+    N = serendipity_N(x, HEX20_XI)                                                  # (k, 20) in the CalculiX C3D20 order
+    dN = complex_step(lambda p: serendipity_N(p, HEX20_XI), x).transpose(0, 2, 1)  # (k, 20, 3) natural derivatives
     J = np.einsum("kai,eaj->ekij", dN, X20)                          # (e, k, 3, 3): d X_j / d xi_i
     Ji, det = inv3(J)
     dX = np.einsum("kai,ekij->ekaj", dN, Ji.transpose(0, 1, 3, 2))   # d N_a / d X_j
@@ -417,7 +388,7 @@ def section_forces(dm, X20: np.ndarray, stresses: list, U: np.ndarray | None = N
                 Re = _end_axes(axes[e_idx], P, side)
                 sign = -1.0 if side == 0 else 1.0                       # start: the force of the part before the cut
                 res[:, side] = sign * np.concatenate([np.einsum("eij,ej->ei", Re, Fs), np.einsum("eij,ej->ei", Re, Ms)], axis=1)
-            arc = _element_lengths(P, m)
+            arc = _element_lengths(P)
             s0 = np.concatenate([[0.0], np.cumsum(arc)])[:-1]
             rec = {"s": np.column_stack([s0, s0 + arc]).ravel().tolist()}           # lists: the result keeps them as JSON
             for c, name in enumerate(SECTION_FORCES):
@@ -427,7 +398,7 @@ def section_forces(dm, X20: np.ndarray, stresses: list, U: np.ndarray | None = N
     return out
 
 
-def _element_lengths(P: np.ndarray, m: dict | None = None) -> np.ndarray:
+def _element_lengths(P: np.ndarray) -> np.ndarray:
     """Length of quadratic elements P (e, 3, 3) along their curve (3-point Gauss; exact on a straight element)."""
     out = np.zeros(len(P))
     for xi, w in zip((-math.sqrt(0.6), 0.0, math.sqrt(0.6)), (5 / 9, 8 / 9, 5 / 9)):

@@ -71,10 +71,6 @@ class SectionProps:
     def iz(self) -> float:
         return math.sqrt(self.Iz / self.A)
 
-    @property
-    def Ip(self) -> float:
-        return self.Iy + self.Iz
-
     def shear_area(self, axis: str) -> float:
         """Elastic shear area for the shear STIFFNESS of V_y (axis 'y') or V_z ('z'): the Timoshenko value where a
         closed form exists (rectangle 5/6 A, circle 0.9 A, tube by Cowper), else the plastic Av of EN 1993-1-1 6.2.6,

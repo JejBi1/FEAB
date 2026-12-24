@@ -3,13 +3,12 @@ import numpy as np
 import pytest
 
 from feab.analyses import static
-from feab.app import Session
 from feab.app.session import CommandError
 from feab.discrete import DiscretizationError, build
 from feab.kernel.recovery import von_mises
 from feab.model import Combination, LoadCase, Project
 from feab.post.combinations import CombinationError, en1990
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, box_session
 from tests.test_static import project
 
 
@@ -84,14 +83,7 @@ def test_en1990_610ab_accidental_and_exclusive_groups():
 
 
 def session(tmp_path):
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 40]])
-    s.run("add_material", name="Steel", E=210000.0, nu=0.3, rho=7.85e-9)
-    for i in (5, 6):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    m = box_mesh((10, 10, 40), (2, 2, 4))
-    m.key = s._mesh_key("default")
-    s._meshes["default"] = m
+    s = box_session(tmp_path, (10, 10, 40), (2, 2, 4), faces=(5, 6), E=210000.0, nu=0.3, rho=7.85e-9)
     s.run("add_analysis", name="S", type="static")
     s.run("add_support", analysis="S", kind="fixed", selection="F5")
     s.run("add_load", analysis="S", case="G", kind="acceleration", a=[0, 0, -9810.0])

@@ -32,15 +32,11 @@ CS = {
     "&Theme": "&Motiv", "SolidWorks Light": "Světlý (SolidWorks)", "Graphite Dark": "Tmavý (Graphite)",
     "Analysis Schematic": "Schéma analýzy", "Assembly": "Sestava", "Calculators": "Kalkulačky",
     "Detach or dock this panel": "Odepnout nebo ukotvit tento panel",
-    "No analyses yet — right-click to add an analysis":
-        "Zatím žádné analýzy — klikněte pravým tlačítkem pro přidání analýzy",
     "No compatible link between {src} and {dst}": "Mezi {src} a {dst} není žádná kompatibilní vazba",
-    "Add analysis...": "Přidat analýzu...",
     "Link from": "Propojit z",
     "Linked {src} -> {dst} ({role})": "Propojeno {src} -> {dst} ({role})",
     "Duplicated {name}": "Duplikováno {name}",
     "Removed {name}": "Odstraněno {name}",
-    "Filter...": "Filtrovat...",
     "numbers separated by commas or semicolons": "čísla oddělená čárkou nebo středníkem",
     "names separated by commas": "názvy oddělené čárkou",
     "numbers, ranges: 3, 5, 8-12": "čísla, rozsahy: 3, 5, 8-12",
@@ -51,7 +47,7 @@ CS = {
     "Project": "Projekt", "New": "Nový", "Open": "Otevřít", "Save": "Uložit", "Import STEP": "Importovat STEP",
     "Add": "Přidat", "Mesh": "Síť", "Mesh all": "Síťovat vše", "Check": "Kontrola", "Solve": "Řešit", "Report": "Zpráva",
     "View": "Pohled", "Fit": "Celý model", "Iso": "Izometrie", "Probe": "Sonda", "Export": "Export", "Edges": "Hrany",
-    "Undeformed": "Nedeformovaný", "Auto range": "Automatický rozsah", "Min/Max": "Min/Max", " Color ": " Barva ",
+    "Undeformed": "Nedeformovaný", "Auto range": "Automatický rozsah", "Min/Max": "Min/Max",
     "Add a material, selection, mesh, analysis, support, load, ...":
         "Přidat materiál, výběr, síť, analýzu, podporu, zatížení, ...",
     "Check the setup of the analysis (no solve)": "Zkontrolovat nastavení analýzy (bez řešení)",
@@ -97,7 +93,7 @@ CS = {
     "deform x ": "deformace x ", "smooth": "plynule", "bands ": "pásma ", "min ": "min ", "max ": "max ",
     "Deformation scale: multiple of the automatic one (10 % of the model size); 0 = undeformed":
         "Měřítko deformace: násobek automatického (10 % velikosti modelu); 0 = nedeformovaný", "Load": "Zatížení", "Connection": "Spoj",
-    "Calculator: {kind}": "Kalkulačka: {kind}", "Analytic Calculator": "Analytická kalkulačka",
+    "Analytic Calculator": "Analytická kalkulačka",
     "Open FEAB Project": "Otevřít projekt FEAB", "Save FEAB Project": "Uložit projekt FEAB",
     "the new project": "nového projektu", "Save the changes of {name}?": "Uložit změny projektu {name}?", "Untitled": "Bez názvu",
     "Opened {path}": "Otevřeno: {path}", "New project": "Nový projekt", "Saved": "Uloženo", "Saved {path}": "Uloženo: {path}",
@@ -115,7 +111,7 @@ CS = {
         "Vytvořit aktivní síť {name!r} (jinou zvolíte výběrem sítě nebo analýzy ve stromu)",
     "Setup markers: {e}": "Značky nastavení: {e}",
     "OUT OF DATE (the model changed after this result): ": "NEAKTUÁLNÍ (model se po tomto výsledku změnil): ",
-    "Picked ({part}): {faces}": "Vybráno ({part}): {faces}", "Click a face to pick": "Klikněte na plochu",
+    "Picked ({part}): {faces}": "Vybráno ({part}): {faces}",
     "Plane": "Rovina", "Cylinder": "Válec", "Cone": "Kužel", "Sphere": "Koule", "Torus": "Anuloid", "BSpline": "B-spline plocha",
     "The probe needs a solved analysis that is up to date": "Sonda potřebuje vyřešenou aktuální analýzu",
     "Probe: {e}": "Sonda: {e}", "Screenshot": "Snímek obrazovky", "Screenshot: {path}": "Snímek: {path}",
@@ -364,8 +360,6 @@ CS = {
     # legend colour maps, the animation bar and its export, the load path table
     "Rainbow": "Duha", "Jet": "Jet", "Turbo": "Turbo", "Viridis": "Viridis", "Blue-white-red": "Modrá-bílá-červená",
     "Grey": "Šedá", "Colour map of the legend": "Barevná škála legendy", "Legend": "Legenda",
-    "Colour bands, colour map, scale symmetric about 0, min / max markers, undeformed outline":
-        "Barevná pásma, barevná škála, škála souměrná kolem 0, značky min / max, nedeformovaný obrys",
     "Colour scale symmetric about 0 (signed fields: stress components, mode shapes)":
         "Barevná škála souměrná kolem 0 (pole se znaménkem: složky napětí, vlastní tvary)",
     "state": "stav", "step": "krok", "First step": "První krok", "Step back": "Krok zpět", "Step forward": "Krok vpřed",
@@ -495,11 +489,15 @@ def role_title(role: str) -> str:
     return ROLES_CS.get(role, role) if _lang == "cs" else role
 
 
+def lookup(text: str, lang: str) -> str:
+    """The text in `lang` (the text itself in English or when it has no translation)."""
+    return text if lang == "en" else CATALOGS.get(lang, {}).get(text) or help_catalog(lang).get(text, text)
+
+
 def tr(text: str, **values) -> str:
     """The text in the language of the window (the text itself when it has no translation); `values` are put into the
     {placeholders} of the (translated) template."""
-    if _lang != "en":
-        text = CATALOGS.get(_lang, {}).get(text) or help_catalog(_lang).get(text, text)
+    text = lookup(text, _lang)
     return text.format(**values) if values else text
 
 

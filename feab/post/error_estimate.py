@@ -38,20 +38,9 @@ def _stress(G, tets, mat_of, Ctab, U, alpha=None, dT=None):
     return eps @ np.swapaxes(Ctab[mat_of], -1, -2)
 
 
-def gauss_stress(nodes, tets, mat_of, Ctab, U, alpha=None, dT=None):
-    """(m, 4, 6) stresses at the Gauss points and (m, 4) the volume weights det J w, for one displacement column U (3n,)."""
-    G, w = _geometry(nodes, tets)
-    return _stress(G, tets, mat_of, Ctab, U, alpha, dT), w
-
-
-def estimate(nodes, tets, mat_of, Ctab, U: np.ndarray, S_nodal: np.ndarray, alpha=None, dT=None) -> dict:
-    """ZZ estimate of one case: U (3n,), S_nodal (n, 6) recovered, dT (n,) or None -> {"eta", "error_energy",
-    "strain_energy", "element_error" (m,), "element_eta" (m,)}."""
-    return estimate_cases(nodes, tets, mat_of, Ctab, [(U, S_nodal, dT)], alpha)[0]
-
-
 def estimate_cases(nodes, tets, mat_of, Ctab, cases: list, alpha=None) -> list[dict]:
-    """`estimate` of several cases [(U, S_nodal, dT)] of one mesh: the geometry of a chunk of elements is made once for all."""
+    """ZZ estimate of the cases [(U (3n,), S_nodal (n, 6) recovered, dT (n,) or None)] of one mesh -> [{"eta", "error_energy",
+    "strain_energy", "element_error" (m,), "element_eta" (m,)}]: the geometry of a chunk of elements is made once for all."""
     m, nc = len(tets), len(cases)
     err, ene = np.zeros((nc, m)), np.zeros((nc, m))
     Cinv = np.linalg.inv(Ctab)

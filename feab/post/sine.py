@@ -86,20 +86,14 @@ def notch(f: np.ndarray, input_level: np.ndarray, response: np.ndarray, limit: n
     with np.errstate(divide="ignore"):
         margin = np.where(pos & (lim > 0), 20 * np.log10(np.where(pos, lim, 1.0) / np.where(pos, r, 1.0)), np.inf)
     margin = np.where(pos & (lim == 0), -np.inf, margin)
-    bands, k = [], 0
     under = fac < 1.0
-    while k < len(f):
-        if not under[k]:
-            k += 1
-            continue
-        e = k
-        while e + 1 < len(f) and under[e + 1]:
-            e += 1
+    edges = np.flatnonzero(np.diff(np.concatenate([[False], under, [False]]).astype(np.int8)))   # starts and ends + 1 of the runs under 1
+    bands = []
+    for k, e in zip(edges[::2], edges[1::2] - 1):
         j = k + int(np.argmin(fac[k:e + 1]))
         bands.append({"f_start_Hz": float(f[k]), "f_end_Hz": float(f[e]), "at_Hz": float(f[j]),
                       "factor": float(fac[j]), "depth_dB": float(20 * np.log10(fac[j])) if fac[j] > 0 else -np.inf,
                       "notched_input": float(x[j] * fac[j])})
-        k = e + 1
     i = int(np.argmin(margin)) if len(margin) else 0
     return {"factor": fac, "notched_input": x * fac, "notched_response": r * fac, "margin_dB": margin, "bands": bands,
             "min_margin_dB": float(margin[i]) if len(margin) else float("inf"), "min_margin_at_Hz": float(f[i]) if len(f) else 0.0,

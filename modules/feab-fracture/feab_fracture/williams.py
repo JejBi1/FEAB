@@ -11,8 +11,6 @@ from __future__ import annotations
 
 import numpy as np
 
-MODES = ("I", "II", "III")
-
 
 def _angular(th: np.ndarray, kappa: float) -> tuple[np.ndarray, np.ndarray]:
     """(g, dg / d theta), each (3 modes, k, 3 components), with u = sqrt(r / 2 pi) / (2 mu) g(theta)."""

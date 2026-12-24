@@ -110,16 +110,9 @@ def library_materials(query: str = "", group: str = "", family: str = "") -> lis
     name, designation, group or a designation by another standard (spaces and diacritics ignored), `group` = the group
     name, `family` = 'ČSN' (only the Czech steels with their states) or 'EN' (the others); empty = all."""
     q, grp, fam = search_key(query), group.strip().lower(), search_key(family)
-    out = []
-    for m in _data()["materials"]:
-        if grp and m["group"].lower() != grp:
-            continue
-        if fam and search_key(m.get("family", "EN")) != fam:
-            continue
-        if q and q not in search_text(m):
-            continue
-        out.append({**m, "props": dict(m["props"])})
-    return out
+    return [{**m, "props": dict(m["props"])} for m in _data()["materials"]
+            if (not grp or m["group"].lower() == grp) and (not fam or search_key(m.get("family", "EN")) == fam)
+            and (not q or q in search_text(m))]
 
 
 def library_groups() -> list[str]:

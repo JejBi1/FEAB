@@ -5,7 +5,7 @@ triangles in the x-y plane on the DiscreteModel of `_twod.build`, the same eleme
   times the thickness t. Axisymmetric (x = r, y = the axis): strains (eps_r, eps_z, eps_theta = u_r / r, gamma_rz), the
   4 x 4 D of the axisymmetric solid, times 2 pi r. Forces and reactions are totals over the thickness or the whole
   circumference (as the loads of the 2D features).
-- Integration: Dunavant degree 4 (6 points; `_twod.G6`) on the straight or curved tri6, stiffness, consistent mass and the
+- Integration: Dunavant degree 4 (6 points; `feab.kernel.elements.TRI_GAUSS6`) on the straight or curved tri6, stiffness, consistent mass and the
   thermal forces f = int B^T D eps_th (eps_th = alpha dT in every normal direction; plane strain with the restrained
   eps_z, plane stress free through the thickness) of the heated elements.
 - Stresses at the nodes: the strains of every element at its six nodes, the mean over the elements at a node, output
@@ -20,12 +20,13 @@ from __future__ import annotations
 import time
 
 import numpy as np
-import scipy.sparse as sp
 
-from feab.analyses._twod import G6, tri6_shape
+from feab.analyses._mixed import _common_pattern, _coo, _upper
 from feab.backends import elastic_constants
 from feab.discrete import DiscretizationError
+from feab.kernel.elements import TRI_GAUSS6, TRI_W6, tri6_dN, tri6_N
 from feab.kernel.recovery import von_mises
+from feab.kernel.shell import plane_stress
 
 NODE_NAT = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.5, 0.0], [0.5, 0.5], [0.0, 0.5]])   # tri6 nodes (xi, eta)
 
@@ -41,14 +42,9 @@ def _materials(dm):
 
 def _D(kind: str, E: np.ndarray, nu: np.ndarray) -> np.ndarray:
     """(m, k, k) elasticity of the strains of the kind (k = 3 plane, 4 axisymmetric: r z theta rz)."""
-    m = len(E)
     if kind == "plane_stress":
-        D = np.zeros((m, 3, 3))
-        f = E / (1 - nu ** 2)
-        D[:, 0, 0] = D[:, 1, 1] = f
-        D[:, 0, 1] = D[:, 1, 0] = f * nu
-        D[:, 2, 2] = f * (1 - nu) / 2
-        return D
+        return plane_stress(E, nu)
+    m = len(E)
     lam, mu = E * nu / ((1 + nu) * (1 - 2 * nu)), E / (2 * (1 + nu))
     k = 3 if kind == "plane_strain" else 4
     D = np.zeros((m, k, k))
@@ -62,7 +58,7 @@ def _D(kind: str, E: np.ndarray, nu: np.ndarray) -> np.ndarray:
 
 def _B(kind: str, X: np.ndarray, xi: float, eta: float):
     """Strain matrix (m, k, 12) (DOFs u_x u_y of the six nodes), the weight w = det J x (2 pi r or 1) and N at (xi, eta)."""
-    N, dN = tri6_shape(xi, eta)
+    N, dN = tri6_N(xi, eta), tri6_dN(xi, eta)
     J = np.einsum("ai,kic->kac", dN, X)
     det = J[:, 0, 0] * J[:, 1, 1] - J[:, 0, 1] * J[:, 1, 0]
     inv = np.stack([np.stack([J[:, 1, 1], -J[:, 0, 1]], 1), np.stack([-J[:, 1, 0], J[:, 0, 0]], 1)], 1) / det[:, None, None]
@@ -103,7 +99,7 @@ def system(dm, mass: bool = False):
     m = len(tris)
     Ke, Me = np.zeros((m, 12, 12)), np.zeros((m, 12, 12))
     fth = np.zeros((m, 12))                                # per unit dT
-    for (xi, eta), wg in zip(*G6):
+    for (xi, eta), wg in zip(TRI_GAUSS6, TRI_W6):
         B, det, N, r = _B(kind, X, xi, eta)
         w = wg * _weight(kind, det, r, t)
         Ke += w[:, None, None] * np.einsum("kai,kab,kbj->kij", B, D, B)
@@ -115,12 +111,10 @@ def system(dm, mass: bool = False):
             Me += (w * rho)[:, None, None] * (Nm @ Nm.T)[None]
     dofs = (3 * tris[:, :, None] + np.arange(2)).reshape(m, 12)
     n3 = 3 * len(dm.nodes)
-    coo = lambda A: sp.coo_matrix((A.ravel(), (np.repeat(dofs, 12, 1).ravel(), np.tile(dofs, (1, 12)).ravel())),   # noqa: E731
-                                  shape=(n3, n3)).tocsr()
     th = np.zeros(n3)
     np.add.at(th, dofs.ravel(), fth.ravel())
-    return {"K": coo(Ke), "M": coo(Me) if mass else None, "f_thermal": th, "D": D, "dofs": dofs, "E": E, "nu": nu,
-            "alpha": alpha, "hot": hot}
+    return {"K": _coo(Ke, dofs, n3), "M": _coo(Me, dofs, n3) if mass else None, "f_thermal": th, "D": D, "dofs": dofs,
+            "E": E, "nu": nu, "alpha": alpha, "hot": hot}
 
 
 def _kept(dm):
@@ -144,8 +138,7 @@ def solve_static(dm, budget_gb=None):
     free = np.nonzero(~fixed)[0]
     up = np.where(dm.fixed, dm.g, 0.0)
     Kff = K[free][:, free].tocsr()
-    U_ = sp.triu(Kff, format="csr")
-    U_.sort_indices()
+    U_ = _upper(Kff)
     try:
         fac = Factorization(len(free), U_.indptr, U_.indices, U_.data, budget_gb=budget_gb)
     except SolverError as e:
@@ -248,7 +241,6 @@ def solve_modal(dm, budget_gb=None):
     fixed = _kept(dm)
     free = np.nonzero(~fixed)[0]
     Kf, Mf = s["K"][free][:, free], s["M"][free][:, free]
-    from feab.analyses._mixed import _common_pattern
     nf = len(free)
     indptr, indices, (dK, dM) = _common_pattern(nf, (Kf, Mf))
     Kd, Md = Upper(nf, indptr, indices, dK), Upper(nf, indptr, indices, dM)

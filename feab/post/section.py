@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from feab.post.bolt_assessment import CaseState
+from feab.post.bolt_assessment import CaseState, interface_nodes
 from feab.post.bolt_clamp import element_forces, incident_elements
 
 
@@ -42,11 +42,7 @@ def cut(mesh, point=None, normal=None, parts: list[int] | None = None) -> tuple[
     plus = positive_side(mesh, point, normal, parts)
     if not plus.any() or plus.all():
         raise SectionError("the cut leaves no element on one side (check the point, the normal and the parts)")
-    np_ = np.zeros(len(mesh.nodes), bool)
-    nm = np.zeros(len(mesh.nodes), bool)
-    np_[np.unique(mesh.tets[plus])] = True
-    nm[np.unique(mesh.tets[~plus])] = True
-    nodes = np.nonzero(np_ & nm)[0]
+    nodes = interface_nodes(mesh, plus, ~plus)
     if not len(nodes):
         raise SectionError("the two sides of the cut share no node (separate bodies)")
     return plus, nodes

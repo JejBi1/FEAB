@@ -19,7 +19,7 @@ from feab.backends.calculix.deck import DeckError
 from feab.discrete import build
 from feab.model import Analysis, LoadCase, Project, Selection, load_feature
 from feab.model.schema import dump
-from tests.helpers import box_mesh, two_blocks
+from tests.helpers import box_mesh, box_session, face_project, two_blocks, use_mesh
 
 E, NU, RE, ET = 210000.0, 0.3, 250.0, 2100.0
 CCX = calculix.find_ccx()
@@ -27,12 +27,8 @@ needs_ccx = pytest.mark.skipif(CCX is None, reason="CalculiX (ccx) not found: se
 
 
 def model(material: dict, supports, cases, mesh, **settings):
-    p = Project.from_json('{"materials": [%s]}' % __import__("json").dumps({"name": "Steel", "E": E, "nu": NU, **material}))
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)]
-    a = Analysis(name="A", type="nonlinear_static", supports=[load_feature(s) for s in supports],
-                 cases=[LoadCase(name=n, loads=[load_feature(x) for x in ls]) for n, ls in cases.items()])
-    a.settings = dict(settings)
-    p.analyses = [a]
+    p = face_project({"E": E, "nu": NU, **material}, "nonlinear_static", supports, cases, settings)
+    a = p.analyses[0]
     dm = build(p, mesh, a, "structural", None, {**nls.SETTINGS, **a.settings})
     dm.info["material_data"] = {m.name: dump(m) for m in p.materials}      # what the session adds (MATERIAL_DATA)
     return p, dm
@@ -156,14 +152,7 @@ def test_below_yield_equals_the_own_linear_static_solution():
 
 @needs_ccx
 def test_session_solves_a_nonlinear_static_analysis(tmp_path):
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 100]])
-    s.run("add_material", name="Steel", E=E, nu=NU, Re=RE, plastic_curve=[[RE, 0.0], [RE + 100.0, 0.05]])
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    mesh = box_mesh((10, 10, 100), (1, 1, 4))
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
+    s = box_session(tmp_path, (10, 10, 100), (1, 1, 4), E=E, nu=NU, Re=RE, plastic_curve=[[RE, 0.0], [RE + 100.0, 0.05]])
     s.run("add_analysis", name="NL", type="nonlinear_static", sequence="Pull*1, Pull*0")
     for sp in BAR_SUPPORTS:
         s.run("add_support", analysis="NL", **sp)
@@ -204,14 +193,12 @@ def test_three_point_bending_collapses_at_the_plastic_moment(tmp_path):
 # ------------------------------------------------------------------------------------------------ contact
 def contact_model(supports, mu=0.0, kind="nonlinear_static", mesh=None, slave="F11", master="F6", parts=None, extra=(),
                   interference=0.0):
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": %r, "nu": %r}]}' % (E, NU))
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 13)]
-    a = Analysis(name="A", type=kind, supports=[load_feature(s) for s in supports], cases=[LoadCase(name="Go", loads=[])])
+    p = face_project({"E": E, "nu": NU}, kind, supports, {"Go": []}, {"initial_increment": 0.1, "max_increment": 0.25},
+                     faces=range(1, 13))
+    a = p.analyses[0]
     pair = {"parts": list(parts)} if parts else {"slave": slave, "master": master}
     a.connections = [load_feature({"kind": "contact", **pair, "mu": mu, "interference": interference}, "A", "connection"),
                      *(load_feature(x, "A", "connection") for x in extra)]
-    a.settings = {"initial_increment": 0.1, "max_increment": 0.25}
-    p.analyses = [a]
     dm = build(p, mesh or two_blocks(), a, "structural", None, {**nls.SETTINGS, **a.settings})
     dm.info["material_data"] = {m.name: dump(m) for m in p.materials}
     return dm
@@ -287,9 +274,7 @@ def test_session_contact_through_the_worker_process(tmp_path):
     s.run("add_material", name="Steel", E=E, nu=NU)
     for i in range(1, 13):
         s.run("add_selection", name=f"F{i}", faces=[i])
-    mesh = two_blocks()
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
+    mesh = use_mesh(s, two_blocks())
     s.run("add_analysis", name="NL", type="nonlinear_static", initial_increment=0.25)
     for sp in PRESS:
         s.run("add_support", analysis="NL", **sp)
@@ -370,11 +355,8 @@ def test_contact_by_parts_opens_the_interface_and_writes_the_faces():
     rec = dm.info["open_root"]["pairs"][0]
     assert rec["copied_side"] == "Upper" and rec["contact_area_mm2"] == pytest.approx(100.0)
     # a bonded model (no contact) of the same mesh is not split
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": %r, "nu": %r}]}' % (E, NU))
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 13)]
-    a = Analysis(name="S", type="static", supports=[load_feature(s) for s in PRESS], cases=[LoadCase(name="Go", loads=[])])
-    p.analyses = [a]
-    bonded = build(p, m, a, "structural")
+    p = face_project({"E": E, "nu": NU}, "static", PRESS, {"Go": []}, name="S", faces=range(1, 13))
+    bonded = build(p, m, p.analyses[0], "structural")
     assert bonded.nodes is m.nodes and "split_alias" not in bonded.arrays and "open_root" not in bonded.info
     # refusals: the selections of a conforming interface do not exist, no shared face, a weld on the same part pair
     with pytest.raises(DiscretizationError, match="share no mesh face"):
@@ -490,15 +472,7 @@ def test_limit_load_mode_returns_the_collapse_load_factor_and_the_load_path():
 def test_imperfection_from_the_buckling_mode_is_amplified_by_one_over_one_minus_p_over_pcr(tmp_path):
     """Cantilever column 10 x 10 x 200 under an axial load P = Pcr / 2 with the imperfection e0 x its first buckling mode:
     the lateral tip deflection grows by e0 (P / Pcr) / (1 - P / Pcr) = e0 (NLGEOM, elastic)."""
-    from tests.helpers import box_mesh as bm
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 200]])
-    s.run("add_material", name="Steel", E=E, nu=NU, rho=7.85e-9)
-    for i in (5, 6):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    m = bm((10, 10, 200), (2, 2, 20))
-    m.key = s._mesh_key("default")
-    s._meshes["default"] = m
+    s = box_session(tmp_path, (10, 10, 200), (2, 2, 20), faces=(5, 6), E=E, nu=NU, rho=7.85e-9)
     s.run("add_analysis", name="Pre", type="static")
     s.run("add_support", analysis="Pre", kind="fixed", selection="F5")
     s.run("add_load", analysis="Pre", case="P", kind="force", selection="F6", F=[0, 0, -1000.0])
@@ -514,7 +488,7 @@ def test_imperfection_from_the_buckling_mode_is_amplified_by_one_over_one_minus_
     s.run("link_analysis", analysis="NL", role="imperfection", source="Buck")
     s.run("solve", analysis="NL")
     r = s.results("NL")
-    tip = np.isclose(m.nodes[:, 2], 200.0)
+    tip = np.isclose(s._mesh.nodes[:, 2], 200.0)
     lateral = np.linalg.norm(r.U[tip, :2, -1], axis=1).mean()
     assert lateral == pytest.approx(e0, rel=0.08)
     assert r.info["imperfection"]["amplitude_mm"] == pytest.approx(e0) and "limit_load_factor" not in r.info

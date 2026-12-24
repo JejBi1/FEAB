@@ -305,14 +305,13 @@ def write_nonlinear_deck(dm: DiscreteModel, path: str | Path, seq: list[tuple[in
             raise DeckError("output_times with creep hold steps: not written yet")
         ts = sorted({round(float(t), 12) for t in output_times if 0.0 < float(t) <= ends[-1] + 1e-12} | set(ends.round(12).tolist()))
         frames = ts
-        out.append("*TIME POINTS, NAME=TOUT, TIME=TOTAL TIME\n" + "".join(
-            ", ".join(_f(t) for t in ts[i:i + 6]) + "\n" for i in range(0, len(ts), 6)))
+        out.append("*TIME POINTS, NAME=TOUT, TIME=TOTAL TIME\n" + deck.per_line(map(_f, ts), 6))
     at = "TIME POINTS=TOUT" if frames else f"FREQUENCY={fq}"
     outputs = (f"*NODE PRINT, NSET=NALL, {'FREQUENCY=1' if every_increment else at}\nU, RF\n"
                f"*EL FILE, {at}\n{el_vars}\n")
     if cp is not None and cp.con.n_extra:                # the reference nodes after every increment: their history
         ref = [len(dm.nodes) + i + 1 for i in range(cp.con.n_extra)]
-        out.append("*NSET, NSET=NREF\n" + "".join(", ".join(map(str, ref[i:i + 16])) + "\n" for i in range(0, len(ref), 16)))
+        out.append("*NSET, NSET=NREF\n" + deck.per_line(map(str, ref), 16))
         outputs += "*NODE PRINT, NSET=NREF, FREQUENCY=1\nU, RF\n"
     if pairs:
         cat = at if frames else "FREQUENCY=99999"
@@ -479,18 +478,8 @@ def pair_forces(wd: Path, pairs: list[dict], ns: int, ends=None, dat_text: str |
 
 
 def _slave_nodes(dm: DiscreteModel) -> list[np.ndarray]:
-    """Nodes of the slave face of every contact pair (`ct{i}_n`; an older model without it: the corner nodes of
-    `ct{i}_s` = element, face number 1..4)."""
-    from feab.mesh.worker import TET_FACES
-    out = []
-    for i in range(len(dm.info["contacts"])):
-        if f"ct{i}_n" in dm.arrays:
-            out.append(np.asarray(dm.arrays[f"ct{i}_n"], np.int64))
-            continue
-        ef = np.asarray(dm.arrays[f"ct{i}_s"], np.int64).reshape(-1, 2)
-        faces = np.asarray(TET_FACES)[ef[:, 1] - 1]                      # (m, 3) local corner indices
-        out.append(np.unique(np.take_along_axis(dm.tets[ef[:, 0], :4], faces, axis=1)))
-    return out
+    """Nodes of the slave face of every contact pair (`ct{i}_n`)."""
+    return [np.asarray(dm.arrays[f"ct{i}_n"], np.int64) for i in range(len(dm.info["contacts"]))]
 
 
 def _by_step(items, nsteps: int, time_of, ends=None):
@@ -623,7 +612,7 @@ def _preload_anchors(dm, wd: Path, tables, cp, title, opts, run) -> np.ndarray:
     blk = frd.read_dat_blocks(wd / "feab_pre.dat", ("displacements",), nset="NALL")["displacements"]
     if not blk:
         raise DeckError(f"CalculiX output in {wd}: no displacements of the preload job")
-    return ccxcon.anchor_displacements(cp, frd.nodal(blk[-1], len(dm.nodes) + cp.n_nodes).ravel())
+    return frd.nodal(blk[-1], len(dm.nodes) + cp.n_nodes).ravel()[3 * (cp.anchor_ids() - 1)]
 
 
 def solve_nonlinear(dm: DiscreteModel, workdir: str | Path, seq, tables, *, title: str = "", keep_files: bool = False,

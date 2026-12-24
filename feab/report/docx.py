@@ -112,31 +112,22 @@ def _image(rid: str, n: int, png: bytes, name: str) -> str:
 
 def write_docx(doc, path: str | Path, title: str) -> int:
     """Write the blocks of `doc` as a .docx to `path`; returns the number of pictures."""
-    body, media, num = [], [], [0, 0, 0]
+    body, media = [], []
     for b in doc.blocks:
         k = b["t"]
         if k == "title":
             body.append(_para(b["text"] or title, "Title"))
-            body.append(_table(None, [list(r) for r in b["rows"]]))
+            body.append(_table(None, b["rows"]))
         elif k == "h":
-            lvl = min(int(b["level"]), 3)
-            num[lvl - 1] += 1
-            for i in range(lvl, 3):
-                num[i] = 0
-            label = ".".join(str(x) for x in num[:lvl])
-            body.append(_para(f"{label}  {b['text']}", f"Heading{lvl}"))
+            body.append(_para(f"{b['num']}  {b['text']}", f"Heading{min(int(b['level']), 3)}"))
         elif k == "p":
             body.append(_para(b["text"]))
         elif k == "note":
             body.append(_para(runs=_run(doc.t(f"level_{b['level']}") + ": ", True) + _run(b["text"])))
-        elif k == "table":
+        elif k in ("table", "kv"):                     # a kv block has no head: its first column is bold
             if b.get("caption"):
                 body.append(_para(b["caption"], "Caption"))
-            body.append(_table(b["head"], b["rows"]))
-        elif k == "kv":
-            if b.get("caption"):
-                body.append(_para(b["caption"], "Caption"))
-            body.append(_table(None, [list(r) for r in b["rows"]]))
+            body.append(_table(b.get("head"), b["rows"]))
         elif k == "img":
             media.append(b["png"])
             body.append(_image(f"rIdImg{len(media)}", len(media), b["png"], b.get("name", f"img{len(media)}")))

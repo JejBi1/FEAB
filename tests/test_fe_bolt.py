@@ -81,10 +81,10 @@ def dense_T(con, fixed):
     return T, keep
 
 
-def to_dense(s):
-    A = np.zeros((s.nr, s.nr))
-    for r in range(s.nr):
-        A[r, s.indices[s.indptr[r]:s.indptr[r + 1]]] = s.data[s.indptr[r]:s.indptr[r + 1]]
+def upper_to_dense(n, indptr, indices, data):
+    A = np.zeros((n, n))
+    for r in range(n):
+        A[r, indices[indptr[r]:indptr[r + 1]]] = data[indptr[r]:indptr[r + 1]]
     return A + np.triu(A, 1).T
 
 
@@ -124,7 +124,7 @@ def test_the_reduced_matrix_and_solution_equal_the_explicit_dense_elimination():
         Kx[np.ix_(d, d)] += k
     T, keep = dense_T(con, fixed)
     Kr = T.T @ Kx @ T
-    assert np.abs(to_dense(s) - Kr).max() < 1e-12 * np.abs(Kr).max()
+    assert np.abs(upper_to_dense(s.nr, s.indptr, s.indices, s.data) - Kr).max() < 1e-12 * np.abs(Kr).max()
     # right-hand side: loads (tension, shear, bending of the block) and the prescribed values
     F = np.zeros((n3, 2))
     for a in loaded:
@@ -155,7 +155,7 @@ def test_the_preload_by_unit_states_equals_the_dense_gap_formulation():
     m, Ctab, mat_of, con, fixed, _ = block_with_bolt(F_V)
     s = assemble(m.nodes, m.tets, mat_of, Ctab, fixed, np.zeros(3 * len(m.nodes)), con)
     Bu = s.elongation_loads([0])
-    xu = np.linalg.solve(to_dense(s), Bu)
+    xu = np.linalg.solve(upper_to_dense(s.nr, s.indptr, s.indices, s.data), Bu)
     _, fu = s.beam_forces(s.extended(xu, [True]), np.ones((1, 1)))
     C = fu[:, 6, :]
     assert C.shape == (1, 1) and C[0, 0] < 0

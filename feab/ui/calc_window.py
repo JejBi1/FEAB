@@ -1,8 +1,8 @@
 """The window of the analytic calculators (command `calculate`).
 
 A ribbon of the calculators in groups (`GROUPS`) above; under it
-on the left the title, what it computes, an animated schematic (`calc_diagrams.diagram_svg` in a QSvgWidget, the static
-picture without it; it follows the form, redrawn 250 ms after the last change, and after Calculate shows the result), the
+on the left the title, what it computes, an animated schematic (`calc_diagrams.diagram_svg` in a QSvgWidget; it
+follows the form, redrawn 250 ms after the last change, and after Calculate shows the result), the
 form (fields with readable names, units, help) with the buttons Example (the worked example of
 the calculator: schema "x-example") and Calculate; on the right the result for people (`calc_result.CalcResultView`).
 A calculator that is not in `GROUPS` (a newer one) gets a group "Other", so nothing registered is lost."""
@@ -82,7 +82,9 @@ class CalculatorDialog(QDialog):
         self.lbl_about.setWordWrap(True)
         self.lbl_about.setTextFormat(Qt.TextFormat.RichText)
         self.lbl_about.setObjectName("calcAbout")
-        self.diagram = self._diagram_widget(left)
+        from PySide6.QtSvgWidgets import QSvgWidget
+        self.diagram = QSvgWidget(left)
+        self.diagram.setFixedSize(DIAGRAM_SIZE)
         self.scroll = QScrollArea(left)
         self.scroll.setWidgetResizable(True)
         self.btn_example = QPushButton(i18n.tr("Example"), left)
@@ -120,17 +122,6 @@ class CalculatorDialog(QDialog):
         if first:
             self.select(first)
 
-    def _diagram_widget(self, parent: QWidget) -> QWidget:
-        """An animated SVG view when the schematics have `diagram_svg`, else a label with the static picture."""
-        if hasattr(calc_diagrams, "diagram_svg"):
-            from PySide6.QtSvgWidgets import QSvgWidget
-            w = QSvgWidget(parent)
-        else:
-            w = QLabel(parent)
-            w.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        w.setFixedSize(DIAGRAM_SIZE)
-        return w
-
     def select(self, kind: str) -> None:
         """Show a calculator: its button checked, title, description, schematic, a new form, no result."""
         if kind not in self.kinds:
@@ -164,12 +155,8 @@ class CalculatorDialog(QDialog):
         if key == self._drawn:
             return
         self._drawn = key
-        if hasattr(self.diagram, "load"):
-            svg = calc_diagrams.diagram_svg(self.kind, self._theme_name, values, self._result, self.kinds[self.kind])
-            self.diagram.load(QByteArray(svg.encode("utf-8")))
-        else:
-            self.diagram.setPixmap(calc_diagrams.render_diagram(self.kind, self._theme_name, DIAGRAM_SIZE.width(),
-                                                                DIAGRAM_SIZE.height()))
+        svg = calc_diagrams.diagram_svg(self.kind, self._theme_name, values, self._result, self.kinds[self.kind])
+        self.diagram.load(QByteArray(svg.encode("utf-8")))
 
     def fill_example(self) -> bool:
         """Put the worked example of the calculator into the form (False without one)."""

@@ -4,10 +4,9 @@ What is read (`read_op2`), keyed by the GRID id of the file:
 - displacements of every SOL 101 subcase (translations; the rotations of solid grids are zero) and the SPC forces
   (the force of the constraint on the structure = the FEAB reaction RF - F on the constrained DOFs);
 - CTETRA stresses: Nastran writes per element the centroid ('CEN') and the 4 corner grids, NOT averaged between
-  elements (NX: STRESS = element corner output, PSOLID ISOP default). The reader keeps the centroid per element and
-  averages the corner values per grid over the elements that meet there, so they can be set against the FEAB nodal
-  stresses (also averaged over the elements, but extrapolated from the Gauss points with the ccx rule) - a comparable,
-  not an identical quantity;
+  elements (NX: STRESS = element corner output, PSOLID ISOP default). The reader averages the corner values per grid
+  over the elements that meet there, so they can be set against the FEAB nodal stresses (also averaged over the
+  elements, but extrapolated from the Gauss points with the ccx rule) - a comparable, not an identical quantity;
 - SOL 103: eigenvalues, frequencies (cycles) and eigenvectors (mass-normalized with EIGRL NORM = MASS);
 - the geometry tables (GRID: id, CP, coordinates, CD) when the file has them (PARAM POST -1 writes them), so the
   grids can be matched to the FEAB nodes by id or by coordinates (`node_map`).
@@ -57,10 +56,7 @@ class Op2Data:
     U: np.ndarray | None                     # (g, 3, nc) translations; NaN where a subcase has no value
     spc: np.ndarray | None                   # (g, 3, nc) SPC forces; 0 where none
     stress_corner: np.ndarray | None         # (g, 6, nc) corner stresses averaged over the elements (FEAB order)
-    stress_count: np.ndarray | None          # (g, nc) number of elements averaged at a grid
-    stress_centroid: dict | None             # {"eids": (m,), "S": (m, 6, nc)}
     frequencies: np.ndarray | None           # (k,) Hz
-    eigenvalues: np.ndarray | None           # (k,) (rad/s)^2
     shapes: np.ndarray | None                # (g, 3, k)
     info: dict = dc.field(default_factory=dict)
     spc_moment: np.ndarray | None = None     # (g, 3, nc) SPC moments (components 4-6); 0 where none
@@ -77,18 +73,11 @@ class Op2Data:
         return np.where(self.grid_ids[pos] == ids, pos, -1)
 
 
-def _quiet_log():
-    try:
-        from cpylog import get_logger
-        return get_logger(log=None, level="error")
-    except Exception:                                   # noqa: BLE001  (an older pyNastran: its own default log)
-        return None
-
-
 def _load(path: Path, mode: str):
     """(OP2 model, geometry read?) - with the geometry tables when pyNastran can read them, else the results only."""
     pynastran()
-    log = _quiet_log()
+    from cpylog import get_logger                       # the logger package of pyNastran (its OP2 reader imports it)
+    log = get_logger(log=None, level="error")
     try:
         from pyNastran.op2.op2_geom import read_op2_geom
         return read_op2_geom(str(path), mode=mode, xref=False, validate=False, debug=False, log=log,
@@ -153,7 +142,7 @@ def read_op2(path: str | Path, mode: str = "nx") -> Op2Data:
     for tab in stress.values():
         ids.update(int(x) for x in tab.element_node[:, 1] if x > 0)
     grid_ids = np.array(sorted(ids), np.int64)
-    out = Op2Data(str(path), grid_ids, None, None, [], [], None, None, None, None, None, None, None, None,
+    out = Op2Data(str(path), grid_ids, None, None, [], [], None, None, None, None, None,
                   {"mode": mode, "geometry": bool(nodes), "pynastran": pynastran().__version__,
                    "precision": "float32 (about 7 significant digits)"})
     g = len(grid_ids)
@@ -201,7 +190,6 @@ def read_op2(path: str | Path, mode: str = "nx") -> Op2Data:
         if stress:
             S = np.zeros((g, 6, nc))
             cnt = np.zeros((g, nc))
-            cen, cen_eids = [], None
             for j, sc in enumerate(static):
                 t = stress.get(sc)
                 if t is None:
@@ -212,14 +200,8 @@ def read_op2(path: str | Path, mode: str = "nx") -> Op2Data:
                 pos = out.index(en[corner, 1])
                 np.add.at(S[:, :, j], pos, data[corner])
                 np.add.at(cnt[:, j], pos, 1.0)
-                if cen_eids is None or np.array_equal(cen_eids, en[~corner, 0]):
-                    cen_eids = en[~corner, 0]
-                    cen.append(data[~corner])
             ok = cnt > 0
-            S = np.where(ok[:, None, :], S / np.where(ok, cnt, 1.0)[:, None, :], np.nan)
-            out.stress_corner, out.stress_count = S, cnt
-            if cen_eids is not None and len(cen) == nc:
-                out.stress_centroid = {"eids": cen_eids, "S": np.stack(cen, axis=-1)}
+            out.stress_corner = np.where(ok[:, None, :], S / np.where(ok, cnt, 1.0)[:, None, :], np.nan)
             out.info["stress"] = ("CTETRA element stresses at the centroid and the 4 corner grids; the corner values are "
                                   "averaged per grid here (Nastran does not average between elements)")
     # ------------------------------------------------------------------ modes
@@ -245,7 +227,7 @@ def read_op2(path: str | Path, mode: str = "nx") -> Op2Data:
             cyc = f_lam
         if np.isnan(cyc).any():
             cyc = np.sqrt(np.abs(lam)) / (2 * np.pi)
-        out.frequencies, out.eigenvalues, out.shapes = cyc, lam, shapes
+        out.frequencies, out.shapes = cyc, shapes
         out.info["modal_subcase"] = int(sc)
         out.info["normalization"] = "as written by Nastran (EIGRL NORM = MASS by default: phi^T M phi = 1)"
     gpw = list(dict(getattr(model, "grid_point_weight", {}) or {}).values())

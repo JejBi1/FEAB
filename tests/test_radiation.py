@@ -7,27 +7,17 @@ import pytest
 from scipy.optimize import brentq
 
 from feab.analyses import heat, transient_heat
-from feab.discrete import ABS_ZERO, DiscretizationError, build
-from feab.model import Analysis, LoadCase, Project, SchemaError, Selection, load_feature
-from tests.helpers import box_mesh
+from feab.discrete import ABS_ZERO, DiscretizationError
+from feab.model import SchemaError
+from tests.helpers import box_mesh, face_project
+from tests.helpers import solve_first as run
 
 SIGMA = 5.670374419e-8          # W/(m^2 K^4), CODATA 2018
 RHO, CP = 7.85e-9, 460.0
 
 
 def project(type_, supports, cases, settings=None, k=50.0):
-    p = Project.from_json('{"materials": [{"name": "Steel", "E": 210000.0, "rho": %r, "k": %r, "cp": %r, "alpha": 1.2e-05}]}'
-                          % (RHO, k, CP))
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)]
-    p.analyses = [Analysis(name="A", type=type_, supports=[load_feature(s) for s in supports],
-                           cases=[LoadCase(name=n, loads=[load_feature(x) for x in ls]) for n, ls in cases.items()],
-                           settings=settings or {})]
-    return p
-
-
-def run(mod, p, mesh):
-    dm = build(p, mesh, p.analyses[0], mod.PHYSICS, None, {**mod.SETTINGS, **p.analyses[0].settings})
-    return mod.solve(dm)
+    return face_project({"E": 210000.0, "rho": RHO, "k": k, "cp": CP, "alpha": 1.2e-05}, type_, supports, cases, settings)
 
 
 def rad(sel, eps, amb):

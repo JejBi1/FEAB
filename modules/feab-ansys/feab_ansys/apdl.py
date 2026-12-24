@@ -97,7 +97,7 @@ class _Deck:
         self.lines = [f"/TITLE,{(text(title) or 'FEAB model')[:70].replace(',', ' ').replace('%', ' ')}",
                       "! written by FEAB (GPL-3.0-or-later); Ansys Mechanical APDL runs as a separate licensed program",
                       f"! units: {'mm, mW, s, K (degC)' if kind == 'heat' else 'mm, t, s, N, MPa'}", "/NOPR", "/PREP7"]
-        self.eid = 0
+        self.eid = self.mat = 0
 
     def add(self, *lines: str) -> None:
         self.lines += lines
@@ -145,11 +145,11 @@ def _elastic(d: _Deck, mi: int, rho: float, number: int) -> None:
         d.add(f"MP,ALPX,{number},{_n(d.dm.arrays['alpha'][mi])}")
 
 
-def _shells(d: _Deck) -> tuple[np.ndarray, list[dict]]:
-    """SHELL281 with its sections; returns (Ansys element of every FEAB shell element, the sections)."""
+def _shells(d: _Deck) -> tuple[np.ndarray, np.ndarray, list[dict]]:
+    """SHELL281 with its sections; returns (Ansys element and layer count of every FEAB shell element, the sections)."""
     dm, out = d.dm, []
     tris = dm.arrays["shell_tris"]
-    number, plies, csys = np.zeros(len(tris), np.int64), {}, {}
+    number, nlay, plies, csys = np.zeros(len(tris), np.int64), np.zeros(len(tris), np.int64), {}, {}
     for sec, (mi, t, rho, off, li, els) in enumerate(groups(dm), 1):
         loc = _location(off)
         if li >= 0:
@@ -175,10 +175,11 @@ def _shells(d: _Deck) -> tuple[np.ndarray, list[dict]]:
             data = [f"SECDATA,{_n(t)},{d.mat},0"]
         d.add(f"SECTYPE,{sec},SHELL", *data, f"SECOFFSET,{loc}", f"ESYS,{csys.get(li, 0)}")
         number[els] = d.eid + 1 + np.arange(len(els))
+        nlay[els] = len(data)
         d.elements(SHELL, d.mat, tri_nodes(tris[els]) + 1, sec=sec)
         out.append({"section": sec, "thickness": t, "layers": len(data), "offset": loc, "elements": int(len(els))})
     d.add("ESYS,0")
-    return number, out
+    return number, nlay, out
 
 
 def local_frames(dm: DiscreteModel) -> np.ndarray | None:
@@ -264,20 +265,13 @@ def _structure(dm, title, kind):
     if "dT" in dm.arrays and kind == "modal":
         raise ApdlError("a modal model with temperatures is not written")
     d = _Deck(dm, title, kind)
-    d.mat = 0
     if len(dm.tets):
         d.add(f"ET,{SOLID},SOLID187")
     if dm.ncomp == 6:
         d.add(f"ET,{SHELL},SHELL281")
     d.nodes()
-    shells, sections = _shells(d) if dm.ncomp == 6 else (np.zeros(0, np.int64), [])
+    shells, layers, sections = _shells(d) if dm.ncomp == 6 else (np.zeros(0, np.int64), np.zeros(0, np.int64), [])
     solids = _solids(d, None, lambda mi, rho, m: _elastic(d, mi, rho, m)) if len(dm.tets) else []
-    layers = np.zeros(len(shells), np.int64)
-    first = int(shells.min()) if len(shells) else 0
-    at = first
-    for s in sections:                                      # the elements of a section are consecutive
-        layers[(shells >= at) & (shells < at + s["elements"])] = s["layers"]
-        at += s["elements"]
     return d, shells, layers, {"nodes": len(dm.nodes), "elements": d.eid, "sections": sections, "solids": solids, "model_id": d.id}
 
 
@@ -340,7 +334,6 @@ def write_heat(dm: DiscreteModel, path: str | Path, title: str = "") -> dict:
     if "film_curves" in dm.info or "rad_curves" in dm.info:
         raise ApdlError("not written to the Ansys input yet: time curves of films and ambients")
     d = _Deck(dm, title, "heat")
-    d.mat = 0
     shell = "hshell_tris" in a
     has_film, has_rad = "film_tris" in a, "rad_tris" in a
     if len(dm.tets):

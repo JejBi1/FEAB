@@ -39,9 +39,6 @@ class ENParameters:
     n: float
     source: str
 
-    def as_dict(self) -> dict:
-        return dc.asdict(self)
-
 
 def en_of(material: dict, estimate: str = "none") -> ENParameters:
     name = material.get("name", "?")
@@ -66,12 +63,10 @@ def en_of(material: dict, estimate: str = "none") -> ENParameters:
         raise ENError(f"material {name!r}: the uniform material law needs Rm")
     if E >= STEEL_E:
         psi = 1.0 if Rm / E <= 0.003 else 1.375 - 125.0 * Rm / E
-        p = ENParameters(E, 1.5 * Rm, -0.087, 0.59 * psi, -0.58, 1.65 * Rm, 0.15,
-                         "ESTIMATE, uniform material law (Baeumel and Seeger 1990), steel")
-    else:
-        p = ENParameters(E, 1.67 * Rm, -0.095, 0.35, -0.69, 1.61 * Rm, 0.11,
-                         "ESTIMATE, uniform material law (Baeumel and Seeger 1990), aluminium / titanium alloy")
-    return p
+        return ENParameters(E, 1.5 * Rm, -0.087, 0.59 * psi, -0.58, 1.65 * Rm, 0.15,
+                            "ESTIMATE, uniform material law (Baeumel and Seeger 1990), steel")
+    return ENParameters(E, 1.67 * Rm, -0.095, 0.35, -0.69, 1.61 * Rm, 0.11,
+                        "ESTIMATE, uniform material law (Baeumel and Seeger 1990), aluminium / titanium alloy")
 
 
 SQRT3 = 3.0 ** 0.5
@@ -92,9 +87,6 @@ class MultiaxialParameters:
     S: float
     estimates: list[str]
     source: str
-
-    def as_dict(self) -> dict:
-        return dc.asdict(self)
 
 
 def multiaxial_of(material: dict, p: ENParameters) -> MultiaxialParameters:

@@ -84,10 +84,6 @@ def default_extras() -> str:
     return "mcp,direct"
 
 
-def launcher_names(posix: bool = not WINDOWS) -> list[str]:
-    return list(POSIX_LAUNCHERS if posix else LAUNCHERS)
-
-
 def optional_requirements(extra: str) -> list[str]:
     """The requirements of an extra in pyproject.toml (installed by name in the optional step)."""
     return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"][extra]
@@ -109,14 +105,6 @@ def venv_python(target: Path, posix: bool = not WINDOWS) -> Path:
 def pins() -> list[str]:
     """`-c` with the tested versions for a pip install ([] when the file is missing, e.g. a copy without .github/)."""
     return ["-c", str(CONSTRAINTS)] if CONSTRAINTS.is_file() else []
-
-
-def without_pins(cmd: list[str]) -> list[str] | None:
-    """The pip command without the tested versions (`-c FILE` left out); None when it had none."""
-    if "-c" not in cmd:
-        return None
-    i = cmd.index("-c")
-    return cmd[:i] + cmd[i + 2:]
 
 
 def plan(target: Path, extras: list[str], modules: list[str], shortcuts: bool, posix: bool = not WINDOWS,
@@ -152,7 +140,7 @@ def plan(target: Path, extras: list[str], modules: list[str], shortcuts: bool, p
     optional = [[str(py), "-m", "pip", "install", *pins(), *optional_requirements(e)] for e in extras if e in OPTIONAL]
     return {"target": str(target), "python": str(py), "commands": steps, "optional": optional, "download": download,
             "calculix": {"url": CCX_URL, "dest": str(target / CCX_DEST)} if (calculix and not posix) else None,
-            "launchers": [str(target / n) for n in launcher_names(posix)],
+            "launchers": [str(target / n) for n in (POSIX_LAUNCHERS if posix else LAUNCHERS)],
             "shortcuts": shortcuts and (not posix or "ui" in extras)}
 
 
@@ -172,7 +160,8 @@ def run_step(cmd: list[str]) -> int:
     is repeated without them, with a warning."""
     print(">", " ".join(cmd), flush=True)
     rc = subprocess.run(cmd).returncode
-    if rc != 0 and (loose := without_pins(cmd)) is not None:
+    if rc != 0 and "-c" in cmd:                               # without the tested versions (`-c FILE` left out)
+        loose = cmd[:cmd.index("-c")] + cmd[cmd.index("-c") + 2:]
         print(f"warning: the step failed with the tested versions ({CONSTRAINTS.name}, Python 3.11); trying again with the "
               f"newest versions for this Python {sys.version_info[0]}.{sys.version_info[1]}", file=sys.stderr)
         print(">", " ".join(loose), flush=True)
@@ -375,9 +364,6 @@ def main(argv: list[str] | None = None) -> int:
         gone = uninstall(Path(a.target).resolve(), a.dry_run)
         print(("would remove: " if a.dry_run else "removed: ") + (", ".join(gone) or "nothing (not installed)"))
         return 0
-    if sys.version_info < (3, 11):
-        print(f"FEAB needs Python 3.11 or newer (this is {sys.version.split()[0]})", file=sys.stderr)
-        return 1
     target = Path(a.target).resolve()
     extras = default_extras() if a.extras is None else a.extras
     p = plan(target, [x for x in extras.split(",") if x], chosen_modules(a.modules), not a.no_shortcuts,

@@ -157,11 +157,6 @@ def front_end_report(files: list[Path]):
     return sorted(set(accesses)), sorted(set(helpers))
 
 
-def session_accesses(path: Path) -> list[tuple[int, str]]:
-    """(line, attribute) of every attribute read or written on a session in one file (see `front_end_report`)."""
-    return [(line, attr) for _, line, attr in front_end_report([path])[0]]
-
-
 def _front_end_files() -> list[Path]:
     return [f for sub in FRONT_ENDS for f in sorted((ROOT / sub).rglob("*.py"))]
 

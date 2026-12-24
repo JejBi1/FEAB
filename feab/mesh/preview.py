@@ -184,27 +184,16 @@ def _area_centroid(xyz: np.ndarray, tris: np.ndarray) -> tuple[list[float], floa
 
 
 def _tessellate(gmsh, g: dict, out: str, faces_path: str) -> int:
-    from feab.mesh.worker import fragment_mixed, import_geometry, name_surfaces, name_volumes
+    from feab.mesh.worker import curves_and_points, import_geometry, name_surfaces, solid_parts
     gmsh.model.add("feab")
     import_geometry(gmsh, g)
     vols = gmsh.model.getEntities(3)
     loose = [e for e in gmsh.model.getEntities(2) if not len(gmsh.model.getAdjacencies(*e)[0])]
-    if vols and loose:                                              # solids with shells: as the mesher cuts and names them
-        shell_names = fragment_mixed(gmsh, vols, loose)
-        vols, part_names, vol_part, _ = name_volumes(gmsh, gmsh.model.getEntities(3), fragment=False)
-        surf_part = {}
-        for _, t in gmsh.model.getEntities(2):
-            if not len(gmsh.model.getAdjacencies(2, t)[0]):
-                nm = shell_names.get(t) or f"Shell{t}"
-                if nm not in part_names:
-                    part_names.append(nm)
-                surf_part[t] = part_names.index(nm)
+    if vols:                                                          # solids (with shells): as the mesher cuts and names them
+        _, part_names, vol_part, _, surf_part = solid_parts(gmsh, vols, loose)
     elif loose:                                                       # surface parts: the same naming as the shell mesh
         _, part_names, surf_part = name_surfaces(gmsh)
         vol_part: dict = {}
-    elif vols:
-        vols, part_names, vol_part, _ = name_volumes(gmsh, vols)
-        surf_part = {}
     else:
         print("no solid and no surface in the geometry", flush=True)
         return 2
@@ -246,26 +235,12 @@ def _tessellate(gmsh, g: dict, out: str, faces_path: str) -> int:
         faces.append({"id": int(t), "area": area, "centroid": [float(x) for x in c],
                       "normal": nrm, "type": gmsh.model.getType(2, t), "parts": sorted({part_names[i] for i in pidx}),
                       "outer": len(owners) < 2})
-    edges, edge_curve = [], []
-    for _, t in gmsh.model.getEntities(1):
-        types, _, conn = gmsh.model.mesh.getElements(1, t)
-        for ty, c in zip(types, conn):
-            if ty == 1:
-                edges.append(lut[np.asarray(c, np.int64)].reshape(-1, 2))
-                edge_curve.append(np.full(len(edges[-1]), t, np.int32))
-    vtx, vtx_id = [], []
-    for _, t in gmsh.model.getEntities(0):                       # the geometry points (the numbers of point selections)
-        types, _, conn = gmsh.model.mesh.getElements(0, t)
-        for ty, c in zip(types, conn):
-            if ty == 15 and len(c):
-                vtx.append(int(lut[int(c[0])]))
-                vtx_id.append(t)
+    edges, edge_curve, vtx, vtx_id = curves_and_points(gmsh, line_type=1)   # the geometry curves and points (edge / point picking)
+    edges, vtx = lut[edges], lut[vtx]
     tris = np.concatenate(tris) if tris else np.zeros((0, 3), np.int64)
-    edges = np.concatenate(edges) if edges else np.zeros((0, 2), np.int64)
     np.savez(out, nodes=xyz, tris=tris.astype(np.int32), tri_face=np.concatenate(tri_face) if tri_face else np.zeros(0, np.int32),
              tri_part=np.concatenate(tri_part) if tri_part else np.zeros(0, np.int32), edges=edges.astype(np.int32),
-             edge_curve=np.concatenate(edge_curve) if edge_curve else np.zeros(0, np.int32),
-             vertex_node=np.asarray(vtx, np.int32), vertex_id=np.asarray(vtx_id, np.int32))
+             edge_curve=edge_curve, vertex_node=vtx.astype(np.int32), vertex_id=vtx_id)
     Path(faces_path).write_text(json.dumps({"parts": part_names, "faces": faces}), encoding="utf-8")
     print(f"preview: {len(faces)} faces, {len(tris)} triangles, {len(part_names)} parts", flush=True)
     return 0

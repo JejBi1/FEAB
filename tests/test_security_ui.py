@@ -83,16 +83,13 @@ def test_job_bar_shows_the_name_of_the_analysis_as_text(evil):
 
 
 def test_inspector_title_info_and_message_are_text(evil):
-    s = Session(in_process=True)
-    try:
+    with Session(in_process=True) as s:
         ins = Inspector(s)
         ins._set_page(None, f"Analysis {evil}", f"Selection {evil}", None)
         ins._message(evil, ok=False)
         for lbl in (ins.lbl_title, ins.lbl_info, ins.lbl_message):
             assert lbl.textFormat() == Qt.TextFormat.PlainText and evil in lbl.text()
             assert _height(lbl) < SMALL
-    finally:
-        s.close()
 
 
 def test_results_status_is_text(app):
@@ -133,15 +130,14 @@ def test_opening_a_project_that_fails_shows_the_error_as_text(evil, tmp_path, mo
     data["materials"][0]["E"] = evil
     path = tmp_path / "evil.feab.json"
     path.write_text(json.dumps(data), encoding="utf-8")
-    s = Session(workdir=tmp_path / "work", in_process=True)
-    w = MainWindow(s, settings=QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat))
-    try:
-        assert w.open_project(path) is False
-        assert len(shown) == 1 and shown[0][0] == QMessageBox.Icon.Warning and evil in shown[0][1]
-    finally:
-        w._saved_sig = project_signature(s.project_data())      # nothing to save: closing asks nothing
-        w.close()
-        s.close()
+    with Session(workdir=tmp_path / "work", in_process=True) as s:
+        w = MainWindow(s, settings=QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat))
+        try:
+            assert w.open_project(path) is False
+            assert len(shown) == 1 and shown[0][0] == QMessageBox.Icon.Warning and evil in shown[0][1]
+        finally:
+            w._saved_sig = project_signature(s.project_data())      # nothing to save: closing asks nothing
+            w.close()
 
 
 # ------------------------------------------------------------------------------------------------ tool tips, input dialog
@@ -156,8 +152,7 @@ def test_literal_escapes_only_what_qt_would_take_as_html(evil):
 
 
 def test_tree_tooltip_and_rename_label_are_escaped(evil, monkeypatch):
-    s = Session(in_process=True)
-    try:
+    with Session(in_process=True) as s:
         t = ModelTree(s)
         it = t._add(t.view.invisibleRootItem(), "selection", evil, evil, "selection", "error",
                     detail=f"unknown selection '{evil}'")
@@ -169,8 +164,6 @@ def test_tree_tooltip_and_rename_label_are_escaped(evil, monkeypatch):
                             staticmethod(lambda parent, title, label, text="": asked.append(label) or (text, True)))
         assert t._ask_text("Rename", f"New name of the selection {evil}:", "x") == "x"
         assert "<img" not in asked[0] and _height(QLabel(asked[0])) < SMALL
-    finally:
-        s.close()
 
 
 def test_ribbon_and_recent_tooltips_are_escaped(evil, tmp_path):

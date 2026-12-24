@@ -3,8 +3,6 @@ shell_modal. A stiffener on a shell line shares its nodes (a T or + section of p
 node is joined to it rigidly (the expanded beam and shell are tied at the node, also in rotation). Closed forms: beam
 theory of the cantilever (Timoshenko), the first bending frequency (Euler-Bernoulli), the weight."""
 import math
-import subprocess
-import sys
 
 import numpy as np
 import pytest
@@ -13,27 +11,15 @@ pytestmark = pytest.mark.slow
 from feab.app.session import Session
 from feab.backends import calculix
 from feab.discrete import DiscretizationError
+from tests.helpers import occ_step
 
 needs_ccx = pytest.mark.skipif(calculix.find_ccx() is None, reason="CalculiX (ccx) not found: set FEAB_CCX")
 E, NU, RHO = 210000.0, 0.3, 7.85e-9
 G = E / (2 * (1 + NU))
 
-GEOMETRY = """
-import sys, gmsh
-gmsh.initialize(["-noenv"], readConfigFiles=False)
-gmsh.option.setNumber("General.Terminal", 0)
-occ = gmsh.model.occ
-exec(sys.argv[2])
-occ.synchronize()
-gmsh.write(sys.argv[1])
-gmsh.finalize()
-"""
-
 
 def session(tmp_path, code, size, t):
-    path = tmp_path / "g.step"
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    subprocess.run([sys.executable, "-c", GEOMETRY, str(path), code], check=True, capture_output=True)
+    path = occ_step(tmp_path / "g.step", code)
     s = Session(workdir=tmp_path / "w", in_process=True)
     s.run("set_geometry", kind="step", path=str(path))
     s.run("set_mesh", size=size)

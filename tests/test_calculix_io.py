@@ -7,25 +7,17 @@ import subprocess
 import numpy as np
 import pytest
 
-from feab.app import Session
 from feab.app.session import CommandError
 from feab.backends import calculix
-from tests.helpers import box_mesh
+from tests.helpers import box_session
 
 pytestmark = pytest.mark.slow
 CCX = calculix.find_ccx()
 needs_ccx = pytest.mark.skipif(CCX is None, reason="CalculiX (ccx) not found: set FEAB_CCX")
 
 
-def session(tmp_path, sequence="Hold*1, Lift*1") -> Session:
-    s = Session(workdir=tmp_path / "w", in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 20]])
-    s.run("add_material", name="Steel", E=210000.0, nu=0.3)
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    mesh = box_mesh((10, 10, 20), (2, 2, 4))
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
+def session(tmp_path, sequence="Hold*1, Lift*1"):
+    s = box_session(tmp_path / "w", (10, 10, 20), (2, 2, 4), E=210000.0, nu=0.3)
     s.run("add_analysis", name="NL", type="nonlinear_static", sequence=sequence)
     s.run("add_support", analysis="NL", kind="fixed", selection="F5")
     s.run("add_support", analysis="NL", kind="remote_support", selection="F6", ux=None, uy=None, uz=0.0)

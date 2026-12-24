@@ -14,7 +14,6 @@ WSL (the default distribution, Python 3.11 or newer; about 1.5 hours, the Window
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -23,7 +22,6 @@ import subprocess
 import sys
 import tarfile
 import time
-import urllib.request
 from pathlib import Path
 
 import build_exe as bx
@@ -48,8 +46,15 @@ TRIM = tuple(p.replace("Lib/", LIB + "/", 1) for p in bx.TRIM) + (
     "include/*", f"{LIB}/lib-dynload/_tkinter*", "lib/libtcl*", "lib/libtk*", "lib/tcl*", "lib/tk*", "lib/itcl*", "lib/thread*",
     # the tools of Qt for Python (on Linux without .exe, partly in Qt/libexec)
     *(f"{LIB}/site-packages/PySide6/{t}" for t in bx.QT_TOOLS),
-    *(f"{LIB}/site-packages/PySide6/Qt/libexec/{t}" for t in bx.QT_TOOLS))
-# share/ is trimmed by the pattern share/* of bx.TRIM, which keeps the licence of Gmsh (bx.KEEP)
+    *(f"{LIB}/site-packages/PySide6/Qt/libexec/{t}" for t in bx.QT_TOOLS),
+    # the Julia API of Gmsh (python/lib/gmsh.jl, not below LIB), Tix (Tcl/Tk is trimmed), the AVIF library of Pillow
+    "lib/gmsh.jl", "lib/Tix*", f"{LIB}/site-packages/pillow.libs/libavif*")
+KEEP = tuple(p.replace("Lib/", LIB + "/", 1) for p in bx.KEEP)
+LIBRARIES = (f"{LIB}/site-packages/PySide6/Qt/lib/*.so*", f"{LIB}/site-packages/PySide6/lib*.so*",
+             f"{LIB}/site-packages/vtkmodules/lib*.so*")
+# libraries that the wheels ship with their symbol tables (only a debugger reads them; the loader reads .dynsym)
+STRIP = (f"{LIB}/site-packages/vtkmodules/lib*.so*", f"{LIB}/site-packages/llvmlite/binding/libllvmlite.so")
+# share/ is trimmed by the pattern share/* of bx.TRIM, which keeps the licence of Gmsh (KEEP)
 TRIM_DIRS = tuple(p.replace("Lib/", LIB + "/", 1) for p in bx.TRIM_DIRS if p != "Scripts") + ("include",)
 LAUNCHERS = {"feab-cli": "-m feab", "feab-ui": "-m feab.ui", "feab-mcp": "-m feab.mcp"}     # with -I: feab.pth finds FEAB
 HEAD = ('#!/bin/sh\n# FEAB launcher (written by installer/build_linux.py)\nunset PYTHONHOME PYTHONPATH\n'
@@ -78,16 +83,7 @@ def stage_sources(stage: Path, untracked: bool = False) -> None:
 
 
 def unpack_python(stage: Path, dest: Path) -> Path:
-    pkg = stage / "cache" / f"python-{PYTHON_VERSION}-linux.tar.gz"
-    if not pkg.is_file():
-        pkg.parent.mkdir(parents=True, exist_ok=True)
-        bx.log(f"downloading {PYTHON_URL}")
-        with urllib.request.urlopen(PYTHON_URL, timeout=120) as r, pkg.with_suffix(".part").open("wb") as f:
-            shutil.copyfileobj(r, f)
-        pkg.with_suffix(".part").replace(pkg)
-    if (digest := bx.sha256(pkg)) != PYTHON_SHA256:
-        pkg.unlink()
-        raise SystemExit(f"{pkg.name}: SHA-256 {digest} is not the expected {PYTHON_SHA256}")
+    pkg = bx.fetch_python(stage / "cache" / f"python-{PYTHON_VERSION}-linux.tar.gz", PYTHON_URL, PYTHON_SHA256)
     with tarfile.open(pkg) as t:                          # share/ has names that differ only in case (terminfo): not needed
         t.extractall(dest.parent, [m for m in t.getmembers() if not m.name.startswith("python/share/")], filter="tar")
     return dest / "bin" / "python3"
@@ -142,27 +138,38 @@ def clean_env(stage: Path) -> dict[str, str]:
     return env
 
 
+def strip_symbols(pydir: Path) -> int:
+    """strip --strip-unneeded of the libraries of STRIP; the bytes saved. Without strip (binutils) they stay as they are."""
+    tool = shutil.which("strip")
+    files = [p for g in STRIP for p in pydir.glob(g) if p.is_file() and not p.is_symlink()]
+    if not tool or not files:
+        bx.log("strip (binutils) not found: the libraries of VTK and llvmlite keep their symbol tables" if not tool else
+               "no library to strip")
+        return 0
+    before = sum(p.stat().st_size for p in files)
+    bx.run([tool, "--strip-unneeded", *map(str, files)])
+    return before - sum(p.stat().st_size for p in files)
+
+
 def prepare(stage: Path) -> None:
-    """Step 2, on Linux: Python, the libraries, the modules and the launchers in the staged folder, trimmed."""
+    """Step 2, on Linux: Python, the libraries (without bx.UNUSED_DISTS, uninstalled again) and the modules in the staged
+    folder, trimmed, the libraries that nothing loads pruned, those of STRIP stripped, then feab.pth and the launchers."""
     app = stage / "FEAB"
     pydir = app / "python"
     if pydir.exists():
         shutil.rmtree(pydir)
     py = unpack_python(stage, pydir)
     env = clean_env(stage)
-    pip = [str(py), "-s", "-m", "pip", "install", "--no-warn-script-location"]
     cons = stage / "constraints.txt"
-    bx.run([*pip, "--only-binary=:all:", *bx.requirements(), *(["-c", str(cons)] if cons.is_file() else [])], env=env)
-    for m in bx.MODULES:
-        src = app / "modules" / m
-        bx.run([*pip, "--no-deps", str(src)], env=env)
-        for d in (src / "build", *src.glob("*.egg-info")):
-            shutil.rmtree(d, ignore_errors=True)
+    bx.install_libraries(py, "-s", app, cons if cons.is_file() else None, env)
     (app / "requirements-installed.txt").write_text(bx.installed_versions(py, env, "-s"), encoding="utf-8")
     site = pydir / LIB / "site-packages"
     bx.drop_local_urls(site)
-    n, size = bx.trim(pydir, TRIM, TRIM_DIRS)
+    n, size = bx.trim(pydir, TRIM, TRIM_DIRS, KEEP)
     bx.log(f"trimmed {n} files, {size / 2**20:.0f} MB")
+    n, size = bx.prune_libraries(pydir, LIBRARIES)
+    bx.log(f"pruned {n} libraries that nothing loads, {size / 2**20:.0f} MB")
+    bx.log(f"strip saved {strip_symbols(pydir) / 2**20:.0f} MB")
     for f in (pydir / "bin").iterdir():                   # scripts with the absolute path of this Python (pip, f2py ...)
         if not f.name.startswith("python") or "config" in f.name:
             f.unlink()
@@ -172,7 +179,8 @@ def prepare(stage: Path) -> None:
 
 
 def finish(out: Path, stage: Path, keep: bool) -> dict:
-    """Step 3, on Linux: the smoke test of the staged folder, .pyc files, the archive and the .run file."""
+    """Step 3, on Linux: the smoke test of the staged folder, THIRD-PARTY-NOTICES.txt, .pyc files, the archive and the
+    .run file."""
     t0 = time.time()
     st = json.loads((stage / "stamp.json").read_text(encoding="utf-8"))
     app = stage / "FEAB"
@@ -192,7 +200,7 @@ def finish(out: Path, stage: Path, keep: bool) -> dict:
     with tmp.open("wb") as f, archive.open("rb") as a:
         f.write(header((ROOT / "installer" / "linux_setup.sh").read_text(encoding="utf-8"),
                        {"VERSION": st["version"], "COMMIT": st["commit"], "GLIBC": glibc, "SIZE_MB": str(raw // 2**20 + 100),
-                        "SHA256": hashlib.sha256(archive.read_bytes()).hexdigest()}))
+                        "SHA256": bx.sha256(archive)}))
         shutil.copyfileobj(a, f)
     archive.unlink()
     out.mkdir(parents=True, exist_ok=True)

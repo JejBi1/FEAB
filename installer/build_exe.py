@@ -26,9 +26,11 @@ their versions, licences and licence files and says where the source of the copy
 built into the Gmsh library (by its build information) and bundled in numpy and scipy; the licence of Gmsh stays
 (python/share/doc/gmsh), the texts that the packages do not bring along are in installer/licenses (README.txt there).
 
-Steps: download Python (cached in the stage), unpack it, pip install, trim, write `feab.pth` and the launchers, a smoke test
-of the staged tree (imports, `feab version`, Gmsh starts), then `ISCC installer/FEAB.iss`. Inno Setup 6 is found in the
-usual folders, on PATH or by `--iscc` / the environment variable ISCC.
+Steps: download Python (cached in the stage), unpack it, pip install, pip uninstall of UNUSED_DISTS (matplotlib and what
+only it needs), trim, prune the libraries of Qt and VTK that nothing loads, write `feab.pth` and the launchers, a smoke test
+of the staged tree (imports, the Qt plugins, numba, FEAB's version, Gmsh starts: `smoke_test`), THIRD-PARTY-NOTICES.txt,
+the .pyc (unless --no-compile), then `ISCC installer/FEAB.iss`. Inno Setup 6 is found in the usual folders, on PATH or
+by `--iscc` / the environment variable ISCC.
 """
 from __future__ import annotations
 
@@ -39,6 +41,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -59,6 +62,21 @@ ISS = ROOT / "installer" / "FEAB.iss"
 # the tools that Qt for Python brings (Qt Designer, Qt Linguist, the QML tools): FEAB runs none of them
 QT_TOOLS = ("assistant", "designer", "linguist", "lrelease", "lupdate", "qmlcachegen", "qmlformat", "qmlimportscanner",
             "qmllint", "qmlls", "qmltyperegistrar", "rcc", "svgtoqml", "uic")
+# the modules of Qt for Python that FEAB, its plugins and modules import, and the VTK modules (vtkmodules.vtk*) that they
+# load: the setups ship no others (the smoke test imports each)
+QT_MODULES = ("QtCore", "QtGui", "QtWidgets", "QtSvg", "QtSvgWidgets")
+VTK_MODULES = ("vtkCommonCore", "vtkCommonDataModel", "vtkCommonExecutionModel", "vtkCommonMath", "vtkCommonMisc",
+               "vtkCommonSystem", "vtkCommonTransforms", "vtkFiltersCore", "vtkFiltersGeneral", "vtkFiltersSources",
+               "vtkIOCore", "vtkIOImage", "vtkImagingCore", "vtkInteractionStyle", "vtkInteractionWidgets",
+               "vtkRenderingAnnotation", "vtkRenderingContext2D", "vtkRenderingCore", "vtkRenderingFreeType",
+               "vtkRenderingHyperTreeGrid", "vtkRenderingLabel", "vtkRenderingOpenGL2", "vtkRenderingUI")
+# the plugins of Qt modules and platforms that FEAB does not use (SQL, QML, Qt Designer, TLS, network information, the
+# vector images of Qt Quick, the input devices of EGLFS, EGLFS, the Wayland compositor, printing)
+QT_PLUGINS = ("sqldrivers", "qmltooling", "designer", "tls", "networkinformation", "vectorimageformats", "generic",
+              "egldeviceintegrations", "wayland-graphics-integration-server", "printsupport")
+# installed only because vtk requires matplotlib (for vtkRenderingMatplotlib, which FEAB does not load), with what only
+# matplotlib requires: uninstalled again before the setup is trimmed
+UNUSED_DISTS = ("matplotlib", "contourpy", "cycler", "fonttools", "kiwisolver", "pyparsing", "python-dateutil", "packaging")
 # relative to the Python folder of the setup (the layout of a venv and of the NuGet Python agree below Lib/)
 TRIM = (
     "Include/*",
@@ -75,7 +93,8 @@ TRIM = (
     "Lib/tkinter/*",
     "Lib/turtledemo/*",
     "Lib/ensurepip/*",
-    "Lib/lib2to3/tests/*",
+    "Lib/lib2to3/*",
+    "Tools/*",                                   # the scripts and demos of the NuGet Python
     "DLLs/_tkinter.pyd",
     "DLLs/tcl86t.dll",
     "DLLs/tk86t.dll",
@@ -85,16 +104,8 @@ TRIM = (
     "Lib/site-packages/pkg_resources*",          # of setuptools, which is trimmed (no licence file would stay)
     "Lib/site-packages/_distutils_hack*",
     "Lib/site-packages/distutils-precedence.pth",
-    "Lib/site-packages/vtkmodules/vtkCharts*",
-    "Lib/site-packages/vtkmodules/vtkGeovis*",
-    "Lib/site-packages/vtkmodules/vtkInfovis*",
-    "Lib/site-packages/vtkmodules/vtkParallel*",
-    "Lib/site-packages/vtkmodules/vtkRenderingVR*",
-    "Lib/site-packages/vtkmodules/vtkRenderingRayTracing*",
-    "Lib/site-packages/vtkmodules/vtkTesting*",
-    "Lib/site-packages/vtkmodules/vtkViews*",
-    "Lib/site-packages/vtkmodules/vtkWeb*",
-    "Lib/site-packages/vtkmodules/vtkIOExportPDF*",
+    "Lib/site-packages/*/tests/*",               # the test suites of the packages
+    "Lib/site-packages/vtkmodules/vtk[A-Z]*",    # the VTK modules but VTK_MODULES (KEEP); their libraries: LIBRARIES
     # Qt for Python: its tools (GPL-3.0 with the Qt GPL exception), the libraries that only they load, and plugins of Qt
     # modules that the package does not ship, so they cannot load (Qt Virtual Keyboard, Qt Quick 3D; GPL-3.0 only)
     *(f"Lib/site-packages/PySide6/{t}.exe" for t in QT_TOOLS),
@@ -103,11 +114,47 @@ TRIM = (
     "Lib/site-packages/PySide6/*/VirtualKeyboard/*",
     "Lib/site-packages/PySide6/*qtvirtualkeyboardplugin*",
     "Lib/site-packages/PySide6/*qmldbg_quick3dprofiler*",
+    # the Qt modules but QT_MODULES (KEEP; their libraries: LIBRARIES), the data that only those modules or the tools
+    # read (QML, the translations, which FEAB does not load, the build metadata, the headers and type systems of
+    # shiboken, the ICU data of Qt WebEngine), the plugins of QT_PLUGINS and of the platforms Direct2D, EGLFS, linuxfb,
+    # VNC and VK_KHR_display, the PDF images of Qt PDF, and the software OpenGL of Qt (FEAB makes no Qt OpenGL context;
+    # VTK draws with the OpenGL of the system)
+    "Lib/site-packages/PySide6/Qt[A-Z]*",
+    *(f"Lib/site-packages/PySide6/{d}/*" for d in ("*qml", "*translations", "*metatypes", "typesystems", "include", "glue",
+                                                   "scripts", "resources", "doc", "lib/cmake")),
+    *(f"Lib/site-packages/PySide6/*plugins/{d}/*" for d in QT_PLUGINS),
+    *(f"Lib/site-packages/PySide6/*plugins/platforms/{p}*" for p in ("qdirect2d", "libqlinuxfb", "libqvnc", "libqvkkhrdisplay",
+                                                                     "libqeglfs", "libqminimalegl")),
+    "Lib/site-packages/PySide6/*plugins/imageformats/*qpdf*",
+    "Lib/site-packages/PySide6/opengl32sw.dll",
+    # pywin32: its IDE (Pythonwin), help, demos and tests, and the COM extensions but shell (mcp loads pywintypes,
+    # win32api, win32con and win32job, numba win32com.shell)
+    *(f"Lib/site-packages/{p}" for p in ("pythonwin/*", "PyWin32.chm", "adodbapi/*", "isapi/*", "win32/Demos/*",
+                                          "win32/test/*", "win32/scripts/*", "win32com/test/*", "win32com/demos/*",
+                                          "win32com/HTML/*", "win32comext/shell/demos/*", "win32comext/shell/test/*")),
+    *(f"Lib/site-packages/win32comext/{d}/*" for d in ("adsi", "authorization", "axcontrol", "axdebug", "axscript", "bits",
+                                                        "directsound", "ifilter", "internet", "mapi", "propsys",
+                                                        "taskscheduler")),
+    "Lib/site-packages/PIL/_avif*",              # the AVIF codec of Pillow: FEAB writes GIF and PNG
+    # the files for building extensions with numpy and scipy (numpy.distutils, f2py, headers, Cython and C sources)
+    *(f"Lib/site-packages/{p}" for p in ("numpy/distutils/*", "numpy/f2py/*", "numpy/core/include/*",
+                                          "numpy/random/_examples/*", "numpy/*.pxd", "numpy/*.pyx", "scipy/*.pxd",
+                                          "scipy/*.pyx", "scipy/*.pxi", "scipy/*.h", "scipy/*.c", "scipy/*.cpp")),
 )
 # Scripts/ of the NuGet Python holds pip's .exe wrappers with an absolute path of the build machine: dropped
 TRIM_DIRS = ("Scripts",)
-# kept although share/ is trimmed: the licence of Gmsh (GPL-2.0-or-later, with the text of the GPL) and its credits
-KEEP = ("share/doc/*/LICENSE*", "share/doc/*/COPYING*", "share/doc/*/CREDITS*")
+# kept although TRIM names them: the licence of Gmsh (GPL-2.0-or-later, with the text of the GPL) and its credits
+# (share/ is trimmed), the Qt and VTK modules that FEAB loads ([!i]: not their .pyi), the licence files of pywin32 and
+# numpy in trimmed folders (their RECORD names them)
+KEEP = ("share/doc/*/LICENSE*", "share/doc/*/COPYING*", "share/doc/*/CREDITS*",
+        *(f"Lib/site-packages/PySide6/{m}.*[!i]" for m in QT_MODULES),
+        *(f"Lib/site-packages/vtkmodules/{m}.*[!i]" for m in VTK_MODULES),
+        *(f"Lib/site-packages/{p}" for p in ("pythonwin/License.txt", "pythonwin/Scintilla-License.txt",
+                                              "pythonwin/pywin/idle/LICENSE.txt", "adodbapi/license.txt",
+                                              "win32comext/mapi/MAPIStubLibrary-License.txt", "win32comext/mapi/NOTICE.md",
+                                              "numpy/core/include/numpy/random/LICENSE.txt")))
+# the libraries of Qt and VTK: those that nothing left loads go (prune_libraries)
+LIBRARIES = ("Lib/site-packages/PySide6/*.dll", "Lib/site-packages/shiboken6/*.dll", "Lib/site-packages/vtk.libs/*.dll")
 # licence texts that the packages do not bring along (installer/licenses/README.txt names where each comes from)
 LICENCES = "installer/licenses"
 LGPL = f"{LICENCES}/LGPL-3.0.txt"           # Qt for Python, MED file, Mmg, Gmm++, row_echelon_integer of Gmsh
@@ -415,7 +462,6 @@ LAUNCHERS = {   # in the install folder, for the MCP configuration of a client a
 # setlocal: called from an open console, a launcher leaves its PATH, variables and folder as they were
 HEAD = ("@echo off\r\nsetlocal\r\nrem FEAB launcher (written by installer/build_exe.py)\r\nset \"PYTHONHOME=\"\r\n"
         "set \"PYTHONPATH=\"\r\n")
-HEAD_CD = "cd /d \"%~dp0\"\r\n"
 
 
 def log(msg: str) -> None:
@@ -435,20 +481,18 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def fetch_python(cache: Path) -> Path:
-    """The NuGet package of CPython (cached); its hash must be `PYTHON_SHA256` when that is set."""
-    pkg = cache / f"python.{PYTHON_VERSION}.nupkg"
+def fetch_python(pkg: Path, url: str, expected: str) -> Path:
+    """The archive of CPython at `url`, cached as `pkg`; its SHA-256 must be `expected`."""
     if not pkg.is_file():
-        cache.mkdir(parents=True, exist_ok=True)
-        log(f"downloading {PYTHON_URL}")
+        pkg.parent.mkdir(parents=True, exist_ok=True)
+        log(f"downloading {url}")
         tmp = pkg.with_suffix(".part")
-        with urllib.request.urlopen(PYTHON_URL, timeout=120) as r, tmp.open("wb") as f:
+        with urllib.request.urlopen(url, timeout=120) as r, tmp.open("wb") as f:
             shutil.copyfileobj(r, f)
         tmp.replace(pkg)
-    digest = sha256(pkg)
-    if PYTHON_SHA256 and digest != PYTHON_SHA256:
+    if (digest := sha256(pkg)) != expected:
         pkg.unlink()
-        raise SystemExit(f"{pkg.name}: SHA-256 {digest} is not the expected {PYTHON_SHA256}")
+        raise SystemExit(f"{pkg.name}: SHA-256 {digest} is not the expected {expected}")
     log(f"{pkg.name}: SHA-256 {digest}")
     return pkg
 
@@ -472,10 +516,7 @@ def unpack_python(pkg: Path, dest: Path) -> Path:
 
 def requirements() -> list[str]:
     p = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    req = list(p["dependencies"])
-    for e in EXTRAS:
-        req += p["optional-dependencies"][e]
-    return req
+    return [*p["dependencies"], *(r for e in EXTRAS for r in p["optional-dependencies"][e])]
 
 
 def constraints(path: Path) -> Path | None:
@@ -511,6 +552,19 @@ def drop_local_urls(site: Path) -> int:
     return gone
 
 
+def install_libraries(py: Path, flag: str, app: Path, cons: Path | None, env: dict) -> None:
+    """pip install of the libraries (tested versions: `cons`) and of MODULES from the staged folder, without their build
+    folders, then pip uninstall of UNUSED_DISTS."""
+    pip = [str(py), flag, "-m", "pip", "install", "--no-warn-script-location"]
+    run([*pip, "--only-binary=:all:", *requirements(), *(["-c", str(cons)] if cons else [])], env=env)
+    for m in MODULES:                                      # a real installation: FEAB finds a module by its entry point
+        src = app / "modules" / m
+        run([*pip, "--no-deps", str(src)], env=env)
+        for d in (src / "build", *src.glob("*.egg-info")):
+            shutil.rmtree(d, ignore_errors=True)
+    run([str(py), flag, "-m", "pip", "uninstall", "-y", *UNUSED_DISTS], env=env)
+
+
 def compile_cmd(py: Path, app: Path, *flags: str) -> list[str]:
     """compileall of the staged folder: checked-hash .pyc (valid whatever the file times) whose source path is
     `FEAB/...`, not the stage path of the build machine (Python shows the real path at run time anyway); -f rewrites
@@ -528,13 +582,10 @@ def check_modules(names: list[str], modules: tuple) -> None:
 
 def trim(pydir: Path, patterns: tuple = TRIM, dirs: tuple = TRIM_DIRS, keep: tuple = KEEP) -> tuple[int, int]:
     n = size = 0
-    for d in dirs:
-        p = pydir / d
+    for p in (pydir / d for d in dirs):
         if p.is_dir():
-            for f in p.rglob("*"):
-                if f.is_file():
-                    n += 1
-                    size += f.stat().st_size
+            sizes = [f.stat().st_size for f in p.rglob("*") if f.is_file()]
+            n, size = n + len(sizes), size + sum(sizes)
             shutil.rmtree(p)
     for f in sorted(pydir.rglob("*"), reverse=True):
         rel = f.relative_to(pydir).as_posix()
@@ -545,6 +596,112 @@ def trim(pydir: Path, patterns: tuple = TRIM, dirs: tuple = TRIM_DIRS, keep: tup
             f.unlink()
         elif f.is_dir() and not any(f.iterdir()):
             f.rmdir()
+    return n, size
+
+
+def _pe_imports(data: bytes) -> list[str]:
+    """The DLLs named by the import and the delay-import table of a PE file (lower case)."""
+    pe = struct.unpack_from("<I", data, 0x3C)[0]
+    if data[pe:pe + 4] != b"PE\0\0":
+        raise ValueError("no PE header")
+    nsec, optsize = struct.unpack_from("<H", data, pe + 6)[0], struct.unpack_from("<H", data, pe + 20)[0]
+    opt = pe + 24
+    plus = struct.unpack_from("<H", data, opt)[0] == 0x20B
+    base = struct.unpack_from("<Q", data, opt + 24)[0] if plus else struct.unpack_from("<I", data, opt + 28)[0]
+    dirs = opt + (112 if plus else 96)
+    secs = [struct.unpack_from("<IIII", data, opt + optsize + 40 * i + 8) for i in range(nsec)]
+
+    def at(rva: int) -> int:
+        for vsize, va, rsize, raw in secs:
+            if va <= rva < va + max(vsize, rsize):
+                return rva - va + raw
+        raise ValueError(f"RVA {rva:#x} is in no section")
+
+    names = []
+    for entry, size, field in ((1, 20, 3), (13, 32, 1)):    # IMAGE_IMPORT_DESCRIPTOR.Name, ImgDelayDescr.rvaDLLName
+        rva = struct.unpack_from("<I", data, dirs + 8 * entry)[0]
+        if not rva:
+            continue
+        o = at(rva)
+        while any(desc := struct.unpack_from(f"<{size // 4}I", data, o)):
+            name = at(desc[field] if entry == 1 or desc[0] & 1 else desc[field] - base)    # old delay tables: a VA
+            names.append(data[name:data.index(b"\0", name)].decode("latin-1").lower())
+            o += size
+    return names
+
+
+def _elf_links(data: bytes) -> tuple[list[str], str]:
+    """The DT_NEEDED entries and the DT_SONAME of a 64-bit little-endian ELF file."""
+    if data[4:6] != b"\x02\x01":
+        raise ValueError("not a 64-bit little-endian ELF file")
+    phoff = struct.unpack_from("<Q", data, 0x20)[0]
+    phentsize, phnum = struct.unpack_from("<HH", data, 0x36)
+    loads, dyn = [], None
+    for i in range(phnum):
+        p_type, _, p_offset, p_vaddr, _, p_filesz = struct.unpack_from("<IIQQQQ", data, phoff + i * phentsize)
+        if p_type == 1:                                        # PT_LOAD
+            loads.append((p_vaddr, p_offset, p_filesz))
+        elif p_type == 2:                                      # PT_DYNAMIC
+            dyn = (p_offset, p_filesz)
+    if dyn is None:
+        return [], ""                                          # linked statically
+    entries = []
+    for o in range(dyn[0], dyn[0] + dyn[1] - 15, 16):
+        tag, val = struct.unpack_from("<qQ", data, o)
+        if tag == 0:
+            break
+        entries.append((tag, val))
+    strtab = next((v for t, v in entries if t == 5), None)
+    table = next((strtab - va + o for va, o, size in loads if strtab is not None and va <= strtab < va + size), None)
+    if table is None:
+        raise ValueError("no string table of the dynamic section")
+
+    def text(v: int) -> str:
+        return data[table + v:data.index(b"\0", table + v)].decode("latin-1")
+    return [text(v) for t, v in entries if t == 1], next((text(v) for t, v in entries if t == 14), "")
+
+
+def linked(p: Path) -> tuple[list[str], set[str]] | None:
+    """(the libraries that a program or library loads when it starts, the names it is loaded by) of a PE or ELF file;
+    None for another file. A PE file is named in any case, an ELF file by its file name or its SONAME."""
+    with p.open("rb") as f:
+        head = f.read(4)
+    if head[:2] != b"MZ" and head != b"\x7fELF":
+        return None
+    data = p.read_bytes()
+    try:
+        if head[:2] == b"MZ":
+            return _pe_imports(data), {p.name.lower()}
+        needed, soname = _elf_links(data)
+        return needed, {p.name, soname} - {""}
+    except (struct.error, ValueError) as e:
+        raise SystemExit(f"{p}: the libraries it loads cannot be read ({e})") from None
+
+
+def prune_libraries(pydir: Path, globs: tuple[str, ...]) -> tuple[int, int]:
+    """Deletes the libraries matched by globs (Path.glob below pydir: * does not cross a folder, so no Qt plugin) that no
+    other program, library, Python module or Qt plugin of pydir loads, directly or through the libraries it loads (the
+    import and delay-import tables of PE, DT_NEEDED of ELF). For folders whose libraries nothing loads by name alone."""
+    members = {p for g in globs for p in pydir.glob(g) if p.is_file() and not p.is_symlink()}
+    links, by_name = {}, {}
+    for p in pydir.rglob("*"):
+        if p.is_file() and not p.is_symlink() and (got := linked(p)) is not None:
+            links[p] = got[0]
+            for n in got[1]:
+                by_name.setdefault(n, []).append(p)
+    todo = [p for p in links if p not in members]
+    reached = set(todo)
+    while todo:
+        for n in links[todo.pop()]:
+            for q in by_name.get(n, ()):
+                if q not in reached:
+                    reached.add(q)
+                    todo.append(q)
+    n = size = 0
+    for p in sorted(members & links.keys() - reached):
+        n += 1
+        size += p.stat().st_size
+        p.unlink()
     return n, size
 
 
@@ -607,16 +764,18 @@ def _holds(condition: str, options: set[str]) -> bool:
     return any(all(x in options for x in alt.split("+")) for alt in condition.split("|"))
 
 
-def _sbom_components(data) -> list[dict]:
+def _sbom_components(data, sbom: Path | None = None) -> list[dict]:
     """The components of a CycloneDX SBOM read from JSON, nested ones and metadata.component (the package) with its
-    own too; what is not one is left out here (sbom_parts stops the build on it)."""
+    own too; what is not one is left out, or with `sbom` (sbom_parts) stops the build."""
     todo = list(data.get("components") or []) if isinstance(data, dict) and isinstance(data.get("components"), list) else []
     meta = data.get("metadata") if isinstance(data, dict) else None
     meta = meta.get("component") if isinstance(meta, dict) else None
-    todo += [meta] if isinstance(meta, dict) else []
+    todo += [meta] if meta is not None else []
     out = []
     while todo:
         c = todo.pop(0)
+        if sbom and not (isinstance(c, dict) and isinstance(c.get("components") or [], list)):
+            raise SystemExit(f"THIRD-PARTY-NOTICES: the SBOM {sbom} holds a component that is not an object")
         if isinstance(c, dict):
             out.append(c)
             todo += c.get("components") if isinstance(c.get("components"), list) else []
@@ -700,14 +859,14 @@ def _permissive(expr: str) -> bool:
         return False
 
 
-def sbom_parts(sbom: Path, package: str, version: str) -> list[dict]:
+def sbom_parts(sbom: Path, package: str, version: str) -> tuple[list[dict], list[str]]:
     """The parts (name, version, licence) of the CycloneDX SBOM of a package, nested components and those of
     metadata.component too, whose licences are not all PERMISSIVE: none (or NOASSERTION, NONE, UNKNOWN, one with no id
     or name), a copyleft one, one written out. Not the package itself (pkg:pypi/<package>@<version>, without a
     subpath), not a crate of its own workspace (OWN_CRATES: its root, its targets and its path crates), not a crate of
     crates.io or git under a PERMISSIVE licence (its texts are in installer/licenses/rust: cargo_crates); any other crate
-    (a pkg:cargo purl or a bom-ref of cargo) is named here. An SBOM that cannot be read as CycloneDX JSON stops the
-    build."""
+    (a pkg:cargo purl or a bom-ref of cargo) is named here. Second: the statements of STATEMENTS that the licences of
+    its parts ask for. An SBOM that cannot be read as CycloneDX JSON stops the build."""
     try:
         data = json.loads(sbom.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
@@ -717,44 +876,30 @@ def sbom_parts(sbom: Path, package: str, version: str) -> list[dict]:
         raise SystemExit(f"THIRD-PARTY-NOTICES: the SBOM {sbom} is not a CycloneDX SBOM: read its parts by hand")
     dist = re.sub(r"[-_.]+", "-", package).lower()
     own = re.compile(rf"pkg:pypi/{re.escape(dist)}@{re.escape(version)}(\?[^#]*)?$")
-    out, todo = [], list(data.get("components") or [])
     meta = (data.get("metadata") or {}).get("component")
-    todo += [meta] if meta is not None else []
     root = str(meta.get("bom-ref", "")) if isinstance(meta, dict) else ""
-    registry = {str(c.get("name", "")) for c in _sbom_components(data) if str(c.get("bom-ref", "")).startswith(CARGO_REFS)}
-    while todo:
-        c = todo.pop(0)
-        if not isinstance(c, dict) or not isinstance(c.get("components") or [], list):
-            raise SystemExit(f"THIRD-PARTY-NOTICES: the SBOM {sbom} holds a component that is not an object")
-        todo += c.get("components") or []
+    comps = _sbom_components(data, sbom)
+    registry = {str(c.get("name", "")) for c in comps if str(c.get("bom-ref", "")).startswith(CARGO_REFS)}
+    out, said = [], []                  # said: of every component, the package and its own crates too (before continue)
+    for c in comps:
+        found = []
+        for x in [x for x in c.get("licenses") or [] if isinstance(x, dict)]:
+            lo = x.get("license") if isinstance(x.get("license"), dict) else {}
+            found.append(str(x.get("expression") or lo.get("id") or lo.get("name") or "").strip())
+            said += [s for t in re.findall(r"[^\s()/]+", str(x.get("expression") or lo.get("id") or ""))
+                     if (s := STATEMENTS.get(t)) and s not in said]
         ref, purl, name = str(c.get("bom-ref", "")), str(c.get("purl", "")), str(c.get("name", ""))
         cargo = purl.lower().startswith("pkg:cargo/") or ref.startswith((*CARGO_REFS, "path+"))
         workspace = (root and (ref == root or re.fullmatch(re.escape(root) + r" bin-target-\d+", ref))) or (
             name not in registry and any(fnmatch.fnmatchcase(name, p) for p in OWN_CRATES.get(dist, ())))
         if own.match(purl.lower()) or (cargo and not ref.startswith(CARGO_REFS) and workspace):
             continue
-        entries = [x for x in c.get("licenses") or [] if isinstance(x, dict)]
-        found = []
-        for x in entries:
-            lo = x.get("license") if isinstance(x.get("license"), dict) else {}
-            found.append(str(x.get("expression") or lo.get("id") or lo.get("name") or "").strip())
         lic = [x for x in found if x and x.upper() not in ("NOASSERTION", "NONE", "UNKNOWN")]
         if (lic and len(lic) == len(c.get("licenses") or []) and all(_permissive(x) for x in lic)
                 and (not cargo or ref.startswith(CARGO_REFS))):
             continue
         out.append({"name": name, "version": str(c.get("version", "")), "licence": " AND ".join(lic)})
-    return out
-
-
-def sbom_statements(sbom: Path) -> list[str]:
-    """The statements of STATEMENTS that the licences of the parts of a CycloneDX SBOM (read by sbom_parts) ask for."""
-    out = []
-    for c in _sbom_components(json.loads(sbom.read_text(encoding="utf-8"))):
-        for x in c.get("licenses") or []:
-            lo = x.get("license") if isinstance(x, dict) and isinstance(x.get("license"), dict) else {}
-            expr = str((x.get("expression") if isinstance(x, dict) else "") or lo.get("id") or "")
-            out += [s for t in re.findall(r"[^\s()/]+", expr) if (s := STATEMENTS.get(t)) and s not in out]
-    return out
+    return out, said
 
 
 def _rust_binary(p: Path) -> bool:
@@ -858,7 +1003,8 @@ def notices(app: Path, site: Path, python: tuple[str, tuple[str, ...], tuple[str
             if s.suffix != ".json":
                 raise SystemExit(f"THIRD-PARTY-NOTICES: {s.relative_to(app).as_posix()} is not a CycloneDX JSON SBOM: "
                                  "read its parts by hand")
-            for part in sbom_parts(s, name, version):
+            parts, statements = sbom_parts(s, name, version)
+            for part in parts:
                 where = (f"THIRD-PARTY-NOTICES: {s.relative_to(app).as_posix()} names {part['name']} {part['version']} "
                          f"{'under ' + part['licence'] if part['licence'] else 'without a licence'}")
                 known = SBOM_PARTS.get((name.lower(), part["name"]))
@@ -873,7 +1019,7 @@ def notices(app: Path, site: Path, python: tuple[str, tuple[str, ...], tuple[str
                     continue
                 out.append(f"  {known['line']}" + (f": {', '.join(known['texts'])}" if known["texts"] else "."))
                 named += list(known["texts"])
-            said += [x for x in sbom_statements(s) if x not in said]
+            said += [x for x in statements if x not in said]
         out += [f"  {x}" for x in said]
         if _copyleft(lic):
             if not files and not extra:
@@ -920,19 +1066,33 @@ def top_names(app: Path) -> str:
 
 def write_launchers(app: Path) -> None:
     for name, line in LAUNCHERS.items():
-        head = HEAD if name == "FEAB shell.bat" else HEAD + HEAD_CD
-        if name in ("FEAB CLI.bat", "FEAB MCP.bat"):   # the caller's folder stays: projects and ZIPs given relatively, and
-            head = HEAD                                 # the MCP server writes into the folder of its client, not into FEAB
+        # only the window starts in the FEAB folder; the others keep the caller's folder: projects and ZIPs given
+        # relatively, and the MCP server writes into the folder of its client, not into FEAB
+        head = HEAD + ('cd /d "%~dp0"\r\n' if name == "FEAB.bat" else "")
         (app / name).write_text(head + line + "\r\n", encoding="ascii", newline="")
 
 
 def smoke_test(py: Path, app: Path) -> dict:
-    """The staged tree works on its own: imports of every library, `feab version`, Gmsh initialises (its build
-    information names the libraries built into it, for THIRD-PARTY-NOTICES.txt)."""
+    """The staged tree works on its own (python -I, Qt on its offscreen platform: no screen needed): imports of every
+    library and of each module of QT_MODULES and VTK_MODULES, the image plugins of Qt read ico and svg, the SVG renderer
+    of QtSvg reads an SVG, the icon of FEAB loads, numba compiles a function, Gmsh initialises (its build information
+    names the libraries built into it, for THIRD-PARTY-NOTICES.txt), FEAB finds exactly the modules of MODULES and the
+    commands of the session load. Returns the versions, the code digest and the build information of Gmsh; FEAB must
+    be imported from the staged folder."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
-    # FEAB imports vtkmodules only (never `import vtk`, which needs the trimmed VTK modules)
-    code = ("import sys, feab, numpy, scipy, numba, gmsh, rslab, PySide6, PIL, mcp, uvicorn;"
+    env["QT_QPA_PLATFORM"] = "offscreen"        # Qt and its plugins load without a screen
+    mods = [f"PySide6.{m}" for m in QT_MODULES] + [f"vtkmodules.{m}" for m in VTK_MODULES]
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>'
+    # FEAB imports vtkmodules only (never `import vtk`, which needs the trimmed VTK modules); the plugins of the icons
+    code = ("import sys, os, importlib, feab, numpy, scipy, numba, gmsh, rslab, PySide6, PIL, mcp, uvicorn;"
             "import feab.ui.viewer, feab.report.images, feab.mcp, feab.cli;"
+            f"[importlib.import_module(m) for m in {mods!r}];"
+            "from PySide6.QtCore import QByteArray; from PySide6.QtGui import QIcon, QImageReader;"
+            "from PySide6.QtSvg import QSvgRenderer; from PySide6.QtWidgets import QApplication; qapp = QApplication([]);"
+            "assert {b'ico', b'svg'} <= {f.data() for f in QImageReader.supportedImageFormats()};"
+            f"assert QSvgRenderer(QByteArray({svg!r})).isValid();"
+            "assert not QIcon(os.path.join(os.path.dirname(feab.__file__), 'ui', 'data', 'app.ico')).isNull();"
+            "assert numba.njit(lambda x: x + 1)(1) == 2;"
             "from vtkmodules.vtkCommonCore import vtkVersion;"
             "from feab.app.results_file import code_digest;"
             "from feab.mesh import GMSH_ARGV; gmsh.initialize(GMSH_ARGV, readConfigFiles=False);"
@@ -954,11 +1114,10 @@ def smoke_test(py: Path, app: Path) -> dict:
 
 
 def find_iscc(given: str | None) -> Path:
-    cands = [given, os.environ.get("ISCC"), shutil.which("iscc")]
-    for base in (os.environ.get("LOCALAPPDATA", "") + r"\Programs", os.environ.get("ProgramFiles(x86)", ""),
-                 os.environ.get("ProgramFiles", "")):
-        if base:
-            cands.append(str(Path(base) / "Inno Setup 6" / "ISCC.exe"))
+    bases = (os.environ.get("LOCALAPPDATA", "") + r"\Programs", os.environ.get("ProgramFiles(x86)", ""),
+             os.environ.get("ProgramFiles", ""))
+    cands = [given, os.environ.get("ISCC"), shutil.which("iscc"),
+             *(str(Path(b) / "Inno Setup 6" / "ISCC.exe") for b in bases if b)]
     for c in cands:
         if c and Path(c).is_file():
             return Path(c)
@@ -967,10 +1126,7 @@ def find_iscc(given: str | None) -> Path:
 
 def numeric_version(v: str) -> str:
     """0.1.0.dev0 -> 0.1.0.0 (the file version of Windows has four numbers)."""
-    nums = []
-    for part in v.split("."):
-        digits = "".join(ch for ch in part if ch.isdigit())
-        nums.append(digits or "0")
+    nums = ["".join(filter(str.isdigit, part)) or "0" for part in v.split(".")]
     return ".".join((nums + ["0"] * 4)[:4])
 
 
@@ -994,25 +1150,19 @@ def build(out: Path, stage: Path, iscc: str | None, compile_pyc: bool, keep: boo
         (app / n).unlink(missing_ok=True)
 
     pydir = app / "python"
-    py = unpack_python(fetch_python(stage / "cache"), pydir)
+    py = unpack_python(fetch_python(stage / "cache" / f"python.{PYTHON_VERSION}.nupkg", PYTHON_URL, PYTHON_SHA256),
+                       pydir)
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     run([str(py), "-E", "-m", "ensurepip", "--default-pip"], env=env, stdout=subprocess.DEVNULL)
-    cons = constraints(stage / "constraints.txt")
-    cmd = [str(py), "-E", "-m", "pip", "install", "--no-warn-script-location", "--only-binary=:all:", *requirements()]
-    if cons:
-        cmd += ["-c", str(cons)]
-    run(cmd, env=env)
-    for m in MODULES:                                        # a real installation: FEAB finds a module by its entry point
-        src = app / "modules" / m
-        run([str(py), "-E", "-m", "pip", "install", "--no-deps", "--no-warn-script-location", str(src)], env=env)
-        for d in (src / "build", *src.glob("*.egg-info")):
-            shutil.rmtree(d, ignore_errors=True)
+    install_libraries(py, "-E", app, constraints(stage / "constraints.txt"), env)
     freeze = installed_versions(py, env, "-E")
     drop_local_urls(pydir / "Lib" / "site-packages")
 
     n, size = trim(pydir)
     log(f"trimmed {n} files, {size / 2**20:.0f} MB")
+    n, size = prune_libraries(pydir, LIBRARIES)
+    log(f"pruned {n} libraries that nothing loads, {size / 2**20:.0f} MB")
     (pydir / "Lib" / "site-packages" / "feab.pth").write_text("../../..\n", encoding="ascii")
     write_launchers(app)
     (app / "requirements-installed.txt").write_text(freeze, encoding="utf-8")

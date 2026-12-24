@@ -26,7 +26,7 @@ CREEP_KEYS = ("creep_A", "creep_n", "creep_m")      # saved only when used, as O
 ORTHO_KEYS = ("model", "E2", "E3", "nu13", "nu23", "G12", "G13", "G23", "k2", "k3", "orientation")   # saved only when orthotropic
 MODULE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")                # values of Project.modules
 CAD_FORMATS = (".step", ".stp", ".iges", ".igs", ".brep", ".brp")          # geometry kind 'step'
-MESH_FORMATS = (".stl", ".msh", ".bdf", ".nas", ".unv", ".vtk", ".inp")     # geometry kind 'mesh' (= feab.mesh.from_mesh.FORMATS)
+MESH_FORMATS = (".stl", ".msh", ".bdf", ".nas", ".unv", ".vtk", ".inp")     # geometry kind 'mesh'
 
 
 def remote_path(path: str | Path) -> bool:

@@ -8,7 +8,7 @@ import pytest
 from feab.app import Session
 from feab.app.session import CommandError, is_readonly
 from feab.mesh import quality as mq
-from tests.helpers import box_mesh
+from tests.helpers import box_mesh, use_mesh
 from tests.test_checks import ROOT, meshed, rows
 
 # a regular tetrahedron, positively oriented (C3D10: corners 0-3, mid-sides 01 12 20 03 13 23)
@@ -69,7 +69,7 @@ def test_inverted_and_folded_elements_are_invalid():
     folded[4] = _C[0] + 0.1 * (_C[1] - _C[0])                            # past the quarter point: det J < 0 there
     q = mq.tet10_quality(np.vstack([x, folded, flipped]), np.arange(30).reshape(3, 10))
     assert q.jacobian_ratio[1] < 0 and list(q.invalid) == [False, True, True]
-    assert not q.poor[1:].any()                                          # invalid is counted apart from poor
+    assert not (q.jacobian_poor | q.shape_poor)[1:].any()                # invalid is counted apart from poor
 
 
 def test_sliver_has_a_poor_shape_but_a_perfect_jacobian():
@@ -195,9 +195,7 @@ def test_quality_is_computed_once_per_mesh(tmp_path, monkeypatch):
         s.run("check_setup", analysis="Static")
     s.run("mesh_quality")
     assert len(calls) == 1
-    mesh = box_mesh((20.0, 20.0, 200.0), (2, 2, 4))                      # a new mesh (another key) is computed again
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
+    use_mesh(s, box_mesh((20.0, 20.0, 200.0), (2, 2, 4)))                # a new mesh (another key) is computed again
     s.run("check_setup", analysis="Static")
     s.run("mesh_quality")
     assert len(calls) == 2

@@ -134,47 +134,41 @@ class ModelTree(QWidget):
         g = dump(p.geometry)
         self._add(v, "geometry", "", tr("Geometry"), g["kind"], "", detail=(g["path"] if g["kind"] == "step" else tr("{n} box(es)", n=len(g['boxes']))))
 
-        parts = self._group(v, "parts", "Parts")
         names = next((m.part_names for m in (self.session.cached_mesh(n) for n in p.mesh_names()) if m is not None), [])
         names = [*names, *(x for x in p.ignored_parts if x not in names)]       # an ignored part is not in the mesh
+        parts = self._group(v, "parts", "Parts", count=len(names))
         for pn in names:
             th = p.shell_thickness.get(pn)
             mat = p.assignment.get(pn) or p.default_material or "-"
             state = "ignored" if pn in p.ignored_parts else "hidden" if pn in p.hidden_parts else ""
             self._add(parts, "part", pn, pn, mat, state, detail=f"material {mat}" + (f", thickness {th:g} mm" if th else "")
                       + (f", {state}" if state else ""))
-        parts.setText(1, str(len(names)))
 
-        mats = self._group(v, "materials", "Materials")
+        mats = self._group(v, "materials", "Materials", count=len(p.materials))
         for m in p.materials:
             self._add(mats, "material", m.name, m.name, f"E {m.E:g}", "", detail=f"E = {m.E:g} MPa, nu = {m.nu:g}")
-        mats.setText(1, str(len(p.materials)))
 
-        sels = self._group(v, "selections", "Selections")
+        sels = self._group(v, "selections", "Selections", count=len(p.selections))
         for s in p.selections:
             self._add(sels, "selection", s.name, s.name, f"{len(s.faces)} face(s)" if s.faces else "rule", "")
-        sels.setText(1, str(len(p.selections)))
 
-        css = self._group(v, "coordinate_systems", "Coordinate systems")
+        css = self._group(v, "coordinate_systems", "Coordinate systems", count=len(p.coordinate_systems))
         for c in p.coordinate_systems:
             self._add(css, "csys", c.name, c.name, c.kind, "", detail=f"origin {tuple(c.origin)}, z {tuple(c.z)}, x {tuple(c.x)}")
-        css.setText(1, str(len(p.coordinate_systems)))
 
-        meshes = self._group(v, "meshes", "Meshes")
+        meshes = self._group(v, "meshes", "Meshes", count=len(p.mesh_names()))
         for mn in p.mesh_names():
             cm = self.session.cached_mesh(mn)
             users = [a.name for a in p.analyses if a.mesh == mn]
             self._add(meshes, "mesh", mn, mn, f"size {p.mesh_settings(mn).size:g}", "meshed" if cm is not None else "not meshed",
                       detail=(f"{cm.n_nodes} nodes; " if cm is not None else "") + (f"used by {', '.join(users)}" if users else "unused"))
-        meshes.setText(1, str(len(p.mesh_names())))
 
-        anas = self._group(v, "analyses", "Analyses")
+        anas = self._group(v, "analyses", "Analyses", count=len(p.analyses))
         for a in p.analyses:
             state = STATE_TEXT.get(states.get(a.name, ""), states.get(a.name, ""))
             ait = self._add(anas, "analysis", a.name, a.name, a.type, state,
                             detail=f"{a.type} on mesh {a.mesh}" + (f"; error: {self.session.failure(a.name)}" if state == "error" else ""))
             self._analysis(ait, a, sel_names, state)
-        anas.setText(1, str(len(p.analyses)))
 
         for it in self._items():
             tag = self._tag(it)
@@ -206,38 +200,39 @@ class ModelTree(QWidget):
             return ("error", "; ".join(bad)) if bad else ("ok", "")
 
         if a.links:
-            grp = self._group(ait, "links", "Links", name)
+            grp = self._group(ait, "links", "Links", name, len(a.links))
             for role, src in a.links.items():
                 self._add(grp, "link", (name, role), role, src, "ok", detail=f"{role} <- {src}")
-            grp.setText(1, str(len(a.links)))
         for kind, attr, title in (("support", "supports", "Supports"), ("connection", "connections", "Connections"),
                                   ("probe", "probes", "Probes")):
             items = getattr(a, attr)
             if not items:
                 continue
-            grp = self._group(ait, attr, title, name)
+            grp = self._group(ait, attr, title, name, len(items))
             for i, f in enumerate(items):
                 s, why = check(f)
                 self._add(grp, kind, (name, i), f"{f.KIND} -> {_target(f)}" if _target(f) else f.KIND, f.KIND, s, detail=why)
-            grp.setText(1, str(len(items)))
         if a.cases:
-            grp = self._group(ait, "loads", "Load cases", name)
+            grp = self._group(ait, "loads", "Load cases", name, len(a.cases))
             for c in a.cases:
                 cit = self._add(grp, "case", (name, c.name), c.name, f"{len(c.loads)} load(s)", "")
                 for i, f in enumerate(c.loads):
                     s, why = check(f)
                     self._add(cit, "load", (name, c.name, i), f"{f.KIND} -> {_target(f)}" if _target(f) else f.KIND, f.KIND, s, detail=why)
-            grp.setText(1, str(len(a.cases)))
         if state == "solved":
             res = self.session.results(name)
             cases = list(getattr(res, "case_names", None) or [])
-            grp = self._group(ait, "results", "Results", name)
+            grp = self._group(ait, "results", "Results", name, len(cases) or 1)
             for c in cases or [""]:
                 self._add(grp, "result", (name, c), c or "results", "result", "solved")
-            grp.setText(1, str(len(cases) or 1))
 
-    def _group(self, parent, kind: str, title: str, key: Any = "") -> QTreeWidgetItem:
-        return self._add(parent, kind, key, tr(title), "", "")
+    def _group(self, parent, kind: str, title: str, key: Any = "", count: int = 0) -> QTreeWidgetItem:
+        """A group row (bold) with the number of its items in the column Kind."""
+        it = self._add(parent, kind, key, tr(title), str(count), "")
+        f = it.font(0)
+        f.setBold(True)
+        it.setFont(0, f)
+        return it
 
     def _add(self, parent, kind: str, key: Any, text: str, kindtext: str, state: str, detail: str = "") -> QTreeWidgetItem:
         it = QTreeWidgetItem(parent, [text, kindtext, tr(state)])        # the colour goes by the English state
@@ -250,12 +245,6 @@ class ModelTree(QWidget):
             it.setForeground(2, QBrush(QColor(col)))
         if state == "error":
             it.setForeground(0, QBrush(QColor(STATE_COLOR["error"])))
-        if kind in ("parts", "materials", "selections", "coordinate_systems", "meshes", "analyses", "supports", "loads", "connections",
-                    "probes", "links",
-                    "results"):
-            f = it.font(0)
-            f.setBold(True)
-            it.setFont(0, f)
         return it
 
     def _items(self) -> list[QTreeWidgetItem]:
@@ -347,7 +336,7 @@ class ModelTree(QWidget):
 
     def set_part_state(self, part: str, state: str) -> None:
         """Show, hide or ignore a part (`set_part_state`) and redraw the tree."""
-        self._run("set_part_state", part=part, state=state)
+        self.session.run("set_part_state", part=part, state=state)
         self.refresh()
         self.modified.emit("part_state", "part", part)
 
@@ -359,9 +348,6 @@ class ModelTree(QWidget):
         return kind in DELETABLE and not (kind == "mesh" and key == DEFAULT_MESH)
 
     # ---------------------------------------------------------------- actions through the session
-    def _run(self, cmd: str, **args) -> Any:
-        return self.session.run(cmd, **args)
-
     def _title(self, kind: str, key: Any) -> str:
         """The name of an item as a person reads it ("load force of case Down")."""
         if kind in ("material", "selection", "csys", "mesh", "analysis"):
@@ -395,14 +381,14 @@ class ModelTree(QWidget):
                 return False
             cmd, args = self._delete_command(kind, key)
             try:
-                self._run(cmd, **args)
+                self.session.run(cmd, **args)
             except CommandError as e:
                 if "force=true" not in str(e):
                     raise
                 if not self.ask_yes(tr("Delete"), str(e).split(': ', 1)[-1].split(' (force')[0]
                                     + "\n\n" + tr("Delete it with those anyway?")):
                     return False
-                self._run(cmd, **args, force=True)
+                self.session.run(cmd, **args, force=True)
         except (CommandError, SchemaError, KeyError, IndexError) as e:
             self._fail(str(e))
             return False
@@ -412,12 +398,10 @@ class ModelTree(QWidget):
 
     @staticmethod
     def _delete_command(kind: str, key: Any) -> tuple[str, dict]:
-        if kind in ("material", "selection", "analysis"):
+        if kind in ("material", "selection", "analysis", "mesh"):
             return f"remove_{kind}", {"name": key}
         if kind == "csys":
             return "remove_coordinate_system", {"name": key}
-        if kind == "mesh":
-            return "remove_mesh", {"name": key}
         if kind == "case":
             return "remove_feature", {"analysis": key[0], "domain": "case", "in_case": key[1]}
         if kind == "link":
@@ -444,7 +428,7 @@ class ModelTree(QWidget):
             new = new_name if new_name is not None else self.ask_text(tr("Rename"), tr("New name of the {what}:", what=self._title(kind, key)), old)
             if not new or new == old:
                 return False
-            self._run("rename", kind=kind, name=old, new_name=new, analysis=analysis)
+            self.session.run("rename", kind=kind, name=old, new_name=new, analysis=analysis)
         except (CommandError, SchemaError, KeyError, IndexError) as e:
             self._fail(str(e))
             return False
@@ -470,13 +454,13 @@ class ModelTree(QWidget):
             new = f"{key} copy {n}"
         try:
             if kind == "analysis":
-                self._run("duplicate_analysis", name=key, new_name=new)
+                self.session.run("duplicate_analysis", name=key, new_name=new)
             elif kind == "material":
-                self._run("add_material", name=new, **{k: v for k, v in dump(p.material(key)).items() if k != "name"})
+                self.session.run("add_material", name=new, **{k: v for k, v in dump(p.material(key)).items() if k != "name"})
             elif kind == "selection":
-                self._run("add_selection", name=new, **{k: v for k, v in dump(p.selection(key)).items() if k != "name"})
+                self.session.run("add_selection", name=new, **{k: v for k, v in dump(p.selection(key)).items() if k != "name"})
             else:
-                self._run("add_mesh", name=new, copy_from=key)
+                self.session.run("add_mesh", name=new, copy_from=key)
         except (CommandError, SchemaError) as e:
             self._fail(str(e))
             return None

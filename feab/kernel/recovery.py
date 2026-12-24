@@ -122,46 +122,34 @@ def recover(nodes, tets, mat_of, Ctab, U: np.ndarray, alpha=None, dT=None):
     return S, F
 
 
-def interface_groups(elems: np.ndarray, elem_part: np.ndarray, n: int) -> tuple[np.ndarray, list[tuple[int, np.ndarray]]]:
-    """(the nodes shared by the elements of two or more parts (k,), [(part, the elements of that part with such a node)]);
-    no shared node: an empty array and []. `elems` (m, w), padding -1 allowed."""
+def part_sides(elems: np.ndarray, elem_part: np.ndarray, n: int, nodal) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """The nodal values averaged per part at the nodes shared by several parts: (nodes (k,), parts (k,), values (k, ...)),
+    one row per node and part that has elements at it; None without a shared node. `nodal(element indices)` -> the nodal
+    average (n, ...) over those elements only (the recovery of the analysis on a subset). `elems` (m, w), padding -1
+    allowed."""
     elems, elem_part = np.asarray(elems, np.int64), np.asarray(elem_part, np.int64)
     parts = np.unique(elem_part)
     if len(parts) < 2:
-        return np.zeros(0, np.int64), []
+        return None
     count = np.zeros(n, np.int64)
     for p in parts:
         e = elems[elem_part == p]
         count[np.unique(e[e >= 0])] += 1
     shared = count > 1
     if not shared.any():
-        return np.zeros(0, np.int64), []
-    groups = []
+        return None
+    nodes, of_part, vals = [], [], []
     for p in parts:
         sel = np.flatnonzero((elem_part == p) & (shared[np.maximum(elems, 0)] & (elems >= 0)).any(axis=1))
-        if len(sel):
-            groups.append((int(p), sel))
-    return np.flatnonzero(shared), groups
-
-
-def part_sides(elems: np.ndarray, elem_part: np.ndarray, n: int, nodal) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
-    """The nodal values averaged per part at the nodes shared by several parts: (nodes (k,), parts (k,), values (k, ...)),
-    one row per node and part that has elements at it; None without a shared node. `nodal(element indices)` -> the nodal
-    average (n, ...) over those elements only (the recovery of the analysis on a subset)."""
-    shared, groups = interface_groups(elems, elem_part, n)
-    if not groups:
-        return None
-    is_shared = np.zeros(n, bool)
-    is_shared[shared] = True
-    nodes, parts, vals = [], [], []
-    for p, sel in groups:
-        e = np.asarray(elems)[sel]
+        if not len(sel):
+            continue
+        e = elems[sel]
         at = np.unique(e[e >= 0])
-        at = at[is_shared[at]]
+        at = at[shared[at]]
         nodes.append(at)
-        parts.append(np.full(len(at), p, np.int32))
+        of_part.append(np.full(len(at), p, np.int32))
         vals.append(np.asarray(nodal(sel))[at])
-    return np.concatenate(nodes), np.concatenate(parts), np.concatenate(vals)
+    return np.concatenate(nodes), np.concatenate(of_part), np.concatenate(vals)
 
 
 def recover_sides(nodes, tets, mat_of, Ctab, U: np.ndarray, part_of: np.ndarray, alpha=None, dT=None):

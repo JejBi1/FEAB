@@ -2,8 +2,7 @@
 
 `describe(res, n_nodes)` is the one place that knows what every result type holds (static, thermal, transient, modal,
 buckling, response, fatigue, model check): a `ResultView` with the cases, the nodal scalar fields as getters
-`field(name, case, step)`, the displacement getter and, for time-dependent results, the output times. `feab.ui.scene.
-extract_fields` is built on it. Commands (all read-only):
+`field(name, case, step)`, the displacement getter and, for time-dependent results, the output times. Commands (all read-only):
 
 - `result_fields(analysis)`: fields per case (mode) with min / max, their nodes and, for time results, per output time.
 - `result_overview(analysis)`: tables for the result panel (extremes, reactions and the equilibrium check, warnings,
@@ -24,7 +23,7 @@ from typing import Callable
 
 import numpy as np
 
-from feab.app.session import NODAL_RESULTS, CommandError, command
+from feab.app.session import NODAL_RESULTS, CommandError, command, command_errors
 
 STRESS_3D = ("Sxx [MPa]", "Syy [MPa]", "Szz [MPa]", "Sxy [MPa]", "Sxz [MPa]", "Syz [MPa]")   # FEAB order (kernel, CalculiX C3D10)
 STRESS_AXI = ("sigma_r [MPa]", "sigma_z [MPa]", "sigma_theta [MPa]", "tau_rz [MPa]")
@@ -278,12 +277,6 @@ def unit_of(field: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ access in a session
-def _mesh_of(session, analysis: str):
-    a = session.project.analysis(analysis)
-    mesh = session.cached_mesh(a.mesh)
-    return mesh if mesh is not None else session.mesh_object(a.mesh)
-
-
 def view_and_mesh(session, analysis: str, nodal: bool = True):
     """(ResultView, Mesh, results object) of a solved analysis. A result without nodal fields on a mesh (frame results)
     is a CommandError, or with nodal=False the view is empty and the mesh None."""
@@ -292,7 +285,7 @@ def view_and_mesh(session, analysis: str, nodal: bool = True):
         if nodal:
             raise CommandError(f"analysis {analysis!r} has no nodal fields on a mesh ({type(res).__name__})")
         return describe(res), None, res
-    mesh = _mesh_of(session, analysis)
+    mesh = session.mesh_object(session.project.analysis(analysis).mesh)
     return describe(res, mesh.n_nodes), mesh, res
 
 
@@ -335,22 +328,15 @@ def extrema(a: np.ndarray) -> tuple[float, int, float, int]:
     return float(a[i]), i, float(a[j]), j
 
 
-def _with_sides(vals: np.ndarray, sides, name: str, k: int, j: int) -> tuple[np.ndarray, np.ndarray | None]:
-    """The values with the per-part values of the shared nodes appended (`sides` = [(nodes, view of the part at those
-    nodes only)]) and the node of every entry (None without sides)."""
-    if not sides:
-        return vals, None
-    extra = [(nd, vp.field(name, k, j)) for nd, vp in sides if name in vp.fields]
-    if not extra:
-        return vals, None
-    return (np.concatenate([vals, *(v for _, v in extra)]),
-            np.concatenate([np.arange(len(vals)), *(nd for nd, _ in extra)]))
-
-
 def _extrema_sides(vals, sides, name, k, j):
-    a, at = _with_sides(vals, sides, name, k, j)
-    lo, i, hi, h = extrema(a)
-    return (lo, i, hi, h) if at is None or i < 0 else (lo, int(at[i]), hi, int(at[h]))
+    """`extrema` of the values with the per-part values of the shared nodes appended (`sides` = [(nodes, view of the part
+    at those nodes only)]), mapped back to their nodes."""
+    extra = [(nd, vp.field(name, k, j)) for nd, vp in sides or () if name in vp.fields]
+    if not extra:
+        return extrema(vals)
+    lo, i, hi, h = extrema(np.concatenate([vals, *(v for _, v in extra)]))
+    at = np.concatenate([np.arange(len(vals)), *(nd for nd, _ in extra)])
+    return (lo, i, hi, h) if i < 0 else (lo, int(at[i]), hi, int(at[h]))
 
 
 def result_sides(res, mesh) -> list:
@@ -627,31 +613,32 @@ def probe_point(self, analysis: str, point: list[float], case: str = "", field: 
 
 
 # ------------------------------------------------------------------------------------------------ hotspots
+def _part_elements(mesh):
+    """(elements, their part): the solids (hex cells or tets), else the shell triangles; empty without either."""
+    if getattr(mesh, "is_hex", False):
+        return mesh.cells, mesh.cell_part
+    if len(mesh.tets):
+        return mesh.tets, mesh.tet_part
+    if len(mesh.tris):
+        return mesh.tris, mesh.tri_parts[:, 0]
+    return np.zeros((0, 1), np.int64), np.zeros(0, np.int64)
+
+
 def part_of_nodes(mesh) -> np.ndarray:
     part = np.full(mesh.n_nodes, -1, np.int64)
-    if getattr(mesh, "is_hex", False):
-        for p in range(len(mesh.part_names)):
-            e = mesh.cells[mesh.cell_part == p]
-            part[e[e >= 0]] = p
-    elif len(mesh.tets):
-        for p in range(len(mesh.part_names)):
-            part[mesh.tets[mesh.tet_part == p].ravel()] = p
-    elif len(mesh.tris):
-        for p in range(len(mesh.part_names)):
-            part[mesh.tris[mesh.tri_parts[:, 0] == p].ravel()] = p
+    E, P = _part_elements(mesh)
+    for p in range(len(mesh.part_names)):
+        e = E[P == p]
+        part[e[e >= 0]] = p
     return part
 
 
 def nodes_of_parts(mesh, parts: list[int]) -> np.ndarray:
     """Mask of the nodes of the elements of these parts, a node shared with another part included."""
     keep = np.zeros(mesh.n_nodes, bool)
-    if getattr(mesh, "is_hex", False):
-        e = mesh.cells[np.isin(mesh.cell_part, parts)]
-        keep[e[e >= 0]] = True
-    elif len(mesh.tets):
-        keep[mesh.tets[np.isin(mesh.tet_part, parts)].ravel()] = True
-    elif len(mesh.tris):
-        keep[mesh.tris[np.isin(mesh.tri_parts[:, 0], parts)].ravel()] = True
+    E, P = _part_elements(mesh)
+    e = E[np.isin(P, parts)]
+    keep[e[e >= 0]] = True
     return keep
 
 
@@ -694,11 +681,9 @@ def hotspots(self, analysis: str, case: str = "", field: str = "", n: int = 5, r
         from scipy.spatial import cKDTree
         from feab.discrete import resolve_selection
         band = float(exclude_distance) if exclude_distance > 0 else r
-        try:
+        with command_errors("hotspots: exclude", (Exception,)):
             nodes = np.unique(np.concatenate([mesh.tris[resolve_selection(self.project.selection(s), mesh)].ravel()
                                               for s in sels]))
-        except Exception as e:
-            raise CommandError(f"hotspots: exclude: {e}") from None
         near = cKDTree(mesh.nodes[nodes]).query(xyz, distance_upper_bound=band)[0] <= band
         vals[near] = np.nan
         filters.update(exclude=sels, exclude_distance_mm=band, excluded_nodes=int(near.sum()))
@@ -833,14 +818,9 @@ def modal_rows(res) -> list[dict]:
 
 def _nodes_of_part(mesh, part: int) -> np.ndarray:
     """Nodes of the elements of a part (solids, else shell triangles); a node on the interface of two parts belongs to both."""
-    if getattr(mesh, "is_hex", False):
-        e = mesh.cells[mesh.cell_part == part]
-        return np.unique(e[e >= 0])
-    if len(mesh.tets):
-        return np.unique(mesh.tets[mesh.tet_part == part])
-    if len(mesh.tris):
-        return np.unique(mesh.tris[mesh.tri_parts[:, 0] == part])
-    return np.empty(0, np.int64)
+    E, P = _part_elements(mesh)
+    e = E[P == part]
+    return np.unique(e[e >= 0])
 
 
 class PartNodes:

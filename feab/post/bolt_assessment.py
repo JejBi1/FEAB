@@ -210,12 +210,6 @@ def worst_case(per_case: dict) -> tuple:
 
 
 # ------------------------------------------------------------------------------------------------ geometry
-def _axes(e: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Two unit axes normal to the bolt axis e (the y, z of `constraints.axes`)."""
-    _, t, s = axes(e)
-    return t, s
-
-
 def _perp(v: np.ndarray, e: np.ndarray) -> np.ndarray:
     return v - np.outer(v @ e, e) if v.ndim == 2 else v - (v @ e) * e
 
@@ -272,7 +266,7 @@ def _segments(loc: _Locator, starts: np.ndarray, e: np.ndarray, L: float) -> lis
 
 def clamped_parts(mesh, pa: np.ndarray, e: np.ndarray, L: float, r_probe: float, loc: _Locator, name: str) -> dict:
     """Parts crossed by PROBES lines parallel to the axis at r_probe: the same sequence on all lines, mean thicknesses."""
-    t1, t2 = _axes(e)
+    _, t1, t2 = axes(e)                                   # two unit axes normal to the bolt axis
     ang = 2 * math.pi * np.arange(PROBES) / PROBES
     seqs = _segments(loc, np.array([pa + r_probe * (math.cos(a) * t1 + math.sin(a) * t2) for a in ang]), e, L)
     order = [[p for p, _, _ in s] for s in seqs]
@@ -292,11 +286,11 @@ def clamped_parts(mesh, pa: np.ndarray, e: np.ndarray, L: float, r_probe: float,
     return {"segments": segs, "r_probe_mm": r_probe}
 
 
-def interface_nodes(mesh, a: int, b: int) -> np.ndarray:
-    """Sorted nodes that belong to elements of both parts a and b."""
+def interface_nodes(mesh, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Sorted nodes that the elements of mask a share with the elements of mask b."""
     on = np.zeros((2, len(mesh.nodes)), bool)
-    on[0, mesh.tets[mesh.tet_part == a]] = True
-    on[1, mesh.tets[mesh.tet_part == b]] = True
+    on[0, mesh.tets[a]] = True
+    on[1, mesh.tets[b]] = True
     return np.nonzero(on[0] & on[1])[0]
 
 
@@ -337,7 +331,7 @@ def plane_cells(mesh, geo: list[dict]) -> None:
         for pl in g["planes"]:
             key = tuple(sorted((pl["upper"], pl["lower"])))
             if key not in full_of:
-                full_of[key] = interface_nodes(mesh, *key)
+                full_of[key] = interface_nodes(mesh, mesh.tet_part == key[0], mesh.tet_part == key[1])
             full, rivals = full_of[key], rivals_of(geo, key)
             me = rivals.index(g)
             share = cell_share(mesh.nodes[full], rivals)[me] if len(full) else np.zeros(0)

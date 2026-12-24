@@ -1,34 +1,24 @@
 """Thin-walled structure through the whole chain (Gmsh STEP, session commands, compute worker): sunlight + infrared
 radiation on a floor and a wall -> temperatures -> thermal stress of the shells; modes -> response to a random base; and the
 response of a mixed model (a plate on a block, rigid joint, inclined support) by the modal and the direct method."""
-import subprocess
-import sys
-
 import numpy as np
 import pytest
 
 from feab.app import Session
+from tests.helpers import occ_step
 
 pytestmark = pytest.mark.slow
 
 SIGMA = 5.670374419e-8
 CORNER = """
-import sys, math, gmsh
-gmsh.initialize(["-noenv"], readConfigFiles=False)
-gmsh.option.setNumber("General.Terminal", 0)
-occ = gmsh.model.occ
 a = occ.addRectangle(0, 0, 0, 100, 60)
 b = occ.addRectangle(0, 0, 0, 50, 60)
 occ.rotate([(2, b)], 0, 0, 0, 0, 1, 0, -math.pi / 2)
-occ.synchronize()
-gmsh.write(sys.argv[1])
-gmsh.finalize()
 """
 
 
 def corner(tmp_path):
-    path = tmp_path / "corner.step"
-    subprocess.run([sys.executable, "-c", CORNER, str(path)], check=True, capture_output=True)
+    path = occ_step(tmp_path / "corner.step", CORNER)
     s = Session(workdir=tmp_path / "w")
     s.run("set_geometry", kind="step", path=str(path))
     s.run("set_mesh", size=10.0)

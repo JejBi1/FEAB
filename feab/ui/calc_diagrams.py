@@ -107,6 +107,19 @@ def _beam_loads(c: _C, length: float) -> list[tuple[str, float, float, float]]:
     return out
 
 
+def _bent(pts: list[tuple[float, float]], y0: float, width: float, c: _C) -> str:
+    """A beam along y0 bent by the offsets `pts` (x, w), scaled by the load envelope `env` (it bends as the load comes on)."""
+    line = _path(_poly(pts), c.fg, width, extra=NSS)
+    return f'<g transform="translate(0,{_n(y0)})">{_scale(lambda t: (1.0, env(t)), 0.0, 0.0, line)}</g>'
+
+
+def _moment_line(xs: list[float], m: list[float], x0: float, x1: float, yb: float, c: _C) -> str:
+    """The moment line (offsets m from its base line at yb, filled) that grows with the load."""
+    dia = _path(_poly([(x0, yb)] + [(x, yb + v) for x, v in zip(xs, m)] + [(x1, yb)], closed=True), c.acc, 1.4, c.acc,
+                fop=c.soft, extra=NSS)
+    return _line(x0, yb, x1, yb, c.mut, 1.0) + _scale(lambda t: (1.0, env(t)), 0.0, yb, dia)
+
+
 def _beam_live(c: _C, length: float, left: str, right: str, inner: list[float], spans: list[float] | None = None) -> str:
     """A beam drawn from the form: its supports, loads at their places along the length, the deflected shape and the
     moment line of the loads (`_beam_fe`); `spans` (fractions) draw a continuous beam with its span dimensions."""
@@ -120,8 +133,7 @@ def _beam_live(c: _C, length: float, left: str, right: str, inner: list[float], 
     w, m = _normalized(res[0], 15.0), _normalized(res[1], 26.0)
     wd = lambda x: w[min(n, max(0, round((x - x0) / (x1 - x0) * n)))]       # noqa: E731
     out = [_line(x0, y0, x1, y0, c.mut, 1.0, "4,3")]
-    beam = _path(_poly(list(zip(xs, w))), c.fg, 4.5, extra=NSS)
-    out.append(f'<g transform="translate(0,{_n(y0)})">{_scale(lambda t: (1.0, env(t)), 0.0, 0.0, beam)}</g>')
+    out.append(_bent(list(zip(xs, w)), y0, 4.5, c))
     out.append(_support(left, x0, y0, -1, c) + _support(right, x1, y0, 1, c))
     out.append("".join(_roller(x0 + (x1 - x0) * s, y0 + 3, c) for s in inner))
     X = lambda s: x0 + (x1 - x0) * s                                          # noqa: E731
@@ -138,9 +150,7 @@ def _beam_live(c: _C, length: float, left: str, right: str, inner: list[float], 
     imax = max(range(len(w)), key=lambda k: abs(w[k]))
     out.append(_move(lambda t: (0.0, w[imax] * env(t)), _t(xs[imax] + 9, y0 + 16 if w[imax] >= 0 else y0 - 8, "w", c.acc, 12,
                                                               "start")))
-    mdia = _path(_poly([(x0, yb)] + [(x, yb + v) for x, v in zip(xs, m)] + [(x1, yb)], closed=True),
-                 c.acc, 1.4, c.acc, fop=c.soft, extra=NSS)
-    out.append(_line(x0, yb, x1, yb, c.mut, 1.0) + _scale(lambda t: (1.0, env(t)), 0.0, yb, mdia))
+    out.append(_moment_line(xs, m, x0, x1, yb, c))
     out.append(_t(x0 - 8, yb + 12, "M", c.acc, 12, "end"))
     if spans:
         cuts = [0.0] + [sum(spans[:i + 1]) for i in range(len(spans))]
@@ -176,14 +186,8 @@ def _beam(c: _C) -> str:
         return m
     m = [moment(x) for x in xs]
     w = _normalized(_defl_from_moment(xs, m), 15.0)
-    wf = dict(zip(xs, w))
-
-    def wd(x: float) -> float:
-        i = min(range(len(xs)), key=lambda k: abs(xs[k] - x))
-        return wf[xs[i]]
-    out = [_line(x0, y0, x1, y0, c.mut, 1.0, "4,3")]
-    beam = _path(_poly([(x, wi) for x, wi in zip(xs, w)]), c.fg, 4.5, extra=NSS)
-    out.append(f'<g transform="translate(0,{_n(y0)})">{_scale(lambda t: (1.0, env(t)), 0.0, 0.0, beam)}</g>')
+    wd = lambda x: w[min(range(len(xs)), key=lambda k: abs(xs[k] - x))]       # noqa: E731
+    out = [_line(x0, y0, x1, y0, c.mut, 1.0, "4,3"), _bent(list(zip(xs, w)), y0, 4.5, c)]
     out.append(_pin(x0, y0 + 3, c) + _roller(x1, y0 + 3, c))
     out.append(_move(lambda t: (0.0, wd(xf) * env(t) - 10 * (1 - env(t))),
                      _arrow(xf, y0 - 42, xf, y0 - 4, c.load, 2.2) + _t(xf + 8, y0 - 30, "F", c.load, 13, "start")))
@@ -193,11 +197,7 @@ def _beam(c: _C) -> str:
     out.append(_move(lambda t: (0.0, w[imax] * env(t)), _t(xs[imax] + 9, y0 + 16, "w", c.acc, 12, "start")))
     # moment diagram (sagging drawn below its base line)
     yb = 106.0
-    mm = _normalized(m, 26.0)
-    mdia = (_path(_poly([(x0, yb)] + [(x, yb + v) for x, v in zip(xs, mm)] + [(x1, yb)], closed=True),
-                  c.acc, 1.4, c.acc, fop=c.soft, extra=NSS))
-    out.append(_line(x0, yb, x1, yb, c.mut, 1.0))
-    out.append(_scale(lambda t: (1.0, env(t)), 0.0, yb, mdia))
+    out.append(_moment_line(xs, _normalized(m, 26.0), x0, x1, yb, c))
     out.append(_t(x0 - 8, yb + 12, "M", c.acc, 12, "end"))
     out.append(_dim_h(x0, x1, 154, "L", c, ext=(140, 158)))
     return "".join(out)
@@ -233,8 +233,7 @@ def _beam_torsion(c: _C) -> str:
     w, m = (_normalized(res[0], 10.0), _normalized(res[1], 18.0)) if res else ([0.0] * (n + 1), [0.0] * (n + 1))
     wd = lambda x: w[min(n, max(0, round((x - x0) / (x1 - x0) * n)))]       # noqa: E731
     out = [_line(x0 - 8, y0, x1 + 14, y0, c.mut, 0.9, "8,3,2,3")]
-    shaft = _path(_poly(list(zip(xs, w))), c.fg, 9.0, extra=NSS)
-    out.append(f'<g transform="translate(0,{_n(y0)})">{_scale(lambda t: (1.0, env(t)), 0.0, 0.0, shaft)}</g>')
+    out.append(_bent(list(zip(xs, w)), y0, 9.0, c))
     out.append(_support(left, x0, y0 + 2, -1, c) + _support(right, x1, y0 + 2, 1, c))
     for kind, v, a, _b in loads:
         if kind == "force":
@@ -251,9 +250,7 @@ def _beam_torsion(c: _C) -> str:
         if held in (side, "both"):
             out.append(_rect(x - 4, y0 - 9, 8, 18, c.acc, c.acc, 1.2, fop=c.soft))
     # the moment line and the torque line
-    mdia = _path(_poly([(x0, ym)] + [(x, ym + v) for x, v in zip(xs, m)] + [(x1, ym)], closed=True),
-                 c.acc, 1.4, c.acc, fop=c.soft, extra=NSS)
-    out.append(_line(x0, ym, x1, ym, c.mut, 1.0) + _scale(lambda t: (1.0, env(t)), 0.0, ym, mdia))
+    out.append(_moment_line(xs, m, x0, x1, ym, c))
     out.append(_t(x0 - 8, ym + 5, "M", c.acc, 12, "end"))
     total = sum(v for v, _a in torques)
     ra = -total if held == "left" else 0.0 if held == "right" else -sum(v * (1 - a) for v, a in torques)
@@ -297,20 +294,13 @@ def _continuous_beam(c: _C) -> str:
     w_px = _normalized(w_all, 13.0)
     m_px = _normalized(m_all, 18.0)
 
-    def wd(x: float) -> float:
-        i = min(range(len(xs_all)), key=lambda k: abs(xs_all[k] - x))
-        return w_px[i]
-    out = [_line(sup[0], y0, sup[-1], y0, c.mut, 1.0, "4,3")]
-    beam = _path(_poly(list(zip(xs_all, w_px))), c.fg, 4.5, extra=NSS)
-    out.append(f'<g transform="translate(0,{_n(y0)})">{_scale(lambda t: (1.0, env(t)), 0.0, 0.0, beam)}</g>')
+    wd = lambda x: w_px[min(range(len(xs_all)), key=lambda k: abs(xs_all[k] - x))]       # noqa: E731
+    out = [_line(sup[0], y0, sup[-1], y0, c.mut, 1.0, "4,3"), _bent(list(zip(xs_all, w_px)), y0, 4.5, c)]
     out.append(_pin(sup[0], y0 + 3, c) + "".join(_roller(x, y0 + 3, c) for x in sup[1:]))
     out.append(_q_row(_linspace(sup[0] + 6, sup[-1] - 6, 20), y0 - 24, y0 - 4, wd, c))
     out.append(_t(sup[-1] + 2, y0 - 31, "q", c.load, 13, "end"))
     yb = 104.0
-    mdia = _path(_poly([(sup[0], yb)] + [(x, yb + v) for x, v in zip(xs_all, m_px)] + [(sup[-1], yb)], closed=True),
-                 c.acc, 1.4, c.acc, fop=c.soft, extra=NSS)
-    out.append(_line(sup[0], yb, sup[-1], yb, c.mut, 1.0))
-    out.append(_scale(lambda t: (1.0, env(t)), 0.0, yb, mdia))
+    out.append(_moment_line(xs_all, m_px, sup[0], sup[-1], yb, c))
     out.append(_t(sup[0] - 6, yb + 12, "M", c.acc, 12, "end"))
     for i, lab in enumerate(("L_1", "L_2", "L_3")):
         out.append(_dim_h(sup[i], sup[i + 1], 152, lab, c))
@@ -719,8 +709,7 @@ def _plate(c: _C) -> str:
     xs = _linspace(x0, x1, 60)
     w = [16.0 * (1 - ((x - xm) / a) ** 2) ** 2 for x in xs]
     out = [_line(x0, y0, x1, y0, c.mut, 1.0, "4,3")]
-    plate = _path(_poly(list(zip(xs, w))), c.fg, 6.0, extra=NSS)
-    out.append(f'<g transform="translate(0,{_n(y0)})">{_scale(lambda t: (1.0, env(t)), 0.0, 0.0, plate)}</g>')
+    out.append(_bent(list(zip(xs, w)), y0, 6.0, c))
     for x, s in ((x0, -1), (x1, 1)):
         out.append(_wall(x, y0 - 20, y0 + 20, c, side=s))
     wd = lambda x: 16.0 * max(0.0, 1 - ((x - xm) / a) ** 2) ** 2   # noqa: E731

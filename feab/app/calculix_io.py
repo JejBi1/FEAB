@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from feab.app.session import CommandError, Session, command, on_snapshot
+from feab.app.session import CommandError, Session, command, command_errors, on_snapshot
 
 EXPORTS = ("nonlinear_static", "static")
 MAP_SUFFIX = ".feabmap.json"
@@ -40,10 +40,8 @@ def _deck_model(self: Session, analysis: str, cmd: str):
     else:
         dm = self._discrete(a)
     dm.info["material_data"] = {nm: material_data(self.project.material(nm)) for nm in dm.info["materials"]}
-    try:
+    with command_errors(cmd, (ValueError,)):
         plan = nls.deck_plan(dm)
-    except ValueError as e:
-        raise CommandError(f"{cmd}: {e}") from None
     return a, dm, plan
 
 
@@ -79,10 +77,8 @@ def export_calculix(self: Session, analysis: str, path: str) -> dict:
         out = out.with_suffix(".inp")
     out = self.output_path(out, (".inp",), "export_calculix")
     out.parent.mkdir(parents=True, exist_ok=True)
-    try:
+    with command_errors("export_calculix", (DeckError,)):
         info = ccxnl.write_nonlinear_deck(pl["deck_dm"], out, pl["seq"], pl["tables"], title=f"FEAB {a.name}", **pl["opts"])
-    except DeckError as e:
-        raise CommandError(f"export_calculix: {e}") from None
     info.pop("_plan", None)
     refs = reference_nodes(dm)
     steps = [{"name": nm, "case": dm.case_names[k] if k >= 0 else None, "factor": f, "end_time": t}

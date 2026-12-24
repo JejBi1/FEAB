@@ -118,8 +118,3 @@ def _cached(fam: str, key: tuple) -> SectionProps:
 def get(name: str) -> SectionProps:
     """Section by profile name (a copy)."""
     return copy.deepcopy(_cached(*_parse(name)))
-
-
-def canonical(name: str) -> str:
-    """Canonical profile name ("ipe200" -> "IPE 200", "CHS 60,3×4" -> "CHS 60.3x4")."""
-    return _name(*_parse(name))

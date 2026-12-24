@@ -16,8 +16,9 @@ import math
 import numba as nb
 import numpy as np
 
-from feab.kernel.assembly import _find, chunks, element_G, owners
+from feab.kernel.assembly import chunks, element_G, owners
 from feab.kernel.elements import TET_DN4, TET_N4, TET_W4
+from feab.kernel.mass import _scatter_M
 
 
 @nb.njit(cache=True)
@@ -143,32 +144,6 @@ def _batch_KG(nodes, tets, start, count, mat_of, Ctab, U, alpha, dT, has_T, N4, 
         stats[k, 0], stats[k, 1], stats[k, 2] = lo, hi, mg
 
 
-@nb.njit(parallel=True, cache=True)
-def _scatter_KG(tets, start, count, free, indptr, indices, data, kg_all, stats, ext, own, nt):
-    """Add a batch of `_batch_KG` in element order, thread t the rows of its nodes (`assembly.owners`); ext = (smin, smax,
-    smag) so far, updated."""
-    for k in range(count):
-        ext[0] = min(ext[0], stats[k, 0])
-        ext[1] = max(ext[1], stats[k, 1])
-        ext[2] = max(ext[2], stats[k, 2])
-    for t in nb.prange(nt):
-        for k in range(count):
-            e = start + k
-            kg = kg_all[k]
-            for i in range(10):
-                if own[tets[e, i]] != t:
-                    continue
-                for c in range(3):
-                    fi = free[3 * tets[e, i] + c]
-                    if fi < 0:
-                        continue
-                    for j in range(10):
-                        fj = free[3 * tets[e, j] + c]
-                        if fj >= fi:
-                            p = _find(indices, indptr[fi], indptr[fi + 1], fj)
-                            data[p] += kg[i, j]
-
-
 def geometric(nodes, tets, mat_of, Ctab, U: np.ndarray, free, indptr, indices, alpha=None, dT=None) -> tuple[np.ndarray, dict]:
     """Data of K_G on the upper CSR pattern of the free DOFs (`assembly.assemble`) for the displacements U (3n,) of one
     static state (dT (n,) its nodal temperature change, alpha per material). Returns (data, info) with the smallest and
@@ -180,10 +155,13 @@ def geometric(nodes, tets, mat_of, Ctab, U: np.ndarray, free, indptr, indices, a
     tets64, mat64, U = tets.astype(np.int64), mat_of.astype(np.int64), np.ascontiguousarray(U, float)
     size, parts = chunks(len(tets64))
     kg, st = np.empty((size, 10, 10)), np.empty((size, 3))
-    ext = np.array([1e300, -1e300, 0.0])
+    smin, smax, smag = 1e300, -1e300, 0.0
+    one = np.ones(len(tets64))
     own, nt = owners(len(nodes))
     for s, c in parts:
         _batch_KG(nodes, tets64, s, c, mat64, Ctab, U, a, t, has_T, TET_N4, TET_DN4, TET_W4, kg, st)
-        _scatter_KG(tets64, s, c, free, indptr, indices, data, kg, st, ext, own, nt)
-    smin, smax, smag = ext
+        smin = min(smin, *st[:c, 0].tolist())             # running extremes in element order (a NaN is skipped)
+        smax = max(smax, *st[:c, 1].tolist())
+        smag = max(smag, *st[:c, 2].tolist())
+        _scatter_M(tets64, s, c, one, 3, free, indptr, indices, data, kg, own, nt)    # added like a mass matrix of coefficient 1
     return data, {"min_principal_MPa": float(smin), "max_principal_MPa": float(smax), "stress_terms_MPa": float(smag)}

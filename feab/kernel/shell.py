@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from feab.kernel.elements import tri6_dN, tri6_N
 from feab.mesh.small import inv2
 
 DRILL_PENALTY = 1.0                      # gamma of the drilling penalty (x G t A; Hughes and Brezzi: gamma = G)
@@ -122,16 +123,9 @@ def dkt_B(xy: np.ndarray, xi: float, eta: float) -> np.ndarray:
 TRI6_PARAM = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.5, 0.0], [0.5, 0.5], [0.0, 0.5]])   # FEAB tri6 nodes (r, s)
 
 
-def _tri6_dN_rs(r: float, s: float) -> np.ndarray:
-    """(2, 6) derivatives d/dr, d/ds of the FEAB tri6 shape functions (corners 0 1 2, mid-sides 3 = 0-1, 4 = 1-2, 5 = 2-0)."""
-    u = 1 - r - s
-    return np.array([[-(4 * u - 1), 4 * r - 1, 0, 4 * (u - r), 4 * s, -4 * s],
-                     [-(4 * u - 1), 0, 4 * s - 1, -4 * r, 4 * r, 4 * (u - s)]])
-
-
 def _surface_gradient(X6: np.ndarray, r: float, s: float, R: np.ndarray) -> np.ndarray:
     """(n, 2, 6): d N_a / d x1, d N_a / d x2 along the in-plane axes R[:, 0], R[:, 1] of the tri6 surface X6 at (r, s)."""
-    dN = _tri6_dN_rs(r, s)                                     # (2, 6)
+    dN = tri6_dN(r, s)                                         # (2, 6): d/dr, d/ds
     g = np.einsum("ka,nai->nki", dN, X6)                       # (n, 2, 3): dX/dr, dX/ds
     J = np.stack([np.einsum("nki,ni->nk", g, R[:, 0]), np.einsum("nki,ni->nk", g, R[:, 1])], axis=2)   # (n, rs, x1 x2)
     return np.einsum("nck,ka->nca", inv2(J)[0], dN)
@@ -174,12 +168,6 @@ def _bending_B(Bb_loc: np.ndarray, R: np.ndarray) -> np.ndarray:
     return Bb
 
 
-def element_axes(X6: np.ndarray, ref: np.ndarray | None = None) -> np.ndarray:
-    """(n, 3, 3) axes of tri6 elements: the plane of the three corners (z = its normal), x = `ref` projected (else the side
-    0-1), y = z x x."""
-    return facet_axes(X6[:, :3], ref)
-
-
 def projected(X6: np.ndarray, Rb: np.ndarray) -> np.ndarray:
     """The six nodes moved onto the plane of the corners along its normal Rb[:, 2] (the membrane geometry)."""
     return X6 - np.einsum("nai,ni->na", X6 - X6[:, :1], Rb[:, 2])[:, :, None] * Rb[:, None, 2]
@@ -195,7 +183,7 @@ def element_K(X6: np.ndarray, ABD: np.ndarray, G_t: np.ndarray, ref: np.ndarray 
     n = len(X6)
     K = np.zeros((n, 36, 36))
     axes = np.zeros((n, 5, 3, 3))
-    Rb = element_axes(X6, ref)
+    Rb = facet_axes(X6[:, :3], ref)                     # element axes: the plane of the corners, x = ref projected (else side 0-1)
     Xp = projected(X6, Rb)
     axes[:, 0] = Rb
     for f, sub in enumerate(TRI6_SUB):
@@ -229,7 +217,6 @@ def thermal_load(X6: np.ndarray, NM: np.ndarray, dT: np.ndarray, axes: np.ndarra
     """(n, 36, nc) nodal loads int B^T (N_T, M_T) dT dA of tri6 elements: `NM` (n, 6) = the section forces and moments per
     kelvin of a hindered expansion (element axes, about the reference surface), dT (n, 6, nc) = the nodal temperature
     changes; the points and the B matrices are those of `element_K`."""
-    from feab.kernel.elements import tri6_N
     out = np.zeros((len(X6), 36, dT.shape[2]))
     Rb = axes[:, 0]
     Xp = projected(X6, Rb)

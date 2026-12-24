@@ -5,7 +5,7 @@ import pytest
 
 from feab.analyses import static
 from feab.discrete import DiscretizationError, build, conductivity, elasticity
-from feab.kernel.csys import axes, local_axes, to_local
+from feab.kernel.csys import axes, local_axes
 from feab.kernel.elements import iso_C, ortho_C, rotate_C, strain_rotation
 from feab.model import CoordinateSystem, Project, SchemaError, load
 from tests.helpers import box_mesh
@@ -54,13 +54,12 @@ def test_material_axis_1_along_global_y_swaps_e1_and_e2():
     assert 1 / S[1, 1] == pytest.approx(E1) and 1 / S[0, 0] == pytest.approx(E2)
 
 
-def test_cylindrical_axes_and_coordinates():
+def test_cylindrical_axes():
     cs = CoordinateSystem("Cyl", kind="cylindrical", origin=(1, 2, 0), z=(0, 0, 1), x=(1, 0, 0))
     X = np.array([[3.0, 2.0, 5.0], [1.0, 5.0, -1.0], [1.0, 2.0, 7.0]])
     A, on = local_axes(cs, X)
     assert np.allclose(A[0], [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) and np.allclose(A[1, 0], [0, 1, 0]) and np.allclose(A[1, 1], [-1, 0, 0])
     assert on.tolist() == [False, False, True] and np.allclose(A[2, 0], [1, 0, 0])
-    assert np.allclose(to_local(cs, X)[:2], [[2.0, 0.0, 5.0], [3.0, np.pi / 2, -1.0]])
 
 
 def test_a_coordinate_system_with_x_along_z_is_refused():

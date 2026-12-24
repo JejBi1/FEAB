@@ -8,7 +8,7 @@ from __future__ import annotations
 import numpy as np
 
 from feab.app.results_api import STRESS_3D, case_index, _field_name, unit_of, view_and_mesh
-from feab.app.session import NODAL_RESULTS, STATIC_RESULTS, CommandError, Session, command
+from feab.app.session import NODAL_RESULTS, STATIC_RESULTS, CommandError, Session, command, command_errors
 
 
 @command(readonly=True, results=NODAL_RESULTS, tet10=True)
@@ -23,10 +23,8 @@ def path_results(self: Session, analysis: str, start: list[float], end: list[flo
     view, mesh, _ = view_and_mesh(self, analysis)
     if not len(mesh.tets):
         raise CommandError(f"analysis {analysis!r}: a path needs a solid (tet10) mesh")
-    try:
+    with command_errors("", (PathError,)):
         X, s = pts(start, end, int(points))
-    except PathError as e:
-        raise CommandError(str(e)) from None
     loc = mesh.locator()
     tr = loc.locate(X, far=None)
     tol = float(tolerance) if tolerance > 0 else 0.05 * float(loc.size(tr.elem).max())
@@ -71,11 +69,9 @@ def section_force(self: Session, analysis: str, point: list[float], normal: list
     kc = [allc.index(c) for c in names] if names else list(range(len(allc)))
     if normal is None and not parts:
         raise CommandError("section_force: give a normal (a plane cut) or parts (an interface)")
-    try:
+    with command_errors("section_force", (SectionError, ValueError)):
         pidx = [mesh.part_index(p) for p in parts or []]
         return {"analysis": analysis, **section_forces(mesh, dm, res, kc, point, normal, pidx)}
-    except (SectionError, ValueError) as e:
-        raise CommandError(f"section_force: {e}") from None
 
 
 @command(readonly=True, results=STATIC_RESULTS, tet10=True)
@@ -97,7 +93,7 @@ def error_estimate(self: Session, analysis: str, cases: str = "", top: int = 10)
 
 
 def zz_estimates(self: Session, analysis: str, cases, cmd: str) -> tuple:
-    """(mesh, {case: `feab.post.error_estimate.estimate` result}) of a static analysis (solved first when needed); `cases`
+    """(mesh, {case: its item of `feab.post.error_estimate.estimate_cases`}) of a static analysis (solved first when needed); `cases`
     = names (comma separated) or empty for all."""
     from feab.post.error_estimate import estimate_cases
     _a, mesh, dm, names = self.static_assessment(analysis, cmd, cases)
@@ -184,7 +180,7 @@ def sine_assessment(self: Session, analysis: str, probe: str, case: str = "", ke
     k = names.index(case) if case else 0
     f = np.asarray(res.frequencies, float)
     x = np.abs(d["input_g"][:, k]) if "input_g" in d else np.ones_like(f)
-    try:
+    with command_errors("sine_assessment", (SineError, ValueError)):
         r = magnitude(d[key][..., k], component, KEYS.get(key, ("", None))[1])
         per_input = np.where(x > 0, r / np.where(x > 0, x, 1.0), 0.0)
         peaks = resonances(f, per_input, min_amplification, max_peaks)
@@ -197,8 +193,6 @@ def sine_assessment(self: Session, analysis: str, probe: str, case: str = "", ke
             out.update({"limit": limit, "min_margin_dB": n["min_margin_dB"], "min_margin_at_Hz": n["min_margin_at_Hz"],
                         "notched": n["notched"], "notch_bands": n["bands"],
                         "notched_input": [[float(a), float(b)] for a, b in zip(f, n["notched_input"])]})
-    except (SineError, ValueError) as e:
-        raise CommandError(f"sine_assessment: {e}") from None
     return out
 
 
@@ -239,13 +233,11 @@ def steel_check(self: Session, analysis: str, cases: str = "", members: list[str
             N, N_t = max(-float(np.min(d["N"])), 0.0), max(float(np.max(d["N"])), 0.0)
             ends = lambda q: (float(q[0]), float(q[-1]), float(q[int(np.argmax(np.abs(q)))]))   # noqa: E731
             V = float(np.max(np.abs(d["Vy"]))), float(np.max(np.abs(d["Vz"])))
-            try:
+            with command_errors(f"steel_check: member {m.name!r}", (SteelCheckError,)):
                 rows[cn] = check_member(sec, float(mat.Re), mat.E, mat.E / (2 * (1 + mat.nu)), L, N, ends(np.asarray(d["My"])),
                                         ends(np.asarray(d["Mz"])), V, N_t=N_t, ky=float(bk.get("ky", 1.0)), kz=float(bk.get("kz", 1.0)),
                                         k_lt=float(bk.get("k_LT", 1.0)), restrained=m.name in (restrained or []),
                                         gamma_M0=gamma_M0, gamma_M1=gamma_M1)
-            except SteelCheckError as e:
-                raise CommandError(f"steel_check: member {m.name!r}: {e}") from None
         gc = max(rows, key=lambda c: rows[c]["max_utilization"])
         out[m.name] = {"section": sec.name, "length_mm": L, "fy": float(mat.Re), "cases": rows, "governing_case": gc,
                        "max_utilization": rows[gc]["max_utilization"], "governing": rows[gc]["governing"],

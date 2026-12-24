@@ -30,7 +30,6 @@ def test_thread_tables():
     assert fs.thread(20).As == pytest.approx(245.0, abs=0.5)
     assert fs.strength_class("8.8", 20).Rp02 == 660 and fs.strength_class("8.8", 16).Rp02 == 640
     assert fs.strength_class("10.9").fub == 1000 and fs.strength_class("12.9").fub is None
-    assert fs.clearance_class(10, 11.0) == "medium" and fs.clearance_class(10, 10.5) == "fine"
     with pytest.raises(fs.FastenerError, match="unknown strength class"):
         fs.strength_class("7.7")
 

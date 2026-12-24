@@ -20,6 +20,7 @@ import numpy as np
 from feab.kernel.cavity import SUB, _blocked, build_bvh, make_patches, view_factors
 from feab.kernel.elements import tri6_dN, tri6_N
 from feab.kernel.heat import sub_rule
+from feab.kernel.shell import TRI6_PARAM
 
 
 @nb.njit(parallel=True, cache=True)
@@ -32,11 +33,10 @@ def _shade(P, d, V, bmin, bmax, left, right, start, count, order, lit):
 
 def _flat_points(X6: np.ndarray, rs: np.ndarray) -> np.ndarray:
     """(k, q, 3) the points rs (q, 2) of the tri6 faces X6 (k, 6, 3) on their flat sub-triangles."""
-    ref = np.array([[0, 0], [1, 0], [0, 1], [0.5, 0], [0.5, 0.5], [0, 0.5]])
     L = np.zeros((len(rs), 6))
     for q, p in enumerate(rs):
         sub = 0 if p[0] + p[1] <= 0.5 else 1 if p[0] >= 0.5 else 2 if p[1] >= 0.5 else 3
-        T = ref[SUB[sub]]
+        T = TRI6_PARAM[SUB[sub]]
         b = np.linalg.solve(np.stack([T[1] - T[0], T[2] - T[0]], axis=1), p - T[0])
         L[q, SUB[sub]] = 1.0 - b.sum(), b[0], b[1]
     return np.einsum("qi,kic->kqc", L, X6)

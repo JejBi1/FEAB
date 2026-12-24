@@ -114,15 +114,11 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
     sysm = rsp.System(dm, mass=True)
     cols, forces, dirs, onehot = _columns(dm, sysm.force_loads(), "sine")
     L = np.zeros((sysm.nf, len(cols)))
-    fi = di = 0
-    base_vecs = sysm.base_loads(dirs) if dirs else None
-    for i, (_, e, _) in enumerate(cols):
-        if e is None:
-            L[:, i] = forces[fi]
-            fi += 1
-        else:
-            L[:, i] = base_vecs[:, di]
-            di += 1
+    is_force = np.array([e is None for _, e, _ in cols])
+    if forces:
+        L[:, is_force] = np.stack(forces, axis=1)
+    if dirs:
+        L[:, ~is_force] = sysm.base_loads(dirs)
     nc, n = len(dm.case_names), len(dm.nodes)
     basedir = np.array([d if d is not None else (0.0, 0.0, 0.0) for (_, _, d) in cols])      # (m, 3)
     phi, lam = dm.arrays["phi"], dm.arrays["lam"]
@@ -201,7 +197,7 @@ def solve(dm: DiscreteModel, *, budget_gb: float | None = None, precision: str =
         if pr is not None:
             P_u[:, j], P_S[:, j] = pu, ps
             P_a[:, j] = (-om * om * pu + b.T[None]) / rsp.G
-            P_vm[:, j] = rsp.vm_max_over_phase(np.moveaxis(ps, 1, -1))
+            P_vm[:, j] = rsp.vm_envelope(np.moveaxis(ps.real, 1, -1), np.moveaxis(ps.imag, 1, -1))
             P_in[j] = np.linalg.norm(b, axis=1) / rsp.G
         curves["max_u_mm"][j], curves["max_vm_MPa"][j], curves["max_acc_g"][j] = um.max(axis=1), vm.max(axis=1), am.max(axis=1)
     t["sweep"] = time.perf_counter() - t0

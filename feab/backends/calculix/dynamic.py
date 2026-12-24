@@ -95,11 +95,6 @@ def load_cards(loads: list[tuple[np.ndarray, np.ndarray | None]], op: str = "") 
     return "".join(amp_cards), first + rest, len(names)
 
 
-def _points(times: np.ndarray) -> str:
-    t = [_f(x) for x in times]
-    return "".join(", ".join(t[i:i + 8]) + "\n" for i in range(0, len(t), 8))
-
-
 def write_dynamic_deck(dm: DiscreteModel, path: str | Path, case: int, loads: list, tables: list, *, end_time: float,
                        dt0: float, dt_min: float, dt_max: float, direct: bool = False, max_inc: int = 100000,
                        alpha: float = -0.05, output_times: np.ndarray | None = None, output_every: int = 1,
@@ -132,7 +127,7 @@ def write_dynamic_deck(dm: DiscreteModel, path: str | Path, case: int, loads: li
     preload = bool(cp is not None and cp.preloaded)
     n = len(dm.nodes)
     ng = len(groups(dm))
-    out.append("*ELSET, ELSET=EALL\n" + _points_names([f"EG{i + 1}" for i in range(ng)]))
+    out.append("*ELSET, ELSET=EALL\n" + deck.per_line([f"EG{i + 1}" for i in range(ng)], 8))
     fixed = np.nonzero(dm.fixed)[0]
     sup = np.unique(fixed // 3)
     if len(sup):
@@ -166,7 +161,7 @@ def write_dynamic_deck(dm: DiscreteModel, path: str | Path, case: int, loads: li
                    + xtra.format(", FREQUENCY=99999") + "*END STEP\n")
     if output_times is not None:
         times = np.asarray(output_times, float)
-        out.append("*TIME POINTS, NAME=TOUT\n" + _points(times))
+        out.append("*TIME POINTS, NAME=TOUT\n" + deck.per_line(map(_f, times), 8))
         sched = ", TIME POINTS=TOUT"
     else:
         sched = f", FREQUENCY={int(output_every)}"
@@ -195,10 +190,6 @@ def write_dynamic_deck(dm: DiscreteModel, path: str | Path, case: int, loads: li
             "initial_velocity": v0 is not None and bool(np.any(v0)),
             "constraints": None if cp is None else {"extra_nodes": int(cp.con.n_extra), "equations": int(len(cp.con.dep)),
                                                     "bolts": len(cp.axial), "added_nodes": int(cp.n_nodes)}, "_plan": cp}
-
-
-def _points_names(names: list[str]) -> str:
-    return "".join(", ".join(names[i:i + 8]) + "\n" for i in range(0, len(names), 8))
 
 
 _ENERGY = re.compile(r"total (internal|kinetic) energy for set \S+ and time\s+(\S+)\s*\n\s*\n\s*(\S+)", re.I)

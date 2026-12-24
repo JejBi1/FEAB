@@ -148,16 +148,7 @@ def body_force(nodes: np.ndarray, tets: np.ndarray, density: np.ndarray, accel: 
     cells of a hex mesh: `_cell_points`)."""
     if tets.shape[1] == 20:
         return body_force_field(nodes, tets, density, lambda x: np.broadcast_to(np.asarray(accel, float), x.shape))
-    X = nodes[tets]                                            # (m, 10, 3)
-    J = np.einsum("qai,mic->mqac", TET_DN4, X)
-    det = np.linalg.det(J)                                     # (m, 4)
-    w = det * TET_W4 * density[:, None]                        # (m, 4)
-    fe = np.einsum("qi,mq->mi", TET_N4, w)                     # (m, 10)
-    nn = len(nodes)
-    F = np.zeros((nn, 3))
-    m = np.bincount(tets.ravel(), fe.ravel(), minlength=nn)
-    F += m[:, None] * np.asarray(accel, float)[None, :]
-    return F.ravel()
+    return (volume_scalar(nodes, tets, density)[:, None] * np.asarray(accel, float)[None, :] + 0.0).ravel()   # + 0.0: no -0.0
 
 
 def tet_volumes(nodes: np.ndarray, tets: np.ndarray) -> np.ndarray:
@@ -240,10 +231,7 @@ def body_force_field(nodes: np.ndarray, tets: np.ndarray, density: np.ndarray, f
     x = np.einsum("qi,mic->mqc", TET_N64, X)
     fq = field(x) * w[:, :, None]                              # (m, q, 3)
     fe = np.einsum("qi,mqc->mic", TET_N64, fq)                 # (m, 10, 3)
-    F = np.zeros((len(nodes), 3))
-    for c in range(3):
-        F[:, c] = np.bincount(tets.ravel(), fe[:, :, c].ravel(), minlength=len(nodes))
-    return F.ravel()
+    return _scatter_cells(len(nodes), [(tets, fe)])
 
 
 def pressure_field(nodes: np.ndarray, tris: np.ndarray, field) -> np.ndarray:

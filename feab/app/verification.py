@@ -52,10 +52,10 @@ def _box(wd: Path, L, size: float, mat: dict | None = None) -> Session:
     return s
 
 
-def _plane(s: Session, name: str, axis: int, value: float, extra: dict | None = None) -> None:
+def _plane(s: Session, name: str, axis: int, value: float) -> None:
     n, p = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
     n[axis], p[axis] = 1.0, value
-    s.run("add_selection", name=name, plane={"point": p, "normal": n, "tol": 1e-6}, **(extra or {}))
+    s.run("add_selection", name=name, plane={"point": p, "normal": n, "tol": 1e-6})
 
 
 def _probe(s: Session, analysis: str, point, field: str, case_: str = "") -> float:
@@ -123,8 +123,7 @@ def _frequency(wd: Path) -> list[dict]:
     s.run("add_analysis", name="M", type="modal", modes=2)
     s.run("add_support", analysis="M", kind="fixed", selection="Root")
     s.run("solve", analysis="M")
-    f = s.run("summary", analysis="M")
-    f1 = float(f["frequencies_Hz"][0]) if "frequencies_Hz" in f else float(s.results("M").frequencies[0])
+    f1 = float(s.results("M").frequencies[0])
     I, A = a ** 4 / 12, a * a
     ref = 1.875104 ** 2 / (2 * math.pi) * math.sqrt(E * I / (RHO * A * L ** 4))
     return [_row("first frequency", ref, f1, 0.01, "Hz", "Euler-Bernoulli beam (L / h = 40)")]
@@ -142,8 +141,7 @@ def _buckling(wd: Path) -> list[dict]:
     s.run("add_analysis", name="B", type="buckling", modes=1)
     s.run("link_analysis", analysis="B", role="base_state", source="S")
     s.run("solve", analysis="B")
-    lam = float(s.results("B").load_factors[0]) if hasattr(s.results("B"), "load_factors") else \
-        float(s.run("summary", analysis="B")["load_factors"][0])
+    lam = float(s.results("B").load_factors[0])
     ref = math.pi ** 2 * E * a ** 4 / 12 / (4 * L ** 2) / 1000.0
     return [_row("critical load factor", ref, lam, 0.01, "-", "Euler, cantilever column (L / h = 30)")]
 
@@ -314,11 +312,7 @@ def le11_model(wd: Path, size: float = 100.0, element: str = "tet10", ccx: bool 
     """NAFEMS LE11: sigma_zz at A (1000, 0, 0) [MPa] under T = sqrt(x^2 + y^2) + z (x, y, z in m, T in degC): a
     `temperature_expression` "(r + z) / 1000" (the coordinates in mm). T = r + z is not a steady conduction field (its
     Laplacian is 1 / r), so a `temperature_field` of a heat analysis could not give it."""
-    wd.mkdir(parents=True, exist_ok=True)
-    path = wd / "geometry.step"
-    _gmsh_child(PLANAR_SCRIPT, path, LE11_GEOMETRY)
-    s = Session(workdir=wd, in_process=True)
-    s.run("set_geometry", kind="step", path=str(path))
+    s = _planar(wd, LE11_GEOMETRY)
     s.run("set_mesh", size=size, element=element)
     s.run("add_material", name="Steel", E=210000.0, nu=0.3, alpha=2.3e-4)
     for nm, ax, v in (("X0", 0, 0.0), ("Y0", 1, 0.0), ("Z0", 2, 0.0), ("ZH", 2, 1790.0)):
@@ -407,7 +401,7 @@ gmsh.finalize()
 
 
 def _planar(wd: Path, code: str) -> Session:
-    """A session of planar faces in the x-y plane written as STEP by Gmsh (`code` uses `occ`)."""
+    """A session on the STEP file that Gmsh writes from `code` (which uses `occ`)."""
     wd.mkdir(parents=True, exist_ok=True)
     path = wd / "geometry.step"
     _gmsh_child(PLANAR_SCRIPT, path, code)
@@ -501,13 +495,6 @@ def _fv32(wd: Path) -> list[dict]:
     return [_row(f"frequency {i + 1}", ref, f[i], 0.01, "Hz", "NAFEMS FV32 (TNSB Rev. 3, 1990)") for i, ref in enumerate(FV32)]
 
 
-def _probe2d(s: Session, analysis: str, point, field: str, case_: int = 0) -> float:
-    """A nodal field of a 2D result at a point (`probe_point`: the tri6 shape functions of the element that holds it)."""
-    v = s.run("probe_point", analysis=analysis, point=[float(point[0]), float(point[1]), 0.0], case=str(case_),
-              field=field)["values"]
-    return float(next(iter(next(iter(v.values())).values())))
-
-
 LE1_2D = ("a = occ.addDisk(0, 0, 0, 3250, 2750); b = occ.addDisk(0, 0, 0, 2000, 1000); "
           "r, _ = occ.cut([(2, a)], [(2, b)]); occ.intersect(r, [(2, occ.addRectangle(0, 0, 0, 4000, 4000))])")
 
@@ -529,7 +516,7 @@ def le1_2d_model(wd: Path, size: float = 100.0, solver: str = "feab", save=None)
     s.run("add_load", analysis="A", case="p", kind="twod_pressure", selection="Outer", value=-10.0)
     _save(s, save)
     s.run("solve", analysis="A")
-    return {"nodes": len(s._mesh_for().nodes), "own": _probe2d(s, "A", (2000.0, 0.0), "Syy [MPa]")}
+    return {"nodes": len(s._mesh_for().nodes), "own": _probe(s, "A", (2000.0, 0.0, 0.0), "Syy [MPa]")}
 
 
 FV41 = (243.53, 377.41, 394.11, 397.72, 405.28)
@@ -584,7 +571,7 @@ def nl2_elastic_model(wd: Path, size: float = 5.0, solver: str = "feab", p: floa
     _save(s, save)
     s.run("solve", analysis="A")
     return {"nodes": len(s._mesh_for().nodes),
-            "own": {r: (_probe2d(s, "A", (r, 10.0), "sigma_r [MPa]"), _probe2d(s, "A", (r, 10.0), "sigma_theta [MPa]"))
+            "own": {r: (_probe(s, "A", (r, 10.0, 0.0), "sigma_r [MPa]"), _probe(s, "A", (r, 10.0, 0.0), "sigma_theta [MPa]"))
                     for r in NL2_R}}
 
 
@@ -604,13 +591,9 @@ def nl2_model(wd: Path, size: float = 10.0, t: float = 10.0, save=None) -> dict:
     both faces (plane strain), CalculiX `nonlinear_static` with one step per pressure of NL2_P: {p: [(sigma_r,
     sigma_theta) at NL2_R]} [MPa] at the mid-plane of the face y = 0."""
     import numpy as np
-    wd.mkdir(parents=True, exist_ok=True)
-    path = wd / "geometry.step"
     code = (f"import math; o = occ.addCylinder(0, 0, 0, 0, 0, {t}, 200, angle=math.pi / 2); "
             f"i = occ.addCylinder(0, 0, 0, 0, 0, {t}, 100, angle=math.pi / 2); occ.cut([(3, o)], [(3, i)])")
-    _gmsh_child(PLANAR_SCRIPT, path, code)
-    s = Session(workdir=wd, in_process=True)
-    s.run("set_geometry", kind="step", path=str(path))
+    s = _planar(wd, code)
     s.run("set_mesh", size=size)
     s.run("add_material", name="Steel", E=207000.0, nu=0.3, Re=207.9, plastic_Et=0.0)
     for nm, ax, v in (("X0", 0, 0.0), ("Y0", 1, 0.0), ("Z0", 2, 0.0), ("Zt", 2, t)):

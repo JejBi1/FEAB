@@ -18,19 +18,17 @@ its curve number.
 """
 from __future__ import annotations
 
-import os
 import shutil
-import tempfile
 import time
-from pathlib import Path
 
 import numpy as np
 
 from feab.analyses import _beams
+from feab.analyses._hex import _workdir
 from feab.backends.calculix import frd, shell as ccs
 from feab.backends.calculix.run import run_ccx
-from feab.discrete import (CAPABILITIES, DiscreteModel, DiscretizationError, add_probe_arrays, elasticity, part_materials, point_rules,
-                           resolve_selection, selection_edges, selection_points, selection_tris)
+from feab.discrete import (CAPABILITIES, Context, DiscreteModel, DiscretizationError, add_probe_arrays, elasticity, part_materials,
+                           point_rules, resolve_selection, selection_edges, selection_points, selection_tris)
 from feab.kernel import integrate
 from feab.kernel.elements import iso_C
 from feab.kernel.recovery import von_mises
@@ -64,11 +62,7 @@ class SurfaceContext:
         self.F = np.zeros((nd, max(n_cases, 1)))
         self.case = -1
 
-    def _sel(self, name: str):
-        try:
-            return self.project.selection(name)
-        except SchemaError as e:
-            raise DiscretizationError(str(e)) from None
+    _sel = Context.selection_of                     # the Selection of a name (DiscretizationError when unknown)
 
     def faces(self, selection: str) -> np.ndarray:
         return self.mesh.tris[resolve_selection(self._sel(selection), self.mesh)]
@@ -130,11 +124,7 @@ class ShellContext(SurfaceContext):
         self.excitation: dict[int, list[dict]] = {}   # base excitations of the cases (the response analyses)
         self.probes: list = []
 
-    def input(self, analysis: str):
-        """Results of a linked analysis (solved before this one by the session)."""
-        if analysis not in self.inputs:
-            raise DiscretizationError(f"the results of analysis {analysis!r} are not available (is it solved and linked?)")
-        return self.inputs[analysis]
+    input = Context.input                         # results of a linked analysis (solved before this one by the session)
 
     def on_mesh(self, values: np.ndarray) -> np.ndarray:
         return np.asarray(values)                     # a shell model has no split nodes
@@ -159,12 +149,7 @@ class ShellContext(SurfaceContext):
             self.dT = np.zeros((len(self.mesh.nodes), self.F.shape[1]))
         self.dT[:, self.case] += dT
 
-    def add_excitation(self, kind: str, data: dict) -> None:
-        """Response analyses: a base excitation of the current load case."""
-        if self.case < 0:
-            raise DiscretizationError("an excitation belongs to a load case")
-        self.excitation.setdefault(self.case, []).append({"kind": kind, **data})
-
+    add_excitation = Context.add_excitation       # response analyses: a base excitation of the current load case
     nodes_of = SurfaceContext.nodes                   # the name of the solid context (the mean of a probe over a selection)
 
     def add_probe(self, name: str, nodes: np.ndarray, weights: np.ndarray, meta: dict) -> None:
@@ -285,16 +270,8 @@ class ShellContext(SurfaceContext):
         e = self.edges(selection)
         if not len(e):
             raise DiscretizationError(f"selection {selection!r}: no element edge has all its nodes in the selection")
-        X = self.mesh.nodes[e]                                            # (k, 3, 3): ends, middle
-        q = np.zeros((len(e), 3))
-        for s, w in zip(*G3):
-            N = np.array([s * (s - 1) / 2, 1 - s * s, s * (s + 1) / 2])
-            dN = np.array([s - 0.5, -2 * s, s + 0.5])
-            q += w * np.linalg.norm(np.einsum("i,kic->kc", dN, X), axis=1)[:, None] * N[None, :]
-        length = q.sum()
-        out = np.zeros(len(self.mesh.nodes))
-        np.add.at(out, e.ravel(), q.ravel())
-        return (out[:, None] * (np.asarray(F, float) / length)[None, :]).ravel()
+        e3 = e[:, [0, 2, 1]]                                   # line3 order of `integrate`: ends, middle
+        return integrate.line_traction(self.mesh.nodes, e3, np.asarray(F, float) / integrate.line_length(self.mesh.nodes, e3))
 
 
 def _frame_free(held: np.ndarray, g: np.ndarray) -> np.ndarray:
@@ -555,13 +532,6 @@ def shell_parts(mesh) -> list[int]:
     return sorted(set(np.unique(mesh.tri_parts[:, 0]).tolist()) - solid - {-1})
 
 
-def workdir(dm) -> Path:
-    """A new work folder of a CalculiX run (under FEAB_CCX_WORKDIR or the temporary folder)."""
-    base = Path(os.environ.get("FEAB_CCX_WORKDIR") or tempfile.gettempdir())
-    base.mkdir(parents=True, exist_ok=True)
-    return Path(tempfile.mkdtemp(prefix="feab_ccx_shell_", dir=base))
-
-
 def cleanup(dm, wd) -> None:
     """Remove the work folder of a run unless the analysis keeps its files."""
     if not dm.info.get("settings", {}).get("keep_files"):
@@ -571,15 +541,10 @@ def cleanup(dm, wd) -> None:
 def run_job(dm, backend, procedure: str, threads: int, modes: int = 10):
     """Write the deck of `backend` (`calculix.shell` or `calculix.twod`), run ccx; returns (work folder, deck info, run
     info). The caller removes the folder (`cleanup`)."""
-    wd = workdir(dm)
+    wd = _workdir("feab_ccx_shell_")
     winfo = backend.write_deck(dm, wd / f"{backend.JOB}.inp", procedure, modes)
     rinfo = run_ccx(wd, backend.JOB, threads=int(threads or dm.info.get("settings", {}).get("threads", 0) or 0))
     return wd, winfo, rinfo
-
-
-def run(dm, procedure: str, threads: int, modes: int = 10):
-    """`run_job` of the shell deck."""
-    return run_job(dm, ccs, procedure, threads, modes)
 
 
 def ccx_info(winfo, rinfo, t0) -> dict:
@@ -621,7 +586,7 @@ def solve_static(dm, threads: int = 0):
         # CalculiX carries the force of a SPRINGA into the next step as a prestress (measured: the own weight after a case
         # with 100 N in the bar deflected 5.5 % less): one run per load case
         return _merge_cases([solve_static(_one_case(dm, k), threads) for k in range(len(dm.case_names))])
-    wd, winfo, rinfo = run(dm, "static", threads)
+    wd, winfo, rinfo = run_job(dm, ccs, "static", threads)
     try:
         n, nc, tris = len(dm.nodes), len(dm.case_names), dm.arrays["shell_tris"]
         U, RF = ccs.read_dat_all(wd / f"{ccs.JOB}.dat", n, nc)
@@ -658,8 +623,7 @@ def solve_static(dm, threads: int = 0):
                                                                      layers, expanded, -ot_node[:, None] * nrm,
                                                                      bx[0] if bx else None)
     finally:
-        if not dm.info.get("settings", {}).get("keep_files"):
-            shutil.rmtree(wd, ignore_errors=True)
+        cleanup(dm, wd)
     worst = max(balance.values())
     if worst > equilibrium_tol(dm):
         hint = ("; a shell joined to a solid along a line is a hinge about that line (the solid nodes have no rotation): "
@@ -709,26 +673,30 @@ def laminate_results(dm, conn: np.ndarray, disp: list) -> dict:
             plies = lay["plies"]
             Qs = [lm.reduced_stiffness(p["E1"], p["E2"], p["nu12"], p["G12"]) for p in plies]
             sig = lm.ply_stresses(eb, et, Qs, [p["thickness"] for p in plies], [p["angle"] for p in plies])   # (m, np, 2, 3)
-            R = np.full(sig.shape[:3], np.inf)
-            for j, p in enumerate(plies):
-                if p["strengths"]:
-                    R[:, j] = lm.reserve_factor(sig[:, j], p["strengths"], crit)
-            per_ply = []
-            for j, p in enumerate(plies):
-                r = R[:, j]
-                per_ply.append({"ply": j + 1, "material": p["material"], "angle": p["angle"],
-                                "min_reserve_factor": float(r.min()) if p["strengths"] else None,
-                                "max_abs_stress_MPa": [float(v) for v in np.abs(sig[:, j]).max(axis=(0, 1))]})
-            rec = {"elements": int(len(els)), "plies": per_ply}
-            if np.isfinite(R).any():
-                e, j, f = np.unravel_index(int(np.argmin(R)), R.shape)
-                rec.update({"min_reserve_factor": float(R[e, j, f]), "element": int(els[e]), "ply": int(j) + 1,
-                            "face": ("bottom", "top")[f], "centroid": [float(v) for v in X[e, :3].mean(axis=0)],
-                            "stress_ply_MPa": [float(v) for v in sig[e, j, f]]})
-            parts[lay["part"]] = rec
+            parts[lay["part"]] = ply_record(els, plies, sig, crit, lambda e: {"centroid": [float(v) for v in X[e, :3].mean(axis=0)]})
         rs = [p["min_reserve_factor"] for p in parts.values() if "min_reserve_factor" in p]
         out["cases"][name] = {"parts": parts, "min_reserve_factor": min(rs) if rs else None}
     return out
+
+
+def ply_record(els, plies, sig, crit, where=None) -> dict:
+    """One layup part of `laminate_results` and `_mixed._laminate`: per ply the smallest reserve factor of the criterion
+    `crit` (plies with strengths) and the largest |stress|, and the smallest R of the part with its element, ply and face;
+    sig (m, plies, 2, 3) = the ply stresses of the elements `els`, `where(e)` = more keys of the governing element e."""
+    from feab.kernel import laminate as lm
+    R = np.full(sig.shape[:3], np.inf)
+    for j, p in enumerate(plies):
+        if p["strengths"]:
+            R[:, j] = lm.reserve_factor(sig[:, j], p["strengths"], crit)
+    rec = {"elements": int(len(els)), "plies": [{"ply": j + 1, "material": p["material"], "angle": p["angle"],
+                                                 "min_reserve_factor": float(R[:, j].min()) if p["strengths"] else None,
+                                                 "max_abs_stress_MPa": [float(v) for v in np.abs(sig[:, j]).max(axis=(0, 1))]}
+                                                for j, p in enumerate(plies)]}
+    if np.isfinite(R).any():
+        e, j, f = np.unravel_index(int(np.argmin(R)), R.shape)
+        rec.update({"min_reserve_factor": float(R[e, j, f]), "element": int(els[e]), "ply": int(j) + 1, "face": ("bottom", "top")[f],
+                    **(where(e) if where else {}), "stress_ply_MPa": [float(v) for v in sig[e, j, f]]})
+    return rec
 
 
 SLOT_NODE = np.array([0, 1, 2, 0, 1, 2, 3, 4, 5, 0, 1, 2, 3, 4, 5])   # C3D15 slot -> its tri6 node

@@ -18,13 +18,6 @@ from feab.analytic.registry import calculator
 from feab.model.schema import SchemaError
 from feab.model.schema import field as sfield
 
-
-def _brentq():
-    """scipy.optimize.brentq, imported on first use: scipy.optimize takes seconds to import and would slow the opening
-    of the calculators (the registry imports every calculator module)."""
-    from scipy.optimize import brentq
-    return brentq
-
 ENDS = ("free", "pinned", "fixed", "guided")
 _TRANSLATION_HELD = {"pinned", "fixed"}
 _ROTATION_HELD = {"fixed", "guided"}
@@ -53,38 +46,30 @@ def _basis(lam: float, xi: np.ndarray, k: int) -> np.ndarray:
     return np.stack([trig[0], trig[1], (-1) ** k * e1, e2], axis=-1)
 
 
-def _beam_matrix(lam: float, left: str, right: str, r: float, j: float) -> np.ndarray:
-    """4 x 4 boundary matrix; at the right end a tip mass r = M / (m L) and a rotary inertia j = J / (m L^3).
-    Weak form: EI w'''(L) = -M w^2 w(L), EI w''(L) = w^2 J w'(L)."""
-    b0, b1 = ([_basis(lam, np.array([x]), k)[0] for k in range(4)] for x in (0.0, 1.0))
-    rows = [b0[0] if left in _TRANSLATION_HELD else b0[3], b0[1] if left in _ROTATION_HELD else b0[2],
-            b1[0] if right in _TRANSLATION_HELD else b1[3] + r * lam * b1[0],
-            b1[1] if right in _ROTATION_HELD else b1[2] - j * lam ** 3 * b1[1]]
-    return np.array(rows)
-
-
-def _beam_dets(lam: np.ndarray, left: str, right: str, r: float, j: float) -> np.ndarray:
-    """The determinants of `_beam_matrix` for an array of lam (the boundary matrices as one stack)."""
-    lam = np.asarray(lam, float)
+def _beam_mats(lam, left: str, right: str, r: float, j: float) -> np.ndarray:
+    """4 x 4 boundary matrices (len(lam), 4, 4) of a scalar or an array lam; at the right end a tip mass r = M / (m L) and a
+    rotary inertia j = J / (m L^3). Weak form: EI w'''(L) = -M w^2 w(L), EI w''(L) = w^2 J w'(L)."""
+    lam = np.atleast_1d(np.asarray(lam, float))
     b0, b1 = ([_basis(lam[:, None], np.array([x]), k)[:, 0, :] for k in range(4)] for x in (0.0, 1.0))
     col = lam[:, None]
     rows = [b0[0] if left in _TRANSLATION_HELD else b0[3], b0[1] if left in _ROTATION_HELD else b0[2],
             b1[0] if right in _TRANSLATION_HELD else b1[3] + r * col * b1[0],
             b1[1] if right in _ROTATION_HELD else b1[2] - j * col ** 3 * b1[1]]
-    return np.linalg.det(np.stack(rows, axis=1))
+    return np.stack(rows, axis=1)
 
 
-def _roots(fn, n: int, start: float, step: float, stop: float, vec=None, chunk: int = 512) -> list[float]:
-    """The first n sign changes of fn on the grid start, start + step, ... (x_{i+1} = x_i + step, as repeated addition)
-    below `stop`, each refined by brentq on its grid interval. The grid is scanned `chunk` points at a time, with `vec`
-    (the same function for an array of x) when it is given, else with fn point by point."""
+def _roots(vec, n: int, start: float, step: float, stop: float, chunk: int = 512) -> list[float]:
+    """The first n sign changes of a function on the grid start, start + step, ... (x_{i+1} = x_i + step, as repeated
+    addition) below `stop`. `vec` is the function for an array of x: the grid is scanned with it `chunk` points at a time,
+    and each sign change is refined by brentq on its grid interval with the scalar form of vec."""
+    fn = lambda x: float(vec(np.array([x]))[0])  # noqa: E731
     out: list[float] = []
     x0, f0 = start, fn(start)
     eps = 4 * np.finfo(float).eps
     while len(out) < n and x0 < stop:
         x = np.cumsum(np.concatenate(([x0], np.full(chunk, step))))     # sequential sums: the grid of the scalar loop
         with np.errstate(all="ignore"):
-            f = np.asarray(vec(x[1:]), float) if vec is not None else np.array([fn(float(v)) for v in x[1:]])
+            f = np.asarray(vec(x[1:]), float)
             f = np.concatenate(([f0], f))
             live = x[:-1] < stop
             hit = live & ((f[:-1] == 0.0) | (f[:-1] * f[1:] < 0))
@@ -92,7 +77,8 @@ def _roots(fn, n: int, start: float, step: float, stop: float, vec=None, chunk: 
             if f[i] == 0.0:
                 out.append(float(x[i]))
             else:
-                out.append(_brentq()(fn, float(x[i]), float(x[i + 1]), xtol=1e-14, rtol=eps, maxiter=200))
+                from scipy.optimize import brentq  # on use: slow to import (the registry imports every calculator)
+                out.append(brentq(fn, float(x[i]), float(x[i + 1]), xtol=1e-14, rtol=eps, maxiter=200))
             if len(out) >= n:
                 return out
         x0, f0 = float(x[-1]), float(f[-1])
@@ -106,15 +92,14 @@ def beam_bending(n: int, left: str, right: str, r: float = 0.0, j: float = 0.0, 
         raise ValueError("a tip mass needs a right end free in translation (free or guided)")
     if right not in ("free", "pinned") and j:
         raise ValueError("a tip rotary inertia needs a right end free in rotation (free or pinned)")
-    det = lambda lam: float(np.linalg.det(_beam_matrix(lam, left, right, r, j)))   # noqa: E731
     # a heavy tip mass or inertia pulls the first modes far below 0.05: start the scan below Dunkerley's lower bound
     # lambda^4 >= 1 / (r / 3 + j + 0.2) (tip flexibilities of a cantilever 1/3 and 1; the roots come from the determinant)
     start = min(0.05, 0.8 * (1.0 / (r / 3.0 + j + 0.2)) ** 0.25)
-    lams = _roots(det, n, start, min(0.01, start), 60.0 + 4.0 * n, vec=lambda x: _beam_dets(x, left, right, r, j))
+    lams = _roots(lambda x: np.linalg.det(_beam_mats(x, left, right, r, j)), n, start, min(0.01, start), 60.0 + 4.0 * n)
     xi = np.linspace(0.0, 1.0, npts)
     shapes, w1_end, smallest = [], [], []
     for lam in lams:
-        A = _beam_matrix(lam, left, right, r, j)
+        A = _beam_mats(lam, left, right, r, j)[0]
         _, sv, vt = np.linalg.svd(A)
         c = vt[-1]
         w = _basis(lam, xi, 0) @ c
@@ -136,23 +121,18 @@ def bar_axial(n: int, left: str, right: str, r: float = 0.0, npts: int = 4001) -
     if r and right != "free":
         raise ValueError("a tip mass needs a free right end")
 
-    def mat(b):
-        c, s = math.cos(b), math.sin(b)
-        r0 = [1.0, 0.0] if left == "fixed" else [0.0, 1.0]
-        r1 = [c, s] if right == "fixed" else [-s - r * b * c, c - r * b * s]
-        return np.array([r0, r1])
-
-    def dets(b):
+    def mats(b):
+        b = np.atleast_1d(np.asarray(b, float))
         c, s = np.cos(b), np.sin(b)
         r0 = np.broadcast_to([1.0, 0.0] if left == "fixed" else [0.0, 1.0], (len(b), 2))
         r1 = np.stack([c, s], axis=1) if right == "fixed" else np.stack([-s - r * b * c, c - r * b * s], axis=1)
-        return np.linalg.det(np.stack([r0, r1], axis=1))
-    lams = _roots(lambda b: float(np.linalg.det(mat(b))), n, min(0.01, 0.5 / math.sqrt(r + 0.5)), 0.01, 10.0 + 4.0 * n,
-                  vec=dets)                                        # beta_1 -> 1 / sqrt(r + 1/3) with a heavy tip mass
+        return np.stack([r0, r1], axis=1)
+    # beta_1 -> 1 / sqrt(r + 1/3) with a heavy tip mass
+    lams = _roots(lambda b: np.linalg.det(mats(b)), n, min(0.01, 0.5 / math.sqrt(r + 0.5)), 0.01, 10.0 + 4.0 * n)
     xi = np.linspace(0.0, 1.0, npts)
     shapes = []
     for b in lams:
-        c = np.linalg.svd(mat(b))[2][-1]
+        c = np.linalg.svd(mats(b)[0])[2][-1]
         u = c[0] * np.cos(b * xi) + c[1] * np.sin(b * xi)
         shapes.append(u / u[np.argmax(np.abs(u))])
     return {"lam": np.array(lams), "xi": xi, "w": np.array(shapes).reshape(len(lams), npts)}
@@ -188,7 +168,7 @@ def circular_plate(n_modes: int, edge: str, nu: float, max_n: int = 400) -> list
                 return jv(n, x) * ratio + jv(n + 1, x)
             return jv(n + 1, x) + jv(n, x) * ratio - 2.0 * x / (1.0 - nu) * jv(n, x)
         stop = (lam_last + 0.02) if lam_last is not None else 40.0 + 4 * n_modes + 2.0 * n
-        roots = _roots(f, n_modes, 0.5, 0.01, stop, vec=f)
+        roots = _roots(f, n_modes, 0.5, 0.01, stop)
         if lam_last is not None and (not roots or roots[0] > lam_last):
             break
         for s, lam in enumerate(roots):

@@ -13,7 +13,7 @@ import numba as nb
 import numpy as np
 
 from feab.kernel.cache import memo
-from feab.kernel.elements import TET_DN4, TET_N4, TET_W4
+from feab.kernel.elements import TET_DN4, TET_EDGES, TET_N4, TET_W4
 
 
 @nb.njit(cache=True)
@@ -64,8 +64,6 @@ def element_G(X, DN, G):
 
 
 STRAIGHT_TOL = 1e-13                                   # mid-side node off the middle of its edge, relative to the longest edge (the matrix error is of this order)
-_EDGE_A = np.array([0, 1, 2, 0, 1, 2])
-_EDGE_B = np.array([1, 2, 0, 3, 3, 3])
 
 
 @nb.njit(cache=True)
@@ -84,7 +82,7 @@ def straight_det(X):
     for k in range(6):
         s = 0.0
         for c in range(3):
-            s += (X[4 + k, c] - 0.5 * (X[_EDGE_A[k], c] + X[_EDGE_B[k], c])) ** 2
+            s += (X[4 + k, c] - 0.5 * (X[TET_EDGES[k, 0], c] + X[TET_EDGES[k, 1], c])) ** 2
         if not s <= lim:
             return False, 0.0
     ax, ay, az = X[1, 0] - X[0, 0], X[1, 1] - X[0, 1], X[1, 2] - X[0, 2]
@@ -160,16 +158,8 @@ def _node_graph(nn, tets, xi, xj, nblk):
     eptr, eent = _incidence(nn, tets, tets.shape[1])
     xa = np.concatenate((xi, xj))                                     # the extra pairs in both directions
     xb = np.concatenate((xj, xi))
-    xptr = np.zeros(nn + 1, np.int64)
-    for k in range(len(xa)):
-        xptr[xa[k] + 1] += 1
-    for a in range(nn):
-        xptr[a + 1] += xptr[a]
-    xfill = xptr[:nn].copy()
-    xcol = np.empty(len(xa), np.int64)
-    for k in range(len(xa)):
-        xcol[xfill[xa[k]]] = xb[k]
-        xfill[xa[k]] += 1
+    xptr, xk = _incidence(nn, xa.reshape((-1, 1)), 1)                # the extra pairs by their first node
+    xcol = xb[xk]
     cnt = np.zeros(nn, np.int64)
     for blk in nb.prange(nblk):                                       # pass 1: count the distinct b >= a of every row
         mark = np.full(nn, -1, np.int32)
@@ -376,6 +366,7 @@ def assemble_K(nodes, tets, mat_of, Ctab, free, g, indptr, indices, data, rhs_g,
     CBt = np.empty((30, 6))
     dof = np.empty(30, np.int64)
     fr = np.empty(30, np.int64)
+    own = np.zeros(nodes.shape[0], np.int32)                 # one thread: it owns every row
     dmin = 1e300
     for e in range(tets.shape[0]):
         for i in range(10):
@@ -387,24 +378,7 @@ def assemble_K(nodes, tets, mat_of, Ctab, free, g, indptr, indices, data, rhs_g,
         d = element_K(X, Ctab[mat_of[e]], DN4, w, Ke, G, CBt)
         if d < dmin:
             dmin = d
-        for i in range(30):
-            fi = fr[i]
-            if fi < 0:
-                continue
-            for j in range(10):
-                p = -1
-                for c in range(3):
-                    fj = fr[3 * j + c]
-                    if fj < 0:
-                        gv = g[dof[3 * j + c]]
-                        if gv != 0.0:
-                            rhs_g[fi] -= Ke[i, 3 * j + c] * gv
-                    elif fj >= fi:
-                        if p < 0:
-                            p = _find(indices, indptr[fi], indptr[fi + 1], fj)
-                        else:
-                            p += 1                          # the next free DOF of the node is the next entry of the row
-                        data[p] += Ke[i, 3 * j + c]
+        _scatter_rows(Ke, dof, fr, 0, own, g, indptr, indices, data, rhs_g)
     return dmin
 
 
@@ -538,9 +512,7 @@ def assemble_values(nodes, tets, mat_of, Ctab, free, g, indptr, indices) -> tupl
         dmin = 1e300
         for start, cnt in parts:
             _batch_K(nodes, tets64, start, cnt, mat64, Ctab, TET_DN4, TET_W4, Ke_all, dmins)
-            dm_c = float(dmins[:cnt].min())
-            if dm_c < dmin:
-                dmin = dm_c
+            dmin = min(dmin, float(dmins[:cnt].min()))
             _scatter_K(tets64, start, cnt, free, g, indptr, indices, data, rhs_g, Ke_all, own, nt)
     else:
         dmin = assemble_K(nodes, tets64, mat64, Ctab, free, g, indptr, indices, data, rhs_g, TET_DN4, TET_W4)

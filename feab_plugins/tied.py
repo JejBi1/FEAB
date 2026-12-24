@@ -18,6 +18,7 @@ import numpy as np
 from feab.discrete import Context, DiscretizationError
 from feab.kernel.surface import project
 from feab.model.schema import Feature, SchemaError, feature, field
+from feab_plugins.common import follow_faces
 
 AUTO_TOL = 0.5                              # default search distance = 0.5 x the mean edge of the master faces
 
@@ -51,15 +52,7 @@ class Tied(Feature):
         if not ok.any():
             raise DiscretizationError(f"{what}: no slave node lies within {tol:.4g} mm of the master faces (closest "
                                       f"{float(dist.min()):.4g} mm); check the selections or raise the tolerance")
-        b = ctx.constraint_builder()
-        held = 0
-        for n, m6, w in zip(slave[ok], mt[face[ok]], N[ok]):
-            for i in range(3):
-                d = 3 * int(n) + i
-                if ctx.fixed[d] or b.is_dependent(d):
-                    held += 1
-                    continue
-                b.equation(d, [(3 * int(m) + i, float(wk)) for m, wk in zip(m6, w) if abs(wk) > 1e-14], 0.0, what)
+        held = follow_faces(ctx, slave[ok], mt[face[ok]], N[ok], np.eye(3), what)
         if (~ok).any():
             ctx.note(f"{what}: {int((~ok).sum())} slave node(s) farther than {tol:.4g} mm from the master faces are not tied")
         if held:

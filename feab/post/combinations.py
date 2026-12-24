@@ -59,10 +59,7 @@ def _choices(variables: list) -> list[list]:
     free = []
     for c in variables:
         (groups.setdefault(c.exclusive, []) if c.exclusive else free).append(c)
-    out = []
-    for pick in itertools.product(*groups.values()):
-        out.append([*free, *pick])
-    return out or [free]
+    return [[*free, *pick] for pick in itertools.product(*groups.values())]
 
 
 def en1990(cases: list, sets=("uls", "characteristic", "frequent", "quasi_permanent"), expression: str = "6.10",
@@ -104,62 +101,45 @@ def en1990(cases: list, sets=("uls", "characteristic", "frequent", "quasi_perman
     def label(lead, acc):
         return " + ".join([*(["G"] if G else []), *([lead.name] if lead is not None else []), *(c.name for c in acc)])
 
-    sets_ = []
-    for choice in _choices(Q):
-        leads = choice or [None]
-        for lead in leads:
-            acc = [c for c in choice if c is not lead]
-            sets_.append((lead, acc))
+    def combo(base, lead, lead_f, acc, acc_f):
+        """base + the leading case x lead_f(lead) + every accompanying case c x acc_f(c)."""
+        f = dict(base)
+        if lead is not None:
+            f[lead.name] = lead_f(lead)
+        f.update({c.name: acc_f(c) for c in acc})
+        return f
+
+    def q0(c):
+        return gamma_Q * ps[c.name][0]
+
+    full = lambda c: gamma_Q  # noqa: E731
+    sets_ = [(lead, [c for c in choice if c is not lead]) for choice in _choices(Q) for lead in (choice or [None])]
     for st in sets:
         if st == "uls":
             for lead, acc in sets_:
                 for gG, sup in ((gamma_G_sup, True), (gamma_G_inf, False)):
                     if expression == "6.10":
-                        f = g(gG)
-                        if lead is not None:
-                            f[lead.name] = gamma_Q
-                        f.update({c.name: gamma_Q * ps[c.name][0] for c in acc})
-                        add("uls", label(lead, acc), f)
+                        add("uls", label(lead, acc), combo(g(gG), lead, full, acc, q0))
                     else:                               # 6.10a and 6.10b
-                        fa = g(gG)
-                        fa.update({c.name: gamma_Q * ps[c.name][0] for c in [*([lead] if lead else []), *acc]})
-                        add("uls", "6.10a " + label(lead, acc), fa)
-                        fb = g(xi * gG if sup else gG)
-                        if lead is not None:
-                            fb[lead.name] = gamma_Q
-                        fb.update({c.name: gamma_Q * ps[c.name][0] for c in acc})
-                        add("uls", "6.10b " + label(lead, acc), fb)
+                        add("uls", "6.10a " + label(lead, acc), combo(g(gG), None, None, [lead, *acc] if lead else acc, q0))
+                        add("uls", "6.10b " + label(lead, acc), combo(g(xi * gG if sup else gG), lead, full, acc, q0))
             for gG in (gamma_G_sup, gamma_G_inf):
                 add("uls", "G", g(gG))
         elif st == "accidental":
             k = 1 if accidental_psi == "psi1" else 2
             for ad in A:
                 for lead, acc in sets_:
-                    f = g(1.0)
-                    f[ad.name] = 1.0
-                    if lead is not None:
-                        f[lead.name] = ps[lead.name][k]
-                    f.update({c.name: ps[c.name][2] for c in acc})
-                    add("accidental", f"{ad.name} + " + label(lead, acc), f)
+                    add("accidental", f"{ad.name} + " + label(lead, acc),
+                        combo({**g(1.0), ad.name: 1.0}, lead, lambda c: ps[c.name][k], acc, lambda c: ps[c.name][2]))
         elif st == "characteristic":
             for lead, acc in sets_:
-                f = g(1.0)
-                if lead is not None:
-                    f[lead.name] = 1.0
-                f.update({c.name: ps[c.name][0] for c in acc})
-                add("characteristic", label(lead, acc), f)
+                add("characteristic", label(lead, acc), combo(g(1.0), lead, lambda c: 1.0, acc, lambda c: ps[c.name][0]))
         elif st == "frequent":
             for lead, acc in sets_:
-                f = g(1.0)
-                if lead is not None:
-                    f[lead.name] = ps[lead.name][1]
-                f.update({c.name: ps[c.name][2] for c in acc})
-                add("frequent", label(lead, acc), f)
+                add("frequent", label(lead, acc), combo(g(1.0), lead, lambda c: ps[c.name][1], acc, lambda c: ps[c.name][2]))
         else:
             for choice in _choices(Q):
-                f = g(1.0)
-                f.update({c.name: ps[c.name][2] for c in choice})
-                add("quasi_permanent", label(None, choice), f)
+                add("quasi_permanent", label(None, choice), combo(g(1.0), None, None, choice, lambda c: ps[c.name][2]))
     return out
 
 
@@ -201,11 +181,10 @@ def append_static(res, combinations: list):
         reactions[c.name] = {lab: [float(x) for x in r] for lab, r in sup.items()}
         equilibrium[c.name] = max(res.equilibrium[k] for k in c.factors)
     info = {**res.info, "combinations": [{"name": c.name, "factors": dict(c.factors), "kind": c.kind} for c in combinations]}
-    extra = {}
-    if getattr(res, "side_S", None) is not None:          # the per-part stresses at the shared nodes: superposed as well
-        extra["side_S"] = np.concatenate([res.side_S, np.einsum("ijc,ck->ijk", res.side_S, W)], axis=2)
+    # the per-part stresses at the shared nodes: superposed as well
+    side_S = None if res.side_S is None else np.concatenate([res.side_S, np.einsum("ijc,ck->ijk", res.side_S, W)], axis=2)
     return dc.replace(res, case_names=[*res.case_names, *(c.name for c in combinations)], U=U, S=S, vm=vm,
-                      reactions=reactions, equilibrium=equilibrium, info=info, dT=dT, **extra)
+                      reactions=reactions, equilibrium=equilibrium, info=info, dT=dT, side_S=side_S)
 
 
 def envelope(values: np.ndarray, largest: bool = True) -> tuple[np.ndarray, np.ndarray]:

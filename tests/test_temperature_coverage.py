@@ -5,8 +5,6 @@ modules/feab-space/tests/test_margins.py),
 the ZZ estimate with the C of the solution, explicit transient heat with k(T), cp(T), kinematic hardening per temperature
 in the CalculiX deck, the warnings (result and check_setup) and an empty table = the former model."""
 import json
-import subprocess
-import sys
 
 import numpy as np
 import pytest
@@ -16,29 +14,14 @@ from feab.app import Session
 from feab.backends import calculix
 from feab.discrete import build
 from feab.kernel import temperature as kt
-from feab.model import Analysis, LoadCase, Project, Selection, load_feature
-from tests.helpers import box_mesh
+from feab.model import Project
+from tests.helpers import SYM, box_mesh, box_session, occ_step
+from tests.test_temperature_dependent import heated, project
 
 needs_ccx = pytest.mark.skipif(calculix.find_ccx() is None, reason="CalculiX (ccx) not found: set FEAB_CCX")
 STEEL = {"name": "S", "E": 210000.0, "nu": 0.3, "rho": 7.85e-9, "alpha": 1.2e-5, "k": 50.0, "cp": 460.0, "Re": 300.0, "Rm": 500.0}
 TAB = [{"T": 20, "E": 210000.0, "Re": 300.0, "Rm": 500.0}, {"T": 620, "E": 150000.0, "Re": 100.0, "Rm": 200.0}]
 E320 = 180000.0                                                      # E(320) of TAB
-SYM = [{"kind": "displacement", "selection": "F1", "ux": 0}, {"kind": "displacement", "selection": "F3", "uy": 0},
-       {"kind": "displacement", "selection": "F5", "uz": 0}]
-
-
-def project(mat: dict, supports, cases=None, kind="static", settings=None) -> Project:
-    p = Project.from_json(json.dumps({"materials": [mat]}))
-    p.selections = [Selection(name=f"F{i}", faces=[i]) for i in range(1, 7)] + [Selection(name="All", faces=[1, 2, 3, 4, 5, 6])]
-    a = Analysis(name="A", type=kind, supports=[load_feature(s) for s in supports],
-                 cases=[LoadCase(name=n, loads=[load_feature(x) for x in ls]) for n, ls in (cases or {}).items()])
-    a.settings = dict(settings or {})
-    p.analyses = [a]
-    return p
-
-
-def heated(T: float, T_ref: float = 20.0) -> list[dict]:
-    return [{"kind": "uniform_temperature", "T": T, "T_ref": T_ref}]
 
 
 def solve(mod, p, mesh, inputs=None, physics="structural"):
@@ -89,14 +72,7 @@ def test_response_over_a_heated_basis_uses_its_stiffness(tmp_path):
     """Harmonic over the modal basis of a heated base state = harmonic over a basis of the constant E(320)."""
     out = {}
     for key, mat in (("hot", {**STEEL, "temperature_table": TAB}), ("ref", {**STEEL, "E": E320})):
-        s = Session(workdir=tmp_path / key, in_process=True)
-        s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 100]])
-        s.run("add_material", **{**mat, "name": "Steel"})
-        for i in range(1, 7):
-            s.run("add_selection", name=f"F{i}", faces=[i])
-        mesh = box_mesh((10, 10, 100), (1, 1, 6))
-        mesh.key = s._mesh_key()
-        s._mesh = mesh
+        s = box_session(tmp_path / key, (10, 10, 100), (1, 1, 6), **{**mat, "name": "Steel"})
         s.run("add_analysis", name="St")
         s.run("add_support", analysis="St", kind="fixed", selection="F5")
         s.run("add_load", analysis="St", case="Hot", kind="uniform_temperature", T=320.0)
@@ -128,22 +104,8 @@ def test_explicit_dynamics_takes_the_values_at_T_ref_and_says_so():
 
 
 # ------------------------------------------------------------------------------------------------ shells and 2D
-GEOMETRY = """
-import sys, gmsh
-gmsh.initialize(["-noenv"], readConfigFiles=False)
-gmsh.option.setNumber("General.Terminal", 0)
-occ = gmsh.model.occ
-exec(sys.argv[2])
-occ.synchronize()
-gmsh.write(sys.argv[1])
-gmsh.finalize()
-"""
-
-
 def planar(tmp_path, code, size, mat) -> Session:
-    tmp_path.mkdir(parents=True, exist_ok=True)
-    path = tmp_path / "g.step"
-    subprocess.run([sys.executable, "-c", GEOMETRY, str(path), code], check=True, capture_output=True)
+    path = occ_step(tmp_path / "g.step", code)
     s = Session(workdir=tmp_path / "w", in_process=True)
     s.run("set_geometry", kind="step", path=str(path))
     s.run("set_mesh", size=size)
@@ -212,14 +174,7 @@ def test_2d_section_held_strip_with_E_and_alpha_of_T(tmp_path, solver):
 
 # ------------------------------------------------------------------------------------------------ assessments
 def held_bar_session(tmp_path, tab):
-    s = Session(workdir=tmp_path, in_process=True)
-    s.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 10, 100]])
-    s.run("add_material", **{**STEEL, "temperature_table": tab})
-    for i in range(1, 7):
-        s.run("add_selection", name=f"F{i}", faces=[i])
-    mesh = box_mesh((10, 10, 100), (2, 2, 6))
-    mesh.key = s._mesh_key()
-    s._mesh = mesh
+    s = box_session(tmp_path, (10, 10, 100), (2, 2, 6), **STEEL, temperature_table=tab)
     s.run("add_analysis", name="A")
     for sel, comp in (("F1", "ux"), ("F3", "uy"), ("F5", "uz"), ("F6", "uz")):
         s.run("add_support", analysis="A", kind="displacement", selection=sel, **{comp: 0.0})
