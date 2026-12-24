@@ -279,6 +279,35 @@ def test_png_pixels(sess, scene, tmp_path):
     assert (np.abs(em - em[:, 2:3]).sum(axis=2) > 60).mean() < 0.01                                # nothing left on the screen (vertical gradient)
 
 
+def test_report_pictures_free_their_scenes_in_the_drawing_thread(sess, monkeypatch):
+    """Reference counting frees the scene of each report picture (no cycle holds it): the garbage collector runs in whatever
+    thread allocates, and VTK frees an object drawn in a window by making the window's OpenGL context current in that thread
+    (Mesa / GLX: X error BadAccess, the process ends)."""
+    import gc
+    import weakref
+    from feab.report import images
+    made, make = [], images._scene
+
+    def scene(*a):
+        sc = make(*a)
+        made.append(weakref.ref(sc))
+        return sc
+    monkeypatch.setattr(images, "_scene", scene)
+    surf = surface_triangles(sess._mesh)
+    faces = sorted(set(surf["face_id"].tolist()))
+    vm = describe(sess.results("Static"), sess._mesh.n_nodes).field("von Mises [MPa]", 0)
+    gc.disable()
+    try:
+        images.render_setup(surf, {faces[0]}, {faces[-1]}, ("supports", "loads"), (320, 240))
+        images.render_result(surf, sess._mesh.nodes, vm, "von Mises [MPa]", size=(320, 240))
+        assert len(made) == 3 and all(r() is None for r in made)
+    finally:
+        gc.enable()
+        images.release()
+    rw = images._WINDOW.rw                                      # its context is current in no thread (EGL: IsCurrent is always true)
+    assert rw.GetClassName() == "vtkEGLRenderWindow" or not rw.IsCurrent()
+
+
 def test_probe_text_and_click_probe(sess, tmp_path):
     from feab.ui.scene import probe_text
     out = sess.run("probe_point", analysis="Static", point=[5.0, 5.0, 30.0], case="Pull")

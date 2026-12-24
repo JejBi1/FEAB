@@ -89,6 +89,15 @@ def _window(size: tuple[int, int]):
     return rw
 
 
+def release() -> None:
+    """The OpenGL context of this thread's picture window current in no thread: VTK leaves it current in the thread that
+    drew last, and the window freed in another thread would make it current there too (Mesa / GLX: X error BadAccess, the
+    end of the process). The context is kept for the next report."""
+    rw = getattr(_WINDOW, "rw", None)
+    if rw is not None:
+        rw.ReleaseCurrent()
+
+
 def _png(scene, size: tuple[int, int]) -> bytes:
     from feab.ui.movie import png_bytes
     rw = _window(size)

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from feab.report.data import Doc, Options, build_document
 from feab.report.labels import LANGS, tr
-from feab.report import pdf as _pdf
+from feab.report import images, pdf as _pdf
 from feab.report.html import render_html
 from feab.report.docx import write_docx
 
@@ -31,7 +31,10 @@ def make_report(session, analyses: list[str], path: str | Path, *, pdf: bool = F
     if path.suffix.lower() in (".docx", ".pdf"):              # the HTML gets its own file beside the document asked for
         path = path.with_suffix(".html")
     path.parent.mkdir(parents=True, exist_ok=True)
-    doc = build_document(session, list(analyses), o)
+    try:
+        doc = build_document(session, list(analyses), o)
+    finally:
+        images.release()                                        # the OpenGL context of the pictures stays current in no thread
     title = o.title or tr(o.lang, "title")
     path.write_text(render_html(doc, title), encoding="utf-8")
     out = {"html": str(path), "pdf": "", "docx": "", "analyses": list(analyses), "images": doc.images,

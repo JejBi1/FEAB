@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import colorsys
+import weakref
 from pathlib import Path
 
 import numpy as np
@@ -199,7 +200,10 @@ class VtkScene:
         self._shown_key = None                                  # (view, case, field, step, scale) of the result drawn
         self._legend_texts: tuple[str, ...] = ()
         self._legend_fit = None                                 # (view width, texts, place) of the last fit
-        self.renderer.AddObserver("StartEvent", lambda *_: self._fit_legend())
+        # held weakly: in a reference cycle the garbage collector would free the scene in any thread, and VTK frees what was
+        # drawn in a window with the window's OpenGL context made current there (Mesa / GLX: X error BadAccess, the end)
+        fit = weakref.WeakMethod(self._fit_legend)
+        self.renderer.AddObserver("StartEvent", lambda *_: (f := fit()) and f())
 
         self._pts = vtkPoints()
         self._surf_pd, self._surf_map, self.surf_actor = self._layer(shared=True)
