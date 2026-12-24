@@ -19,4 +19,4 @@ Beside the list: feab.plugins loads the features of `feab_plugins`, feab.modules
 
 Units everywhere: mm, N, t, s, MPa.
 """
-__version__ = "0.1.0.dev0"
+__version__ = "0.5.0"

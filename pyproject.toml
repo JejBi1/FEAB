@@ -1,6 +1,6 @@
 [project]
 name = "feab"
-version = "0.1.0.dev0"
+version = "0.5.0"
 description = "FEAB - finite element program: one model, linked analyses, features as plugins"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"

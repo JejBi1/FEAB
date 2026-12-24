@@ -1,6 +1,6 @@
 [project]
 name = "feab-fatigue"
-version = "0.1.0.dev0"
+version = "0.5.0"
 description = "Optional FEAB module: fatigue of an FE result (S-N, strain-life, critical plane, spectral) and the calculator of the fatigue life"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"
