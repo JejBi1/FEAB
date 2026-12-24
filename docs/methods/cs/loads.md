@@ -1,7 +1,7 @@
 # Podpory a zatížení
 
 Podpory a zatížení nad rámec vetknuté plochy, předepsaného posuvu v globálních osách, síly a tlaku: vzdálená zatížení a
-podpory, podpory v lokálních osách, plošné pružiny, bodové a plošné hmoty, zatížení polem, síly a podpory na křivkách a v bodech. Kód: `feab_plugins/remote.py`, `feab/discrete/__init__.py` (`Context.fix_local`,
+podpory, podpory v lokálních osách, plošné pružiny, bodové a plošné hmoty, zatížení polem, síly a podpory na křivkách a v bodech. Kód: `feab_plugins/remote.py`, `feab/discrete/context.py` (`Context.fix_local`,
 `Context.rigid_face`), `feab/kernel/constraints.py`, `feab/kernel/integrate.py`, `feab/kernel/blocks.py`, `feab_plugins/masses.py`, `feab_plugins/loads.py`, `feab_plugins/structural.py`.
 
 Vazební rovnice těchto prvků se eliminují stejně jako rovnice FE šroubu (`kernel.md#rigid_body_elimination`). Fungují tedy

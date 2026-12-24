@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import colorsys
-import os
 import weakref
 from pathlib import Path
 
@@ -18,7 +17,7 @@ from PySide6.QtCore import QEvent, QPoint, Qt, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray, vtk_to_numpy
-from vtkmodules.vtkCommonCore import vtkDoubleArray, vtkLookupTable, vtkObject, vtkPoints
+from vtkmodules.vtkCommonCore import vtkDoubleArray, vtkLookupTable, vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPlane, vtkPolyData
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget
@@ -39,6 +38,7 @@ from vtkmodules.vtkRenderingCore import (
 
 from feab.ui.colormaps import COLORMAPS, DEFAULT as DEFAULT_COLORMAP, DEFAULT_BANDS, colormap_rgb
 from feab.ui.scene import arrow_mesh, auto_scale, legend_entries, legend_range, legend_ticks, on_surface, surface_nodes, value_filter, reference_point, value_extrema
+from feab.ui.vtkwidget import OffscreenVTKWidget, offscreen_window
 
 _KEEP = object()          # "leave this legend option as it is" (None means automatic for the range)
 PICK_PX = 8.0             # edge and point picking: the largest distance of the click from the curve / point [device pixels]
@@ -69,28 +69,6 @@ def _vtk_points(coords: np.ndarray) -> vtkPoints:
 
 
 cell_array, vtk_points = _cells, _vtk_points   # public names: the report draws its overlays with them
-
-
-def offscreen_window() -> vtkRenderWindow:
-    """A new offscreen render window. `vtkRenderWindow()` first tests OpenGL in a window of its own and closes it, and some
-    drivers (measured: AMD Radeon, driver 24.9, VTK 9.7) then start from nothing again for the real window, 2 s more. On
-    Windows the real window therefore opens before the same test. Without OpenGL 3.2 VTK chooses, as it does when
-    VTK_DEFAULT_OPENGL_WINDOW asks for another window (OSMesa)."""
-    win32 = getattr(vtkmodules.vtkRenderingOpenGL2, "vtkWin32OpenGLRenderWindow", None)
-    if win32 is not None and not os.environ.get("VTK_DEFAULT_OPENGL_WINDOW"):
-        rw = win32()
-        rw.SetOffScreenRendering(1)
-        shown = vtkObject.GetGlobalWarningDisplay()
-        vtkObject.SetGlobalWarningDisplay(0)                    # a failed start is no error yet: VTK chooses another window
-        try:
-            rw.Initialize()
-            if rw.SupportsOpenGL():
-                return rw
-        finally:
-            vtkObject.SetGlobalWarningDisplay(shown)
-    rw = vtkRenderWindow()
-    rw.SetOffScreenRendering(1)
-    return rw
 
 
 def _palette(count: int) -> np.ndarray:
@@ -998,7 +976,6 @@ class VtkViewer(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.scene = VtkScene()
-        from feab.ui.vtkwidget import OffscreenVTKWidget
         self.iren = OffscreenVTKWidget(self)
         rw = self.iren.GetRenderWindow()
         rw.AddRenderer(self.scene.renderer)

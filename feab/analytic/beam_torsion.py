@@ -15,8 +15,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from feab.analytic import beams
-from feab.analytic.calculators import SUPPORTS, BeamLoad, SectionInput
 from feab.analytic.checks import Row, check_item
+from feab.analytic.inputs import SUPPORTS, BeamLoad, SectionInput
 from feab.analytic.registry import calculator
 from feab.model.schema import SchemaError, field
 

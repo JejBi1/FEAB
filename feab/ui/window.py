@@ -64,7 +64,8 @@ from feab.ui.calc_window import CalculatorDialog
 from feab.ui.scene import frame_lines, probe_text, selection_faces, setup_markers, surface_triangles
 from feab.ui.schematic import SchematicWidget
 from feab.ui.start_page import StartPage
-from feab.ui.tools_dialog import CommandRunnerDialog, ToolHelpDialog, tool_title
+from feab.ui.tool_schemas import tool_title
+from feab.ui.tools_dialog import CommandRunnerDialog, ToolHelpDialog
 from feab.ui.tree import ModelTree
 from feab.ui.viewer import VtkViewer
 
@@ -178,8 +179,20 @@ class MainWindow(QMainWindow):
         self._busy_widgets: list[QWidget] = []               # locked while a job runs
         self._busy_actions: list[QAction] = []
         self._busy_menus: list[QWidget] = []                 # menus that change the project or run a command
+        self._build_project_toolbar()
+        self._build_view_toolbar()
+        self._build_display()
+        self.jobbar = JobBar(self)
+        self.jobbar.cancelRequested.connect(self.cancel_job)
+        self.statusBar().addPermanentWidget(self.jobbar)
+        self._build_model_panels()
+        self._build_viewer()
+        self._build_central_stack(self._build_view_header(), self._build_clip_bar())
+        self._build_center()
+        self._build_docks()
 
-        # --- toolbar 1: project, add, run
+    def _build_project_toolbar(self) -> None:
+        """Toolbar 1: project, add, run (hidden: the ribbon and the menus show its actions)."""
         tb = QToolBar("Project", self)
         tb.setObjectName("tb_project")
         self.addToolBar(tb)
@@ -201,7 +214,8 @@ class MainWindow(QMainWindow):
         self._button(tb, "Report", self.run_report, icon_name="report")
         tb.hide()
 
-        # --- toolbar 2: view, probe, export (controls live in the viewport header bar)
+    def _build_view_toolbar(self) -> None:
+        """Toolbar 2: view, probe, export (its controls live in the header over the view)."""
         self.addToolBarBreak()
         tv = QToolBar("View", self)
         tv.setObjectName("tb_view")
@@ -227,7 +241,8 @@ class MainWindow(QMainWindow):
         self.btn_export = self._button(tv, "Export", lambda: None, menu=self.menu_export)
         tv.hide()
 
-        # --- the result display: field, case, axes, deformation, colour scale, legend, value filter (a dock beside the view)
+    def _build_display(self) -> None:
+        """The result display: field, case, axes, deformation, colour scale, legend, value filter (a dock beside the view)."""
         self.display = ResultDisplay()
         d = self.display
         for name in ("cmb_field", "cmb_case", "cmb_csys", "spn_scale", "chk_undef", "chk_auto", "spn_lo", "spn_hi", "chk_sym",
@@ -247,11 +262,8 @@ class MainWindow(QMainWindow):
             c.currentIndexChanged.connect(lambda _i: self._on_legend_changed())
         self._result_widgets = d.widgets
 
-        self.jobbar = JobBar(self)
-        self.jobbar.cancelRequested.connect(self.cancel_job)
-        self.statusBar().addPermanentWidget(self.jobbar)
-
-        # --- the model tree and the inspector
+    def _build_model_panels(self) -> None:
+        """The model tree and the inspector."""
         self.tree = ModelTree(self.session)
         self.tree.setMinimumWidth(280)
         self.tree.activated.connect(self._on_tree_activated)
@@ -265,7 +277,8 @@ class MainWindow(QMainWindow):
         self.inspector.status.connect(lambda msg: self.statusBar().showMessage(msg, 5000))
         self.inspector.error.connect(lambda msg: self.statusBar().showMessage(msg, 8000))
 
-        # --- the phase bar, left contextual rail, schematic and 3D view
+    def _build_viewer(self) -> None:
+        """The 3D view and the animation of the results."""
         self.viewer = VtkViewer(self)
         self.viewer.facePicked.connect(self._on_face_picked)
         self.viewer.edgePicked.connect(lambda c, shift: self._on_item_picked("edge", c, shift))
@@ -278,6 +291,9 @@ class MainWindow(QMainWindow):
         self.anim.stepChosen.connect(self._on_step_chosen)
         self.anim.frameShown.connect(self._on_frame_shown)
         self.anim.configured.connect(lambda: self._update_ribbon() if "animation" in self.ribbon.buttons else None)
+
+    def _build_view_header(self) -> QWidget:
+        """The bar over the view: picking, colouring, edges, fit, probe, measure, section, compare."""
         self.btn_pick_sel = QPushButton("Selection from the picked")
         self.btn_pick_sel.setEnabled(False)
         self.btn_pick_sel.clicked.connect(self._selection_from_picked)
@@ -306,7 +322,10 @@ class MainWindow(QMainWindow):
         for w in (self.btn_pick_sel, self.cmb_color, self.chk_edges, self.chk_setup, btn_fit, self.btn_probe, self.btn_measure,
                   self.btn_clip, self.btn_compare):
             vh.addWidget(w)
+        return vp_head
 
+    def _build_clip_bar(self) -> QWidget:
+        """The bar of the section plane (shown with the button Section)."""
         self.clip_bar = QWidget()
         self.clip_bar.setObjectName("vpHeader")
         ch = QHBoxLayout(self.clip_bar)
@@ -326,13 +345,16 @@ class MainWindow(QMainWindow):
         self.sld_clip.valueChanged.connect(lambda _v: self._update_clip_plane())
         ch.addWidget(self.sld_clip, 1)
         self.clip_bar.hide()
+        return self.clip_bar
 
+    def _build_central_stack(self, *bars: QWidget) -> None:
+        """The pages in the middle: the schematic, the 3D view (with the `bars` over it) and the start page."""
         view_page = QWidget()
         vp_lay = QVBoxLayout(view_page)
         vp_lay.setContentsMargins(0, 0, 0, 0)
         vp_lay.setSpacing(0)
-        vp_lay.addWidget(vp_head)
-        vp_lay.addWidget(self.clip_bar)
+        for bar in bars:
+            vp_lay.addWidget(bar)
         self.compare = CompareView(self.session)
         self.compare.changed.connect(lambda: self.update_scene())
         self.compare.hide()
@@ -364,6 +386,8 @@ class MainWindow(QMainWindow):
         self.start_page.exampleChosen.connect(self.open_example)
         self.central_stack.addWidget(self.start_page)
 
+    def _build_center(self) -> None:
+        """The phase bar and the ribbon over the central pages."""
         self.phase_bar = QWidget()
         self.phase_bar.setObjectName("phaseBar")
         pb_lay = QHBoxLayout(self.phase_bar)
@@ -414,7 +438,8 @@ class MainWindow(QMainWindow):
         cv.addWidget(self.central_stack, 1)
         self.setCentralWidget(center)
 
-        # --- the result tables, the plots and the raw summary
+    def _build_docks(self) -> None:
+        """The result tables, the plots and the raw summary; the docks of all panels and their sizes."""
         self.results_panel = ResultsPanel()
         self.results_panel.caseSelected.connect(self._select_case)
         self.results_panel.modeSelected.connect(self._select_case)
@@ -488,7 +513,7 @@ class MainWindow(QMainWindow):
         for btn in self.findChildren(QToolButton) + self.findChildren(QPushButton):
             iname = btn.property("icon_name")
             if iname:
-                c = "#ffffff" if btn.objectName() == "primaryAction" else ribbon_color if btn.objectName() == "ribbonBtn"                     else icon_color
+                c = "#ffffff" if btn.objectName() == "primaryAction" else ribbon_color if btn.objectName() == "ribbonBtn" else icon_color
                 btn.setIcon(theme.svg_icon(iname, color=c, size=max(btn.iconSize().width(), 16)))
         self.viewer.set_theme(self._theme)
         self.schematic.set_theme(self._theme)

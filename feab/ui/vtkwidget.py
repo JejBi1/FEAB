@@ -11,19 +11,42 @@ The mouse, wheel and key events are those of `QVTKRenderWindowInteractor` (inher
 differ."""
 from __future__ import annotations
 
+import os
+
 import numpy as np
+import vtkmodules.vtkRenderingOpenGL2
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QSizePolicy, QWidget
 from vtkmodules.qt.QVTKRenderWindowInteractor import QVTKRenderWindowInteractor
 from vtkmodules.util.numpy_support import vtk_to_numpy
-from vtkmodules.vtkCommonCore import vtkUnsignedCharArray
+from vtkmodules.vtkCommonCore import vtkObject, vtkUnsignedCharArray
 from vtkmodules.vtkRenderingCore import vtkRenderWindow
 from vtkmodules.vtkRenderingUI import vtkGenericRenderWindowInteractor
 
-from feab.ui.viewer import offscreen_window
-
 _PRIVATE = "_QVTKRenderWindowInteractor__"                 # the name-mangled state of the inherited event handlers
+
+
+def offscreen_window() -> vtkRenderWindow:
+    """A new offscreen render window. `vtkRenderWindow()` first tests OpenGL in a window of its own and closes it, and some
+    drivers (measured: AMD Radeon, driver 24.9, VTK 9.7) then start from nothing again for the real window, 2 s more. On
+    Windows the real window therefore opens before the same test. Without OpenGL 3.2 VTK chooses, as it does when
+    VTK_DEFAULT_OPENGL_WINDOW asks for another window (OSMesa)."""
+    win32 = getattr(vtkmodules.vtkRenderingOpenGL2, "vtkWin32OpenGLRenderWindow", None)
+    if win32 is not None and not os.environ.get("VTK_DEFAULT_OPENGL_WINDOW"):
+        rw = win32()
+        rw.SetOffScreenRendering(1)
+        shown = vtkObject.GetGlobalWarningDisplay()
+        vtkObject.SetGlobalWarningDisplay(0)                    # a failed start is no error yet: VTK chooses another window
+        try:
+            rw.Initialize()
+            if rw.SupportsOpenGL():
+                return rw
+        finally:
+            vtkObject.SetGlobalWarningDisplay(shown)
+    rw = vtkRenderWindow()
+    rw.SetOffScreenRendering(1)
+    return rw
 
 
 class OffscreenVTKWidget(QVTKRenderWindowInteractor):

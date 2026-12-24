@@ -599,7 +599,7 @@ a nemá vlastní síť. Příkaz relace `assess_welds(analysis, cases, pairs)` p
 7. Kontakt v kořeni (`nonlinear_static`, otevřený kořen, `root_contact`): `Weld.discretize` (rozdělená síť, po
    `split_pieces`) vezme stěny prvků A s kopírovaným rohovým uzlem, jejichž původní uzly tvoří stěnu prvku B: slave =
    stěna A, master = stěna B. Jdou do `Context.contacts` s `weld_root` (díly) a `welds`; další svar téže dvojice jen
-   přidá své jméno. `discrete._add_contacts` zapíše pole `ct{i}_s`, `ct{i}_m`, `ct{i}_n` jako pro každý pár a vstup
+   přidá své jméno. `discrete.builder._add_contacts` zapíše pole `ct{i}_s`, `ct{i}_m`, `ct{i}_n` jako pro každý pár a vstup
    CalculiX zapíše pár ([analýzy: nonlinear_static](analyses.md#nonlinear_static)). Výsledek: kontaktní pole (tlak,
    otevření, prokluz, stav) v kopiích uzlů kořene, síla páru v `info["contacts"]` a `info["weld_root_contact"]` (jméno
    páru: díly a svary). `assess_welds` posuzuje jen statické analýzy; jeho `limitation` uvádí, že lineární analýza

@@ -14,6 +14,7 @@ from pathlib import Path
 
 from feab import modules
 from feab.ui import i18n
+from feab.ui.tool_schemas import analysis_schema, tool_title
 
 LANGS = ("cs", "en")
 
@@ -764,7 +765,6 @@ _HEAD = {"cs": {"fields": "Pole formuláře", "name": "Pole", "desc": "Význam",
 
 
 def _title(cmd: str, lang: str) -> str:
-    from feab.ui.tools_dialog import tool_title
     return i18n.lookup(tool_title(cmd), lang).rstrip(".")
 
 
@@ -776,8 +776,7 @@ def summary(cmd: str, lang: str = "en") -> str:
 
 def fields_markdown(cmd: str, lang: str = "en") -> str:
     """The table of the fields of the tool form: title, meaning (with the range), default."""
-    from feab.ui.tools_dialog import _analysis_schema
-    sc = _analysis_schema(cmd, ["Static"], "Static", ["Load"], ["P1"], [])
+    sc = analysis_schema(cmd, ["Static"], "Static", ["Load"], ["P1"], [])
     props = sc.get("properties") or {}
     h = _HEAD[lang]
     if not props:

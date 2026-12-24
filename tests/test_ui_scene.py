@@ -453,21 +453,21 @@ def test_legend_ticks_and_clipped_range():
 def test_offscreen_window_leaves_the_choice_to_vtk_without_opengl(monkeypatch, supported):
     """On Windows the real window opens first (one start of the driver); without OpenGL 3.2, or when the environment asks for
     another window, the VTK factory chooses. The warnings of VTK are on again afterwards."""
-    from feab.ui import viewer
+    from feab.ui import vtkwidget
 
     class Win32:
         def SetOffScreenRendering(self, on): self.offscreen = on
-        def Initialize(self): assert not viewer.vtkObject.GetGlobalWarningDisplay()
+        def Initialize(self): assert not vtkwidget.vtkObject.GetGlobalWarningDisplay()
         def SupportsOpenGL(self): return supported
 
     class Factory(Win32):
         pass
     monkeypatch.delenv("VTK_DEFAULT_OPENGL_WINDOW", raising=False)
-    monkeypatch.setattr(viewer.vtkmodules.vtkRenderingOpenGL2, "vtkWin32OpenGLRenderWindow", Win32, raising=False)
-    monkeypatch.setattr(viewer, "vtkRenderWindow", Factory)
-    before = viewer.vtkObject.GetGlobalWarningDisplay()
-    rw = viewer.offscreen_window()
+    monkeypatch.setattr(vtkwidget.vtkmodules.vtkRenderingOpenGL2, "vtkWin32OpenGLRenderWindow", Win32, raising=False)
+    monkeypatch.setattr(vtkwidget, "vtkRenderWindow", Factory)
+    before = vtkwidget.vtkObject.GetGlobalWarningDisplay()
+    rw = vtkwidget.offscreen_window()
     assert type(rw) is (Win32 if supported else Factory) and rw.offscreen == 1
-    assert viewer.vtkObject.GetGlobalWarningDisplay() == before
+    assert vtkwidget.vtkObject.GetGlobalWarningDisplay() == before
     monkeypatch.setenv("VTK_DEFAULT_OPENGL_WINDOW", "vtkOSOpenGLRenderWindow")
-    assert type(viewer.offscreen_window()) is Factory
+    assert type(vtkwidget.offscreen_window()) is Factory

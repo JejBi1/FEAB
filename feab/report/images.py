@@ -82,7 +82,7 @@ def _window(size: tuple[int, int]):
     drawn again in the same window can have some edge pixels one colour level off)."""
     rw = getattr(_WINDOW, "rw", None)
     if rw is None:
-        from feab.ui.viewer import offscreen_window
+        from feab.ui.vtkwidget import offscreen_window
         rw = _WINDOW.rw = offscreen_window()
     rw.SetSize(*size)
     return rw

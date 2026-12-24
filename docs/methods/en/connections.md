@@ -626,7 +626,7 @@ check.
 7. Root contact (`nonlinear_static`, open root, `root_contact`): `Weld.discretize` (the split mesh, after
    `split_pieces`) takes the faces of the elements of A with a copied corner node whose original nodes are a face of an
    element of B: slave = the face of A, master = the face of B. They go to `Context.contacts` with `weld_root`
-   (parts) and `welds`; a second weld of the same pair only adds its name. `discrete._add_contacts` writes the arrays
+   (parts) and `welds`; a second weld of the same pair only adds its name. `discrete.builder._add_contacts` writes the arrays
    `ct{i}_s`, `ct{i}_m`, `ct{i}_n` as for every pair, and the CalculiX deck writes the pair
    ([analyses: nonlinear_static](analyses.md#nonlinear_static)). The result: the contact fields (pressure, opening,
    slip, status) at the copied root nodes, the pair force in `info["contacts"]` and `info["weld_root_contact"]`

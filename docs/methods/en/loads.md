@@ -1,7 +1,7 @@
 # Supports and loads
 
 The supports and loads beyond a plain fixed face, a prescribed displacement in global axes, a force and a pressure:
-remote loads and supports, supports in local axes, surface springs, point and surface masses, field loads, forces and supports on curves and points. Code: `feab_plugins/remote.py`, `feab/discrete/__init__.py`
+remote loads and supports, supports in local axes, surface springs, point and surface masses, field loads, forces and supports on curves and points. Code: `feab_plugins/remote.py`, `feab/discrete/context.py`
 (`Context.fix_local`, `Context.rigid_face`), `feab/kernel/constraints.py`, `feab/kernel/integrate.py`, `feab/kernel/blocks.py`, `feab_plugins/masses.py`, `feab_plugins/loads.py`, `feab_plugins/structural.py`.
 
 The constraint equations of these features are eliminated like those of the FE bolt (`kernel.md#rigid_body_elimination`),

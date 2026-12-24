@@ -10,7 +10,8 @@ from PySide6.QtWidgets import QApplication
 
 from feab.app import Session
 from feab.ui import i18n, tool_help
-from feab.ui.tools_dialog import TOOL_TITLES, CommandRunnerDialog, _analysis_schema, _extract_rows
+from feab.ui.tool_schemas import TOOL_TITLES, analysis_schema
+from feab.ui.tools_dialog import CommandRunnerDialog, _extract_rows
 
 app = QApplication.instance() or QApplication([])
 MENU_TOOLS = [c for _g, cmds in tool_help.GROUPS for c in cmds]
@@ -18,7 +19,7 @@ JSON_FIELDS = {"factors_json": "factors", "plies_json": "plies", "parameters_jso
 
 
 def _schema(cmd):
-    return _analysis_schema(cmd, ["Static"], "Static", ["Load", "Wind"], ["P1"], ["C1"])
+    return analysis_schema(cmd, ["Static"], "Static", ["Load", "Wind"], ["P1"], ["C1"])
 
 
 def test_every_menu_tool_has_a_title_and_help_in_both_languages():
