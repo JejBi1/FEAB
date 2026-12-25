@@ -111,9 +111,8 @@ class BondedLapCalc:
                        "peel estimate: sigma = 2 beta^2 M0, beta^4 = E_a / (2 D t_a) (end moment on plates on an elastic "
                        "adhesive, long overlap)"]
             warns.append("single lap: the Volkersen shear ignores the adherend bending; the peel estimate takes only the "
-                         "Goland-Reissner end moment (the end shear force term is left out) - use it as an order of magnitude")
-            warns.append("peel sigma = 2 beta^2 M0 is not verified against Goland-Reissner (1944); use it as an upper "
-                         "estimate")
+                         "Goland-Reissner end moment (the end shear force term is left out) and is not verified against "
+                         "Goland-Reissner (1944): use it as an order of magnitude")
         warns.append("linear elastic adhesive; the stress-free fillet / spew and plasticity of the adhesive lower the peaks")
         return {"results": res, "units": UNITS, "method": method,
                 "validity": {"theory": "shear-lag (Volkersen), adhesive in pure shear, adherends in tension only"},

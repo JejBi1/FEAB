@@ -101,6 +101,8 @@
    "S_b": "Allowable bolt stress at design temperature S_b",
    "S_fa": "Allowable flange stress at ambient S_fa",
    "S_fo": "Allowable flange stress at design temperature S_fo",
+   "S_na": "Allowable neck stress at ambient S_na",
+   "S_no": "Allowable neck stress at design temperature S_no",
    "flange_type": "Flange type",
    "g0": "Hub thickness at the small end g_0",
    "g1": "Hub thickness at the flange g_1",

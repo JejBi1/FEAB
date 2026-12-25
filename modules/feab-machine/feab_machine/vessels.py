@@ -194,7 +194,7 @@ class PressFitCalc:
                 "method": ["p = U_eff / (D_F [((1 + Q_a^2) / (1 - Q_a^2) + nu_a) / E_a + ((1 + Q_i^2) / (1 - Q_i^2) - nu_i) / E_i]), "
                            "Q_a = D_F / D_a, Q_i = D_i / D_F (Lame, plane stress, open ends)",
                            "U_eff = U - 0.8 (Rz_shaft + Rz_hub) + D_F (alpha_i dT_i - alpha_a dT_a) - 2 du_rotation",
-                           "F = mu p pi D_F L, T = F D_F / 2", "F_press_in_max = mu_press p_max pi D_F L (pressing in)",
+                           "F = mu p pi D_F L, T = F D_F / 2", "F_press_in_max = mu_press p pi D_F L (pressing in, p at assembly with U_max)",
                            "T_joining = T_ref + (U_max + s) / (alpha_a D_F)",
                            "loss speed: free rotation growth of hub bore minus shaft = U_eff / 2"],
                 "validity": {"theory": "linear elastic, plane stress, hub and shaft of the same length, uniform pressure; "

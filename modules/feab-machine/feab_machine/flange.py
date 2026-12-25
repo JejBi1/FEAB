@@ -124,6 +124,10 @@ class FlangeCalc:
     g0: float | None = sfield(None, unit="mm", min=0.0, help="integral, loose_hub: hub thickness at the small end (pipe wall)")
     g1: float | None = sfield(None, unit="mm", min=0.0, help="integral, loose_hub: hub thickness at the back of the flange")
     h: float | None = sfield(None, unit="mm", min=0.0, help="integral, loose_hub: hub length")
+    S_na: float | None = sfield(None, unit="MPa", min=0.0, help="integral: allowable stress of the neck or pipe welded to the hub "
+                                                               "at ambient temperature (None = its limit S_H <= 2.5 S_n is not checked)")
+    S_no: float | None = sfield(None, unit="MPa", min=0.0, help="integral: allowable stress of the neck or pipe welded to the hub "
+                                                               "at design temperature (None = its limit S_H <= 2.5 S_n is not checked)")
     gasket: str = sfield("spiral_wound_stainless", choices=(*GASKETS, "custom"),
                          help="gasket type of ASME table 2-5.1 (custom = give m and y)")
     m: float | None = sfield(None, min=0.0, help="gasket factor (None = from the gasket type)")
@@ -202,10 +206,15 @@ class FlangeCalc:
             def stresses(M, E):
                 return {"S_H": 0.0, "S_R": 0.0, "S_T": Y * M / (t * t * B), "J": 109.4 * M / (E * t ** 3 * 0.2 * math.log(K))}
         res["operating"], res["seating"] = stresses(Mo, E_o), stresses(Ms, self.E_a)
-        for case, Sf in (("operating", self.S_fo), ("seating", self.S_fa)):
+        open_neck = []                                   # 2-8: S_H <= 2.5 S_n of the neck welded to an integral hub
+        for case, Sf, Sn, name in (("operating", self.S_fo, self.S_no, "S_no"), ("seating", self.S_fa, self.S_na, "S_na")):
             s = res[case]
             if hub:
-                rows += [Row(f"{case}_S_H", f"S_H <= 1.5 S_f ({case})", s["S_H"], 1.5 * Sf, "MPa"),
+                neck = integral and Sn is not None
+                if integral and not neck and s["S_H"] > 0:
+                    open_neck.append(f"{name} >= {s['S_H'] / 2.5:.4g} MPa")
+                rows += [Row(f"{case}_S_H", f"S_H <= {'min(1.5 S_f, 2.5 S_n)' if neck else '1.5 S_f'} ({case})", s["S_H"],
+                             min(1.5 * Sf, 2.5 * Sn) if neck else 1.5 * Sf, "MPa"),
                          Row(f"{case}_S_R", f"S_R <= S_f ({case})", s["S_R"], Sf, "MPa"),
                          Row(f"{case}_S_HR", f"(S_H + S_R) / 2 <= S_f ({case})", (s["S_H"] + s["S_R"]) / 2, Sf, "MPa"),
                          Row(f"{case}_S_HT", f"(S_H + S_T) / 2 <= S_f ({case})", (s["S_H"] + s["S_T"]) / 2, Sf, "MPa")]
@@ -229,6 +238,9 @@ class FlangeCalc:
                  "h0": "mm", "F": "-", "V": "-", "F_L": "-", "V_L": "-", "f": "-", "e": "1/mm", "d": "mm^3", "L": "-", "N_min": "mm",
                  "operating": mpa, "seating": mpa}
         warns = []
+        if open_neck:
+            warns.append(f"the limit S_H <= 2.5 S_n of the neck welded to the hub is not checked (give S_na, S_no); it holds for "
+                         f"{', '.join(open_neck)}")
         if hub and B < 20 * self.g1:
             warns.append("B < 20 g1: ASME allows B1 = B + g1 in place of B in S_H (not used here, conservative)")
         if self.gasket.startswith("ring_joint") and self.b0 is None:

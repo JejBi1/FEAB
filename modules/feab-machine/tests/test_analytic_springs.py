@@ -31,6 +31,14 @@ def test_buckling_limit_slenderness():
     assert out["results"]["buckling"] == "buckles at s_K" and any("s_K" in w for w in out["warnings"])
 
 
+@pytest.mark.parametrize("fields", [{"type": "compression", "d": 4, "D": 32, "n": 8}, {"type": "extension", "d": 2, "D": 16, "n": 20},
+                                    {"type": "disc", "De": 40, "Di": 20.4, "t": 2.0, "h0": 0.9}])
+def test_the_deflection_and_the_force_together_are_refused(fields):
+    from feab.model.schema import SchemaError
+    with pytest.raises(SchemaError, match="not both"):
+        registry.calculate("helical_spring", {**fields, "s": 0.5, "F": 100.0})
+
+
 def test_extension_and_torsion_spring():
     out = registry.calculate("helical_spring", {"type": "extension", "d": 2, "D": 16, "n": 20, "F0": 10, "F": 50})
     r = out["results"]

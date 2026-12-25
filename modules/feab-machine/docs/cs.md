@@ -159,7 +159,7 @@ Napětí v bodech OM a I-IV (záporné = tlak) plynou z normových vzorců s K1,
 Uzavřené vzorce norem potřebují jen rozměry a pružné konstanty. Dávají stejná čísla jako tabulky výrobců.
 
 ### Vnitřní postup
-- Vstup: stlačení `s` nebo síla `F`; u zkrutné pružiny moment `M`.
+- Vstup: stlačení `s` nebo síla `F` (obojí najednou se odmítne); u zkrutné pružiny moment `M`.
 - Výchozí materiál: pružinová ocel G = 81.5 GPa, E = 206 GPa, rho = 7.85e-9 t/mm^3; talířové pružiny mu = 0.3.
 - Tlačná pružina s `L0` dává také s_K, stav vzpěru a hodnoty na doraz: stlačení s_c, sílu, nekorigované napětí tau_c (statická
   kontrola EN 13906-1) a tau_kc = k tau_c.
@@ -253,7 +253,7 @@ momenty M0, s dlouhým přeplátováním:
 sigma_peel = 2 beta^2 M0      beta^4 = E_a / (2 D t_a)      D = E t^3 / (12 (1 - nu^2))
 ```
 
-**Odlupovací napětí není ověřené proti Golandovi a Reissnerovi: berte ho jako horní odhad** (říká to i varování).
+**Odlupovací napětí není ověřené proti Golandovi a Reissnerovi: berte ho řádově** (říká to i varování).
 
 ### Proč tato volba
 Volkersenův model dává špičku smyku na koncích přeplátování v uzavřeném tvaru. Součinitel podle Golanda a Reissnera dává moment
@@ -698,12 +698,14 @@ F_L = -[C18 (1/2 + A/6) + C21 (1/4 + 11 A/84) + C24 (1/70 + A/105) - (1/40 + A/7
 V_L = [1/4 - C24/5 - 3 C21/2 - C18] / ((2.73/C)^(1/4) (1 + A)^3)
 ```
 
-Kontroly obou stavů s S_f = `S_fo` a E = `E_o` v provozu, `S_fa` a `E_a` při dosednutí. Výchozí `E_a` je 2.0e5 MPa, výchozí
+Kontroly obou stavů s S_f = `S_fo`, S_n = `S_no` a E = `E_o` v provozu, `S_fa`, `S_na` a `E_a` při dosednutí. Výchozí `E_a` je 2.0e5 MPa, výchozí
 `E_o` je `E_a`:
 
 | Kontrola | Příruba |
 |---|---|
-| S_H <= 1.5 S_f, S_R <= S_f, (S_H + S_R)/2 <= S_f, (S_H + S_T)/2 <= S_f | s krkem |
+| S_H <= min(1.5 S_f, 2.5 S_n) | integrální; S_n = dovolené napětí hrdla nebo trubky přivařené ke krku |
+| S_H <= 1.5 S_f | volná s krkem |
+| S_R <= S_f, (S_H + S_R)/2 <= S_f, (S_H + S_T)/2 <= S_f | s krkem |
 | S_T <= S_f | všechny |
 | Tuhost (2-14) J = 52.14 V M / (L E g0^2 K_I h0) <= 1, K_I = 0.3 | integrální |
 | J = 52.14 V_L M / (L E g0^2 K_L h0) <= 1, K_L = 0.2 | volná s krkem |
@@ -717,7 +719,8 @@ EN 1591-1 potřebuje údaje o těsnění (Q_min, Q_smax, E_G), které bývají z
 ### Vnitřní postup
 - Rovná nebo vyvýšená těsnicí plocha; pro kroužkové těsnění (ring joint) zadejte b0 = w/8 (varování).
 - Možnost B1 = B + g1 pro B < 20 g1 se nepoužívá (na straně bezpečnosti, varování).
-- Mez S_H min(1.5 S_f, 2.5 S_n) se bere jako 1.5 S_f; S_n není vstup.
+- Bez `S_na`, `S_no` je mez integrální příruby 1.5 S_f. Varování uvede S_n, které hrdlo potřebuje.
+- Integrální příruba, jejíž krk tvoří přímo materiál hrdla, má v normě mez 1.5 S_n: ta se neposuzuje. (neověřeno)
 - Volné příruby s krkem používají ramena volných přírub kromě přeplátovaných.
 - Nezahrnuto: vnější moment a osová síla; přeplátovaná příruba (lap joint: h_T = h_G, průměr dosedu lemu v h_G) a smyk v lemu
   (<= 0.8 S_n).
@@ -734,6 +737,7 @@ Vlastní kontrola: H_D + H_T + H_G = W_m1; A_m S_b >= W_m1 a A_m S_a >= W_m2; s 
 - T, U, Y, Z proti tabulce 2-7.1 (K = 1.5 a 2.0).
 - F, V, f přímého krku (g1/g0 = 1) proti hodnotám grafů 0.908920, 0.550103, 1 a trendům grafů.
 - F_L, V_L se pro dlouhý krk (h/h0 = 3) blíží F, V přímého krku a pro krátký krk rostou.
+- Mez S_H s `S_na`, `S_no` i bez nich, u integrální a volné příruby s krkem; varování s potřebným S_n.
 - Ručně od těsnění po J (1e-12): přivařovací příruba, volný prstenec s vlastním těsněním, volná příruba s krkem.
 
 `test_analytic_verification.py`, publikované součinitele:
@@ -771,7 +775,7 @@ Vlastní kontrola: H_D + H_T + H_G = W_m1; A_m S_b >= W_m1 a A_m S_a >= W_m2; s 
    přírub). (neověřeno)
 4. Pressure Vessel Engineering: Loads on Flanges (pveng.com, 2016), výpočtové listy ASME VIII-1, příloha 2.
 5. Pressure Vessel Engineering: PV Elite 2017 code calculations 11110c-1 (pveng.com, 2017), součinitele přírub.
-6. Kezar Engineering: ASME VIII-1 2025 flange design changes (kezareng.com), kontrolní body součinitelů K a F, V, f.
+6. Kezar Engineering: ASME VIII-1 2025 flange design changes (kezareng.com), kontrolní body součinitelů K a F, V, f a meze S_H.
 7. Pressure Vessel Engineering: Sample5_APV.pdf (pveng.com, 2016), zpráva Advanced Pressure Vessel 10.0.2 podle ASME
    VIII-1 2007, strany 19-21, 10" vstupní příruba F1 (volná prstencová příruba).
 8. Uzavřené vztahy F_L, V_L. Text ASME samotný nebyl čten.

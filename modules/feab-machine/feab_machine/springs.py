@@ -85,7 +85,7 @@ class HelicalSpringCalc(NeedsFields):
     seating: float = sfield(0.5, min=0.0, help="buckling seating coefficient nu (0.5 both ends fixed, 0.7, 1 both guided, 2 free)")
     F0: float = sfield(0.0, unit="N", min=0.0, help="extension: initial tension")
     s: float | None = sfield(None, unit="mm", help="deflection (or for the disc spring: deflection of one disc)")
-    F: float | None = sfield(None, unit="N", help="force (instead of s)")
+    F: float | None = sfield(None, unit="N", help="force (instead of s, not both)")
     M: float | None = sfield(None, unit="N mm", help="torsion: moment")
     G: float = sfield(81500.0, unit="MPa", min=0.0)
     E: float = sfield(206000.0, unit="MPa", min=0.0)
@@ -98,6 +98,8 @@ class HelicalSpringCalc(NeedsFields):
     _VARIANT = "type"
 
     def run(self) -> dict:
+        if self.type != "torsion" and self.s is not None and self.F is not None:
+            raise SchemaError(f"{self.type}: give the deflection s or the force F, not both (one follows from the other)")
         return self._disc() if self.type == "disc" else self._helical()
 
     def _helical(self):

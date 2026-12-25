@@ -161,7 +161,7 @@ The closed formulas of the standards need only the dimensions and the elastic co
 tables.
 
 ### Internal procedure
-- Input: the deflection `s` or the force `F`; for a torsion spring the moment `M`.
+- Input: the deflection `s` or the force `F` (both together are refused); for a torsion spring the moment `M`.
 - Default material: spring steel G = 81.5 GPa, E = 206 GPa, rho = 7.85e-9 t/mm^3; disc springs mu = 0.3.
 - A compression spring with `L0` also gives s_K, the buckling state and the values at solid length: deflection s_c, force,
   uncorrected stress tau_c (static check of EN 13906-1) and tau_kc = k tau_c.
@@ -256,7 +256,7 @@ moments M0, with a long overlap:
 sigma_peel = 2 beta^2 M0      beta^4 = E_a / (2 D t_a)      D = E t^3 / (12 (1 - nu^2))
 ```
 
-**The peel value is not verified against Goland-Reissner: use it as an upper estimate** (a warning says so).
+**The peel value is not verified against Goland-Reissner: use it as an order of magnitude** (a warning says so).
 
 ### Why this option
 Volkersen gives the shear peak at the ends of the overlap in closed form. The Goland-Reissner factor gives the eccentricity
@@ -703,12 +703,14 @@ F_L = -[C18 (1/2 + A/6) + C21 (1/4 + 11 A/84) + C24 (1/70 + A/105) - (1/40 + A/7
 V_L = [1/4 - C24/5 - 3 C21/2 - C18] / ((2.73/C)^(1/4) (1 + A)^3)
 ```
 
-Checks of both cases, with S_f = `S_fo` and E = `E_o` in operation, `S_fa` and `E_a` at seating. The default of `E_a` is 2.0e5
+Checks of both cases, with S_f = `S_fo`, S_n = `S_no` and E = `E_o` in operation, `S_fa`, `S_na` and `E_a` at seating. The default of `E_a` is 2.0e5
 MPa, that of `E_o` is `E_a`:
 
 | Check | Flange |
 |---|---|
-| S_H <= 1.5 S_f, S_R <= S_f, (S_H + S_R)/2 <= S_f, (S_H + S_T)/2 <= S_f | with a hub |
+| S_H <= min(1.5 S_f, 2.5 S_n) | integral; S_n = the allowable stress of the neck or pipe welded to the hub |
+| S_H <= 1.5 S_f | loose with a hub |
+| S_R <= S_f, (S_H + S_R)/2 <= S_f, (S_H + S_T)/2 <= S_f | with a hub |
 | S_T <= S_f | all |
 | Rigidity (2-14) J = 52.14 V M / (L E g0^2 K_I h0) <= 1, K_I = 0.3 | integral |
 | J = 52.14 V_L M / (L E g0^2 K_L h0) <= 1, K_L = 0.2 | loose with a hub |
@@ -722,7 +724,8 @@ dimensions of the drawing. EN 1591-1 needs gasket data (Q_min, Q_smax, E_G) that
 ### Internal procedure
 - Flat or raised face; for a ring joint give b0 = w/8 (warning).
 - The option B1 = B + g1 for B < 20 g1 is not used (conservative, warning).
-- The S_H limit min(1.5 S_f, 2.5 S_n) is taken as 1.5 S_f; S_n is not an input.
+- Without `S_na`, `S_no` the limit of an integral flange is 1.5 S_f. A warning gives the S_n that the neck needs.
+- An integral flange whose neck material is itself the hub has the limit 1.5 S_n in the code: it is not checked. (not verified)
 - Loose flanges with a hub use the lever arms of loose flanges other than lap joints.
 - Not covered: external moment or axial force; a lap joint (h_T = h_G, the lap contact diameter in h_G) and the shear in the lap
   (<= 0.8 S_n).
@@ -739,6 +742,7 @@ Self-check: H_D + H_T + H_G = W_m1; A_m S_b >= W_m1 and A_m S_a >= W_m2; with a 
 - T, U, Y, Z against table 2-7.1 (K = 1.5 and 2.0).
 - F, V, f of a straight hub (g1/g0 = 1) against the chart values 0.908920, 0.550103, 1, and the trends of the charts.
 - F_L, V_L tend to F, V of a straight hub for a long hub (h/h0 = 3) and rise for a short hub.
+- The S_H limit with and without `S_na`, `S_no`, integral and loose with a hub; the warning with the needed S_n.
 - By hand from the gasket to J (1e-12): weld neck, loose ring with a custom gasket, loose flange with a hub.
 
 `test_analytic_verification.py`, published factors:
@@ -777,7 +781,7 @@ Self-check: H_D + H_T + H_G = W_m1; A_m S_b >= W_m1 and A_m S_a >= W_m2; with a 
    design). (not verified)
 4. Pressure Vessel Engineering: Loads on Flanges (pveng.com, 2016), ASME VIII-1 Appendix 2 calculation sheets.
 5. Pressure Vessel Engineering: PV Elite 2017 code calculations 11110c-1 (pveng.com, 2017), flange factors.
-6. Kezar Engineering: ASME VIII-1 2025 flange design changes (kezareng.com), K factors and F, V, f check points.
+6. Kezar Engineering: ASME VIII-1 2025 flange design changes (kezareng.com), K factors, F, V, f check points and the limits of S_H.
 7. Pressure Vessel Engineering: Sample5_APV.pdf (pveng.com, 2016), Advanced Pressure Vessel 10.0.2 report to ASME VIII-1
    2007, pages 19-21, 10" inlet flange F1 (loose ring flange).
 8. Closed forms of F_L, V_L. The ASME text itself was not read.

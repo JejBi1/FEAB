@@ -171,7 +171,7 @@ def test_loose_ring_flange_pressure_vessel_engineering_sample_5():
                "W_m1": (25004, LB), "W_m2": (1826, LB), "A_b": (2.416, IN * IN), "H_D": (18670, LB), "H_T": (2664, LB),
                "h_D": (1.0625, IN), "h_G": (0.6875, IN), "h_T": (0.875, IN), "K": (1.3563, 1), "Y": (6.5293, 1)}
     for k, (v, u) in printed.items():
-        assert r[k] / u == pytest.approx(v, rel=1e-4, abs=0.51), k        # Y from the printed K = 1.3563: 6.5290
+        assert r[k] / u == pytest.approx(v, rel=1e-4, abs=0.51 if u == LB else 0.0), k    # forces: whole lbf printed
     r = run("flange", m=m_eq, **base)
     printed = {"W_m1": (41173, LB), "A_m": (1.6469, IN * IN), "W": (50786, LB), "H_G": (19839, LB),
                "M_o": (35807, LB * IN), "M_seating": (34915, LB * IN)}

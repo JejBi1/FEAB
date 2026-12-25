@@ -92,7 +92,8 @@ class CriticalSpeedCalc(NeedsFields):
     density: float = sfield(7.85e-9, unit="t/mm^3", min=0.0)
     shaft_mass: bool = sfield(True, help="discs: include the mass of the shaft")
     discs: list[Disc] = sfield(default_factory=list, help="discs: masses and positions")
-    k_bearing: float | None = sfield(None, unit="N/mm", min=0.0, help="radial stiffness of each bearing (None = rigid; simply supported only)")
+    k_bearing: float | None = sfield(None, unit="N/mm", min=0.0, help="radial stiffness of each bearing (None = rigid; simply supported only); "
+                                                                      "spring_mass: one spring in series with k (two equal bearings: their sum)")
     k: float | None = sfield(None, unit="N/mm", min=0.0, help="spring_mass: stiffness of the shaft at the mass")
     m: float | None = sfield(None, unit="t", min=0.0, help="spring_mass: mass")
     n: float | None = sfield(None, unit="1/min", min=0.0, help="operating speed")

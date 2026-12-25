@@ -87,6 +87,23 @@ def test_refusals(bad, msg):
         calculate("flange", {**WN, **bad})
 
 
+def test_hub_stress_limit_of_the_neck():
+    """2-8: S_H <= min(1.5 S_f, 2.5 S_n) of an integral flange (S_n = the neck welded to the hub), 1.5 S_f of a loose one."""
+    def limits(**kw):
+        out = calculate("flange", {**WN, **kw})
+        rows = {c["key"]: c for c in out["checks"]}
+        return out, rows["operating_S_H"]["limit"], rows["seating_S_H"]["limit"]
+    out, op, seat = limits()
+    s = out["results"]
+    (w,) = [w for w in out["warnings"] if "2.5 S_n" in w]
+    assert (op, seat) == (1.5 * 138, 1.5 * 138)
+    assert f"S_no >= {s['operating']['S_H'] / 2.5:.4g} MPa" in w and f"S_na >= {s['seating']['S_H'] / 2.5:.4g} MPa" in w
+    out, op, seat = limits(S_na=60.0, S_no=100.0)                    # 2.5 S_n = 150 < 207 < 250
+    assert (op, seat) == (1.5 * 138, 150.0) and not any("2.5 S_n" in w for w in out["warnings"])
+    out, op, seat = limits(flange_type="loose_hub", S_na=60.0, S_no=60.0)
+    assert (op, seat) == (1.5 * 138, 1.5 * 138) and not any("2.5 S_n" in w for w in out["warnings"])
+
+
 def test_loose_hub_factors_and_stresses_by_hand():
     # F_L, V_L: the integral equations with C36 = C37 = 0; a long straight hub (h/h0 large) forgets its end, so F_L, V_L
     # tend to F, V of the integral flange; a short hub gives large F_L, V_L (figures 2-7.4, 2-7.5 rise to the left)
