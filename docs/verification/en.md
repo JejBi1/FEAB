@@ -1,21 +1,30 @@
 # Verification: NAFEMS benchmarks and classical problems
 
-FEAB solved the NAFEMS standard benchmarks and two classical literature problems (the Scordelis-Lo roof and the buckling
-of a square plate) end to end: geometry (boxes or a STEP made by Gmsh / OpenCASCADE), Gmsh mesh, session commands,
-solver, results. The results are compared with the published targets (NAFEMS, closed-form solutions, see
-[Sources](#sources)) and with the values that commercial solvers publish in their public verification
-manuals ([Comparison with commercial solvers](#comparison-with-commercial-solvers-public-verification-manuals)). The geometry, loads and supports follow the published problem statements.
+FEAB solved ten NAFEMS benchmarks, the Scordelis-Lo roof and the buckling of a square plate by the whole path: geometry,
+Gmsh mesh, session commands, solver, results. This document compares the results with the published targets
+([Sources](#sources)) and with the public manuals of [commercial solvers](#comparison-with-commercial-solvers-public-verification-manuals).
 
-Each mesh is solved twice where both solvers exist: by the **own kernel** (tet10, own tri6 for 2D, own shell) and by
-**CalculiX 2.23** on the same discrete model (C3D10, CPS6 / CAX6, S6). The `hex20` mesh setting is solved only in
-CalculiX (C3D20R). The mesh size is in mm. The node count is that of the FEAB mesh. Error = (FEAB - target) / target.
-FEAB uses free Gmsh meshes, so the comparison is a converged FEAB value against the target; the mesh studies show how
-the error falls with refinement.
+## Conclusions
 
-Code: the models are the functions `le10_model`, `le11_model`, ... of `feab/app/verification.py`. The command
-`verification` runs one mesh of each case, and `tests/test_verification.py` runs that gate. The mesh studies are in
-`tests/test_benchmarks_nafems.py` (slow tests), and the example projects in `examples/benchmarks/`
-(`make_benchmarks.py` writes them).
+- **Targets:** linear statics, heat conduction, natural frequencies and von Mises plasticity converge to the NAFEMS targets
+  to 0.6 % or better on fine meshes. T1 differs by 0.9 %, because its target belongs to an infinite plate.
+- **Two solvers:** the own kernel and CalculiX agree on the same discrete model to the digits CalculiX prints (tet10
+  statics and modes, 2D statics and modes). This checks the own element, assembly and recovery independently.
+- **Shells:** the own shell converges to 0.5 % of the Scordelis-Lo target (91.62 against 91.2 mm). CalculiX S6 agrees with
+  it to 0.6 %.
+- **Two published values do not hold:** NAFEMS NL2 sigma_theta at r = 124.2 mm and 80 MPa (98.50, should be about 95.8), and
+  the FV52 targets in general: a line support has no converged 3D answer.
+
+## How to read the tables
+
+- Each mesh is solved twice where both solvers exist: by the **own kernel** (tet10, tri6 for 2D, own shell) and by
+  **CalculiX 2.23** on the same discrete model (C3D10, CPS6 / CAX6, S6). Only CalculiX solves `hex20` (C3D20R).
+- The size is the element size in mm, the nodes are those of the FEAB mesh. Error = (FEAB - target) / target.
+- FEAB uses free Gmsh meshes. So the target is compared with the converged value, and the mesh studies show how the error
+  falls with refinement.
+- To repeat them: the command `verification` solves one mesh of each case (functions `le10_model`, `le11_model` ... of
+  `feab/app/verification.py`, test `tests/test_verification.py`). The mesh studies are in `tests/test_benchmarks_nafems.py`
+  (slow), the projects in `examples/benchmarks/` (`make_benchmarks.py` writes them).
 
 ## Summary
 
@@ -34,9 +43,7 @@ Code: the models are the functions `le10_model`, `le11_model`, ... of `feab/app/
 | Scordelis-Lo roof | vertical displacement [mm] | 91.2 | 91.62 own shell | +0.46 % |
 | Plate buckling | critical edge load | 90.38 (Kirchhoff) | 89.82 tet10 | -0.6 % |
 
-Two FEAB defects and four limits were found (see [Findings](#findings)), all fixed since: the CalculiX shell path
-with two held rotations (Scordelis-Lo 11.1 mm instead of 91.6 mm; now 91.9 mm), and the residual check of the own eigen
-solver on a supported body with rigid modes (FV52: `EigenError`; now solved on every mesh).
+The comparison also found two defects and four limits of FEAB. All are fixed ([Findings](#findings)).
 
 ## Comparison with commercial solvers (public verification manuals)
 
@@ -86,9 +93,9 @@ functions of the element that holds it.
 | 50 | 10561 | 92.14 | 92.36 | -0.6 % |
 | 25 | 41067 | 92.55 | 92.60 | -0.16 % |
 
-A free mesh needs many elements around the curved edge at D (radius of curvature 0.5 m), and both FEAB solvers converge monotonically to the target. The own tri6 and CalculiX CPS6 (which
-CalculiX expands into a C3D15 slab) differ on the coarse meshes and meet at 0.05 % on the finest. The thin-solid tet10 version of
-the gate (`nafems_le1`, size 80) gives 92.32 (-0.4 %).
+A free mesh needs many elements around the curved edge at D (radius of curvature 0.5 m). The own tri6 converges
+monotonically; CPS6, which CalculiX expands into a C3D15 slab, dips once at 100 mm. On the finest mesh they meet at
+0.05 %. The thin-solid tet10 version of the gate (`nafems_le1`, size 80) gives 92.32 (-0.4 %).
 
 ## LE10: thick plate under pressure
 
@@ -135,13 +142,15 @@ nu 0.3, plane stress. sigma_yy at D (1, 0) on the outside of the spot.
 | 0.04 | 2749 | 50.41 | -49.55 | 50.43 | 50.48 | 0.43 | 0.50 |
 | 0.02 | 8231 | 50.44 | -49.55 | 50.44 | 50.44 | 0.44 | 0.44 |
 
-The own solver averages the nodal stresses per part: at D, a node of both parts, the plate has its own value (the average over the plate's
-elements) and the spot its own; `probe_point` with `part` reads either side, the result tables count both. It
-converges to 50.44: the target of 50 belongs to an infinite plate, and the finite 20 x 20 mm plate adds about 1 %.
-CalculiX averages over all the elements at a node; for it the value outside the spot is sigma_yy = E eps_yy + nu
-sigma_xx from the two quantities that are continuous across the interface (`verification._stress_outside_2d`, which
-gives the same 50.44 for the own solver). The plain nodal stress at D (S of the result, the average over all the
-elements) mixes the hot and the cold side and is near 0.
+D is a node of both parts, and the stress jumps there.
+
+- **Own solver:** it averages the nodal stress per part, so the plate and the spot have their own values. `probe_point` with
+  `part` reads either side. The value converges to 50.44: the target of 50 belongs to an infinite plate, and the finite
+  20 x 20 mm plate adds about 1 %.
+- **CalculiX:** it averages over all the elements at a node. The value outside the spot is therefore computed from the two
+  quantities that are continuous across the interface: sigma_yy = E eps_yy + nu sigma_xx
+  (`verification._stress_outside_2d`). It gives the same 50.44, also for the own solver.
+- **The plain nodal average** at D mixes the hot and the cold side and is near 0.
 
 ## T3: one-dimensional transient heat transfer
 
@@ -218,10 +227,10 @@ Support along the bottom edges (as NAFEMS):
 | hex20 1000 | 803 | 43.604 | 105.001 | 105.001 | 157.122 | 193.602 | 196.74 | 197.439 |
 | hex20 500 | 4725 | 43.05 | 102.986 | 102.986 | 152.801 | 190.719 | 191.74 | 193.59 |
 
-The problem as posed has no converged answer: a support along a line is singular in 3D elasticity (like a point load), so the support becomes softer
-with every refinement and the bending frequencies keep falling (f4: 44.16 -> 43.33 Hz tet10; 43.84 -> 43.05 Hz hex20).
-The in-plane mode f8 (193.6 Hz) does not depend on the support and stays. The quoted targets match plate theory, not 3D
-elasticity.
+The problem as posed has no converged answer. A support along a line is singular in 3D elasticity, like a point load: it
+becomes softer with every refinement and the bending frequencies keep falling (f4: 44.16 -> 43.33 Hz tet10; 43.84 -> 43.05 Hz
+hex20). The in-plane mode f8 (193.6 Hz) does not depend on the support and stays. The quoted targets match plate theory, not
+3D elasticity.
 
 Support uz = 0 on the four whole side faces (it converges):
 
@@ -274,17 +283,17 @@ Barrel vault, quarter: R 7620 mm, half length 7620 mm, 40 degrees, t 76.2 mm, E 
 0.004309 MPa (90 lb/ft^2) as `shell_acceleration`. End diaphragm ux = uy = 0, `symmetry` on the apex line and at
 mid-span. Vertical displacement of the middle of the free edge; target 91.2 mm (deep shell theory).
 
-| Size | Nodes | Own shell | CalculiX S6 | CalculiX S6 before the fix |
-|---|---|---|---|---|
-| 1905 | 209 | 92.35 | 90.10 | 10.26 |
-| 950 | 295 | 91.67 | 90.95 | 10.32 |
-| 475 | 1023 | 91.64 | 91.92 | 11.11 |
-| 240 | 3531 | 91.62 | 92.17 | 11.61 |
+| Size | Nodes | Own shell | CalculiX S6 |
+|---|---|---|---|
+| 1905 | 209 | 92.35 | 90.10 |
+| 950 | 295 | 91.67 | 90.95 |
+| 475 | 1023 | 91.64 | 91.92 |
+| 240 | 3531 | 91.62 | 92.17 |
 
-The own shell converges to 91.62 mm (+0.46 %). CalculiX S6 (since the fix of finding 1) reaches 92.17 mm on the
-240 mm mesh (+0.6 % against the own shell). It rises slowly with the refinement: the mid-span nodes now carry local axes (*TRANSFORM), and a
-displacement in the shell plane held in local axes (uz there) holds the two face nodes of the expanded element only
-(the warning of `shell_static` with CalculiX, see docs/methods shells).
+The own shell converges to 91.62 mm (+0.46 %). CalculiX S6 reaches 92.17 mm on the 240 mm mesh (+0.6 % against the own shell)
+and still rises slowly. Its mid-span nodes carry local axes (*TRANSFORM), and an in-plane displacement held in local axes
+(uz there) holds only the two face nodes of the expanded element. `shell_static` warns about it
+([shells](../methods/en/shells.md)).
 
 ## Square plate buckling
 
@@ -300,75 +309,27 @@ of a linked `static` analysis. Kirchhoff: N_cr = 4 pi^2 D / b^2 = 90.38.
 | 0.025 | 22762 | 89.74 | -0.7 % |
 | 0.0125 | 91497 | 89.82 | -0.6 % |
 
-A solid with one tet10 layer through a
-plate of a / t = 200 converges from below to 89.8 (3D elasticity with uz held on the whole edge face, 0.6 % below
-Kirchhoff). The 0.1 mesh is an outlier (+4.6 %; its cause was not investigated, the neighbouring meshes are regular). For
-plates this thin a shell buckling analysis would be the right tool; FEAB has no shell buckling (only `shell_static`,
-`shell_modal`).
+A solid with one tet10 layer through a plate of a / t = 200 converges from below to 89.8: 3D elasticity with uz held on the
+whole edge face, 0.6 % below Kirchhoff. The 0.1 mesh is an outlier (+4.6 %); its cause was not investigated, the
+neighbouring meshes are regular. For plates this thin a shell buckling analysis would be the right tool. FEAB has none (only
+`shell_static` and `shell_modal`).
 
 ## Findings
 
-Both defects and the limits below were found by this comparison and are fixed; the tests that showed them
-(xfail, strict) are ordinary tests now.
+The comparison found these problems of FEAB. They are fixed, and the named tests guard them (`tests/test_benchmarks_nafems.py`, the second one also in
+`tests/test_modal.py`).
 
-**1. CalculiX shell deck: two held rotations on a curved edge made the shell about 8 to 11 times too stiff (fixed).**
-`shell_static` with `solver: calculix` and a `symmetry` support (or `shell_displacement` with rx = ry = 0) on the
-mid-span edge of the Scordelis-Lo roof, whose shell normal (cos t, sin t, 0) lies in the x-y plane, gave 11.1 mm
-instead of 91.6 mm. One held rotation (rx or ry) gave the same result as the own shell (122.3 vs 122.2 mm in the test
-model). Cause: the pair rx, ry spans the drilling axis of these nodes; CalculiX ties a shell node with a held rotation
-to a knot, and the held drilling rotation locks the expanded wall; the rule of the deck left the drilling out only when
-one held rotation was along the normal. Fix (`ShellContext.free_drilling_of_rotation_pairs` in
-`feab/analyses/_shell.py`, after all supports): two held rotations whose plane contains the node normal (within 0.1;
-the normal made exact in that plane) become one, about a = n x w (w = the free rotation axis), in local node axes
-(a, n, w) written as *TRANSFORM; the drilling rotation stays free (the own solver does the same, 91.64 mm before and
-after). Scordelis-Lo with CalculiX: 91.92 mm on the 475 mm mesh (own 91.64). Test:
-`test_scordelis_lo_roof_calculix_shell`.
+| Problem | Effect | Now | Test |
+|---|---|---|---|
+| CalculiX shell deck: two held rotations on a curved edge also held the drilling rotation | the Scordelis-Lo roof 8 to 11 times too stiff (11.1 instead of 91.6 mm) | the drilling rotation stays free (`ShellContext.free_drilling_of_rotation_pairs`) | `test_scordelis_lo_roof_calculix_shell` |
+| own `modal`: the residual check refused a supported body with rigid modes | FV52 stopped with `EigenError` on some meshes; the frequencies were right | such a body is solved again with the shift of a free body, zero modes are checked by the backward error | `test_fv52_face_support_own_tet10_coarse`, `test_supported_body_with_rigid_motions_passes_on_any_placement` |
+| no load as a function of position | LE11 was not an ordinary project | the load `temperature_expression` | `test_le11_thermal_stress` |
+| `probe_point` on a 2D, shell, hex20 or wedge15 mesh took the nearest node | up to 2 MPa off in NL2 | it interpolates with the shape functions of the element | `test_nl2_elastic_axisymmetric` |
+| a curved 2D edge could not be selected alone | LE1 could not load only the outer ellipse | a selection of geometry curves (`edges`) | `test_le1_plane_stress` |
+| the plain average at a jump of the thermal strain mixed both sides | T1 gave 0.4 instead of 50 MPa | the own solvers average per part at shared nodes | `test_t1_hot_spot` |
 
-**2. Own `modal`: the residual check rejected the modes of a supported body with rigid modes (fixed).** FV52 (three
-in-plane rigid modes, tet10) stopped with `EigenError: a mode does not satisfy K phi = lam B phi (relative residual
-1.65e-08, limit 1e-08; backward error 1.83e-12, limit 1e-12)` on some meshes, depending even on where the plate lay.
-Cause: the shift s of the shift-invert Lanczos is 1e-9 min(K_ii / M_ii) for a supported body, chosen for a positive
-definite K; with zero modes the factor of K + s M is nearly singular and the elastic vectors keep residuals of about
-eps lam / s (measured: 1.6e-8 at that shift, 5e-11 at the free-body shift 1e-6, 2e-12 at 1e-4). The eigenvalues were
-right. Fix (`modal_modes` in `feab/analyses/_eigen.py`): when the solve finds near-zero modes (lam below 1e-8 x the
-largest K_ii / M_ii) of a supported body it is repeated once with the free-body shift; the near-zero modes, whose
-relative residual has no scale (K phi and lam M phi both vanish), are checked by the backward error ||K phi - lam M
-phi|| / ((||K|| + lam ||M||) ||phi||) alone, the elastic ones as before; a wrong pair (a vector off by 1e-3 of another
-mode, an eigenvalue off by 1e-3, a "zero" mode that is no rigid motion) still fails (`tests/test_modal.py`). FV52 face
-support, tet10 1000 mm: 44.645 Hz (the converged 44.18). Test:
-`test_fv52_face_support_own_tet10_coarse`, `test_supported_body_with_rigid_motions_passes_on_any_placement`.
-
-**3. Limits met while building the models, removed:**
-
-- A load given as a function of the coordinates: the structural load `temperature_expression` (T of x, y, z, r =
-  sqrt(x^2 + y^2) of the node, a checked expression evaluated on numpy arrays, no Python `eval`), in the own kernel
-  and in CalculiX like `uniform_temperature`. LE11 is an ordinary project (`examples/benchmarks/nafems_le11.feab.json`),
-  the benchmark-only load registration is gone.
-- `probe_point` on a 2D or shell mesh returned the nearest node (up to 2 MPa off in NL2), on a hex20 / wedge15 mesh as
-  well. It now interpolates with the shape functions of the element that holds the point: tri6 (2D, and the foot of
-  the point on the curved mid-surface of a shell), hex20 and wedge15 (C3D20 / C3D15 order), tet10 as before.
-- A 2D edge load needed a selection whose nodes contained the whole edge, so a curved edge sharing its bounding box
-  with others (LE1) could not be selected alone. The surface mesh of 2D sections and shells now keeps the geometry
-  curves and points, and an edge load on a selection of curves (`edges`) takes the segments of those curves: LE1 loads
-  the outer ellipse alone.
-- The plain averaged nodal stress at a step of the thermal strain (T1) mixed both sides (0.4 MPa instead of 50 MPa).
-  The own solvers (tet10 static, 2D) now also average per part at the nodes shared by parts (`StaticResults.side_*`):
-  `probe_point` takes the part of its element (or `part`), the field extremes and the safety per part take each part's
-  own values (T1 own: 50.41 / -49.55 MPa on the two sides of D). CalculiX averages over all the elements at a node; FEAB
-  has no per-element values of it, so a CalculiX result keeps that average (noted in the result info). The view still
-  colours the plain average at the shared nodes (one value per node).
-
-## Conclusions
-
-- Linear statics (tet10, hex20 through CalculiX C3D20R, 2D tri6), heat conduction (steady, convection, transient),
-  natural frequencies (2D, axisymmetric, 3D) and von Mises plasticity (CalculiX) converge to the NAFEMS targets to 0.6 %
-  or better on fine meshes.
-- The own kernel and CalculiX agree on the same discrete model to the digits CalculiX prints (tet10 statics and modes,
-  2D statics and modes), which checks the own element, assembly and recovery independently.
-- The own shell solver converges to 0.5 % of the Scordelis-Lo target (91.62 vs 91.2 mm), and since the fix of
-  finding 1 the CalculiX S6 path agrees with it within 0.6 %.
-- Two published reference values do not hold: NAFEMS NL2 sigma_theta at r = 124.2 mm, 80 MPa (98.50, should be about
-  95.8), and the FV52 targets in general (a line support has no converged 3D answer).
+One limit stays: CalculiX averages over all the elements at a node, so its results have no value per part (the result info
+says so). The view colours shared nodes by the plain average, one value per node.
 
 ## Sources
 

@@ -8,8 +8,11 @@ solved static analysis. A crack that is not meshed is assessed by `crack_assessm
 `stress_intensity(analysis, start, end, direction, case="", points=11, radius=0, contours=5)`; MCP `feab_stress_intensity`; in
 the window Tools > Assessments.
 
-- Geometry: a seam of the mesh (mesh setting `cracks`, recommended), a thin slit with a sharp tip, or half of the body cut at the symmetry plane (support on the ligament only). The
-  half is recognized: J and K_I are doubled, K_II = K_III = 0.
+- Geometry, one of:
+  - a seam of the mesh (mesh setting `cracks`, recommended);
+  - a thin slit with a sharp tip;
+  - half of the body cut at the symmetry plane, supported on the ligament only. FEAB recognizes the half: J and K_I are
+    doubled, K_II = K_III = 0.
 - `start`, `end`: the ends of the front, on an edge of the geometry. `direction`: the direction of crack growth.
 - `radius`: the outermost contour (0 = 5 element lengths at the front); the contours lie between half the radius and the radius.
 - Mesh: refine it at the front (refinement spheres along it); the positions may not be closer than the element length.

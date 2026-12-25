@@ -8,8 +8,11 @@ statické analýzy. Trhlinu, která v síti není, posuzuje příkaz `crack_asse
 `stress_intensity(analysis, start, end, direction, case="", points=11, radius=0, contours=5)`; MCP `feab_stress_intensity`;
 v okně Nástroje > Posudky.
 
-- Geometrie: šev ze sítě (nastavení sítě `cracks`, doporučeno), tenká štěrbina s ostrou špičkou, nebo polovina tělesa rozříznutá v rovině symetrie (podpora jen na
-  nerozlomené části). Polovinu příkaz pozná: J a K_I se zdvojnásobí, K_II = K_III = 0.
+- Geometrie, jedna z možností:
+  - šev ze sítě (nastavení sítě `cracks`, doporučeno);
+  - tenká štěrbina s ostrou špičkou;
+  - polovina tělesa rozříznutá v rovině symetrie, podepřená jen na nerozlomené části. FEAB polovinu pozná: J a K_I se
+    zdvojnásobí, K_II = K_III = 0.
 - `start`, `end`: konce čela, musí ležet na hraně geometrie. `direction`: směr růstu trhliny.
 - `radius`: poloměr vnější kontury (0 = 5 délek prvku na čele); kontury leží mezi polovinou a celým poloměrem.
 - Síť: na čele zjemnit (zjemňovací koule podél čela), vzdálenost poloh nesmí být menší než délka prvku.

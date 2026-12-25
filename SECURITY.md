@@ -58,28 +58,19 @@ Out of scope:
 
 ## How FEAB Protects the User
 
-- The MCP tools write the files a client asks for only into the project folder, the work folder, the folder the server
-  was started in and the folders allowed by `--allow-dir` or `FEAB_MCP_ALLOW_DIRS`. The project and start folders do not
-  count when they are the root of a drive, the home folder, or a folder of the system or of the program; only
-  `feab_save` without a path writes the open project file back where it lies. Each command writes only its own file
-  types, also in the window and on the command line. Temporary files and caches go to the work folder, the temporary
-  folder of the system or the cache folder of the user; a file being written is first written beside it under a name
-  ending in `.part` or `.tmp` and then renamed.
-- The MCP server refuses network (UNC) and device paths in every argument; a network or device path of a geometry is
-  refused everywhere.
-- FEAB gives Gmsh no script. CAD files (STEP, IGES, BREP) go to the OpenCASCADE reader. A mesh file goes to Gmsh only
-  with a known mesh extension (an MSH file must begin with its header), as a copy alone in a private folder, so an
-  option file beside it is not read. INP files are read by FEAB itself.
-- A project ZIP (`feab run x.zip`) is checked before anything is unpacked: entry names, the number and size of the
-  entries, the packing method and one project file at the top. Its files are unpacked into a folder next to it and
-  never run. A results file (`.feabres`) is checked before it is loaded: sizes, packing and arrays of plain numbers only
-  (no Python objects).
-- Names from files are shown as plain text. Solver decks never use them as identifiers (sets, materials and steps get
-  numbered names); a deck holds a name only as one line of ASCII text in a comment or a title line, so it cannot start
-  a card or a command.
-- Child processes (the compute worker, the mesher, CalculiX, git) start in a folder of their own (the work folder of
-  FEAB, a temporary run folder, the folder of the program), not in the folder of a project or the current folder;
-  Python children do not import files from the current folder. They are not sandboxed: they run with the rights of the
-  user.
+- **Writing files.** An MCP client can write only into the project folder, the work folder, the start folder and the folders
+  the user allows; never into a whole drive or home folder by default. Each command writes only its own file types, so none
+  writes a script. Temporary files go to the work folder, the temporary folder or the cache of the user. A new file is
+  first written beside its target as `.part` or `.tmp` and then renamed.
+- **Reading files.** The MCP server refuses network and device paths in every argument; a geometry on such a path is refused
+  everywhere. FEAB gives Gmsh no script: CAD files go to the OpenCASCADE reader, a mesh file only as a copy alone in a private folder. FEAB reads INP files itself.
+- **Archives.** A project ZIP and a results file are checked before anything is unpacked or loaded: names, number and size
+  of the entries, packing, exactly one project file. A results file holds plain number arrays, no Python objects. Nothing
+  from an archive is run.
+- **Names from files** are shown as plain text. A solver deck holds a name only in a comment or a title line, never as an
+  identifier.
+- **Child processes** (the compute worker, the mesher, CalculiX, git) start in a folder of their own, not in the project
+  folder. Python children do not import files from the current folder. They are not sandboxed: they run with the rights of
+  the user.
 
 The details are in [docs/mcp/en.md](docs/mcp/en.md#security).

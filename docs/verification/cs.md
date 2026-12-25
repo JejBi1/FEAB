@@ -1,21 +1,30 @@
 # Ověření: úlohy NAFEMS a klasické úlohy z literatury
 
-FEAB vyřešil standardní úlohy NAFEMS a dvě klasické úlohy z literatury (střechu Scordelis-Lo a boulení čtvercové
-desky) celou cestou: geometrie (kvádry nebo STEP z Gmsh / OpenCASCADE), síť Gmsh, příkazy relace, řešič, výsledky.
-Výsledky jsou porovnány s publikovanými cílovými hodnotami (NAFEMS, analytická řešení, viz [Zdroje](#zdroje)) a s hodnotami,
-které komerční řešiče uvádějí ve svých veřejných ověřovacích příručkách
-([Srovnání s komerčními řešiči](#srovnání-s-komerčními-řešiči-veřejné-ověřovací-příručky)). Geometrie, zatížení a podpory odpovídají publikovaným zadáním úloh.
+FEAB vyřešil deset úloh NAFEMS, střechu Scordelis-Lo a boulení čtvercové desky celou cestou: geometrie, síť Gmsh, příkazy
+relace, řešič, výsledky. Tento dokument výsledky srovnává s publikovanými cíli ([Zdroje](#zdroje)) a s veřejnými příručkami
+[komerčních řešičů](#srovnání-s-komerčními-řešiči-veřejné-ověřovací-příručky).
 
-Každá síť je řešena dvakrát tam, kde existují oba řešiče: **vlastním jádrem** (tet10, vlastní tri6 ve 2D, vlastní
-skořepina) a **CalculiXem 2.23** na tomtéž diskrétním modelu (C3D10, CPS6 / CAX6, S6). Nastavení sítě `hex20` řeší jen
-CalculiX (C3D20R). Velikost prvku je v mm, počet uzlů je počet uzlů sítě FEAB. Chyba = (FEAB - cíl) / cíl. FEAB
-používá volné sítě Gmsh, srovnává se proto konvergovaná hodnota FEAB s cílem; studie sítí ukazují, jak chyba se
-zjemněním klesá.
+## Závěry
 
-Kód: modely jsou funkce `le10_model`, `le11_model`, ... v `feab/app/verification.py`. Příkaz `verification` počítá
-jednu síť každé úlohy a `tests/test_verification.py` tuto bránu spouští. Studie sítí jsou v
-`tests/test_benchmarks_nafems.py` (pomalé testy) a ukázkové projekty v `examples/benchmarks/` (zapisuje je
-`make_benchmarks.py`).
+- **Cíle:** lineární statika, vedení tepla, vlastní frekvence a plasticita von Mises konvergují k cílům NAFEMS na 0,6 % nebo
+  lépe na jemných sítích. T1 se liší o 0,9 %, protože její cíl platí pro nekonečnou desku.
+- **Dva řešiče:** vlastní jádro a CalculiX se na stejném diskrétním modelu shodují na tolik číslic, kolik CalculiX tiskne
+  (tet10 statika a tvary kmitů, 2D statika a tvary). To nezávisle kontroluje vlastní prvek, sestavení a dopočet napětí.
+- **Skořepiny:** vlastní skořepina konverguje na Scordelis-Lo do 0,5 % od cíle (91,62 proti 91,2 mm). CalculiX S6 se s ní
+  shoduje do 0,6 %.
+- **Dvě publikované hodnoty neplatí:** sigma_theta NAFEMS NL2 v r = 124,2 mm při 80 MPa (98,50, má být asi 95,8) a cíle FV52
+  obecně: podepření v čáře nemá konvergovanou 3D odpověď.
+
+## Jak číst tabulky
+
+- Každá síť je řešena dvakrát, když existují oba řešiče: **vlastním jádrem** (tet10, tri6 ve 2D, vlastní skořepina) a
+  **CalculiXem 2.23** na tomtéž diskrétním modelu (C3D10, CPS6 / CAX6, S6). `hex20` řeší jen CalculiX (C3D20R).
+- Velikost je velikost prvku v mm, uzly jsou uzly sítě FEAB. Chyba = (FEAB - cíl) / cíl.
+- FEAB používá volné sítě Gmsh. S cílem se proto srovnává konvergovaná hodnota a studie sítí ukazují, jak chyba se
+  zjemněním klesá.
+- Zopakování: příkaz `verification` spočítá jednu síť každé úlohy (funkce `le10_model`, `le11_model` ... v
+  `feab/app/verification.py`, test `tests/test_verification.py`). Studie sítí jsou v `tests/test_benchmarks_nafems.py`
+  (pomalé), projekty v `examples/benchmarks/` (zapisuje je `make_benchmarks.py`).
 
 ## Přehled
 
@@ -34,9 +43,7 @@ jednu síť každé úlohy a `tests/test_verification.py` tuto bránu spouští.
 | Střecha Scordelis-Lo | svislý posuv [mm] | 91,2 | 91,62 vlastní skořepina | +0,46 % |
 | Boulení desky | kritické zatížení hrany | 90,38 (Kirchhoff) | 89,82 tet10 | -0,6 % |
 
-Našly se dvě chyby FEAB a čtyři omezení (viz [Zjištění](#zjištění)), všechny jsou opravené: cesta skořepin přes
-CalculiX se dvěma drženými rotacemi (Scordelis-Lo 11,1 mm místo 91,6 mm; nyní 91,9 mm) a kontrola reziduí vlastního
-řešiče vlastních čísel na podepřeném tělese s tuhými pohyby (FV52: `EigenError`; nyní se řeší na každé síti).
+Srovnání také našlo dvě chyby a čtyři omezení FEAB. Všechny jsou opravené ([Zjištění](#zjištění)).
 
 ## Srovnání s komerčními řešiči (veřejné ověřovací příručky)
 
@@ -85,9 +92,9 @@ prvku volné sítě: `probe_point` interpoluje tvarovými funkcemi tri6 prvku, k
 | 50 | 10561 | 92,14 | 92,36 | -0,6 % |
 | 25 | 41067 | 92,55 | 92,60 | -0,16 % |
 
-Volná síť potřebuje u zakřiveného okraje v D (poloměr křivosti 0,5 m) hodně prvků a oba řešiče FEAB konvergují k cíli monotónně. Vlastní tri6 a CPS6 CalculiXu (který ho rozvine na deskový C3D15) se na
-hrubých sítích liší a na nejjemnější se sejdou na 0,05 %. Tenká tet10 verze v bráně (`nafems_le1`, velikost 80) dává
-92,32 (-0,4 %).
+Volná síť potřebuje u zakřiveného okraje v D (poloměr křivosti 0,5 m) hodně prvků. Vlastní tri6 konverguje monotónně; CPS6,
+který CalculiX rozvine na deskový C3D15, jednou klesne (100 mm). Na nejjemnější síti se sejdou na 0,05 %. Tenká tet10 verze
+v bráně (`nafems_le1`, velikost 80) dává 92,32 (-0,4 %).
 
 ## LE10: tlustá deska pod tlakem
 
@@ -134,12 +141,13 @@ nu 0,3, rovinná napjatost. sigma_yy v D (1, 0) na vnější straně skvrny.
 | 0,04 | 2749 | 50,41 | -49,55 | 50,43 | 50,48 | 0,43 | 0,50 |
 | 0,02 | 8231 | 50,44 | -49,55 | 50,44 | 50,44 | 0,44 | 0,44 |
 
-Vlastní řešič průměruje uzlová napětí po dílech: v D, uzlu obou dílů, má deska svou hodnotu (průměr přes prvky desky) a skvrna svou;
-`probe_point` s `part` čte kteroukoli stranu, tabulky výsledků počítají s oběma. Konverguje k 50,44: cíl 50 platí pro
-nekonečnou desku, konečná deska 20 x 20 mm přidá asi 1 %. CalculiX průměruje přes všechny prvky v uzlu; pro něj je
-hodnota vně skvrny sigma_yy = E eps_yy + nu sigma_xx ze dvou veličin spojitých přes rozhraní
-(`verification._stress_outside_2d`, pro vlastní řešič dává stejných 50,44). Prostý průměr napětí v uzlu D (S výsledku,
-průměr přes všechny prvky) míchá horkou a studenou stranu a je blízko 0.
+D je uzel obou dílů a napětí v něm skáče.
+
+- **Vlastní řešič** průměruje uzlové napětí po dílech, takže deska i skvrna mají svou hodnotu. `probe_point` s `part` čte
+  kteroukoli stranu. Hodnota konverguje k 50,44: cíl 50 platí pro nekonečnou desku, konečná deska 20 x 20 mm přidá asi 1 %.
+- **CalculiX** průměruje přes všechny prvky v uzlu. Hodnota vně skvrny se proto počítá ze dvou veličin spojitých přes
+  rozhraní: sigma_yy = E eps_yy + nu sigma_xx (`verification._stress_outside_2d`). Dává stejných 50,44, i pro vlastní řešič.
+- **Prostý průměr** napětí v uzlu D míchá horkou a studenou stranu a je blízko 0.
 
 ## T3: jednorozměrný nestacionární přenos tepla
 
@@ -215,8 +223,8 @@ Podepření podél spodních hran (jako NAFEMS):
 | hex20 1000 | 803 | 43,604 | 105,001 | 105,001 | 157,122 | 193,602 | 196,74 | 197,439 |
 | hex20 500 | 4725 | 43,05 | 102,986 | 102,986 | 152,801 | 190,719 | 191,74 | 193,59 |
 
-Úloha v tomto zadání nemá konvergovanou odpověď: podepření v čáře je v 3D pružnosti singulární (jako bodová síla), podpora s každým zjemněním
-změkne a ohybové frekvence dál klesají (f4: 44,16 -> 43,33 Hz tet10; 43,84 -> 43,05 Hz hex20). Tvar f8 v rovině
+Úloha v tomto zadání nemá konvergovanou odpověď. Podepření v čáře je v 3D pružnosti singulární jako bodová síla: s každým
+zjemněním změkne a ohybové frekvence dál klesají (f4: 44,16 -> 43,33 Hz tet10; 43,84 -> 43,05 Hz hex20). Tvar f8 v rovině
 (193,6 Hz) na podpoře nezávisí a zůstává. Uváděné cíle odpovídají teorii desek, ne 3D pružnosti.
 
 Podepření uz = 0 na celých čtyřech bočních plochách (konverguje):
@@ -270,17 +278,17 @@ Válcová klenba, čtvrtina: R 7620 mm, poloviční délka 7620 mm, 40 stupňů,
 0,004309 MPa (90 lb/ft^2) jako `shell_acceleration`. Čelní diafragma ux = uy = 0, `symmetry` na vrcholové čáře a ve
 středu rozpětí. Svislý posuv středu volného okraje; cíl 91,2 mm (teorie hlubokých skořepin).
 
-| Velikost | Uzly | Vlastní skořepina | CalculiX S6 | CalculiX S6 před opravou |
-|---|---|---|---|---|
-| 1905 | 209 | 92,35 | 90,10 | 10,26 |
-| 950 | 295 | 91,67 | 90,95 | 10,32 |
-| 475 | 1023 | 91,64 | 91,92 | 11,11 |
-| 240 | 3531 | 91,62 | 92,17 | 11,61 |
+| Velikost | Uzly | Vlastní skořepina | CalculiX S6 |
+|---|---|---|---|
+| 1905 | 209 | 92,35 | 90,10 |
+| 950 | 295 | 91,67 | 90,95 |
+| 475 | 1023 | 91,64 | 91,92 |
+| 240 | 3531 | 91,62 | 92,17 |
 
-Vlastní skořepina konverguje k 91,62 mm (+0,46 %). CalculiX S6 (po opravě zjištění 1) dosáhne na síti 240 mm
-92,17 mm (+0,6 % proti vlastní skořepině). Se zjemněním pomalu roste: uzly ve středu rozpětí mají nyní místní osy (*TRANSFORM) a posuv
-v rovině skořepiny držený v místních osách (tam uz) drží jen dva povrchové uzly rozvinutého prvku (varování
-`shell_static` s CalculiXem, viz docs/methods skořepiny).
+Vlastní skořepina konverguje k 91,62 mm (+0,46 %). CalculiX S6 dosáhne na síti 240 mm 92,17 mm (+0,6 % proti vlastní
+skořepině) a se zjemněním dál pomalu roste. Jeho uzly ve středu rozpětí mají místní osy (*TRANSFORM) a posuv v rovině
+skořepiny držený v místních osách (tam uz) drží jen dva povrchové uzly rozvinutého prvku. `shell_static` na to upozorní
+([skořepiny](../methods/cs/shells.md)).
 
 ## Boulení čtvercové desky
 
@@ -296,73 +304,26 @@ se základním stavem propojené analýzy `static`. Kirchhoff: N_cr = 4 pi^2 D /
 | 0,025 | 22762 | 89,74 | -0,7 % |
 | 0,0125 | 91497 | 89,82 | -0,6 % |
 
-Těleso s jednou vrstvou tet10 přes
-desku a / t = 200 konverguje zdola k 89,8 (3D pružnost s uz drženým na celé čelní ploše, 0,6 % pod Kirchhoffem). Síť
-0,1 vybočuje (+4,6 %; příčina nezkoumána, sousední sítě jsou pravidelné). Na takto tenkou desku by patřilo boulení
-skořepin; FEAB ho nemá (jen `shell_static`, `shell_modal`).
+Těleso s jednou vrstvou tet10 přes desku a / t = 200 konverguje zdola k 89,8: 3D pružnost s uz drženým na celé čelní ploše,
+0,6 % pod Kirchhoffem. Síť 0,1 vybočuje (+4,6 %); příčina nebyla zkoumána, sousední sítě jsou pravidelné. Na takto tenkou
+desku by patřilo boulení skořepin. FEAB ho nemá (jen `shell_static` a `shell_modal`).
 
 ## Zjištění
 
-Obě chyby i omezení níže našlo toto srovnání a jsou opravené; testy, které je ukazovaly (xfail, strict), jsou nyní
-běžné testy.
+Srovnání našlo tyto problémy FEAB. Jsou opravené a hlídají je uvedené testy (`tests/test_benchmarks_nafems.py`, druhý také v
+`tests/test_modal.py`).
 
-**1. Deck skořepin pro CalculiX: dvě držené rotace na zakřivené hraně dělaly skořepinu asi 8 až 11krát tužší
-(opraveno).** `shell_static` se `solver: calculix` a podporou `symmetry` (nebo `shell_displacement` s rx = ry = 0) na
-hraně ve středu rozpětí střechy Scordelis-Lo, kde normála skořepiny (cos t, sin t, 0) leží v rovině x-y, dával 11,1 mm
-místo 91,6 mm. Jedna držená rotace (rx nebo ry) dávala totéž co vlastní skořepina (122,3 proti 122,2 mm na zkušebním
-modelu). Příčina: dvojice rx, ry obsahuje osu vrtací rotace těchto uzlů; CalculiX váže uzel skořepiny s drženou
-rotací na knot a držená vrtací rotace zamkne rozvinutou stěnu; pravidlo decku vynechávalo vrtací rotaci jen tehdy,
-když jedna držená rotace ležela v normále. Oprava (`ShellContext.free_drilling_of_rotation_pairs` ve
-`feab/analyses/_shell.py`, po všech podporách): dvě držené rotace, jejichž rovina obsahuje normálu uzlu (do 0,1;
-normála se do té roviny promítne), se změní na jednu kolem a = n x w (w = osa volné rotace) v místních osách uzlu
-(a, n, w) zapsaných jako *TRANSFORM; vrtací rotace zůstane volná (vlastní řešič stejně, 91,64 mm před i po). Scordelis-Lo
-s CalculiXem: 91,92 mm na síti 475 mm (vlastní 91,64). Test: `test_scordelis_lo_roof_calculix_shell`.
+| Problém | Důsledek | Nyní | Test |
+|---|---|---|---|
+| deck skořepin pro CalculiX: dvě držené rotace na zakřivené hraně držely i vrtací rotaci | střecha Scordelis-Lo 8 až 11krát tužší (11,1 místo 91,6 mm) | vrtací rotace zůstává volná (`ShellContext.free_drilling_of_rotation_pairs`) | `test_scordelis_lo_roof_calculix_shell` |
+| vlastní `modal`: kontrola reziduí odmítala podepřené těleso s tuhými pohyby | FV52 na některých sítích skončil `EigenError`; frekvence byly správně | takové těleso se řeší znovu s posunem volného tělesa, nulové tvary kontroluje zpětná chyba | `test_fv52_face_support_own_tet10_coarse`, `test_supported_body_with_rigid_motions_passes_on_any_placement` |
+| chybělo zatížení jako funkce polohy | LE11 nebyl běžný projekt | zatížení `temperature_expression` | `test_le11_thermal_stress` |
+| `probe_point` na síti 2D, skořepin, hex20 nebo wedge15 bral nejbližší uzel | v NL2 až o 2 MPa vedle | interpoluje tvarovými funkcemi prvku | `test_nl2_elastic_axisymmetric` |
+| zakřivenou hranu 2D nešlo vybrat samotnou | LE1 nešlo zatížit jen na vnější elipse | výběr geometrických křivek (`edges`) | `test_le1_plane_stress` |
+| prostý průměr na skoku teplotního přetvoření míchal obě strany | T1 dávala 0,4 místo 50 MPa | vlastní řešiče průměrují ve sdílených uzlech po dílech | `test_t1_hot_spot` |
 
-**2. Vlastní `modal`: kontrola reziduí odmítala tvary podepřeného tělesa s tuhými pohyby (opraveno).** FV52 (tři tuhé
-pohyby v rovině, tet10) skončil na některých sítích `EigenError: a mode does not satisfy K phi = lam B phi (relative
-residual 1.65e-08, limit 1e-08; backward error 1.83e-12, limit 1e-12)`, dokonce podle toho, kde deska ležela. Příčina:
-posun s Lanczosovy metody shift-invert je pro podepřené těleso 1e-9 min(K_ii / M_ii), zvolený pro pozitivně definitní
-K; s nulovými tvary je faktor K + s M téměř singulární a pružné vektory si nesou reziduum asi eps lam / s (změřeno:
-1,6e-8 při tomto posunu, 5e-11 při posunu volného tělesa 1e-6, 2e-12 při 1e-4). Vlastní čísla byla správně. Oprava
-(`modal_modes` ve `feab/analyses/_eigen.py`): najde-li výpočet u podepřeného tělesa téměř nulové tvary (lam pod
-1e-8 x největší K_ii / M_ii), zopakuje se jednou s posunem volného tělesa; téměř nulové tvary, jejichž relativní
-reziduum nemá měřítko (K phi i lam M phi jsou nulové), se kontrolují jen zpětnou chybou ||K phi - lam M phi|| /
-((||K|| + lam ||M||) ||phi||), pružné jako dříve; chybná dvojice (vektor posunutý o 1e-3 jiného tvaru, vlastní číslo
-o 1e-3 vedle, „nulový“ tvar, který není tuhým pohybem) dál neprojde (`tests/test_modal.py`). FV52 s podepřením
-stěn, tet10 1000 mm: 44,645 Hz (konvergovaná hodnota 44,18). Testy:
-`test_fv52_face_support_own_tet10_coarse`, `test_supported_body_with_rigid_motions_passes_on_any_placement`.
-
-**3. Omezení, na která narazila stavba modelů, odstraněná:**
-
-- Zatížení zadané funkcí souřadnic: konstrukční zatížení `temperature_expression` (T jako funkce x, y, z, r =
-  sqrt(x^2 + y^2) uzlu, kontrolovaný výraz vyhodnocený na polích numpy, žádný Pythonový `eval`), ve vlastním jádře
-  i v CalculiXu jako `uniform_temperature`. LE11 je běžný projekt (`examples/benchmarks/nafems_le11.feab.json`),
-  registrace zatížení jen pro úlohu zmizela.
-- `probe_point` na 2D nebo skořepinové síti vracel nejbližší uzel (v NL2 až o 2 MPa vedle), na síti hex20 / wedge15
-  také. Nyní interpoluje tvarovými funkcemi prvku, který bod obsahuje: tri6 (2D, a u skořepiny pata bodu na zakřivené
-  střednicové ploše), hex20 a wedge15 (pořadí C3D20 / C3D15), tet10 jako dříve.
-- Hranové zatížení 2D potřebovalo výběr, jehož uzly obsahují celou hranu, takže zakřivenou hranu, která sdílí
-  ohraničující kvádr s jinými (LE1), nešlo vybrat samotnou. Povrchová síť 2D řezů a skořepin nyní uchovává geometrické
-  křivky a body a hranové zatížení na výběru křivek (`edges`) bere úseky těchto křivek: LE1 zatěžuje samotnou vnější
-  elipsu.
-- Prostý průměr uzlových napětí na skoku teplotního přetvoření (T1) míchal obě strany (0,4 MPa místo 50 MPa). Vlastní
-  řešiče (statika tet10, 2D) nyní v uzlech sdílených díly průměrují také po dílech (`StaticResults.side_*`):
-  `probe_point` bere díl svého prvku (nebo `part`), extrémy polí a bezpečnost po dílech berou vlastní hodnoty každého
-  dílu (T1 vlastní: 50,41 / -49,55 MPa na obou stranách D). CalculiX průměruje přes všechny prvky v uzlu; FEAB z něj
-  nemá hodnoty po prvcích, výsledek CalculiXu si proto ten průměr ponechá (uvedeno v informacích výsledku). Pohled
-  zatím ve sdílených uzlech barví prostý průměr (jedna hodnota na uzel).
-
-## Závěry
-
-- Lineární statika (tet10, hex20 přes C3D20R CalculiXu, 2D tri6), vedení tepla (stacionární, konvekce, nestacionární),
-  vlastní frekvence (2D, osově souměrné, 3D) a plasticita von Mises (CalculiX) konvergují k cílům NAFEMS na 0,6 % nebo
-  lépe na jemných sítích.
-- Vlastní jádro a CalculiX se na stejném diskrétním modelu shodují na tolik číslic, kolik CalculiX tiskne (tet10 statika
-  a tvary kmitů, 2D statika a tvary), což nezávisle kontroluje vlastní prvek, sestavení a dopočet napětí.
-- Vlastní řešič skořepin konverguje na Scordelis-Lo do 0,5 % od cíle (91,62 proti 91,2 mm) a po opravě zjištění 1
-  se s ním cesta S6 přes CalculiX shoduje do 0,6 %.
-- Dvě publikované referenční hodnoty neplatí: sigma_theta NAFEMS NL2 v r = 124,2 mm při 80 MPa (98,50, má být asi
-  95,8) a cíle FV52 obecně (podepření v čáře nemá konvergovanou 3D odpověď).
+Jedno omezení zůstává: CalculiX průměruje přes všechny prvky v uzlu, jeho výsledky proto nemají hodnotu po dílech (informace
+výsledku to uvádějí). Pohled barví sdílené uzly prostým průměrem, jedna hodnota na uzel.
 
 ## Zdroje
 
