@@ -50,8 +50,8 @@ Běh:
   výpočetní proces i s podřízenými procesy (i běžící ccx).
 - Stejně na pozadí běží `feab_convergence`, `feab_parametric_study`, `feab_adapt_mesh`, `feab_cross_check` a
   `feab_verification`. Jejich výsledek je po doběhnutí v `feab_status` (`job.result`); `feab_cancel` zastaví celou studii.
-- Příkazy jen pro čtení dostanou odpověď i během dlouhého příkazu: `status`, `state`, `project_graph`, `summary`,
-  `analysis_types`, `feature_kinds`, `calculator_kinds`, `calculate`, `list_materials` (a `feab_schema`). Registr je označuje
+- Příkazy jen pro čtení dostanou odpověď i během dlouhého příkazu, například `status`, `state`, `project_graph`,
+  `summary`, `result_overview`, `check_setup`, `calculate`, `list_materials` (a `feab_schema`). Registr je označuje
   (`@command(readonly=True)`) a jejich nástroje mají nápovědu MCP `readOnlyHint`. Nový příkaz jen pro čtení potřebuje jen označení.
   Výjimka jsou `feab_convergence` a `feab_parametric_study`: po dobu běhu vkládají do projektu dočasné hodnoty, takže i volání
   jen pro čtení dostane v té době chybu `busy`. Odpoví jen `feab_status` (pouze úloha) a `feab_cancel`.

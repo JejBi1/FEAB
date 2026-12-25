@@ -232,7 +232,7 @@ Check the units in NX: FEAB uses mm, t, s, N, MPa. An NX model in other units gi
   (`tests/test_nastran_shell.py`).
 
 Not yet: frame analyses (frame_static, ...) as a deck, native RBE2 / CONM2 cards (the parts outside the mesh are exact MPC + mode
-springs and masses), SOL 105 (buckling), SOL 111 / 112 (response), SOL 200, PSOLID stress output options.
+springs and masses), SOL 105 (buckling), SOL 112 (transient response), SOL 200, PSOLID stress output options.
 
 ## Sources
 

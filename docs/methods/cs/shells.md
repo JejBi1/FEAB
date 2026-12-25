@@ -1,7 +1,8 @@
 # Skořepiny
 
-Tenkostěnné díly (panely družic, plechové konzoly) jako plošné díly s tloušťkou, které řeší CalculiX skořepinovými
-prvky S6 nebo vlastní řešič FEAB (`mixed_model_own`). Kód: `feab/analyses/_shell.py`, `shell_static.py`, `shell_modal.py`, vstup a čtení výsledků
+Tenkostěnné díly (panely družic, plechové konzoly) jako plošné díly s tloušťkou, samotné, s tělesy (`mixed_model`)
+a s nosníky (`mixed_model_beams`). Výchozí je vlastní řešič FEAB (`mixed_model_own`); nastavení `solver` calculix
+použije skořepinové prvky S6 programu CalculiX. Kód: `feab/analyses/_shell.py`, `shell_static.py`, `shell_modal.py`, vstup a čtení výsledků
 `feab/backends/calculix/shell.py`, prvky modelu `feab_plugins/shell.py`, plošná síť `feab/mesh/worker.py`
 (`shell_mesh`).
 
@@ -64,9 +65,8 @@ střední a dolní ploše a reakce podpor s jejich momenty.
   směrem x dává sigma_11 = sigma_xx.
 
 ### Vnitřní postup
-- Síťovač odmítne geometrii, která má tělesa a volné plochy zároveň („the geometry mixes solids and surface parts“).
-  Gmsh pro tuto kontrolu načte ze souboru STEP všechny dimenze (`highestDimOnly=False`). Jeden projekt síťuje buď
-  tělesa, nebo skořepiny.
+- Tělesa a volné plochy v jedné geometrii dají smíšenou síť (`mixed_model`). Gmsh načte ze souboru STEP všechny
+  dimenze (`highestDimOnly=False`), aby volné plochy našel.
 - Názvy dílů: jeden díl na název plochy ze souboru STEP (název produktu STEP); plocha t bez názvu dostane 'Part<t>'.
 - Pravidla výběru: `faces` a `parts` omezí kandidátní plochy. Pro podpory a zatížení po čáře se pak každý uzel těchto
   ploch testuje proti `plane` (vzdálenost <= tol) a `box`. Tlak a síla po ploše berou plochy, jejichž všech šest uzlů
@@ -97,7 +97,8 @@ střední a dolní ploše a reakce podpor s jejich momenty.
   Membránová odezva u takové podpory je příliš měkká: průhyb konce otočeného pásu v jeho rovině od síly v jeho rovině
   byl +0.9 %, +2.4 %, +4.2 % při velikostech prvku 5, 2.5, 1.25 mm (nekonverguje). Analýza pak zapíše varování do
   `info["warnings"]`. V globálních osách podpora drží všechny tři rozvinuté uzly.
-- V této verzi není: tělesa a skořepiny v jednom modelu, šrouby, svary, kontakt, teplota, ortotropní materiály,
+- V této verzi není: šrouby, svary, kontakt, ortotropní materiály mimo skladbu vrstev, teplotní zatížení s `solver`
+  calculix,
   předepsané posuvy v místních osách, membránově přesné šikmé podpory (viz zjištění), rovnováha momentů pod `MOMENT_TOL`
   (žádný přesnější zdroj: množina `*NODE PRINT` nemůže jmenovat rozvinuté uzly, CalculiX je s varováním vypustí, protože
   při čtení vstupu ještě neexistují, a RM je pro `*NODE PRINT` „not applicable“).
@@ -142,7 +143,7 @@ střední a dolní ploše a reakce podpor s jejich momenty.
   reakce ve vetknutí My = -999.9998 N mm, rovnováha momentů 1e-7. Předepsané natočení konce 0.01 rad (posuvy volné):
   w = theta L / 2 = 1 mm přesně na vypsané číslice, momenty reakcí +-E I theta / L = +-70 N mm na 3e-7. Moment kolem
   normály skořepiny se odmítne. Meze 1e-4 a 1e-5.
-- Odmítnutí: tělesa s volnými plochami v jednom souboru STEP (síťovač), analýza `static` na skořepinové síti, prvek
+- Odmítnutí: analýza `static` na skořepinové síti, prvek
   modelu konstrukce ve skořepinové analýze, díl bez tloušťky, posunutí, které není konečné číslo; prázdné `shell_thickness` nebo
   `shell_offset` se do souboru projektu neuloží.
 
@@ -167,7 +168,7 @@ hmotnostmi. Používá stejný skořepinový model jako `shell_static`.
   hmotnost, vše tak, jak je CalculiX vypíše do souboru .dat.
 
 ### Proč tato volba
-- Skořepiny řeší CalculiX (rozhodnutí vlastníka); vlastní řešič vlastních čísel FEAB pracuje jen s vlastními maticemi tet10.
+- Výchozí je vlastní řešič (`mixed_model_own`). Toto heslo popisuje cestu `solver` calculix.
 - Samostatný typ ze stejných důvodů jako `shell_static`: skořepinový model není model tet10.
 - Volné těleso řeší CalculiX bez posunu spektra: jeho tabulka vlastních čísel uvádí šest tvarů tuhého tělesa (hodnoty
   kolem 1e-3 proti 2.8e6 pro první pružný tvar zkušebního pásu) a tvary i řádky faktorů účasti čísluje ve stejném
@@ -179,7 +180,7 @@ hmotnostmi. Používá stejný skořepinový model jako `shell_static`.
 - Čtení: tabulka vlastních čísel, tabulka faktorů účasti, tabulka efektivních modálních hmotností a řádek celkové
   efektivní hmotnosti souboru .dat. Celková efektivní hmotnost je hmotnost volných stupňů volnosti (CalculiX).
 - Nastavení: `modes` 10, `threads` 0, `keep_files` 0.
-- V této verzi není: předpětí, analýzy odezvy na skořepinové bázi (odmítnuto: báze musí být analýza `modal`).
+- V této verzi není: předpětí. Analýzy odezvy skořepinovou bázi přijmou: `shell_response`.
 
 ### Kontroly
 - Každý materiál potřebuje hustotu. Méně pružných tvarů z programu CalculiX, než kolik bylo požadováno, je chyba.

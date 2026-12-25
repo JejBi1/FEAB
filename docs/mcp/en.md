@@ -51,8 +51,8 @@ Run time:
   processes (a running ccx too).
 - `feab_convergence`, `feab_parametric_study`, `feab_adapt_mesh`, `feab_cross_check` and `feab_verification` run in the
   background the same way. Their result is in `feab_status` when they are done (`job.result`); `feab_cancel` stops the whole study.
-- Read-only commands are answered also while a long command runs: `status`, `state`, `project_graph`, `summary`,
-  `analysis_types`, `feature_kinds`, `calculator_kinds`, `calculate`, `list_materials` (and `feab_schema`). The registry marks them
+- Read-only commands are answered also while a long command runs, for example `status`, `state`, `project_graph`,
+  `summary`, `result_overview`, `check_setup`, `calculate`, `list_materials` (and `feab_schema`). The registry marks them
   (`@command(readonly=True)`), and their tools have the MCP hint `readOnlyHint`. A new read-only command needs only the mark.
   The exceptions are `feab_convergence` and `feab_parametric_study`: they put temporary values into the project while they run, so
   a read-only call in that time gets the error `busy` too. Only `feab_status` (the job alone) and `feab_cancel` answer.

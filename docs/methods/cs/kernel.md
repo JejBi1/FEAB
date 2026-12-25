@@ -2,7 +2,8 @@
 
 Jádro (`feab/kernel/`) je vlastní kód FEAB: referenční prvky, sestavení, integrace zatížení, dopočet napětí,
 vedení tepla, hmota a rozhraní k řešiči. Neobsahuje řešič soustav rovnic ani řešič vlastních čísel.
-Funkce jádra se překládají pomocí numba (`cache=True`) a běží v jednom vlákně v pevném pořadí.
+Funkce jádra se překládají pomocí numba (`cache=True`). Mnohé běží ve více vláknech. Každý řádek zapisuje jedno vlákno
+v pořadí prvků, proto je výsledek bit po bitu stejný jako v jednom vlákně.
 
 ## tet10
 
@@ -320,7 +321,7 @@ K_ff u_f = F_f - K_fc g.
 1. `free_numbering`: -1 pro vázaný stupeň volnosti, jinak index mezi volnými ve vzestupném pořadí.
 2. `node_pattern`: horní graf uzlů ze všech dvojic uzlů prvků.
 3. `dof_pattern`: horní CSR volných stupňů volnosti (`ncomp` = 3 strukturální, 1 teplo).
-4. `assemble_K`: prvky ve vzestupném pořadí v jednom vlákně; každá položka se najde binárním hledáním ve svém řádku.
+4. `assemble_K`: prvky ve vzestupném pořadí, každý řádek v jednom vlákně; každá položka se najde binárním hledáním ve svém řádku.
    Stejná síť dá stejnou matici bit po bitu.
 5. Celá matice K se nikdy nesestaví. Reakce pocházejí z vnitřních sil dopočtu.
 
@@ -373,7 +374,7 @@ plocha šroubu. Rovnice se eliminují (master-slave), takže soustava zůstává
    volnosti je řádek (jeho index, 1), vázaný prázdný řádek s posunem g, závislý řádek jeho volných řídicích stupňů volnosti.
 3. Vzor matice: prvek, který se dotýká závislého uzlu, váže všechny své uzly s řídicími uzly; nosník váže své
    čtyři přídavné uzly. `node_pattern` bere tyto dvojice jako `extra`; `dof_pattern` vytvoří horní CSR.
-4. `_assemble_mapped` přičte T_e^T K_e T_e každého prvku ve vzestupném pořadí v jednom vlákně (deterministicky) a
+4. `_assemble_mapped` přičte T_e^T K_e T_e každého prvku ve vzestupném pořadí (deterministicky) a
    odečte T^T K c od pravé strany. Síť bez vazbových rovnic dál používá `assemble_K`.
 5. Po řešení dá `System.extended` u = M w + c a stupně volnosti přídavných uzlů. Dopočet běží na síti jako dříve.
 6. Rovnováha: reziduum redukovaných rovnic T^T (F_int - F) + koncové síly nosníků nahradí reziduum
@@ -1001,6 +1002,7 @@ Postup Celika a kol. [3] podle Roache [1, 2] s Richardsonovou extrapolací [4]:
 - eps21 = phi2 - phi1, eps32 = phi3 - phi2, poměr konvergence R = eps21 / eps32 [5]: 0 < R < 1 monotónní konvergence,
   -1 < R < 0 oscilační konvergence, R >= 1 nebo R <= -1 divergence;
 - zjištěný řád p = |ln|eps32 / eps21| + q(p)| / ln r21, q(p) = ln((r21^p - s) / (r32^p - s)), s = sign(eps32 / eps21), iterací pevného bodu;
+  při divergenci p = -|ln|eps32 / eps21|| / ln r21, záporné číslo;
 - phi_ext = (r21^p phi1 - phi2) / (r21^p - 1), e_a = |(phi1 - phi2) / phi1|, GCI_fine = Fs e_a / (r21^p - 1);
 - Fs = 1,25 pro tři a více sítí; pro dvě sítě Fs = 3,0 a p = teoretický řád (předpoklad).
 

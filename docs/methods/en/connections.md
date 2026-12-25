@@ -3,7 +3,7 @@
 A connection feature joins parts of the mesh with a model of its own. It changes the model of the whole analysis.
 It is in the list `connections` of an analysis (command `add_connection`), not in the supports. The analysis
 discretizes the connections after its supports. The connections are `bolt` (a beam between rigid bearing faces) and
-`weld` (a line with a throat a on the bonded contact; it does not change the stiffness).
+`weld` (a line with a throat a; by default the root is open and the parts are bonded only in a strip along the line).
 
 Older project files had the bolt among the supports. `Project.from_json` moves every connection feature from the
 supports to the connections when it reads such a file (`feab.model.project.migrate`). The command `open` gives a note

@@ -64,7 +64,7 @@ v tyči (rovnice otištěná v [15] A.88 obsahuje zjevnou tiskovou chybu).
   řešení povrchové trhliny (asi do 5 % od jejich dat MKP pro a/t <= 0,8).
 - Tabulky válců, vnitřní trhliny a tyče ze švédské příručky [13] jsou data MKP pro polynomické napětí (linearizované
   napětí se do nich vejde přesně), obecnější než rovnice BS 7910 přílohy M; jsou v jednom datovém souboru
-  (feab/post/data/fracture_tables.json) čteném jednou interpolací.
+  (`feab_fracture/fracture_tables.json`) čteném jednou interpolací.
 - Okrajová trhlina je ve výchozím stavu volná v ohybu: pás zatížený tahem, jehož ligament se může natočit (obvyklý případ
   submodelu MKP); hodnota přílohy P se zabráněným ohybem je při a/t = 0,5 až 2,4krát nižší a tam nekonzervativní.
   (Změna: dřívější výchozí hodnota byla ta se zabráněným ohybem.)

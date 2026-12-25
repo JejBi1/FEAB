@@ -8,9 +8,10 @@ Its own code is the assembly, the time integration, the analytic formulas and th
 The solver set has three parts:
 - rslab for linear systems (real and complex, LDL^T and LU),
 - ARPACK through SciPy for eigenvalues (and LAPACK through SciPy for small dense problems),
-- CalculiX as a separate program: now the cross-check of the linear static and modal solutions, later the nonlinear analyses.
+- CalculiX as a separate program: the nonlinear analyses, hex20 meshes, and the cross-check of the linear static and
+  modal solutions.
 
-Gmsh makes the tet10 mesh in a child process.
+Gmsh makes the mesh in a child process.
 
 ## rslab
 
@@ -262,7 +263,8 @@ Residual of every pair (see `arpack`).
 
 ### Purpose
 CalculiX is the solver for nonlinear analyses: `nonlinear_static` ([analyses: nonlinear_static](analyses.md#nonlinear_static):
-plasticity, NLGEOM, load steps, contact; planned: shells, cavity radiation).
+plasticity, NLGEOM, load steps, contact) and `nonlinear_dynamic`, and for hex20 meshes. Shells and 2D sections use it
+with the setting `solver` calculix.
 It is also the independent cross-check of the own linear static and modal solutions:
 the session command `cross_check(analysis)` solves the same discrete model in CalculiX and reports the differences.
 
@@ -334,6 +336,7 @@ Reaction of a support = RF - F on its DOFs. RF is K u in all nodes.
 
 ### Purpose
 Gmsh makes the quadratic tetrahedral mesh (tet10) of the geometry and the quadratic surface triangles (tri6) of its faces.
+The setting `element` hex20 gives a structured mesh of hexahedra and wedges (`kernel.md#hex20`).
 
 ### Method
 The geometry (a STEP file or boxes) goes into the OpenCASCADE kernel of Gmsh [1].
@@ -380,7 +383,7 @@ Settings:
   is in the working folder; without it the answer says that the numbers cannot be verified. Until then the setup check
   reports `geometry_changed`.
 ### Checks
-- Element type other than tet10: exit code 3. No solid: exit code 2.
+- An element type other than the one asked for: exit code 3. No solid: exit code 2.
 - A surface triangle that belongs to no tetrahedron: error.
 - `Mesh.check`: finite coordinates, valid indices, part numbers.
 - The assembly stops on an inverted or degenerate element (smallest det J <= 0), see [kernel: tet10](kernel.md#tet10).

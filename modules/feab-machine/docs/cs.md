@@ -305,8 +305,8 @@ Vlastní kontrola:
 - Drážkování: p d_m h' L z phi / (2 T_max) = 1.
 
 ### Ověření
-`modules/feab-machine/tests/test_analytic_mech_joints.py`. Hodnoty jsou přepočteny ručně vzorci pramenů; tištěný řešený příklad nebyl
-k dispozici.
+`modules/feab-machine/tests/test_analytic_mech_joints.py`. Hodnoty jsou přepočteny ručně vzorci pramenů a porovnány
+s tištěnými příklady [7] a [8].
 - Řádky DIN 6885-1 pro d = 30; 30,01 a 45; d = 600 se odmítne.
 - d = 45, l = 56 tvar A, T = 500 N m:
   - l_tr = 42;
@@ -671,8 +671,9 @@ Tři složky tah-tlak (zd), ohyb (b) a krut (t) se počítají vedle sebe [1, 2]
 - Celkový součinitel vlivu K = (beta / K2(d) + 1 / K_F - 1) / K_V; K2(d) = 1 - 0,2 lg(d / 7,5 mm) / lg 20 (7,5 až 150 mm;
   tah K2 = 1); K_F,sigma = 1 - 0,22 lg(R_z / um) (lg(sigma_B(d) / 20 MPa) - 1), K_F,tau = 0,575 K_F,sigma + 0,425.
 - Součást: sigma_WK = sigma_W(d) / K, psi_K = sigma_WK / (2 sigma_B(d) - sigma_WK), mez kluzu součásti
-  sigma_FK = K1 K2F gamma_F R_e (krut / sqrt 3). K2F (tabulka DIN 743-1) = 1,2 ohyb a krut plné hřídele, 1,1 ohyb duté
-  hřídele, 1,0 tah, povrchově zpevněná vrstva (K_V > 1) a krut duté hřídele; gamma_F = 1; 1,05; 1,1; 1,15 pro alfa <= 1,5; 2; 3; > 3 (tah a ohyb,
+  sigma_FK = K1 K2F gamma_F R_e (krut / sqrt 3). K2F (tabulky 3 a 4 DIN 743-1): plný hřídel 1,2 v ohybu
+  i krutu, s povrchově zpevněnou vrstvou (K_V > 1) 1,1; dutý hřídel 1,1 v ohybu, se zpevněnou vrstvou 1,0, v krutu 1,0;
+  tah 1,0; gamma_F = 1; 1,05; 1,1; 1,15 pro alfa <= 1,5; 2; 3; > 3 (tah a ohyb,
   bez zpevnění) [1].
 - Ekvivalentní střední napětí sigma_mv = sqrt((sigma_zdm + sigma_bm)^2 + 3 tau_tm^2), tau_mv = sigma_mv / sqrt 3.
 - Dovolená amplituda (Haighův diagram součásti omezený přímkou kluzu):

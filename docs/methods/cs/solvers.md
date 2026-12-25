@@ -8,9 +8,10 @@ Vlastní kód tvoří sestavení, časová integrace, analytické vzorce a propo
 Sada řešičů má tři části:
 - rslab pro lineární soustavy (reálné i komplexní, LDL^T a LU),
 - ARPACK přes SciPy pro vlastní čísla (a LAPACK přes SciPy pro malé husté úlohy),
-- CalculiX jako samostatný program: nyní křížová kontrola lineárních statických a modálních řešení, později nelineární analýzy.
+- CalculiX jako samostatný program: nelineární analýzy, sítě hex20 a křížová kontrola lineárních statických a modálních
+  řešení.
 
-Gmsh vytváří síť tet10 v podřízeném procesu.
+Gmsh vytváří síť v podřízeném procesu.
 
 ## rslab
 
@@ -262,7 +263,8 @@ Reziduum každé dvojice (viz `arpack`).
 
 ### Účel
 CalculiX je řešič nelineárních analýz: `nonlinear_static` ([analýzy: nonlinear_static](analyses.md#nonlinear_static):
-plasticita, NLGEOM, kroky zatížení, kontakt; v plánu: skořepiny, sálání v dutinách).
+plasticita, NLGEOM, kroky zatížení, kontakt) a `nonlinear_dynamic` a pro sítě hex20. Skořepiny a 2D řezy ho používají
+s nastavením `solver` calculix.
 Je také nezávislou křížovou kontrolou vlastních lineárních statických a modálních řešení:
 příkaz relace `cross_check(analysis)` vyřeší stejný diskrétní model v CalculiX a vypíše rozdíly.
 
@@ -334,6 +336,7 @@ Reakce podpory = RF - F na jejích stupních volnosti. RF je K u ve všech uzlec
 
 ### Účel
 Gmsh vytváří kvadratickou čtyřstěnovou síť (tet10) geometrie a kvadratické povrchové trojúhelníky (tri6) jejích ploch.
+Nastavení `element` hex20 dá strukturovanou síť šestistěnů a klínů (`kernel.md#hex20`).
 
 ### Metoda
 Geometrie (soubor STEP nebo kvádry) vstupuje do jádra OpenCASCADE v Gmsh [1].
@@ -378,7 +381,7 @@ Nastavení:
   `replace_geometry` s tímtéž souborem se porovná s náhledem původního obsahu, dokud je v pracovní složce; bez něj ohlásí,
   že čísla nelze ověřit. Do té doby hlásí kontrola nastavení `geometry_changed`.
 ### Kontroly
-- Jiný typ prvku než tet10: návratový kód 3. Žádné těleso: návratový kód 2.
+- Jiný typ prvku než požadovaný: návratový kód 3. Žádné těleso: návratový kód 2.
 - Povrchový trojúhelník, který nepatří žádnému čtyřstěnu: chyba.
 - `Mesh.check`: konečné souřadnice, platné indexy, čísla dílů.
 - Sestavení se zastaví na převráceném nebo degenerovaném prvku (nejmenší det J <= 0), viz [jádro: tet10](kernel.md#tet10).

@@ -1,8 +1,8 @@
 # Shells
 
 Thin-walled parts (satellite panels, sheet metal brackets) as surface parts with a thickness, alone or with solids
-(`mixed_model`) and with beams (`mixed_model_beams`), solved by CalculiX with
-S6 shell elements or by the own solver of FEAB (`mixed_model_own`). Code: `feab/analyses/_shell.py`, `shell_static.py`, `shell_modal.py`, the deck and readers
+(`mixed_model`) and with beams (`mixed_model_beams`). The own solver of FEAB (`mixed_model_own`) is the default; the
+setting `solver` calculix uses the S6 shell elements of CalculiX. Code: `feab/analyses/_shell.py`, `shell_static.py`, `shell_modal.py`, the deck and readers
 `feab/backends/calculix/shell.py`, the features `feab_plugins/shell.py`, the surface mesh `feab/mesh/worker.py`
 (`shell_mesh`).
 
@@ -67,9 +67,8 @@ rotations, the stresses on the top, mid and bottom surfaces and the support reac
   surface, and on a plate in the xy plane with direction x it gives sigma_11 = sigma_xx.
 
 ### Internal procedure
-- The mesher refuses a geometry that has solids and loose faces together ("the geometry mixes solids and surface
-  parts"). Gmsh imports all dimensions of the STEP for this check (`highestDimOnly=False`). One project meshes either
-  solids or shells.
+- Solids and loose faces in one geometry give a mixed mesh (`mixed_model`). Gmsh imports all dimensions of the STEP
+  (`highestDimOnly=False`) to find the loose faces.
 - Part names: one part per surface name of the STEP file (the STEP product name); an unnamed surface t gets 'Part<t>'.
 - Selection rules: `faces` and `parts` restrict the candidate faces. For supports and line loads every node of those
   faces is then tested against `plane` (distance <= tol) and `box`. A pressure and a force over an area use the faces
@@ -102,7 +101,8 @@ rotations, the stresses on the top, mid and bottom surfaces and the support reac
   rotated strip with a tip force in its plane was +0.9 %, +2.4 %, +4.2 % with element sizes 5, 2.5, 1.25 mm (it does not
   converge). The analysis then writes a warning to `info["warnings"]`. In global axes the support holds all three
   expanded nodes.
-- Not in this version: solids and shells in one model, bolts, welds, contact, temperature, orthotropic materials,
+- Not in this version: bolts, welds, contact, orthotropic materials outside a layup, temperature loads with `solver`
+  calculix,
   prescribed displacements in local axes, membrane-exact inclined supports (see the finding), a moment balance below
   `MOMENT_TOL` (no higher precision source: a `*NODE PRINT` set cannot name the expanded nodes, CalculiX drops them with
   a warning because they do not exist when the input is read, and RM is "not applicable" for `*NODE PRINT`).
@@ -151,7 +151,7 @@ rotations, the stresses on the top, mid and bottom surfaces and the support reac
   -1e-6, root reaction My = -999.9998 N mm, moment balance 1e-7. A prescribed end rotation 0.01 rad (translations free):
   w = theta L / 2 = 1 mm exact to the printed digits, reaction moments +-E I theta / L = +-70 N mm to 3e-7. A moment
   about the shell normal is refused. Limits 1e-4 and 1e-5.
-- Refusals: solids with loose faces in one STEP (mesher), a `static` analysis on a shell mesh, a structural feature in
+- Refusals: a `static` analysis on a shell mesh, a structural feature in
   a shell analysis, a part without thickness, a non-finite offset; an empty `shell_thickness` or `shell_offset` is not
   saved in the project file.
 
@@ -176,7 +176,7 @@ factors and the effective masses. It uses the same shell model as `shell_static`
   origin) and the total effective mass, all as CalculiX prints them in the .dat.
 
 ### Why this option
-- CalculiX solves the shells (owner decision); the FEAB eigen driver works on the own tet10 matrices only.
+- The own solver (`mixed_model_own`) is the default. This entry describes the path `solver` calculix.
 - A separate type for the same reasons as `shell_static`: a shell model is not a tet10 model.
 - The free body is solved by CalculiX without a shift: its eigenvalue table lists the six rigid-body modes (values about
   1e-3 against 2.8e6 for the first elastic mode of the test strip) and numbers the shapes and the participation rows in
@@ -188,7 +188,7 @@ factors and the effective masses. It uses the same shell model as `shell_static`
 - Readers: the eigenvalue table, the participation factor table, the effective modal mass table and the total effective
   mass row of the .dat. The total effective mass is the mass of the free DOFs (CalculiX).
 - Settings: `modes` 10, `threads` 0, `keep_files` 0.
-- Not in this version: prestress, the response analyses on a shell basis (refused: a basis must be a `modal` analysis).
+- Not in this version: prestress. The response analyses take a shell basis: `shell_response`.
 
 ### Checks
 - Every material needs a density. Fewer elastic modes from CalculiX than requested is an error.

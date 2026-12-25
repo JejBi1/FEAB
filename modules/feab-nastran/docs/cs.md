@@ -227,7 +227,7 @@ Zkontrolujte jednotky v NX: FEAB používá mm, t, s, N, MPa. Model NX v jiných
   (`tests/test_nastran_shell.py`).
 
 Zatím ne: rámové analýzy (frame_static, ...) jako vstup, nativní karty RBE2 / CONM2 (části mimo síť jsou přesné MPC a pružiny
-a hmoty tvarů), SOL 105 (vzpěr), SOL 111 / 112 (odezva), SOL 200, volby výstupu napětí v PSOLID.
+a hmoty tvarů), SOL 105 (vzpěr), SOL 112 (přechodová odezva), SOL 200, volby výstupu napětí v PSOLID.
 
 ## Zdroje
 

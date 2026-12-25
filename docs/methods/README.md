@@ -20,8 +20,8 @@ Step-by-step user guide / Uživatelská příručka krok za krokem: [docs/guide]
 | Analytic calculators (one entry per calculator kind) | [en/analytic.md](en/analytic.md) | [cs/analytic.md](cs/analytic.md) |
 | Links between analyses | [en/links.md](en/links.md) | [cs/links.md](cs/links.md) |
 | Connections (FE bolt, VDI 2230, tied non-matching meshes) | [en/connections.md](en/connections.md) | [cs/connections.md](cs/connections.md) |
-| Shells (CalculiX S6: shell_static, shell_modal, layered shells PCOMP) | [en/shells.md](en/shells.md) | [cs/shells.md](cs/shells.md) |
-| 2D sections (CalculiX CAX6 / CPS6 / CPE6: twod_static, twod_modal) | [en/twod.md](en/twod.md) | [cs/twod.md](cs/twod.md) |
+| Shells (shell_static, shell_modal, layered shells PCOMP, shells with solids and beams) | [en/shells.md](en/shells.md) | [cs/shells.md](cs/shells.md) |
+| 2D sections (axisymmetric, plane stress, plane strain: twod_static, twod_modal) | [en/twod.md](en/twod.md) | [cs/twod.md](cs/twod.md) |
 | Supports and loads (remote loads and supports, supports in local axes, elastic and compression-only support, point and surface mass, rotation, hydrostatic and bearing loads) | [en/loads.md](en/loads.md) | [cs/loads.md](cs/loads.md) |
 | Result post-processing (load combinations, envelopes, paths and linearization, section forces, ZZ error, submodel, Neuber / Glinka, sine resonances and notching, EN 1993-1-1 member checks) | [en/results.md](en/results.md) | [cs/results.md](cs/results.md) |
 

@@ -16,7 +16,7 @@ The window has six areas:
 3. **Ribbon** below the phase bar: changes with the active phase and holds the relevant commands.
 4. **Central area**: shows either the 3D view, the analysis schematic, or the start page.
 5. **Side and bottom docks**: on the right **Model** (project tree), **Inspector** (form of the selected item) and **Result
-   Display**; at the bottom **Results** (tables of extremes, reactions, safety, **Charts**, **JSON**). Each dock can be
+   Display**; at the bottom **Results** (tables of extremes, reactions, safety, **Plots**, **Raw JSON**). Each dock can be
    detached into its own window or hidden and restored from the **View** menu.
 6. **Status bar** at the bottom: messages, job status and a **Cancel** button while meshing or solving.
 
@@ -81,8 +81,8 @@ In the **Results** phase the **Result Display** dock and the bottom **Results** 
   and **Min/Max** markers.
 - **Value filter**: check **Show only from** ... **to** to display only elements inside the chosen range (especially useful
   for topology optimization with density from 0.5).
-- **Reset defaults**: restores the colour scale and filter defaults.
-- **Animation**: the bar below the 3D view (**Play**, loop, **speed**) plays time steps, mode shapes or nonlinear load paths.
+- **Reset**: restores the colour scale and filter defaults.
+- **Animation**: the bar below the 3D view (**Play**, repeat, speed) plays time steps, mode shapes or nonlinear load paths.
 
 ## Section plane and comparing two results
 

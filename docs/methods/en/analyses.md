@@ -1231,7 +1231,7 @@ Hyperelastic materials (rubber, elastomers) and Norton creep under a held load a
 
 ### Checks
 - The CalculiX run fails with the tail of its log when the exit code is not 0, when the output has `*ERROR`, or when "Job finished" is missing.
-  A step that does not converge thus gives an error, never a partial result.
+  A run without one converged increment gives an error. After at least one, the result holds the converged states with a warning (see Method).
 - Every step must have its U, RF and S block at the end time of the step.
 - Equilibrium: the residual RF - F on the free DOFs, relative to sum |F| + sum |reactions|, must be <= `equilibrium_tol`.
   Every step is judged on at least the load scale of the largest step (an unloaded step holds only the Newton residual and

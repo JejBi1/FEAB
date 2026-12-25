@@ -63,7 +63,7 @@ available), a straight-fronted crack in a bar (the equation printed in [15] A.88
   crack solution (within about 5 % of their finite element data for a/t <= 0.8).
 - The cylinder, embedded crack and bar tables of the Swedish handbook [13] are finite element data for a polynomial
   stress (the linearized stress fits exactly), more general than the equations of BS 7910 Annex M; they are one data
-  file (feab/post/data/fracture_tables.json) read by one interpolation.
+  file (`feab_fracture/fracture_tables.json`) read by one interpolation.
 - The edge crack is free to bend by default: a strip loaded in tension whose ligament may rotate (the usual FE submodel
   case); the Annex P value with restrained bending is up to 2.4 x lower at a/t = 0.5 and is non-conservative there.
   (Changed: the earlier default was the restrained value.)

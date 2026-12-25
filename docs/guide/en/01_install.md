@@ -126,9 +126,9 @@ The FEAB package does not contain CalculiX (GPL). On Windows, the installer (`FE
 |---|---|---|
 | Phase bar | top | **Analysis Schematic**, **Model**, **Assembly**, **Setup**, **Results**; on the right **Calculators** |
 | Ribbon | under the phase bar | the buttons of the phase in groups (for example MESH, ANALYSIS, ASSESS) |
-| Model tree | left, panel **Model** | geometry, parts, materials, selections, meshes, analyses; right click = menu |
+| Model tree | right, panel **Model** | geometry, parts, materials, selections, meshes, analyses; right click = menu |
 | Inspector | right | the form of the selected item, button **Apply** |
-| Results | bottom | tables **Extremes**, **Reactions**, **Safety**, **Modes**, **Warnings**; **Plots** |
+| Results | bottom | tables **Extremes**, **Reactions**, **Safety**, **Modes**, **Warnings**; tab **Plots** |
 | Result display | beside the view, Results phase only | field, case, deformation, colour scale, legend |
 | View header | above the 3D view | **Faces / Edges / Points**, **Selection from the picked**, colouring, **Edges**, **Setup**, **Fit**, **Probe**, **Measure**, **Section**, **Compare** |
 

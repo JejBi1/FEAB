@@ -304,8 +304,8 @@ Self-check:
 - Spline: p d_m h' L z phi / (2 T_max) = 1.
 
 ### Validation
-`modules/feab-machine/tests/test_analytic_mech_joints.py`. The values are recomputed by hand with the formulas of the sources; no printed
-worked example was at hand.
+`modules/feab-machine/tests/test_analytic_mech_joints.py`. The values are recomputed by hand with the formulas of the sources and
+compared with the printed examples of [7] and [8].
 - DIN 6885-1 rows for d = 30, 30.01 and 45; d = 600 is refused.
 - d = 45, l = 56 form A, T = 500 N m:
   - l_tr = 42;
@@ -672,8 +672,9 @@ The three components tension-compression (zd), bending (b) and torsion (t) are c
 - Total influence factor K = (beta / K2(d) + 1 / K_F - 1) / K_V; K2(d) = 1 - 0.2 lg(d / 7.5 mm) / lg 20 (7.5 to 150 mm;
   tension K2 = 1); K_F,sigma = 1 - 0.22 lg(R_z / um) (lg(sigma_B(d) / 20 MPa) - 1), K_F,tau = 0.575 K_F,sigma + 0.425.
 - Part: sigma_WK = sigma_W(d) / K, psi_K = sigma_WK / (2 sigma_B(d) - sigma_WK), yield strength of the part
-  sigma_FK = K1 K2F gamma_F R_e (torsion / sqrt 3). K2F (DIN 743-1 table) = 1.2 bending and torsion of a solid shaft, 1.1
-  bending of a hollow shaft, 1.0 tension, a hard surface layer (K_V > 1) and hollow torsion; gamma_F = 1, 1.05, 1.1, 1.15 for alpha <= 1.5, 2, 3, > 3
+  sigma_FK = K1 K2F gamma_F R_e (torsion / sqrt 3). K2F (DIN 743-1 tables 3 and 4): solid shaft 1.2 in bending
+  and torsion, with a hard surface layer (K_V > 1) 1.1; hollow shaft 1.1 in bending, with a hard layer 1.0, in torsion 1.0;
+  tension 1.0; gamma_F = 1, 1.05, 1.1, 1.15 for alpha <= 1.5, 2, 3, > 3
   (tension and bending, not hardened) [1].
 - Equivalent mean stress sigma_mv = sqrt((sigma_zdm + sigma_bm)^2 + 3 tau_tm^2), tau_mv = sigma_mv / sqrt 3.
 - Permissible amplitude (Haigh diagram of the part, limited by the yield line):

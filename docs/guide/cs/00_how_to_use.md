@@ -35,7 +35,7 @@ Vpravo na liště fází jsou vždy dostupná dvě tlačítka: **Kalkulačky** (
 | Klik na plochu / hranu / bod | Výběr prvku podle zvoleného režimu v liště pohledu (**Plochy / Hrany / Body**) |
 | `Shift + klik` | Přidání nebo odebrání další plochy/hrany/bodu do výběru |
 | `F` | Přiblížení na celý model (**Celý model**) |
-| `Ctrl+0` | Izometrický pohled (**Izo**) |
+| `Ctrl+0` | Izometrický pohled (**Izometrie**) |
 | `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Pohled ve směru osy X / Y / Z |
 | `Ctrl+Z` / `Ctrl+Y` | **Zpět** / **Znovu** |
 | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` | Nový projekt / Otevřít / Uložit |
@@ -47,7 +47,7 @@ Vpravo na liště fází jsou vždy dostupná dvě tlačítka: **Kalkulačky** (
 1. **Otevřete projekt nebo ukázku.** Na úvodní stránce klikněte na **Importovat STEP...** nebo otevřete ukázku.
 2. **Přiřaďte materiál.** Otevřete **Materiály > Knihovna materiálů...**, vyhledejte jakost EN nebo ČSN (např. `S355J2`, `12 050.6`) a klikněte na **Přidat do projektu**.
 3. **Vytvořte výběry.** V režimu **Plochy** vyberte plochy (`Shift + klik` přidá další). Klikněte na **Výběr z vybraných**, zadejte název a klikněte na **Použít**.
-4. **Zasíťujte model.** Ve fázi **Model** klikněte na **Síťovat** (výchozí je `tet10`).
+4. **Zasíťujte model.** Ve fázi **Model** klikněte na **Síť** (výchozí je `tet10`).
 5. **Nastavte analýzu.** Ve fázi **Nastavení** přidejte analýzu (např. `static`), podpory (`fixed`) a zatížení (`force`, `pressure`).
 6. **Zkontrolujte a řešte.** Klikněte na **Kontrola** a pak na **Řešit**.
 7. **Ověřte výsledek.** Zkontrolujte tabulku **Reakce**, deformovaný tvar a rozložení napětí.

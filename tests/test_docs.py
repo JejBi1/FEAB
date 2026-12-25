@@ -2,6 +2,7 @@
 with the same entries and the same subsections in both languages. No solving and no import of the kernel: the analysis
 types and the calculator kinds are read from the source by `ast` (importing numba and the kernels can take long)."""
 import ast
+import json
 import re
 from pathlib import Path
 
@@ -101,3 +102,70 @@ def test_no_black_box_heading():
         for line in path.read_text(encoding="utf-8").splitlines():
             if re.match(r"#+ ", line) or line.startswith("|"):
                 assert not any(w in line.lower() for w in FORBIDDEN_HEADINGS), f"{path}: {line}"
+
+
+# -- links and menu paths of all the documents --------------------------------------------------------------------------
+
+def pages() -> list[Path]:
+    """Every markdown page for a reader: the root, docs/ and the published modules (no working notes)."""
+    out = [*ROOT.glob("*.md"), *(ROOT / "docs").rglob("*.md")]
+    for readme in (ROOT / "modules").glob("*/README.md"):
+        out += [readme, *(readme.parent / "docs").glob("*.md")]
+    return sorted(p for p in out if not {"plan", "video"} & set(p.relative_to(ROOT).parts))
+
+
+def prose(page: Path) -> str:
+    """The text of a page without its code blocks."""
+    return "".join(page.read_text(encoding="utf-8").split("```")[::2])
+
+
+def anchors(page: Path) -> set[str]:
+    """The anchors GitHub gives to the headings of a page (a repeated heading gets -1, -2 ...)."""
+    out: set[str] = set()
+    for line in prose(page).splitlines():
+        if re.match(r"#+ ", line):
+            head = re.sub(r"\[([^]]*)\]\([^)]*\)", r"\1", line.lstrip("# ").strip()).lower()
+            slug = re.sub(r"[^\w -]", "", head).replace(" ", "-")
+            n = next(i for i in range(len(out) + 1) if (f"{slug}-{i}" if i else slug) not in out)
+            out.add(f"{slug}-{n}" if n else slug)
+    return out
+
+
+def test_links_between_the_documents_lead_somewhere():
+    bad = []
+    for page in pages():
+        for url in re.findall(r"\]\(([^)\s]+)\)", re.sub(r"`[^`\n]*`", "", prose(page))):
+            if re.match(r"[a-z]+:", url):
+                continue
+            name, _, anchor = url.partition("#")
+            target = (page.parent / name).resolve() if name else page
+            if not target.exists():
+                bad.append(f"{page.relative_to(ROOT)}: {url} (no such file)")
+            elif anchor and anchor not in anchors(target):
+                bad.append(f"{page.relative_to(ROOT)}: {url} (no such heading)")
+    assert not bad, "\n".join(bad)
+
+
+def test_menu_paths_of_the_guide_are_in_the_window():
+    """**File > Save As...** in the guide: every step is a text of the window in the language of the guide."""
+    from feab.ui import i18n
+
+    def plain(text: str) -> str:
+        return text.replace("&", "").rstrip(". ").strip().lower()
+
+    def texts(node: dict) -> list[tuple[str, str]]:
+        return [p for k, v in node.items() for p in (texts(v) if isinstance(v, dict) else [(k, v)] if isinstance(v, str) else [])]
+
+    pairs = texts(i18n.CS)
+    for f in [ROOT / "feab" / "ui" / "data" / "cs.json", *(ROOT / "modules").glob("*/feab_*/window_cs.json")]:
+        pairs += texts(json.loads(f.read_text(encoding="utf-8")))
+    en = {plain(a) for a, _ in pairs}
+    known = {"en": en, "cs": en | {plain(b) for _, b in pairs}}
+    bad = []
+    for lang in LANGS:
+        for page in sorted((ROOT / "docs" / "guide" / lang).glob("*.md")):
+            for path in re.findall(r"\*\*([^*\n]+)\*\*", page.read_text(encoding="utf-8")):
+                if " > " in path and path not in ("Settings > Apps > FEAB", "Nastavení > Aplikace > FEAB"):        # Windows
+                    bad += [f"{lang}/{page.name}: {s!r} in {path!r}" for s in path.split(" > ")
+                            if plain(s) not in known[lang] and s != "Čeština"]        # a language keeps its own name
+    assert not bad, "\n".join(bad)

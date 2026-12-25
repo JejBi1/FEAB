@@ -2,7 +2,8 @@
 
 The kernel (`feab/kernel/`) is the own code of FEAB: reference elements, assembly, load integration, recovery,
 heat conduction, mass, and the solver interface. It contains no equation solver and no eigensolver.
-The kernel functions are compiled with numba (`cache=True`) and run on one thread in a fixed order.
+The kernel functions are compiled with numba (`cache=True`). Many run on several threads. Each row is written by one
+thread in element order, so the result is the same bit for bit as on one thread.
 
 ## tet10
 
@@ -325,7 +326,7 @@ The term K_fc g goes to the right-hand side element by element. The matrix is st
 1. `free_numbering`: -1 for a constrained DOF, else the index among the free DOFs in ascending DOF order.
 2. `node_pattern`: the upper node graph of all element node pairs.
 3. `dof_pattern`: the upper CSR of the free DOFs (`ncomp` = 3 structural, 1 heat).
-4. `assemble_K`: elements in ascending order on one thread; each entry is found by binary search in its row.
+4. `assemble_K`: elements in ascending order, every row on one thread; each entry is found by binary search in its row.
    The same mesh gives the same matrix bit for bit.
 5. The full matrix K is never built. Reactions come from the internal forces of the recovery.
 
@@ -378,7 +379,7 @@ bolt. The equations are eliminated (master-slave), so the system stays symmetric
    (its index, 1), a constrained DOF the empty row with the offset g, a dependent DOF the row of its free masters.
 3. Pattern: an element that touches a dependent node couples all its nodes with the master nodes; a beam couples its
    four extra nodes. `node_pattern` takes these pairs as `extra`; `dof_pattern` makes the upper CSR.
-4. `_assemble_mapped` adds T_e^T K_e T_e of every element in ascending order on one thread (deterministic) and
+4. `_assemble_mapped` adds T_e^T K_e T_e of every element in ascending order (deterministic) and
    subtracts T^T K c from the right-hand side. A plain mesh without constraints keeps `assemble_K`.
 5. After the solve `System.extended` gives u = M w + c, and the extra DOFs. The recovery runs on the mesh as before.
 6. Equilibrium: the residual of the reduced equations T^T (F_int - F) + the beam end forces replaces the residual of the
@@ -1006,6 +1007,7 @@ Procedure of Celik et al. [3] after Roache [1, 2], with Richardson extrapolation
 - eps21 = phi2 - phi1, eps32 = phi3 - phi2, convergence ratio R = eps21 / eps32 [5]: 0 < R < 1 monotone convergence,
   -1 < R < 0 oscillatory convergence, R >= 1 or R <= -1 divergence;
 - observed order p = |ln|eps32 / eps21| + q(p)| / ln r21, q(p) = ln((r21^p - s) / (r32^p - s)), s = sign(eps32 / eps21), by fixed-point iteration;
+  with divergence p = -|ln|eps32 / eps21|| / ln r21, a negative number;
 - phi_ext = (r21^p phi1 - phi2) / (r21^p - 1), e_a = |(phi1 - phi2) / phi1|, GCI_fine = Fs e_a / (r21^p - 1);
 - Fs = 1.25 for three meshes or more; for two meshes Fs = 3.0 and p = the theoretical order (assumed).
 

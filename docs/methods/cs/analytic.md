@@ -1,7 +1,7 @@
 # Analytické kalkulátory
 
 Jedno heslo pro každý druh kalkulátoru v `feab.analytic.registry` (příkazy relace `calculator_kinds` a `calculate`)
-a navíc hesla `profile_data`, `shear_areas` a `fastener_data`. Kalkulátory neřeší žádnou maticovou soustavu; každý běží v milisekundách.
+a navíc hesla `profile_data`, `shear_areas` a `fastener_data`. Každý kalkulátor běží v milisekundách.
 Kalkulátor `fatigue_life` je v modulu [feab-fatigue](../../../modules/feab-fatigue/docs/fatigue_life_cs.md).
 Kalkulátory strojních součástí (`press_fit`, `helical_spring`, `bonded_lap`, `snap_fit`, `friction`, `key_spline`, `pin`,
 `rivet`, `flange`, `hardness`, `shaft`, `critical_speed`, `rolling_bearing`) jsou v modulu

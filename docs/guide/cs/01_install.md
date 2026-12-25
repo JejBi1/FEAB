@@ -124,10 +124,10 @@ Balík FEAB CalculiX neobsahuje (licence GPL). Na Windows ho instalátor (`FEAB-
 | Část | Kde | K čemu |
 |---|---|---|
 | Lišta fází | nahoře | **Schéma analýzy**, **Model**, **Sestava**, **Nastavení**, **Výsledky**; vpravo **Kalkulačky** |
-| Pás karet | pod lištou fází | tlačítka fáze ve skupinách (například SÍŤ, ANALÝZA, POSUDKY) |
-| Strom modelu | vlevo, panel **Model** | geometrie, díly, materiály, výběry, sítě, analýzy; pravé tlačítko = nabídka |
+| Pás nástrojů | pod lištou fází | tlačítka fáze ve skupinách (například SÍŤ, ANALÝZA, POSUDKY) |
+| Strom modelu | vpravo, panel **Model** | geometrie, díly, materiály, výběry, sítě, analýzy; pravé tlačítko = nabídka |
 | Vlastnosti | vpravo | formulář vybrané položky, tlačítko **Použít** |
-| Výsledky | dole | tabulky **Extrémy**, **Reakce**, **Bezpečnost**, **Tvary**, **Varování**; **Grafy** |
+| Výsledky | dole | tabulky **Extrémy**, **Reakce**, **Bezpečnost**, **Tvary**, **Varování**; záložka **Grafy** |
 | Zobrazení výsledku | vedle pohledu, jen ve fázi Výsledky | pole, stav, deformace, barevná škála, legenda |
 | Hlavička pohledu | nad 3D pohledem | **Plochy / Hrany / Body**, **Výběr z vybraných**, obarvení, **Hrany**, **Nastavení**, **Celý model**, **Sonda**, **Měřit**, **Řez**, **Porovnat** |
 
@@ -141,6 +141,6 @@ Strom, vlastnosti a příkazy souborů jsou během úlohy zamčené.
 - **Změna jazyka „nefunguje“.** Jazyk platí až od dalšího spuštění.
 - **Instalátor nenajde Python.** Alias Microsoft Store (`WindowsApps\python.exe`) se nepočítá. Nainstalujte Python
   z python.org se zaškrtnutým „Add python.exe to PATH“, nebo přijměte nabídku `winget`.
-- **Nelineární nebo skořepinový výpočet hlásí, že chybí ccx.** Viz [Kde FEAB hledá CalculiX](#kde-feab-hledá-calculix).
+- **Nelineární výpočet hlásí, že chybí ccx.** Viz [Kde FEAB hledá CalculiX](#kde-feab-hledá-calculix).
 - **Hlášení řešiče jsou anglicky.** To je záměr: zprávy jádra (chyby příkazů, položky kontroly nastavení) zůstávají
   v angličtině i v českém okně.

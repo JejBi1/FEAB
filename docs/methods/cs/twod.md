@@ -135,7 +135,8 @@ napjatosti nebo rovinné deformace, s faktory účasti a efektivními hmotnostmi
 
 ### Metoda
 - Stejná geometrie, síť, prvky, nastavení `kind` a `thickness` a podpory jako `twod_static`. Zatížení se nepoužívá.
-- CalculiX řeší K phi = lambda M phi na rozvinutém modelu (`*FREQUENCY`, nejnižších `modes` tvarů) [1].
+- `solver` feab: K phi = lambda M phi s vlastními maticemi. `solver` calculix: rozvinutý model (`*FREQUENCY`,
+  nejnižších `modes` tvarů) [1].
 - Bez podpory je model volné těleso: FEAB žádá `modes` + 3 tvary (rovinné úlohy) nebo + 1 tvar (osová souměrnost,
   osové posunutí). Tvary s |lambda| pod `RIGID_REL` (1e-6) krát největší |lambda| jsou tvary tuhého tělesa
   (frekvence 0). Radiální držení uzlů na ose není podpora pro toto pravidlo.
@@ -144,7 +145,7 @@ napjatosti nebo rovinné deformace, s faktory účasti a efektivními hmotnostmi
   (tvary / sqrt(180), faktory účasti x sqrt(180), hmotnosti x 180). Význam má tam jen směr y (osový).
 
 ### Proč tato volba
-- 2D řezy řeší CalculiX (rozhodnutí vlastníka); vlastní řešič vlastních čísel FEAB pracuje jen s vlastními maticemi tet10.
+- Výchozí je vlastní řešič (nastavení `solver` feab); `solver` calculix řeší tentýž model v CalculiX.
 - Samostatný typ ze stejných důvodů jako `twod_static`.
 - Přepočet na celé těleso dává efektivní hmotnosti ve stejných jednotkách jako 3D analýzy (hmotnost tělesa).
 

@@ -2,7 +2,7 @@
 
 Prvek spoje spojuje díly sítě vlastním modelem. Mění model celé analýzy. Je v seznamu `connections` analýzy
 (příkaz `add_connection`), ne v podporách. Analýza diskretizuje spoje po svých podporách. Spoje jsou `bolt` (nosník
-mezi tuhými dosedacími plochami) a `weld` (čára s účinnou výškou a na spojeném styku; nemění tuhost).
+mezi tuhými dosedacími plochami) a `weld` (čára s účinnou výškou a; kořen je ve výchozím stavu otevřený a díly drží jen v pruhu podél čáry).
 
 Starší soubory projektu měly šroub mezi podporami. `Project.from_json` přesune při čtení takového souboru každý prvek
 spoje z podpor do spojů (`feab.model.project.migrate`). Příkaz `open` dá ke každému přesunutému prvku poznámku (`notes`).

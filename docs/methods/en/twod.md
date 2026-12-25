@@ -147,7 +147,8 @@ modes of a plane stress or plane strain section, with the participation factors 
 
 ### Method
 - The same geometry, mesh, elements, settings `kind` and `thickness` and supports as `twod_static`. Loads are not used.
-- CalculiX solves K phi = lambda M phi on the expanded model (`*FREQUENCY`, the lowest `modes` modes) [1].
+- `solver` feab: K phi = lambda M phi with the own matrices. `solver` calculix: the expanded model (`*FREQUENCY`, the
+  lowest `modes` modes) [1].
 - Without a support the model is a free body: FEAB asks for `modes` + 3 modes (plane) or + 1 mode (axisymmetric, the
   axial translation). Modes with |lambda| below `RIGID_REL` (1e-6) times the largest |lambda| are rigid-body modes
   (frequency 0). The radial hold of the axis nodes is not a support for this rule.
@@ -156,7 +157,7 @@ modes of a plane stress or plane strain section, with the participation factors 
   body (shapes / sqrt(180), participation x sqrt(180), masses x 180). Only the y (axial) direction has a meaning there.
 
 ### Why this option
-- CalculiX solves the 2D sections (owner decision); the FEAB eigen driver works on the own tet10 matrices only.
+- The own solver is the default (setting `solver` feab); `solver` calculix solves the same model in CalculiX.
 - A separate type for the same reasons as `twod_static`.
 - The scaling to the whole body gives the effective masses in the same units as the 3D analyses (the mass of the body).
 

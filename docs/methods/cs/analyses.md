@@ -1222,7 +1222,8 @@ Patří sem i hyperelastické materiály (pryž, elastomery) a Nortonovo tečen�
 
 ### Kontroly
 - Výpočet CalculiX skončí chybou s koncem svého protokolu, když návratový kód není 0, když výstup obsahuje `*ERROR`
-  nebo když chybí "Job finished". Krok, který nezkonverguje, proto dá chybu, nikdy neúplný výsledek.
+  nebo když chybí "Job finished". Výpočet
+  bez jediného zkonvergovaného přírůstku dá chybu. Po aspoň jednom obsahuje výsledek zkonvergované stavy a varování (viz Metoda).
 - Každý krok musí mít blok U, RF a S v čase konce kroku.
 - Rovnováha: reziduum RF - F na volných stupních volnosti, vztažené k součtu |F| + součtu |reakcí|, musí být <= `equilibrium_tol`.
   Každý krok se posuzuje nejméně na měřítku zatížení největšího kroku (odlehčený krok má jen reziduum Newtonovy iterace

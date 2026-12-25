@@ -63,7 +63,7 @@ Nad 3D pohledem je lišta nástrojů pohledu:
 Nabídka **Zobrazení > Kamera** (a klávesové zkratky):
 
 - **Celý model** (`F`)
-- **Izo** (`Ctrl+0`)
+- **Izometrie** (`Ctrl+0`)
 - **Pohled ve směru X** (`Ctrl+1`), **Pohled ve směru Y** (`Ctrl+2`), **Pohled ve směru Z** (`Ctrl+3`)
 
 ## Zobrazení výsledku, legenda a filtr hodnot
@@ -77,7 +77,7 @@ Ve fázi **Výsledky** se otevře panel **Zobrazení výsledku** a spodní panel
 - **Barevná škála**: **Automatický rozsah**, **±0** (symetrický rozsah kolem nuly), **Jen povrch**, oříznutí **Špičky**, ruční meze **min / max** a posuvníky, počet pásem, barevná paleta (**Duha** ...), **Obrátit**, **Mimo rozsah šedě**, umístění **Legenda** a značky **Min/Max**.
 - **Filtr hodnot**: zaškrtnutím **Zobrazit jen od** ... **do** zobrazíte jen prvky v zadaném intervalu hodnot (vhodné zejména pro topologickou optimalizaci s hustotou od 0,5).
 - **Obnovit výchozí**: vrátí nastavení škály a filtru do výchozího stavu.
-- **Animace**: lišta pod 3D pohledem (**Přehrát**, smyčka, **rychlost**) přehrává kroky času, vlastní tvary nebo nelineární dráhu.
+- **Animace**: lišta pod 3D pohledem (**Přehrát**, opakování, rychlost) přehrává kroky času, vlastní tvary nebo nelineární dráhu.
 
 ## Rovina řezu a porovnání dvou výsledků
 

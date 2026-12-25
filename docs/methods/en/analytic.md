@@ -1,7 +1,7 @@
 # Analytic calculators
 
 One entry per calculator kind of `feab.analytic.registry` (session commands `calculator_kinds` and `calculate`),
-plus the entries `profile_data`, `shear_areas` and `fastener_data`. The calculators solve no matrix system; each runs in milliseconds.
+plus the entries `profile_data`, `shear_areas` and `fastener_data`. Each calculator runs in milliseconds.
 The calculator `fatigue_life` is in the module [feab-fatigue](../../../modules/feab-fatigue/docs/fatigue_life_en.md).
 The calculators of machine parts (`press_fit`, `helical_spring`, `bonded_lap`, `snap_fit`, `friction`, `key_spline`, `pin`,
 `rivet`, `flange`, `hardness`, `shaft`, `critical_speed`, `rolling_bearing`) are in the module
