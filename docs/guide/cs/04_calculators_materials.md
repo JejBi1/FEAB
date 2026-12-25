@@ -49,7 +49,7 @@ Tabulka má skupiny a názvy z pásu.
 
 - ¹ Volitelný modul `feab-machine`; metody v [jeho dokumentu](../../../modules/feab-machine/docs/cs.md).
 - ² Volitelný modul `feab-fatigue`; metody v [jeho dokumentu](../../../modules/feab-fatigue/docs/cs.md).
-- Metody a normy ostatních: [docs/methods/cs/analytic.md](../../methods/cs/analytic.md).
+- Metody a normy ostatních: [průřezy, nosníky, pruty](../../methods/cs/analytic_members.md) a [šrouby, svary, desky](../../methods/cs/analytic_joints.md).
 
 ### Postup
 

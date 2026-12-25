@@ -1,6 +1,6 @@
 """CalculiX S6 shells: deck of a shell DiscreteModel (6 DOFs per node), run, readers of the expanded C3D15 elements.
 
-CalculiX conventions (CalculiX 2.23 User's Manual, shell elements; checked by trials, see docs/methods/en/analyses.md
+CalculiX conventions (CalculiX 2.23 User's Manual, shell elements; checked by trials, see docs/methods/en/shells.md
 #shell_static):
 - an S6 element is expanded into a C3D15 wedge of thickness t about the mid-surface x - OFFSET t n (*SHELL SECTION,
   OFFSET; a nodal force acts on the mid-surface). The .frd holds the expanded nodes only; the element block (3C) lists them in the order [0:3] corners at -t/2, [3:6] corners at +t/2,

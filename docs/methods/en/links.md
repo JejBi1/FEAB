@@ -27,7 +27,7 @@ For a transient heat source, T at a time is linear between the two neighbouring 
 - A time outside the computed range is an error; a time of a steady analysis is ignored (one frame).
 - Time integrations (`transient`, `explicit_dynamics`): `curve` = the change a(t) dT, or `follow_source_time` = the
   temperature of a transient heat source at every structural time (all its frames in the discrete model; memory and
-  cost: [transient](analyses.md#transient)). A steady source with `follow_source_time` is an error.
+  cost: [transient](analyses_dynamics.md#transient)). A steady source with `follow_source_time` is an error.
 
 ### Checks
 - The source results must belong to the same mesh, or to another named mesh: then they are interpolated
@@ -113,7 +113,7 @@ A `buckling` analysis, or a `modal` analysis with stress stiffening, takes the s
 
 ### Method
 `attach` copies the displacements U of the chosen case (and its nodal temperature change dT with the expansion coefficients, when the
-case has one) into the discrete model. The analysis computes K_G from them ([analyses: buckling](analyses.md#buckling)).
+case has one) into the discrete model. The analysis computes K_G from them ([analyses: buckling](analyses_nonlinear.md#buckling)).
 
 ### Why this option
 - One static analysis serves several stability and frequency analyses. A change of the static analysis makes them out of date through the cache key.

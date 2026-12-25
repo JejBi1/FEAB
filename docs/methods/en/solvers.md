@@ -262,7 +262,7 @@ Residual of every pair (see `arpack`).
 ## calculix
 
 ### Purpose
-CalculiX is the solver for nonlinear analyses: `nonlinear_static` ([analyses: nonlinear_static](analyses.md#nonlinear_static):
+CalculiX is the solver for nonlinear analyses: `nonlinear_static` ([analyses: nonlinear_static](analyses_nonlinear.md#nonlinear_static):
 plasticity, NLGEOM, load steps, contact) and `nonlinear_dynamic`, and for hex20 meshes. Shells and 2D sections use it
 with the setting `solver` calculix.
 It is also the independent cross-check of the own linear static and modal solutions:

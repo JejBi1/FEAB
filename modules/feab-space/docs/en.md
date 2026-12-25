@@ -193,7 +193,7 @@ clamped parts, bolt yield and ultimate, and slip, per FE bolt and load case (ses
 - The linear FE gives the force split of the joint (the load factor Phi from the stiffness of the real parts); the margins
   of the handbook then need only the preload range and the factors, which are project data (inputs).
 - The separation itself (the nonlinear opening) is modelled by `nonlinear_static` with contact and preloaded bolts
-  ([analyses: nonlinear_static](../../../docs/methods/en/analyses.md#nonlinear_static)); the margin here is the design check of the linear
+  ([analyses: nonlinear_static](../../../docs/methods/en/analyses_nonlinear.md#nonlinear_static)); the margin here is the design check of the linear
   analysis.
 
 ### Internal procedure

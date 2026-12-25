@@ -2,7 +2,7 @@
 
 Optional FEAB module: thirteen analytic calculators of machine design. One entry per calculator kind; the form of the result, the
 self-checks and the calculators of FEAB itself (sections, beams, columns, plates, bolts, welds, frequencies, damping):
-[analytic calculators](../../../docs/methods/en/analytic.md).
+[analytic calculators](../../../docs/methods/en/analytic_members.md).
 
 ## press_fit
 

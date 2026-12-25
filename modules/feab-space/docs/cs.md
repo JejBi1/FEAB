@@ -186,7 +186,7 @@ mez kluzu a pevnosti šroubu a prokluz, pro každý FE šroub a zatěžovací st
 - Lineární MKP dá rozdělení sil ve spoji (součinitel zatížení Phi z tuhosti skutečných dílů); rezervy příručky pak
   potřebují jen rozsah předpětí a součinitele, což jsou data projektu (vstupy).
 - Samotné rozevření (nelineární otevření) modeluje `nonlinear_static` s kontaktem a předepnutými šrouby
-  ([analýzy: nonlinear_static](../../../docs/methods/cs/analyses.md#nonlinear_static)); tato rezerva je návrhová kontrola lineárního výpočtu.
+  ([analýzy: nonlinear_static](../../../docs/methods/cs/analyses_nonlinear.md#nonlinear_static)); tato rezerva je návrhová kontrola lineárního výpočtu.
 
 ### Vnitřní postup
 - `feab_space/bolt_margins.py` (numerika), příkaz relace `bolt_margins` spustí `bolt_assessment.assess` pro síly a vezme d,

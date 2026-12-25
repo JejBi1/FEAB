@@ -1,6 +1,6 @@
 # Calculator of the fatigue life
 
-The form of the result and the self-checks: [analytic calculators](../../../docs/methods/en/analytic.md).
+The form of the result and the self-checks: [analytic calculators](../../../docs/methods/en/analytic_members.md).
 
 ## fatigue_life
 

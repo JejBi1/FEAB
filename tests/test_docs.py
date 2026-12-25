@@ -69,7 +69,8 @@ def test_both_languages_have_the_same_non_empty_files():
     readme = (DOCS / "README.md").read_text(encoding="utf-8")
     for lang in LANGS:
         for name in names[lang]:
-            assert f"{lang}/{name}" in readme, f"README does not link {lang}/{name}"
+            missing = [k for k in entries(DOCS / lang / name) if f"[{k}]({lang}/{name}#{k})" not in readme]
+            assert not missing, f"README does not link the entries {missing} of {lang}/{name}"
 
 
 @pytest.mark.parametrize("name", [f.name for f in files("en")])

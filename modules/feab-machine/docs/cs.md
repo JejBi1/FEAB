@@ -2,7 +2,7 @@
 
 Volitelný modul FEABu: třináct analytických kalkulátorů strojních součástí. Jedno heslo pro každý druh kalkulátoru; podobu
 výsledku, vlastní kontroly a kalkulátory samotného FEABu (průřezy, nosníky, sloupy, desky, šrouby, svary, frekvence, tlumení)
-popisují [analytické kalkulátory](../../../docs/methods/cs/analytic.md).
+popisují [analytické kalkulátory](../../../docs/methods/cs/analytic_members.md).
 
 ## press_fit
 

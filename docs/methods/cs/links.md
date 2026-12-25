@@ -27,7 +27,7 @@ U nestacionárního tepelného zdroje je T v daném čase lineární mezi dvěma
 - Čas mimo spočtený rozsah je chyba; čas u ustálené analýzy se nepoužije (jeden snímek).
 - Časové integrace (`transient`, `explicit_dynamics`): `curve` = změna a(t) dT, nebo `follow_source_time` = teplota
   nestacionárního tepelného zdroje v každém čase konstrukce (všechny jeho snímky v diskrétním modelu; paměť a cena:
-  [transient](analyses.md#transient)). Ustálený zdroj s `follow_source_time` je chyba.
+  [transient](analyses_dynamics.md#transient)). Ustálený zdroj s `follow_source_time` je chyba.
 
 ### Kontroly
 - Výsledky zdroje musí patřit ke stejné síti, nebo k jiné pojmenované síti: potom se interpolují
@@ -113,7 +113,7 @@ Analýza `buckling`, nebo analýza `modal` se zpevněním napětím, převezme n
 
 ### Metoda
 `attach` zkopíruje posuvy U zvoleného stavu (a jeho změnu teploty v uzlech dT se součiniteli roztažnosti, když ji stav má)
-do diskrétního modelu. Analýza z nich spočte K_G ([analýzy: buckling](analyses.md#buckling)).
+do diskrétního modelu. Analýza z nich spočte K_G ([analýzy: buckling](analyses_nonlinear.md#buckling)).
 
 ### Proč tato volba
 - Jedna statická analýza slouží více analýzám stability a frekvencí. Změna statické analýzy je přes klíč mezipaměti udělá neaktuálními.

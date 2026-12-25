@@ -15,7 +15,7 @@ Choose it in the field **Type** of the **Analysis** form. To change its settings
 | stress and deflection under a constant load | Statics | `static` | [chapter 2](02_first_analysis.md) |
 | temperatures, steady or over time | Steady heat conduction, Transient heat conduction | `heat`, `transient_heat` | [Thermal stress](#thermal-stress-heat--statics) |
 | natural frequencies and mode shapes | Natural frequencies | `modal` | [Modal analysis](#modal-analysis) |
-| whether the model is sound: mass, free motions, strain energy, 1 g | Model check | `model_check` | [theory](../../methods/en/analyses.md#model_check) |
+| whether the model is sound: mass, free motions, strain energy, 1 g | Model check | `model_check` | [theory](../../methods/en/analyses_dynamics.md#model_check) |
 | response to a sine | Harmonic response | `harmonic` | [Responses](#responses-harmonic-random-vibration-shock) |
 | response to random vibration | Random vibration | `random_vibration` | [Responses](#responses-harmonic-random-vibration-shock) |
 | response to a shock spectrum | Response spectrum | `response_spectrum` | [Responses](#responses-harmonic-random-vibration-shock) |

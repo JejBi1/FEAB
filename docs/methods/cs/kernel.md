@@ -611,7 +611,7 @@ jedna sada dat ploch slouží oběma. Běžný je také sečnový film eps sigma
 - Emisivita je šedá a difúzní, jedna hodnota na podmínku; eps = 0 podmínku odstraní.
 - Okolí je velká jímka, kterou plocha vidí celou (činitel osálání 1). Sálání mezi plochami modelu
   (činitele osálání) je podmínka `cavity_radiation` (viz níže).
-- Analýzy iterují: [analýzy: heat](analyses.md#heat), [analýzy: transient_heat](analyses.md#transient_heat).
+- Analýzy iterují: [analýzy: heat](analyses_statics.md#heat), [analýzy: transient_heat](analyses_statics.md#transient_heat).
 
 ### Kontroly
 - Emisivita mimo 0..1 nebo okolí pod absolutní nulou: odmítne se. Bod plochy na 0 K nebo pod ní zastaví Newtonův krok.
@@ -692,7 +692,7 @@ o dané teplotě jímky (výchozí -270,15 °C = 3 K).
 - Tečná matice: d q / d T = Q D (D = váhy 4 sigma T^3) spojuje všechny uzly dutiny, takže je plná. Faktorizovaná matice
   dostane jen místní část (diagonálu Q na každé ploše, uvnitř řídké struktury). Newtonova oprava je z GMRES (SciPy [5],
   relativní tolerance 1e-12, restart 40, nejvýše 5 restartů) na celé tečné matici, s faktorizovanou řídkou maticí jako
-  předpodmíněním. Newtonova metoda a její test konvergence jsou ty z [analýzy: heat](analyses.md#heat).
+  předpodmíněním. Newtonova metoda a její test konvergence jsou ty z [analýzy: heat](analyses_statics.md#heat).
 - Explicitní přechodová analýza: kritický krok používá Gershgorinův odhad tečné matice dutiny (|W|^T |Q| d).
 - Paměť: plné kroky se dělají na místě. Tepelné analýzy drží jen Q (8 np^2 bajtů; 4000 plošek: 0,13 GB); F se uvolní, když
   je Q hotová (`keep_factors=False`). Špička sestavení je při řešení LU soustavy radiozity: F, matice soustavy, pravá strana,
@@ -967,7 +967,7 @@ Každý výsledek statiky a ustáleného tepla se kontroluje proti svému zatí�
 - Teplo (`heat.heat_flows`): R = K T + H T - F - f_r(T) v uzlech (f_r = sálání); nerovnováha volných uzlů je
   suma |R_volné| / (suma |zatížení| + suma |R_vázané| + suma |tepla filmů| + suma |tepla sálání| + floor). Mez `BALANCE_TOL` = 1e-6.
   floor = 2e-6 suma|K| max|T| posoudí těleso bez tepelného toku podle zaokrouhlení.
-- Rámy: globální rovnováha sil a momentů s přesně integrovaným zatížením (viz [analýzy: frame_static](analyses.md#frame_static)).
+- Rámy: globální rovnováha sil a momentů s přesně integrovaným zatížením (viz [analýzy: frame_static](analyses_frames.md#frame_static)).
 
 ### Proč tato volba
 Kontrola najde chybné vstupy i selhání řešiče, které dá věrohodné, ale chybné pole.

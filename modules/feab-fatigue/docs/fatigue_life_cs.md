@@ -1,6 +1,6 @@
 # Kalkulátor únavové životnosti
 
-Podoba výsledku a vlastní kontroly: [analytické kalkulátory](../../../docs/methods/cs/analytic.md).
+Podoba výsledku a vlastní kontroly: [analytické kalkulátory](../../../docs/methods/cs/analytic_members.md).
 
 ## fatigue_life
 

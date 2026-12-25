@@ -117,8 +117,8 @@ and the bending moment of the shank. The clamped parts get the preload as a load
     of the rigid faces). An analysis without its own supports takes the supports of its basis, and its connections
     when it has none. The static correction and the modal stresses use the same reduced system. The bolt forces of the
     modes and of the correction are B = T_b K_b u_e (8 components: N, Vy, Vz, T, My and Mz at the head and the nut end).
-    Static state: link `base_state` -> static analysis (preload case + setting `base_case`), else F_V. See the entries
-    of `analyses.md`.
+    Static state: link `base_state` -> static analysis (preload case + setting `base_case`), else F_V. See
+    [analyses: dynamics](analyses_dynamics.md).
     `transient`, `explicit_dynamics`: the same space; start state u_0 = the static preload state (`_dynamics.bolt_start`),
     the preload load stays on every case. `explicit_dynamics`: the lumped mass is block diagonal, one 12 x 12 block per
     bolt (its two rigid faces and its beam mass), inverted exactly; the stability limit uses M_L^-1/2 K M_L^-1/2.
@@ -190,8 +190,8 @@ and the bending moment of the shank. The clamped parts get the preload as a load
 - `tests/test_fe_bolt_eigen.py::test_model_check_passes_on_the_bolted_assembly`: see `model_check`.
 - `tests/test_fe_bolt_dynamics.py`: the response analyses and the time integrations with the bolt (modal = direct,
   quasi-static limit = static bolt force, random PSD = harmonic transfer, SRS = hand combination, preload only = at
-  rest, step load settles to the static force, explicit = implicit); numbers in `analyses.md` (entries `harmonic`,
-  `random_vibration`, `response_spectrum`, `transient`, `explicit_dynamics`).
+  rest, step load settles to the static force, explicit = implicit); numbers in
+  [analyses: dynamics](analyses_dynamics.md).
 - `tests/test_fe_bolt_eigen.py::test_the_response_analyses_and_the_time_integrations_take_the_bolts`: the five types
   build the constraint arrays; `fatigue` refuses.
 - FEA Studio measurements of the same model against CalculiX (U1 beam, on the same mesh): axial force to 0.0011 %,
@@ -505,7 +505,7 @@ check.
   other, and the strips carry all of the compression. `root_contact` false keeps this behaviour also in
   `nonlinear_static`.
 - The connection `contact` with `parts` (A, B) opens a contact face with the same node copy, for the elements of part B
-  ([analyses: nonlinear_static](analyses.md#nonlinear_static)). A weld and a contact on the same part pair are refused.
+  ([analyses: nonlinear_static](analyses_nonlinear.md#nonlinear_static)). A weld and a contact on the same part pair are refused.
 - A weld line lies on the edge of the contact face. Give it as a polyline (`lines`), or as the common edge of two face
   selections (`edges`, for example the side face of the web and the top face of the flange).
 - Weld cell: each node of the contact goes to the nearest weld line of all the welds of the same part pair. When two
@@ -628,7 +628,7 @@ check.
    element of B: slave = the face of A, master = the face of B. They go to `Context.contacts` with `weld_root`
    (parts) and `welds`; a second weld of the same pair only adds its name. `discrete.builder._add_contacts` writes the arrays
    `ct{i}_s`, `ct{i}_m`, `ct{i}_n` as for every pair, and the CalculiX deck writes the pair
-   ([analyses: nonlinear_static](analyses.md#nonlinear_static)). The result: the contact fields (pressure, opening,
+   ([analyses: nonlinear_static](analyses_nonlinear.md#nonlinear_static)). The result: the contact fields (pressure, opening,
    slip, status) at the copied root nodes, the pair force in `info["contacts"]` and `info["weld_root_contact"]`
    (pair name: parts and welds). `assess_welds` assesses static analyses only; its `limitation` says that a linear
    analysis has no root contact.

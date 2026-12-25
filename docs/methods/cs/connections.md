@@ -116,7 +116,7 @@ a ohybový moment dříku. Sevřené díly dostanou předpětí jako zatížení
     ploch). Analýza bez vlastních podpor převezme podpory své báze a její spoje, když nemá vlastní. Statická korekce
     a modální napětí používají stejnou redukovanou soustavu. Síly šroubu z tvarů a z korekce jsou B = T_b K_b u_e
     (8 složek: N, Vy, Vz, T, My a Mz u hlavy a u matice). Statický stav: vazba `base_state` -> statická analýza
-    (stav předpětí + nastavení `base_case`), jinak F_V. Viz hesla v `analyses.md`.
+    (stav předpětí + nastavení `base_case`), jinak F_V. Viz [analýzy: kmitání](analyses_dynamics.md).
     `transient`, `explicit_dynamics`: stejný prostor; počáteční stav u_0 = statický stav předpětí
     (`_dynamics.bolt_start`), zatížení předpětím zůstává v každém stavu. `explicit_dynamics`: soustředěná hmota je
     blokově diagonální, jeden blok 12 x 12 na šroub (jeho dvě tuhé plochy a hmota nosníku), invertovaný přesně;
@@ -187,8 +187,8 @@ a ohybový moment dříku. Sevřené díly dostanou předpětí jako zatížení
 - `tests/test_fe_bolt_eigen.py::test_model_check_passes_on_the_bolted_assembly`: viz `model_check`.
 - `tests/test_fe_bolt_dynamics.py`: analýzy odezvy a časové integrace se šroubem (modálně = přímo, kvazistatická mez =
   statická síla šroubu, PSD náhodného kmitání = harmonický přenos, SRS = ruční kombinace, jen předpětí = klid,
-  skokové zatížení se ustálí na statické síle, explicitně = implicitně); čísla v `analyses.md` (hesla `harmonic`,
-  `random_vibration`, `response_spectrum`, `transient`, `explicit_dynamics`).
+  skokové zatížení se ustálí na statické síle, explicitně = implicitně); čísla uvádějí
+  [analýzy: kmitání](analyses_dynamics.md).
 - `tests/test_fe_bolt_eigen.py::test_the_response_analyses_and_the_time_integrations_take_the_bolts`: pět typů sestaví
   pole vazeb; `fatigue` odmítne.
 - Měření FEA Studia na stejném modelu proti CalculiXu (nosník U1, stejná síť): osová síla do 0,0011 %,
@@ -491,7 +491,7 @@ a nemá vlastní síť. Příkaz relace `assess_welds(analysis, cases, pairs)` p
   modal, fatigue, ...) kontakt nemají: tam stěny otevřeného kořene mohou projít jedna druhou a celý tlak nesou pásy.
   `root_contact` false ponechá toto chování i v `nonlinear_static`.
 - Spojení `contact` s `parts` (A, B) otevře plochu styku stejnou kopií uzlů, pro prvky dílu B
-  ([analýzy: nonlinear_static](analyses.md#nonlinear_static)). Svar a kontakt na stejné dvojici dílů jsou odmítnuty.
+  ([analýzy: nonlinear_static](analyses_nonlinear.md#nonlinear_static)). Svar a kontakt na stejné dvojici dílů jsou odmítnuty.
 - Čára svaru leží na okraji styčné plochy. Zadá se jako lomená čára (`lines`), nebo jako společná hrana dvou výběrů
   ploch (`edges`, například boční plocha stojiny a horní plocha pásnice).
 - Buňka svaru: každý uzel styku patří k nejbližší čáře svaru ze všech svarů téže dvojice dílů. Když jsou dvě čáry
@@ -600,7 +600,7 @@ a nemá vlastní síť. Příkaz relace `assess_welds(analysis, cases, pairs)` p
    `split_pieces`) vezme stěny prvků A s kopírovaným rohovým uzlem, jejichž původní uzly tvoří stěnu prvku B: slave =
    stěna A, master = stěna B. Jdou do `Context.contacts` s `weld_root` (díly) a `welds`; další svar téže dvojice jen
    přidá své jméno. `discrete.builder._add_contacts` zapíše pole `ct{i}_s`, `ct{i}_m`, `ct{i}_n` jako pro každý pár a vstup
-   CalculiX zapíše pár ([analýzy: nonlinear_static](analyses.md#nonlinear_static)). Výsledek: kontaktní pole (tlak,
+   CalculiX zapíše pár ([analýzy: nonlinear_static](analyses_nonlinear.md#nonlinear_static)). Výsledek: kontaktní pole (tlak,
    otevření, prokluz, stav) v kopiích uzlů kořene, síla páru v `info["contacts"]` a `info["weld_root_contact"]` (jméno
    páru: díly a svary). `assess_welds` posuzuje jen statické analýzy; jeho `limitation` uvádí, že lineární analýza
    kontakt v kořeni nemá.

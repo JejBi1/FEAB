@@ -615,7 +615,7 @@ one set of face data serves both. A secant film eps sigma (T^2 + T_a^2)(T + T_a)
 - The emissivity is grey and diffuse, one value per condition; eps = 0 removes the condition.
 - The ambient is a large sink that the face sees completely (view factor 1). Radiation between faces of the model
   (view factors) is the condition `cavity_radiation` (see below).
-- The analyses iterate: [analyses: heat](analyses.md#heat), [analyses: transient_heat](analyses.md#transient_heat).
+- The analyses iterate: [analyses: heat](analyses_statics.md#heat), [analyses: transient_heat](analyses_statics.md#transient_heat).
 
 ### Checks
 - Emissivity outside 0..1 or an ambient below absolute zero: refused. A face point at or below 0 K stops the Newton step.
@@ -696,7 +696,7 @@ also radiates to space at a given sink temperature (default -270.15 degC = 3 K).
 - Tangent: d q / d T = Q D (D = 4 sigma T^3 weights) couples all nodes of the enclosure, so it is dense. The factored matrix
   gets only the local part (the diagonal of Q on each face, inside the sparse pattern). The Newton correction comes from
   GMRES (SciPy [5], relative tolerance 1e-12, restart 40, at most 5 restarts) on the full tangent, with the factored sparse
-  matrix as the preconditioner. Newton and its convergence test are those of [analyses: heat](analyses.md#heat).
+  matrix as the preconditioner. Newton and its convergence test are those of [analyses: heat](analyses_statics.md#heat).
 - Explicit transient: the critical step uses the Gershgorin bound of the cavity tangent (|W|^T |Q| d).
 - Memory: the dense steps are done in place. The heat analyses keep only Q (8 np^2 bytes; 4000 patches: 0.13 GB); F is
   released after Q is formed (`keep_factors=False`). The peak of the build is in the LU solve of the radiosity system: F, the
@@ -972,7 +972,7 @@ Every static and steady heat result is checked against its loads. A result that 
 - Heat (`heat.heat_flows`): R = K T + H T - F - f_r(T) at the nodes (f_r = radiation); the imbalance of the free nodes is
   sum |R_free| / (sum |loads| + sum |R_fixed| + sum |film heats| + sum |radiation heats| + floor). Limit `BALANCE_TOL` = 1e-6.
   floor = 2e-6 sum|K| max|T| judges a body without heat flow by round-off.
-- Frames: the global force and moment balance with the exactly integrated loads (see [analyses: frame_static](analyses.md#frame_static)).
+- Frames: the global force and moment balance with the exactly integrated loads (see [analyses: frame_static](analyses_frames.md#frame_static)).
 
 ### Why this option
 The check finds wrong inputs and solver failures that give a plausible but wrong field.

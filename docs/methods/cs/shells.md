@@ -512,8 +512,8 @@ bimetalový pás, plášť na tělese.
 `shell_modal` vlastního řešiče.
 
 ### Metoda
-Rovnice jsou stejné jako v [analýzy: harmonic](analyses.md#harmonic), [random_vibration](analyses.md#random_vibration)
-a [response_spectrum](analyses.md#response_spectrum), se 6 stupni volnosti v uzlu: K a M z `mixed_model_own` (soustředěná
+Rovnice jsou stejné jako v [analýzy: harmonic](analyses_dynamics.md#harmonic), [random_vibration](analyses_dynamics.md#random_vibration)
+a [response_spectrum](analyses_dynamics.md#response_spectrum), se 6 stupni volnosti v uzlu: K a M z `mixed_model_own` (soustředěná
 hmotnost skořepin), tvary kmitu s natočeními a statická korekce oříznutých tvarů. Napětí se počítá na horním a dolním
 povrchu; výsledek si v každém uzlu nechá větší von Mises z obou (náhodné kmitání: povrch s větší RMS, se všemi jeho
 spektrálními momenty).
@@ -539,7 +539,7 @@ uzlů, proto nemohou být bází.
 kvádru s tuhým spojem a šikmou podporou, modální = přímá metoda do 1 %.
 
 ### Zdroje
-Viz [analýzy: harmonic](analyses.md#harmonic).
+Viz [analýzy: harmonic](analyses_dynamics.md#harmonic).
 
 ## mixed_model_own
 

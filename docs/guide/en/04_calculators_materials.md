@@ -49,7 +49,7 @@ The table has the groups and the names of the ribbon.
 
 - ¹ Optional module `feab-machine`; methods in [its document](../../../modules/feab-machine/docs/en.md).
 - ² Optional module `feab-fatigue`; methods in [its document](../../../modules/feab-fatigue/docs/en.md).
-- Methods and standards of the others: [docs/methods/en/analytic.md](../../methods/en/analytic.md).
+- Methods and standards of the others: [sections, beams, columns](../../methods/en/analytic_members.md) and [bolts, welds, plates](../../methods/en/analytic_joints.md).
 
 ### Procedure
 

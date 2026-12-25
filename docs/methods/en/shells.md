@@ -526,8 +526,8 @@ bimetal strip of Timoshenko, a skin on a solid.
 `shell_modal` analysis of the own solver.
 
 ### Method
-The equations are those of [analyses: harmonic](analyses.md#harmonic), [random_vibration](analyses.md#random_vibration) and
-[response_spectrum](analyses.md#response_spectrum), with 6 DOFs per node: K and M of `mixed_model_own` (lumped shell mass),
+The equations are those of [analyses: harmonic](analyses_dynamics.md#harmonic), [random_vibration](analyses_dynamics.md#random_vibration) and
+[response_spectrum](analyses_dynamics.md#response_spectrum), with 6 DOFs per node: K and M of `mixed_model_own` (lumped shell mass),
 the mode shapes with their rotations and the static correction of the truncated modes. The stresses are made at the top and
 the bottom surface; the result keeps the larger von Mises value of the two at every node (random: the surface with the
 larger RMS, with all its spectral moments).
@@ -553,7 +553,7 @@ have no rotations of the nodes, so they cannot be the basis.
 with a rigid joint and an inclined support, modal = direct within 1 %.
 
 ### Sources
-See [analyses: harmonic](analyses.md#harmonic).
+See [analyses: harmonic](analyses_dynamics.md#harmonic).
 
 ## mixed_model_own
 

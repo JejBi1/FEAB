@@ -262,7 +262,7 @@ Reziduum každé dvojice (viz `arpack`).
 ## calculix
 
 ### Účel
-CalculiX je řešič nelineárních analýz: `nonlinear_static` ([analýzy: nonlinear_static](analyses.md#nonlinear_static):
+CalculiX je řešič nelineárních analýz: `nonlinear_static` ([analýzy: nonlinear_static](analyses_nonlinear.md#nonlinear_static):
 plasticita, NLGEOM, kroky zatížení, kontakt) a `nonlinear_dynamic` a pro sítě hex20. Skořepiny a 2D řezy ho používají
 s nastavením `solver` calculix.
 Je také nezávislou křížovou kontrolou vlastních lineárních statických a modálních řešení:

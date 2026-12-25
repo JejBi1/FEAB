@@ -15,7 +15,7 @@ Vyberete ji v poli **Typ** ve formuláři **Analýza**. Nastavení změníte po 
 | napětí a průhyb při stálém zatížení | Statika | `static` | [kapitola 2](02_first_analysis.md) |
 | teploty, ustálené nebo v čase | Vedení tepla, Přechodné vedení tepla | `heat`, `transient_heat` | [Teplotní napětí](#teplotní-napětí-teplo--statika) |
 | vlastní frekvence a tvary | Vlastní kmitání | `modal` | [Modální analýza](#modální-analýza) |
-| zda je model v pořádku: hmotnost, volné pohyby, energie, 1 g | Kontrola modelu | `model_check` | [teorie](../../methods/cs/analyses.md#model_check) |
+| zda je model v pořádku: hmotnost, volné pohyby, energie, 1 g | Kontrola modelu | `model_check` | [teorie](../../methods/cs/analyses_dynamics.md#model_check) |
 | odezvu na sinus | Harmonická odezva | `harmonic` | [Odezvy](#odezvy-harmonická-náhodné-kmitání-ráz) |
 | odezvu na náhodné kmitání | Náhodné kmitání | `random_vibration` | [Odezvy](#odezvy-harmonická-náhodné-kmitání-ráz) |
 | odezvu na rázové spektrum | Spektrum odezvy | `response_spectrum` | [Odezvy](#odezvy-harmonická-náhodné-kmitání-ráz) |
