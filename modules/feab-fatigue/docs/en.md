@@ -125,8 +125,9 @@ S-N curve of the material:
   and the estimate take Rm at the node temperature of the hottest static case. A given curve does not change (a warning).
 
 Load history:
-- Time points: the table points and, for a sine, 24 points per cycle plus the exact peaks. `refine` > 1 adds points inside every
-  interval: the equivalent of a non-proportional path can have a reversal between two points.
+- Time points: the table points and, for a sine, 24 points per cycle plus the exact peaks. A sine longer than 83 333 cycles is
+  refused: use fewer cycles and more repetitions (`blocks`).
+- `refine` > 1 adds points inside every interval: the equivalent of a non-proportional path can have a reversal between two points.
 - Channels of one static case (proportional): eq(f S) = f eq(S), so f(t) is counted once and scaled per node. Channels of more
   cases: the equivalent history is counted at every node.
 - Safety: bisection to a relative 1e-12; above 1e6: infinite.
@@ -515,6 +516,9 @@ Material: the axial fields (or `en_estimate`) of [fatigue_strain_life](#fatigue_
 | `en_k_fs` | k of Fatemi-Socie | 1.0, assumed (a warning) |
 | `en_sigma_y` | sigma_y | Re; without Re the cyclic 0.2 % proof stress K' 0.002^n' |
 | `en_bm_s` | S of Brown-Miller | default 0.5 |
+
+For a temperature-dependent material the estimates and sigma_y = Re are those of the node temperature, as the axial ones; given
+values do not change.
 
 - Plane search: that of [fatigue_critical_plane](#fatigue_critical_plane) on the strain. Start planes: also the six planes of the
   largest shear at the time of the largest strain norm. Score of a plane: the largest shear strain amplitude over the directions.

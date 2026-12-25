@@ -10,7 +10,7 @@ Link role `source`:
   steels, see `_sn`); Miner damage per block; life in blocks = 1 / D; safety = the multiple of the stress at which
   `blocks` repetitions give D = 1 (bisection).
 - a `random_vibration` analysis = spectral fatigue: from the spectral moments m0, m1, m2, m4 of the equivalent von Mises
-  stress process (Preumont and Pieffort) the damage over the exposure time `exposure_s` by Dirlik (1985) and, as a
+  stress process (Preumont and Piefort) the damage over the exposure time `exposure_s` by Dirlik (1985) and, as a
   comparison, by the narrow-band (Rayleigh) formula of Bendat (1964); life in seconds; safety on the stress. No mean
   stress (the process has zero mean).
 
@@ -46,6 +46,7 @@ import time
 import numpy as np
 
 from feab_fatigue import sn as _sn
+from feab_fatigue.load_history import SINE_SAMPLES
 from feab.discrete import DiscreteModel
 from feab.post import FatigueResults
 
@@ -103,7 +104,6 @@ SETTINGS_HELP = {
 SETTINGS_UNITS = {"exposure_s": "s"}
 Results = FatigueResults
 STRAIN_CRITERIA = ("fatemi_socie", "brown_miller")   # strain-based critical-plane criteria (life_model strain_life)
-SINE_SAMPLES = 24               # points per cycle of a sine channel (plus its exact peaks)
 
 
 class FatigueError(ValueError):
@@ -214,7 +214,7 @@ def _split_sides(dm: DiscreteModel, node: np.ndarray, mat: np.ndarray) -> tuple[
     return pair[order], row[order]
 
 
-def _sign_warning(F, S, eq, cname: str) -> str | None:
+def _sign_warning(F, S, eq, cname: str, strain: bool = False) -> str | None:
     """A combined history whose signed equivalent stress loses a part of its range (a shear reversal under several cases)."""
     from feab_fatigue import rainflow as rf
     own, full = np.zeros(len(S)), np.zeros(len(S))
@@ -225,7 +225,7 @@ def _sign_warning(F, S, eq, cname: str) -> str | None:
     i = int(np.argmax(np.where(bad, full - own, -1.0)))
     return (f"case {cname!r}: at {int(bad.sum())} node(s) the signed equivalent stress does not follow a shear reversal of the "
             f"combined load cases: amplitude {own[i]:.4g} MPa in place of {full[i]:.4g} MPa. The damage there is too low (NOT "
-            "conservative): use equivalent critical_plane (findley)")
+            "conservative): use equivalent critical_plane (" + ("fatemi_socie or brown_miller" if strain else "findley") + ")")
 
 
 def _pairs(dm: DiscreteModel, marin: float, need_sn: bool = True):
@@ -363,7 +363,7 @@ def _history(dm, s, node, row, mat, sn, names, info) -> FatigueResults:
     if strain:
         extra.update(_en_setup(dm, s, mat, names, info, node))
     if cp and strain:
-        extra.update(_ecp_setup(dm, s, mat, names, info))
+        extra.update(_ecp_setup(dm, s, mat, names, info, node))
     S = dm.arrays["src_S"]
     used = dm.info["fatigue"]["source_cases"]
     nn, npair = len(dm.nodes), len(node)
@@ -391,7 +391,7 @@ def _history(dm, s, node, row, mat, sn, names, info) -> FatigueResults:
                 rf.proportional_nodes(np.ascontiguousarray(F[:, 0]), np.ascontiguousarray(Sc[:, :, 0]), *args)
             else:
                 rf.history_nodes(F, Sc, *args)
-        if not cp and len(cases) > 1 and (w := _sign_warning(F, Sc, eq, cname)):
+        if not cp and len(cases) > 1 and (w := _sign_warning(F, Sc, eq, cname, strain)):
             info["warnings"].append(w)
         with np.errstate(divide="ignore"):
             life = np.where(D > 0, 1.0 / np.where(D > 0, D, 1.0), np.inf)
@@ -465,6 +465,18 @@ def _cp_run(F, Sc, node, x, mean, sn, blocks, closed, D, sf, amp) -> np.ndarray:
         *(c(sn[f]) for f in ("SD", "ND", "k", "k2", "Rm")), blocks, closed, x["directions"], *o))
 
 
+def _at_node_temperatures(dm, data: dict, sel: np.ndarray, node, props: tuple[str, ...]) -> list[tuple[dict, np.ndarray]]:
+    """[(the material data with `props` at a temperature, its pairs)] over the node temperatures of the pairs `sel` of one
+    material; empty without node temperatures or a temperature table."""
+    from feab.kernel import temperature as kt
+    T, tab = dm.arrays.get("src_T"), data.get("temperature_table") or []
+    if T is None or not (tab and len(sel)):
+        return []
+    Tp = T[node[sel]]
+    return [({**data, **{p: float(kt.property_at(tab, p, float(data.get(p, 0.0) or 0.0), t)) for p in props}}, sel[Tp == t])
+            for t in np.unique(Tp)]
+
+
 def _en_setup(dm, s, mat, names, info, node) -> dict:
     from feab_fatigue import en as _en
     from feab_fatigue import strain_life as enk
@@ -478,20 +490,16 @@ def _en_setup(dm, s, mat, names, info, node) -> dict:
         info["warnings"].append("strain-life parameters are an ESTIMATE by the uniform material law (Baeumel and Seeger); "
                                 "give measured parameters of the material for a design value")
     out = {f: np.array([getattr(par[m], f) for m in mat], float) for f in ("E", "K", "n", "sigma_f", "b", "eps_f", "c")}
-    T = dm.arrays.get("src_T")
     for m, nm in enumerate(names):                  # temperature-dependent materials: the estimate from Rm(T), E(T) per pair
-        tab = data[nm].get("temperature_table") or []
-        sel = np.nonzero(mat == m)[0]
-        if not (tab and len(sel)) or T is None or "ESTIMATE" not in par[m].source:
+        if "ESTIMATE" not in par[m].source:
             continue
-        from feab.kernel import temperature as kt
-        Tp = T[node[sel]]
-        for t in np.unique(Tp):
-            at = {**data[nm], **{p: float(kt.property_at(tab, p, float(data[nm].get(p, 0.0) or 0.0), t)) for p in ("E", "Rm")}}
+        at_T = _at_node_temperatures(dm, data[nm], np.nonzero(mat == m)[0], node, ("E", "Rm"))
+        for at, sel in at_T:
             q = _en.en_of(at, str(s["en_estimate"]))
             for f in ("E", "K", "n", "sigma_f", "b", "eps_f", "c"):
-                out[f][sel[Tp == t]] = getattr(q, f)
-        info["warnings"].append(f"material {nm!r}: the strain-life estimate from Rm(T), E(T) at the node temperatures")
+                out[f][sel] = getattr(q, f)
+        if at_T:
+            info["warnings"].append(f"material {nm!r}: the strain-life estimate from Rm(T), E(T) at the node temperatures")
     out["notch"] = {"none": enk.NOTCH_NONE, "neuber": enk.NOTCH_NEUBER, "glinka": enk.NOTCH_GLINKA}[s["notch"]]
     out["mean"] = {"none": enk.EN_NONE, "morrow": enk.EN_MORROW, "swt": enk.EN_SWT}[s["en_mean_stress"]]
     out["memory"] = bool(float(s["sequence_memory"]))
@@ -505,8 +513,9 @@ def _en_run(F, Sc, node, eq, x, blocks, closed, D, sf, amp) -> None:
         closed, x["memory"], *o))
 
 
-def _ecp_setup(dm, s, mat, names, info) -> dict:
-    """Material arrays of the strain-based critical-plane criteria (after _cp_setup and _en_setup)."""
+def _ecp_setup(dm, s, mat, names, info, node) -> dict:
+    """Material arrays of the strain-based critical-plane criteria (after _cp_setup and _en_setup). With a temperature table
+    the parameters that come from the axial estimate or from Re are those of the node temperature, as the axial ones."""
     from feab_fatigue import en as _en
     data = dm.info["material_data"]
     en = info["en_parameters"]
@@ -524,6 +533,12 @@ def _ecp_setup(dm, s, mat, names, info) -> dict:
         info["warnings"].append("Fatemi-Socie: k = 1.0 assumed (en_k_fs not given)")
     out = {f: np.array([getattr(mp[m], f) for m in mat], float)
            for f in ("nu", "tau_f", "b0", "gamma_f", "c0", "k_fs", "sigma_y", "S")}
+    for m, nm in enumerate(names):
+        for at, sel in _at_node_temperatures(dm, data[nm], np.nonzero(mat == m)[0], node, ("E", "Rm", "Re")):
+            axial = (_en.en_of(at, str(s["en_estimate"])) if "ESTIMATE" in en[nm]["source"] else _en.ENParameters(**en[nm]))
+            q = _en.multiaxial_of(at, axial)
+            for f in ("tau_f", "b0", "gamma_f", "c0", "sigma_y"):
+                out[f][sel] = getattr(q, f)
     morrow = s["en_mean_stress"] != "none"
     if not fs and s["en_mean_stress"] == "swt":
         info["warnings"].append("Brown-Miller: SWT is a uniaxial correction; the Morrow term (sigma'_f - 2 sigma_n,m) on "
@@ -599,7 +614,7 @@ def _spectral(dm, s, node, mat, sn, names, info) -> FatigueResults:
                                     "amplitudes above 3 sigma: a test input clipped at 3 sigma would give less damage")
         checks[cname] = chk
     info.update({"method": {"spectral": method, "comparison": "narrow_band" if method == "dirlik" else "dirlik",
-                            "process": "equivalent von Mises stress (Preumont and Pieffort)", "exposure_s": T,
+                            "process": "equivalent von Mises stress (Preumont and Piefort)", "exposure_s": T,
                             "marin": float(s["marin"])},
                  "three_sigma": checks, "worst_nodes": worst,
                  "total_damage_max": float(total.max()) if len(cases) > 1 else None})

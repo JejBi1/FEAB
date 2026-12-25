@@ -167,7 +167,7 @@ def crack_assessment(self: Session, analysis: str, start: list[float], end: list
     return {"analysis": analysis, "case": case, "case_min": case_min, "part": pname, "geometry": geometry, "crack": crack,
             "a_mm": a, "c_mm": c, "thickness_mm": t, "width_mm": W, "source": sol.source, "points": list(sol.points),
             "flaw": {k: v for k, v in vars(flaw).items() if k not in ("crack", "t", "W")},
-            "notes": ["edge crack: reference stress with the section free to bend (the default; it was restrained before), "
+            "notes": ["edge crack: reference stress with the section free to bend (the default), "
                       "bending_restrained=true gives the BS 7910 Annex P value"] if crack == "edge" and not bending_restrained else [], "normal": n.tolist(), "sigma_m": sm, "sigma_b": sb,
             "delta_sigma_m": dsm, "delta_sigma_b": dsb, "K_mat": K_mat, "Re": Re, "Rm": Rm, **r,
             "critical": None if s_crit is None else {"a_mm": s_crit * a, "c_mm": s_crit * c},

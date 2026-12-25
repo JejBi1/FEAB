@@ -11,6 +11,8 @@ from feab.discrete import Context
 from feab.model.schema import Feature, SchemaError, dump, feature, field
 
 SHAPES = ("table", "sine")
+SINE_SAMPLES = 24               # points per cycle of a sine channel (plus its exact peaks)
+MAX_SINE_POINTS = 2_000_000     # points of one sine channel
 
 
 @feature("load_history", "load", "Load history (fatigue channel)")
@@ -42,8 +44,8 @@ class LoadHistory(Feature):
                 raise SchemaError("load_history: points belong to the shape 'table'")
             if not (self.duration > 0 and self.cycles > 0):
                 raise SchemaError("load_history: a sine needs a positive duration and number of cycles")
-            if self.cycles * 24 > 2e6:
-                raise SchemaError("load_history: more than 1e5 sine cycles in one block; use fewer cycles and the "
+            if self.cycles * SINE_SAMPLES > MAX_SINE_POINTS:
+                raise SchemaError(f"load_history: more than {MAX_SINE_POINTS // SINE_SAMPLES} sine cycles in one block; use fewer cycles and the "
                                   "setting blocks for the repetition")
 
     def discretize(self, ctx: Context) -> None:

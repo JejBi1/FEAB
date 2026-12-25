@@ -125,8 +125,9 @@ Wöhlerova křivka materiálu:
   odhad berou Rm při teplotě uzlu v nejteplejším statickém stavu. Zadaná křivka se nemění (varování).
 
 Průběh zatížení:
-- Časové body: body tabulky a u sinu 24 bodů na cyklus plus přesné vrcholy. `refine` > 1 přidá body do každého intervalu:
-  ekvivalent neproporcionální dráhy může mít bod obratu mezi dvěma body.
+- Časové body: body tabulky a u sinu 24 bodů na cyklus plus přesné vrcholy. Sinus delší než 83 333 cyklů se odmítne: zadejte
+  méně cyklů a více opakování (`blocks`).
+- `refine` > 1 přidá body do každého intervalu: ekvivalent neproporcionální dráhy může mít bod obratu mezi dvěma body.
 - Kanály jednoho statického stavu (proporcionální zatížení): eq(f S) = f eq(S), takže se f(t) spočítá jednou a v uzlu se jen
   přenásobí. Kanály více stavů: průběh ekvivalentu se počítá v každém uzlu.
 - Bezpečnost: půlení intervalu na relativních 1e-12; nad 1e6: nekonečno.
@@ -513,6 +514,9 @@ Materiál: osová pole (nebo `en_estimate`) z [fatigue_strain_life](#fatigue_str
 | `en_k_fs` | k ve Fatemi-Socie | 1.0, předpoklad (varování) |
 | `en_sigma_y` | sigma_y | Re; bez Re cyklická smluvní mez kluzu 0.2 % K' 0.002^n' |
 | `en_bm_s` | S v Brown-Millerovi | výchozí 0.5 |
+
+U materiálu závislého na teplotě platí odhady i sigma_y = Re pro teplotu uzlu, stejně jako osové parametry; zadané hodnoty se
+nemění.
 
 - Hledání roviny: stejné jako ve [fatigue_critical_plane](#fatigue_critical_plane), na deformaci. Výchozí roviny navíc: šest rovin
   největšího smyku v čase největší normy deformace. Hodnocení roviny: největší amplituda smykové deformace přes směry.
