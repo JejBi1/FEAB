@@ -695,7 +695,7 @@ class MainWindow(QMainWindow):
 
     def _on_schematic_link(self, source: str, target: str, role: str) -> None:
         if self._run_cmd(lambda: self.session.run("link_analysis", analysis=target, role=role, source=source),
-                         i18n.tr("Linked {src} -> {dst} ({role})", src=source, dst=target, role=role)):
+                         i18n.tr("Linked {src} -> {dst} ({role})", src=source, dst=target, role=i18n.role_title(role))):
             self.refresh_all()
 
     def _on_schematic_duplicate(self, name: str) -> None:
@@ -1151,7 +1151,7 @@ class MainWindow(QMainWindow):
             self.menu_recent.addAction(none)
         else:
             self.menu_recent.addSeparator()
-            clear = QAction("Clear list", self)
+            clear = QAction(i18n.tr("Clear list"), self)
             clear.triggered.connect(lambda: (self.recent.clear(), self._rebuild_recent_menu()))
             self.menu_recent.addAction(clear)
 

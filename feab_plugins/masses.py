@@ -63,7 +63,8 @@ class PointMass(Feature):
     point: Vec3 | None = field(None, unit="mm", help="Centre of gravity (none = the area centroid of the faces)")
     inertia: tuple[float, float, float, float, float, float] = field(
         (0.0, 0.0, 0.0, 0.0, 0.0, 0.0), unit="t mm^2", help="Ixx Iyy Izz Ixy Iyz Ixz about the centre of gravity")
-    behavior: str = field("rigid", choices=BEHAVIORS, help="rigid (RBE2) | deformable (RBE3)")
+    behavior: str = field("rigid", choices=BEHAVIORS, help="rigid: the faces keep their shape (RBE2). deformable: the mass is "
+                                                             "spread over the faces and does not stiffen them (RBE3).")
 
     def validate(self) -> None:
         if not self.mass > 0:

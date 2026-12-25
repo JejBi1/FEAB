@@ -299,8 +299,8 @@ class NaturalFrequencyCalc(NeedsFields):
         if self.left == "free" and self.right in ("free", "guided") or self.left == "guided" and self.right in ("free", "guided") \
                 or self.left == "pinned" and self.right == "free":
             warns.append("the system has rigid-body modes (frequency 0); only the elastic modes are listed")
-        method = ["Euler-Bernoulli beam: w = A cos + B sin + C e^-lam xi + D e^-lam(1-xi); det of the 4 x 4 boundary matrix = 0",
-                  "f_i = lam_i^2 / (2 pi L^2) sqrt(E I / m); tip mass EI w''' = -M omega^2 w, tip inertia EI w'' = J omega^2 w'",
+        method = ["Euler-Bernoulli beam: w = A cos + B sin + C e^-lambda xi + D e^-lambda (1 - xi); det of the 4 x 4 boundary matrix = 0",
+                  "f_i = lambda_i^2 / (2 pi L^2) sqrt(E I / m); tip mass EI w''' = -M omega^2 w, tip inertia EI w'' = J omega^2 w'",
                   "effective mass (base translation normal to the axis) = (int m w dx + M w(L))^2 / generalised mass"]
         return res, method, {"theory": "Euler-Bernoulli beam, uniform, no shear deformation, no rotary inertia of the beam"}, warns, items
 

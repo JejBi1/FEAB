@@ -16,7 +16,9 @@ from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QLabel, QPlainTextEdit, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
-from feab.ui.i18n import tr
+from feab.ui.i18n import enum_title, tr
+from feab.ui.result_names import case_text, quantity_text
+from feab.ui.richtext import RichHeader
 
 _RED, _AMBER, _GREEN = QColor(200, 60, 50), QColor(205, 150, 30), QColor(60, 150, 80)
 PATH_HEADERS = {"arc": ["State", "Load factor", "Max |u| [mm]", "Negative pivots", "Limit point"],
@@ -40,6 +42,7 @@ def fmt(x, digits: int = 5) -> str:
 
 def _table(headers: list[str]) -> QTableWidget:
     t = QTableWidget(0, len(headers))
+    t.setHorizontalHeader(RichHeader(t))                          # "Re [MPa]" with a subscript
     t.setHorizontalHeaderLabels([tr(h) for h in headers])
     t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -63,12 +66,24 @@ def _item(text: str, *, right: bool = False, color: QColor | None = None, tip: s
 
 
 def _fill(table: QTableWidget, rows: list[list]) -> None:
-    """rows of cells: str, or (str, QColor) for a coloured cell; numeric-looking cells are right aligned."""
+    """rows of cells: str, (str, QColor) for a coloured cell, or a ready item; numeric-looking cells are right aligned."""
     table.setRowCount(len(rows))
     for r, row in enumerate(rows):
         for c, cell in enumerate(row):
             text, color = cell if isinstance(cell, tuple) else (cell, None)
-            table.setItem(r, c, _item(text, right=c > 0 and text[:1] in "-0123456789", color=color))
+            table.setItem(r, c, cell if isinstance(cell, QTableWidgetItem) else
+                          _item(text, right=c > 0 and text[:1] in "-0123456789", color=color))
+
+
+def _coded(code: str, name_of) -> QTableWidgetItem:
+    """A cell with the name of a field or a case; the code stays in it (`_code`)."""
+    it = _item(name_of(code))
+    it.setData(Qt.ItemDataRole.UserRole, code)
+    return it
+
+
+def _code(item: QTableWidgetItem) -> str:
+    return item.data(Qt.ItemDataRole.UserRole) or item.text()
 
 
 class ResultsPanel(QWidget):
@@ -160,24 +175,25 @@ class ResultsPanel(QWidget):
         self._overview = ov
         self._cases = list(ov.get("cases", []))
         has_t = bool(ov.get("times"))
-        _fill(self.tbl_extremes, [[r["case"], f'{r["field"]}', fmt(r["min"]), fmt(r["max"]), str(r["max_node"]),
-                                   fmt(r.get("max_time_s")) if has_t else "-"] for r in ov.get("extremes", [])])
+        _fill(self.tbl_extremes, [[_coded(r["case"], case_text), _coded(r["field"], quantity_text), fmt(r["min"]), fmt(r["max"]),
+                                   str(r["max_node"]), fmt(r.get("max_time_s")) if has_t else "-"] for r in ov.get("extremes", [])])
         self.tabs.setTabVisible(self._tabs["extremes"], bool(ov.get("extremes")))
 
         rx = ov.get("reactions", [])
-        _fill(self.tbl_reactions, [[r["case"], r["support"], *[fmt(v) for v in r["values"]], *["-"] * (6 - len(r["values"]))] for r in rx])
+        _fill(self.tbl_reactions, [[_coded(r["case"], case_text), r["support"], *[fmt(v) for v in r["values"]],
+                                    *["-"] * (6 - len(r["values"]))] for r in rx])
         rows = []
         for b in ov.get("balance", []):
             ok = b.get("ok")
             tot = b.get("sum") or []
-            rows.append([b["case"], *[fmt(v) for v in tot[:3]], *["-"] * (3 - len(tot[:3])), fmt(b.get("imbalance"), 3),
-                         ("ok" if ok else "CHECK", _GREEN if ok else _RED) if ok is not None else "-"])
+            rows.append([_coded(b["case"], case_text), *[fmt(v) for v in tot[:3]], *["-"] * (3 - len(tot[:3])), fmt(b.get("imbalance"), 3),
+                         (tr("ok") if ok else tr("CHECK"), _GREEN if ok else _RED) if ok is not None else "-"])
         _fill(self.tbl_balance, rows)
         self.tabs.setTabVisible(self._tabs["reactions"], bool(rx or rows))
 
         srows = []
         for r in ov.get("safety", []):
-            srows.append([r["case"], r["part"], r["material"], fmt(r["max_von_mises_MPa"]), fmt(r["Re"] or None),
+            srows.append([_coded(r["case"], case_text), r["part"], r["material"], fmt(r["max_von_mises_MPa"]), fmt(r["Re"] or None),
                           self._safety_cell(r["safety_Re"]), fmt(r["Rm"] or None), self._safety_cell(r["safety_Rm"])])
         _fill(self.tbl_safety, srows)
         self.tabs.setTabVisible(self._tabs["safety"], bool(srows))
@@ -198,10 +214,10 @@ class ResultsPanel(QWidget):
         self.tbl_path.setColumnCount(len(heads))
         self.tbl_path.setHorizontalHeaderLabels([tr(h) for h in heads])
         if arc:
-            prows = [[r["case"], fmt(r["load_factor"]), fmt(r["max_u_mm"]), str(r["negative_pivots"]),
+            prows = [[_coded(r["case"], case_text), fmt(r["load_factor"]), fmt(r["max_u_mm"]), str(r["negative_pivots"]),
                       (tr(r["limit"]), _AMBER) if r.get("limit") else ""] for r in path]
         else:
-            prows = [[r["case"], str(r.get("load_case", "")), fmt(r["load_factor"]), fmt(r["max_u_mm"]),
+            prows = [[_coded(r["case"], case_text), str(r.get("load_case", "")), fmt(r["load_factor"]), fmt(r["max_u_mm"]),
                       *["-" if r.get(k) is None else str(r[k]) for k in ("increments", "iterations")],
                       ("-", None) if r.get("cutbacks") is None else (str(r["cutbacks"]), _AMBER if r["cutbacks"] else None)]
                      for r in path]
@@ -223,7 +239,8 @@ class ResultsPanel(QWidget):
         return fmt(n, 3), (_RED if n < 1.0 else _AMBER if n < SAFETY_WARN else _GREEN)
 
     def _set_status(self, ov: dict, warns: list[str]) -> None:
-        parts = [tr("{analysis}: {kind}, {n} case(s)", analysis=ov.get('analysis', ''), kind=ov.get('kind', ''), n=len(self._cases))]
+        parts = [tr("{analysis}: {kind}, {n} case(s)", analysis=ov.get("analysis", ""), kind=enum_title(ov.get("kind", ""), "result"),
+                    n=len(self._cases))]
         bad = [b["case"] for b in ov.get("balance", []) if b.get("ok") is False]
         if bad:
             parts.append(tr("EQUILIBRIUM CHECK FAILED in {cases}", cases=', '.join(bad)))
@@ -243,7 +260,7 @@ class ResultsPanel(QWidget):
         rows = table.selectionModel().selectedRows()
         if not rows:
             return None
-        name = table.item(rows[0].row(), 0).text()
+        name = _code(table.item(rows[0].row(), 0))
         return self._cases.index(name) if name in self._cases else None
 
     def _emit_case(self, table: QTableWidget) -> None:
@@ -256,7 +273,7 @@ class ResultsPanel(QWidget):
         if not rows:
             return
         self._emit_case(self.tbl_extremes)
-        self.fieldSelected.emit(self.tbl_extremes.item(rows[0].row(), 1).text())
+        self.fieldSelected.emit(_code(self.tbl_extremes.item(rows[0].row(), 1)))
 
     def _on_modes(self) -> None:
         rows = self.tbl_modes.selectionModel().selectedRows()

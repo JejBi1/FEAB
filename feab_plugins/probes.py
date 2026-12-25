@@ -24,9 +24,10 @@ class Probe(Feature):
     name: str = field(help="Name of the probe (unique in the analysis)")
     point: Vec3 | None = field(None, unit="mm", help="Point of the probe (or give a selection)")
     selection: str = field("", help="Selection of faces: the mean over its nodes (or give a point)")
-    quantities: list[str] = field(default_factory=lambda: list(DEFAULT_QUANTITIES),
-                                  help="Any of displacement, acceleration, von_mises, stress")
-    location: str = field("interpolate", choices=LOCATIONS, help="interpolate (shape functions) | node (nearest node)")
+    quantities: list[str] = field(default_factory=lambda: list(DEFAULT_QUANTITIES), choices=QUANTITIES, unique=True,
+                                  help="What is read at the probe; stress = the six stress components.")
+    location: str = field("interpolate", choices=LOCATIONS, help="interpolate: with the shape functions of the element. "
+                                                                   "node: the value of the nearest one")
     tolerance: float = field(0.0, unit="mm", min=0.0, help="How far outside the mesh a point may lie (0 = 5 % of the element size)")
 
     def validate(self) -> None:

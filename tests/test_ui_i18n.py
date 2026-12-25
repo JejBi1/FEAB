@@ -115,7 +115,7 @@ def test_schema_and_form_in_czech():
         assert cz["properties"][p]["description"] == i18n.help_catalog("cs")[sch["properties"][p]["description"]]
         assert cz["properties"][p]["x-description-en"] == sch["properties"][p]["description"]
         form = SchemaForm(sch)
-        assert form.rows[p].label.toolTip().startswith(cz["properties"][p]["description"])
+        assert cz["properties"][p]["description"] in form.rows[p].label.toolTip()
         assert i18n.tr("Mesh all ({n})", n=3) == "Síťovat vše (3)"
     finally:
         i18n.install(app, "en")

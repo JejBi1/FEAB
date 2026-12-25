@@ -8,7 +8,7 @@ from feab.discrete import Context, DiscretizationError
 from feab.model.schema import Feature, SchemaError, Vec3, feature, field
 
 
-@feature("initial_velocity", "load", "Initial velocity (nonlinear_dynamic)")
+@feature("initial_velocity", "load", "Initial velocity (nonlinear dynamics)")
 class InitialVelocity(Feature):
     """Velocity at t = 0 of every node of the listed parts (empty = all parts), or of the nodes of a selection; the
     motion starts from the undeformed state (nonlinear_dynamic: CalculiX *INITIAL CONDITIONS, TYPE=VELOCITY). Supported

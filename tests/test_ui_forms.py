@@ -158,7 +158,7 @@ def test_enum_bool_vector_and_unit_widgets():
     # the unit is shown next to the field
     mat = SchemaForm(describe(Material))
     units = {w.text() for w in mat.findChildren(QLabel)}
-    assert {"MPa", "t/mm^3", "1/K", "W/(m K)", "J/(kg K)"} <= units
+    assert {"MPa", "t/mm³", "1/K", "W/(m K)", "J/(kg K)"} <= units
 
 
 def test_spin_box_shows_and_keeps_numbers_of_any_size():
@@ -204,7 +204,7 @@ def test_mesh_form_tables_for_spheres_face_sizes_and_part_sizes():
         assert isinstance(form.field_editor(name), forms.TableEditor)
         assert isinstance(form.field_editor(name).table, QTableWidget)
     sp = form.field_editor("spheres")
-    assert [c.title for c in sp.cols][:2] == ["center.x", "center.y"] and sp.cols[2].title.startswith("center.z") and sp.table.rowCount() == 1
+    assert [c.title for c in sp.cols][:3] == ["Centre x\n[mm]", "Centre y\n[mm]", "Centre z\n[mm]"] and sp.table.rowCount() == 1
     assert form.values() == {"size": 5.0, "min_size": 0.0, "part_sizes": {"P": 2.0}, "algorithm": 10,
                              "algorithm_2d": 6, "curvature_elements": 0, "high_order_optimize": 0,
                              "second_order_linear": False, "threads": 1, "spheres": [sph],
@@ -213,7 +213,7 @@ def test_mesh_form_tables_for_spheres_face_sizes_and_part_sizes():
     sp.add_row()
     assert sp.table.rowCount() == 2 and form.values()["spheres"][1] == {"center": [0.0, 0.0, 0.0], "radius": 0.0, "size": 1e-06, "transition": 0.0}
     sp.table.item(1, 3).setText("abc")
-    with pytest.raises(ValueError, match="spheres: row 2, radius"):
+    with pytest.raises(ValueError, match="spheres: row 2, Radius"):
         form.values()
     sp.remove_rows()
     assert sp.table.rowCount() == 1 and form.is_valid()

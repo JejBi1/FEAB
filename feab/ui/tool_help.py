@@ -14,6 +14,7 @@ from pathlib import Path
 
 from feab import modules
 from feab.ui import i18n
+from feab.ui.numbers import unit_text
 from feab.ui.tool_schemas import analysis_schema, tool_title
 
 LANGS = ("cs", "en")
@@ -104,7 +105,7 @@ Vyřešenou analýzu se sítí z objemových prvků (tet10).
 ### Postup
 1. **Počáteční bod** a **Koncový bod** v mm. Souřadnice odečtete nástrojem **Sonda** nebo **Měřit** v pohledu.
    Pro linearizaci volte body na obou površích stěny, dráhu kolmo na stěnu.
-2. **Body** = počet bodů na dráze (lichý počet: Simpsonovo pravidlo, 21 až 41 stačí).
+2. **Počet bodů** na dráze (lichý počet: Simpsonovo pravidlo, 21 až 41 stačí).
 3. **Spustit**. Karta **Graf** ukáže průběh polí po délce s [mm].
 
 ### Výsledek
@@ -125,7 +126,7 @@ A solved analysis with a solid (tet10) mesh.
 ### Steps
 1. **Start point** and **End point** in mm. Read the coordinates with **Probe** or **Measure** in the view.
    For linearization, put the points on the two surfaces of the wall, the path normal to the wall.
-2. **Points** = number of points on the path (odd: Simpson rule; 21 to 41 is sufficient).
+2. **Number of points** on the path (odd: Simpson rule; 21 to 41 is sufficient).
 3. **Run**. The tab **Plot** shows the fields along the length s [mm].
 
 ### Result
@@ -785,11 +786,11 @@ def fields_markdown(cmd: str, lang: str = "en") -> str:
     for name, spec in props.items():
         title = i18n.lookup(spec.get("title", name), lang) + (" *" if name in sc.get("required", []) else "")
         desc = i18n.lookup(spec.get("description", ""), lang)
-        if spec.get("enum") and name not in ("analysis", "case", "case_min", "probe", "part", "name"):  # project names: no fixed list
+        if spec.get("enum") and not spec.get("x-names"):                          # names of the project are no fixed list
             labels = spec.get("x-labels") or {}
-            desc += " (" + ", ".join(f"`{v}`" + (f" = {i18n.lookup(labels[v], lang)}" if v in labels else "")
-                                     for v in spec["enum"] if v != "") + ")"
-        unit = spec.get("unit", "")
+            shown = {v: i18n.lookup(labels[v], lang) if v in labels else i18n.enum_title(v, name, lang) for v in spec["enum"] if v != ""}
+            desc += " (" + ", ".join(f"`{v}`" + (f" = {text}" if text != str(v) else "") for v, text in shown.items()) + ")"
+        unit = unit_text(spec.get("unit", ""))
         dv = spec.get("default", "")
         if name in ("analysis", "case", "probe", "part") or (isinstance(dv, str) and len(dv) > 40):
             dv = ""

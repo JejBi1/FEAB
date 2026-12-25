@@ -15,6 +15,7 @@ from feab.analytic.registry import calculator
 from feab.model.schema import SchemaError, field
 
 LOAD_KEYS = ("N", "V_y", "V_z", "M_x", "M_y", "M_z")
+LOAD_UNITS = {"N": "N", "V_*": "N", "M_*": "N mm"}
 
 
 def _fs_call(fn, *a, **k):
@@ -104,7 +105,10 @@ class BoltJointCalc(BoltJointInput):
         v = _fs_call(vdi2230, self)
         res, rows, warns = v["results"], v["rows"], v["warnings"]
         units = {"M_A": "N mm", "M_A_Nm": "N m", "delta_S": "mm/N", "delta_P": "mm/N", "f_Z": "mm", "sigma_*": "MPa",
-                 "tau": "MPa", "p_B": "MPa", "F_*": "N", "dF_Vth": "N (> 0 = loss)", "phi_*": "-", "l_K": "mm", "d_*": "mm"}
+                 "tau": "MPa", "p_B": "MPa", "F_*": "N", "dF_Vth": "N (> 0 = loss)", "phi_*": "-", "l_K": "mm", "d_*": "mm",
+                 "d0": "mm", "A_s": "mm^2", "load_introduction_height": "mm", "delta_S_pieces": "mm/N", "cone": {"D_A_Gr": "mm"},
+                 "phi_deg": "deg",
+                 "stripping": {"A_*": "mm^2", "Rm_*": "MPa", "m": "mm", "m_*": "mm"}}
         method = ["VDI 2230-1:2015: delta_S by pieces, delta_P by the deformation cone (tan phi, D_A,Gr), Phi_n = n Phi_K",
                   "F_M,zul = A0 nu Rp0.2 / sqrt(1 + 3 [3/2 d2/d0 (P/(pi d2) + 1.155 mu_G)]^2); M_A = F_M (0.16 P + 0.58 d2 mu_G"
                   " + mu_K D_Km / 2)", "F_Z = f_Z / (delta_S + delta_P); dF_Vth = (alpha_S dT_S - alpha_P dT_P) l_K / "
@@ -166,7 +170,7 @@ class BoltGroupCalc:
             warns.append("EN 1993-1-8 rows for the most loaded bolt: max |Q| and max F (they may be different bolts)")
         if np.any(g["F"] < 0):
             warns.append("negative axial bolt forces: the plate presses on the joint there (contact is not modelled)")
-        return _finish(res, {"Q*": "N", "F*": "N", "centroid": "mm"},
+        return _finish(res, {"Q*": "N", "F*": "N", "centroid": "mm", "loads_at_centroid": LOAD_UNITS},
                        ["rigid plate: Q_i = V / n + M_x (e_x x r_i) / sum r^2", "F_i = a + b y_i + c z_i from N, M_y, M_z"],
                        {"theory": "elastic, rigid plate, equal bolts; axial forces linear about the bolt centroid without "
                                   "plate contact or prying"}, warns, rows, checks)
@@ -203,7 +207,7 @@ class WeldCalc:
     beta_w: float | None = field(None, min=0.0, help="None = EN 1993-1-8 table 4.1 by fy")
     gamma_M2: float = field(1.25, min=0.0)
     filler: str = field("", help="filler metal name (empty = matching)")
-    base_material: str = field("steel", choices=("steel", "other"), help="other = rows informative (e.g. aluminium)")
+    base_material: str = field("steel", choices=("steel", "other"), help="other = the results are only informative (e.g. aluminium)")
     fatigue: WeldFatigueInput | None = None
 
     def run(self) -> dict:
@@ -253,7 +257,8 @@ class WeldCalc:
                     "not covered", "weld": "fillet welds as lines, equal legs; the throat's own bending stiffness neglected"}
         if self.fatigue is not None:
             self._fatigue(lines, sides, rows, res, checks, method, validity, warns)
-        return _finish(res, {"A": "mm^2", "sigma_*": "MPa", "tau_*": "MPa", "f": "N/mm", "f_*": "MPa", "I_p": "mm^4"},
+        return _finish(res, {"A": "mm^2", "sigma_*": "MPa", "tau_*": "MPa", "f": "N/mm", "f_*": "MPa", "I_p": "mm^4",
+                             "centroid": "mm", "y": "mm", "z": "mm", "loads_at_centroid": LOAD_UNITS},
                        method, validity, warns, rows, checks)
 
     def _fatigue(self, lines, sides, rows, res, checks, method, validity, warns):

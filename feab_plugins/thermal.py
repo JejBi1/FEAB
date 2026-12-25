@@ -23,13 +23,13 @@ from feab_plugins.common import Curve, curve_json
 
 HEAT_CURVE_HELP = ("Load-time curve of transient_heat: the load acts as a(t) times its value (none = full value from t = 0); "
                    "the steady heat analysis uses factor 1")
-T_CURVE_HELP = ("Temperature-time curve of transient_heat: the temperature is value * a(t) (none = constant); a table with "
-                "value 1 gives the temperatures in degC; the steady heat analysis uses factor 1")
-AMBIENT_CURVE_HELP = "Temperature-time curve of transient_heat: the ambient is ambient * a(t) (none = constant)"
+T_CURVE_HELP = ("Temperature-time curve of transient_heat: the temperature is the given value times the curve (none = constant); a "
+                "table with value 1 gives the temperatures in degC; the steady heat analysis uses factor 1")
+AMBIENT_CURVE_HELP = "Temperature-time curve of transient_heat: the ambient temperature is multiplied by it (none = constant)"
 SIDE_HELP = "Shell parts: the side of the surface normal (top), the other side (bottom) or both; solids have one side"
-SIDES_HELP = ("Shell parts: top (the side of the surface normal), bottom or both, per selection (one value = all, empty = top); "
-              "solids have one side")
-STRUCT_CURVE_HELP = ("Temperature-time curve of transient / explicit_dynamics: the change is a(t) (T - T_ref) (none = full "
+SIDES_HELP = ("Shell parts: top (the side of the surface normal), bottom (the other side), both. One per selection (one value = all, "
+              "empty = top); solids have one side")
+STRUCT_CURVE_HELP = ("Temperature-time curve of the transient dynamic analyses: the change is a(t) (T - T_ref) (none = full "
                      "change from t = 0); the other analyses use factor 1")
 
 
@@ -50,10 +50,10 @@ def _sided(ctx: Context, selections: list[str], sides: list[str]) -> list[tuple[
 
 @feature("temperature", "support", "Prescribed temperature", physics="thermal")
 class Temperature(Feature):
-    """The selected faces have a given temperature (from t = 0 in a transient analysis; with a curve value * a(t))."""
+    """The selected faces have a given temperature (from t = 0 in a transient analysis; with a curve the value follows it)."""
 
     selection: str = field(help="Selection of faces (on shell parts also an edge: a plane through it, or curves)")
-    value: float = field(unit="degC")
+    value: float = field(unit="degC", help="Temperature of the faces.")
     curve: Curve | None = field(None, help=T_CURVE_HELP)
 
     def discretize(self, ctx: Context) -> None:
@@ -131,19 +131,19 @@ class CavityRadiation(Feature):
     """Grey diffuse radiation between the selected faces of one enclosure: view factors with shadowing by the faces of the
     enclosure, radiosity (net radiation) method. Closed: the faces see only each other; open: the rest goes to space at
     space_temperature. The face normals of the mesh point out of the material, i.e. into the cavity. Every face that can
-    block the view must be in the enclosure. With a curve the space temperature of transient_heat is
-    space_temperature * a(t)."""
+    block the view must be in the enclosure. In transient_heat a curve multiplies the space
+    temperature."""
 
     selections: list[str] = field(help="Selections of faces of the enclosure")
     emissivity: list[float] = field(unit="-", help="Emissivity per selection (one value = all); grey, diffuse")
-    closed: bool = field(False, help="True: a closed enclosure (row sums of the view factors made 1); False: open to space")
+    closed: bool = field(False, help="On: a closed enclosure (row sums of the view factors made 1); off: open to space")
     space_temperature: float = field(-270.15, unit="degC", help="Space (sink) temperature of an open enclosure (-270.15 = 3 K)")
     patch_size: float = field(0.0, unit="mm", min=0.0, help="Size of the radiation patches (0 = one patch per mesh face)")
     max_patches: int = field(4000, min=1, help="Largest number of patches (dense matrices of np^2 values)")
     rays: int = field(16, min=0, help="Rays per patch pair for the shadowing (0 = no shadowing)")
     curve: Curve | None = field(None, help="Temperature-time curve of transient_heat: the space temperature is "
-                                           "space_temperature * a(t) (none = constant); the steady heat analysis uses factor 1")
-    sides: list[str] = field(default_factory=list, help=SIDES_HELP)
+                                           "multiplied by it (none = constant); the steady heat analysis uses factor 1")
+    sides: list[str] = field(default_factory=list, choices=SHELL_SIDES, help=SIDES_HELP)
 
     def validate(self) -> None:
         check_sides("cavity_radiation", self.sides, self.selections)
@@ -217,14 +217,14 @@ class HeatGeneration(Feature):
 class SolarLoad(Feature):
     """Sunlight absorbed by the selected faces: a parallel beam of the flux S in a direction, alpha S cos(theta) on every
     lit point, with shadows of all outer faces of the model and (optionally) diffuse reflections between the selected
-    faces. alpha is the SOLAR absorptivity; the infrared emissivity is given in radiation / cavity_radiation: together a
+    faces. alpha is the SOLAR absorptivity; the infrared emissivity is given in `radiation` or cavity_radiation: together a
     two-band (solar + infrared) radiation model. Not included: albedo and infrared of a planet."""
 
     selections: list[str] = field(help="Selections of faces that absorb (and reflect) sunlight; the other faces only cast shadows")
     absorptivity: list[float] = field(unit="-", help="Solar absorptivity alpha per selection (one value = all)")
     direction: Vec3 = field(help="Direction in which the light travels (from the Sun to the model)")
     flux: float = field(1361.0, unit="W/m^2", min=0.0, help="Flux on a plane normal to the beam (1361 = mean at the Earth)")
-    sides: list[str] = field(default_factory=list, help=SIDES_HELP)
+    sides: list[str] = field(default_factory=list, choices=SHELL_SIDES, help=SIDES_HELP)
     shadows: bool = field(True, help="True: the outer faces of the model shade each other")
     reflections: bool = field(False, help="True: diffuse reflections (1 - alpha) between the selected faces, the rest to space")
     divisions: int = field(2, min=1, max=16, help="Shadow test points: 6 n^2 per face")
@@ -286,7 +286,7 @@ class SolarLoad(Feature):
 class UniformTemperature(Feature):
     """All parts (or the given ones) at one temperature; strain alpha (T - T_ref)."""
 
-    T: float = field(unit="degC")
+    T: float = field(unit="degC", help="Temperature of the parts.")
     T_ref: float = field(20.0, unit="degC", help="Temperature without thermal strain")
     parts: list[str] = field(default_factory=list, help="Parts (empty = all)")
     curve: Curve | None = field(None, help=STRUCT_CURVE_HELP)
@@ -335,7 +335,7 @@ class TemperatureExpression(Feature):
 class TemperatureField(Feature):
     """Nodal temperatures of a case of a (transient) heat analysis on the same mesh; strain alpha (T - T_ref).
 
-    In transient / explicit_dynamics the change acts from t = 0, times a(t) with a `curve`; with `follow_source_time` it
+    In `transient` / explicit_dynamics the change acts from t = 0, times a(t) with a `curve`; with `follow_source_time` it
     follows the history of a transient heat source: at every structural time the temperature of the source at that time
     (linear between its output frames, the last frame after its end). The other analyses use the temperature at `time`
     (with follow_source_time: the end of the source)."""

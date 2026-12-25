@@ -108,8 +108,8 @@ class PressFitCalc:
     D_a: float = field(unit="mm", min=0.0, help="outer diameter of the hub")
     L: float = field(unit="mm", min=0.0, help="length of the joint")
     U_max: float = field(unit="mm", min=0.0, help="largest diametral interference (from the tolerances)")
-    shaft: FitPart
-    hub: FitPart
+    shaft: FitPart = field(help="Material of the shaft.")
+    hub: FitPart = field(help="Material of the hub.")
     U_min: float | None = field(None, unit="mm", min=0.0, help="smallest diametral interference (None = U_max)")
     D_i: float = field(0.0, unit="mm", min=0.0, help="bore of a hollow shaft (0 = solid)")
     Rz_shaft: float = field(0.0, unit="mm", min=0.0, help="mean roughness depth of the shaft (smoothing)")
@@ -188,7 +188,8 @@ class PressFitCalc:
             checks.append(check_item("dU_thermal / (D_F alpha dT) (equal alpha and temperature: no change)",
                                      dU_th / max(DF * max(sh.alpha, 1e-30), 1e-30), 1e-9))
         units = {"p*": "MPa", "U*": "mm", "F_*": "N", "torque_*": "N mm", "*_vm": "MPa", "sigma_*": "MPa", "dU_thermal": "mm",
-                 "smoothing": "mm", "compliance": "mm/MPa", "T_joining_hub": "degC", "loss_speed_rpm": "1/min"}
+                 "states": "MPa", "joining_clearance": "mm", "smoothing": "mm", "compliance": "mm/MPa", "T_joining_hub": "degC",
+                 "loss_speed_rpm": "1/min"}
         return {"results": res, "units": units,
                 "method": ["p = U_eff / (D_F [((1 + Q_a^2) / (1 - Q_a^2) + nu_a) / E_a + ((1 + Q_i^2) / (1 - Q_i^2) - nu_i) / E_i]), "
                            "Q_a = D_F / D_a, Q_i = D_i / D_F (Lame, plane stress, open ends)",

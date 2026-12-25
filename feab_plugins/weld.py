@@ -34,7 +34,7 @@ class WeldHotSpot:
                                      help="Thickness of part A at the toe (None = ray through the mesh)")
     leg: float | None = field(None, unit="mm", min=0.0, help="Weld leg on the plate (None = sqrt 2 a, equal legs)")
     points: str = field("auto", choices=("auto", "fine", "coarse"),
-                        help="fine 0.4t / 1.0t, coarse 0.5t / 1.5t, auto = fine when the element size h <= 0.6 t")
+                        help="fine: 0.4t / 1.0t. coarse: 0.5t / 1.5t. auto: the fine ones when the element size h <= 0.6 t")
     thickness_exponent: float | None = field(None, min=0.0,
                                              help="n of (25 / t)^n for t > 25 mm (None = 0.3 IIW, 0.2 EN 1993-1-9)")
 
@@ -46,8 +46,8 @@ class WeldFatigue(FatigueSettings):
     spectrum: list[tuple[float, float]] = field(default_factory=list,
                                                 help="[(fraction of the case range, cycles)]: range = case - zero")
     pairs: list[tuple[str, str, float]] = field(default_factory=list,
-                                                help="[(case_a, case_b, cycles)]: range = case_a - case_b ('' = zero)")
-    hot_spot: WeldHotSpot | None = None
+                                                help="[(case A, case B, cycles)]: range = case A - case B ('' = zero)")
+    hot_spot: WeldHotSpot | None = field(None, help="Also the fatigue check with the structural stress at the weld toe (hot spot).")
 
     def validate(self) -> None:
         # no spectrum and no pairs is allowed here: the pairs can come from the command assess_welds (checked there)
@@ -78,7 +78,7 @@ class Weld(Feature):
     open_root: bool = field(True, help="Open the weld root: the contact is bonded only in the strips of the weld lines "
                                        "(False = the whole contact stays bonded)")
     root_contact: bool = field(True, help="nonlinear_static: contact pair on the faces of the open root, so they do not pass "
-                                          "through each other in compression (False = they may; linear analyses: never)")
+                                          "through each other in compression (False = they may; in linear analyses they always may)")
     root_mu: float = field(0.0, min=0.0, help="Coulomb friction coefficient of the root contact (0 = frictionless)")
     root_stiffness: float = field(0.0, unit="MPa/mm", min=0.0,
                                   help="Penalty stiffness K of the root contact (0 = 10 x the smallest E per mm)")
@@ -88,10 +88,10 @@ class Weld(Feature):
     fy: float | None = field(None, unit="MPa", min=0.0, help="None = the lower Re of the two parts")
     filler: str = field("", help="Filler metal name (empty = matching)")
     beta_w: float | None = field(None, min=0.0, help="None = EN 1993-1-8 table 4.1 by fy")
-    gamma_M2: float = field(1.25, min=0.0)
+    gamma_M2: float = field(1.25, min=0.0, help="Partial factor of the resistance of welds (EN 1993-1-8; 1.25).")
     gamma_M0: float = field(1.0, min=0.0, help="Butt weld (the weaker part)")
-    base_material: str = field("steel", choices=("steel", "other"), help="other = rows informative")
-    fatigue: WeldFatigue | None = None
+    base_material: str = field("steel", choices=("steel", "other"), help="other = the results are only informative")
+    fatigue: WeldFatigue | None = field(None, help="Also the fatigue check of the weld with the nominal stress.")
     name: str = field("", help="Name in the results (empty = Weld <n>)")
 
     def validate(self) -> None:

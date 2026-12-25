@@ -79,11 +79,11 @@ def cached_analysis_types() -> dict:
 
 def _analysis_types_now() -> dict:
     """`analysis_types` from the analysis modules (imports them)."""
-    from feab.analyses import GROUPS, TYPES, group_of
+    from feab.analyses import GROUPS, TYPES, group_of, settings_texts
     types = {k: {"group": group_of(k), "physics": m.PHYSICS, "settings": dict(m.SETTINGS),
                  "choices": {a: list(b) for a, b in getattr(m, "CHOICES", {}).items()}, "text": list(getattr(m, "TEXT_SETTINGS", ())),
                  "inputs": dict(getattr(m, "INPUTS", {})),
-                 **({"settings_help": dict(m.SETTINGS_HELP)} if getattr(m, "SETTINGS_HELP", None) else {}),
+                 **dict(zip(("settings_help", "settings_units"), settings_texts(k))),
                  "needs_mesh": not getattr(m, "SOLVES_PROJECT", False), "excitations": sorted(getattr(m, "EXCITATIONS", ())),
                  "extra_features": list(getattr(m, "EXTRA_FEATURES", ())),
                  **({"shell_basis": m.SHELL_BASIS} if getattr(m, "SHELL_BASIS", "") else {}),

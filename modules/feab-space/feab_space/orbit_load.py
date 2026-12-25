@@ -29,7 +29,7 @@ class OrbitLoad(Feature):
     """Heat absorbed on an orbit: sunlight (0 in the eclipse), sunlight reflected by the planet (albedo) and the infrared
     radiation of the planet, with the shadows of the model. transient_heat follows the table (linear between its times); the
     steady heat analysis takes the mean over the table. The emission of the faces is a boundary condition of its own
-    (radiation or cavity_radiation to space)."""
+    (`radiation` or cavity_radiation to space)."""
 
     ON_FACES = True
 
@@ -44,7 +44,7 @@ class OrbitLoad(Feature):
     planet_infrared: float = field(237.0, unit="W/m^2", min=0.0, help="Uniform infrared emission of the surface (237 = mean of the Earth)")
     planet_infrared_day: float = field(0.0, unit="W/m^2", min=0.0,
                                        help="Additional emission under the Sun, times the cosine of the zenith angle (a body without heat storage: the Moon)")
-    sides: list[str] = field(default_factory=list, help=SIDES_HELP)
+    sides: list[str] = field(default_factory=list, choices=("top", "bottom", "both"), help=SIDES_HELP)
     shadows: bool = field(True, help="True: the outer faces of the model shade each other")
     divisions: int = field(2, min=1, max=16, help="Shadow test points: 6 n^2 per face")
     rings: int = field(3, min=1, max=16, help="Rays over the disc of the planet: rings, each of 12 rays")

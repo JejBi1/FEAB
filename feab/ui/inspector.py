@@ -26,6 +26,8 @@ from feab.model import (DEFAULT_MESH, CoordinateSystem, Geometry, MeshSettings, 
 from feab.ui import i18n
 from feab.ui.forms import FormContext, SchemaForm, settings_schema
 from feab.ui.materials import MaterialEditor
+from feab.ui.tips import kind_title, names_of, readable_text, tip_html
+from feab.ui.tree import add_text
 
 FEATURE_KINDS = ("support", "load", "connection", "probe")
 GROUP_HINT = {"materials": "material", "selections": "selection", "coordinate_systems": "csys", "meshes": "mesh", "analyses": "analysis", "supports": "support",
@@ -34,7 +36,8 @@ ERRORS = (CommandError, SchemaError, ValueError, KeyError, IndexError)
 # the named items with a page of their own: kind -> (model, noun, project list, command); Project.<kind>(name) reads one
 NAMED = {"selection": (Selection, "selection", "selections", "add_selection"),
          "csys": (CoordinateSystem, "coordinate system", "coordinate_systems", "add_coordinate_system")}
-CSYS_INFO = "Origin, z axis and x axis (made normal to z). Cylindrical: r, theta, z about the z axis."
+CSYS_INFO = "Origin, z axis and x axis (made normal to z). Cylindrical: r, θ, z about the z axis."
+NAME_HELP = "The name under which the other pages and the results show it."
 
 
 def _features(project: dict, kind: str, key: tuple) -> list:
@@ -146,6 +149,7 @@ class Inspector(QWidget):
         self.row_kind.hide()
         title, info = i18n.tr(title), i18n.tr(info)          # a fixed text; texts with values come translated
         self.lbl_title.setText(title)
+        self.lbl_title.setToolTip("")
         self.lbl_info.setText(info)
         self.lbl_info.setVisible(bool(info))
         self.lbl_message.setText("")
@@ -238,7 +242,7 @@ class Inspector(QWidget):
             getattr(self, f"_edit_{kind}", self._edit_none)(kind, key)
             self._restore()
         except ERRORS as e:                              # the item is gone (deleted meanwhile)
-            self.clear(f"{kind}: {e}")
+            self.clear(f"{i18n.tr(kind)}: {e}")
 
     def show_new(self, kind: str, key: Any = "", initial: dict | None = None) -> None:
         """Show the form of a new item. kind: material | selection | mesh | analysis | support | load | connection | probe (key = the
@@ -259,7 +263,7 @@ class Inspector(QWidget):
             else:
                 self._start = {} if self.form is None else self.form.quiet_values()
         except ERRORS as e:
-            self.clear(f"{kind}: {e}")
+            self.clear(f"{i18n.tr(kind)}: {e}")
 
     def set_picked(self, **items: list[int]) -> bool:
         """Put what was picked in the viewer (faces=, edges=, points=: geometry numbers) into those fields of the open
@@ -271,9 +275,8 @@ class Inspector(QWidget):
 
     # -- information pages
     def _edit_none(self, kind: str, key: Any) -> None:
-        hint = GROUP_HINT.get(kind)
         self._set_page(None, i18n.tr(kind.replace("_", " ").capitalize()),
-                       i18n.tr("Right-click for the menu: add a {what}.", what=i18n.tr(hint)) if hint else "", None)
+                       i18n.tr("Right-click it in the tree: {action}", action=i18n.tr(add_text(kind))) if kind in GROUP_HINT else "", None)
 
     def _edit_geometry(self, kind: str, key: Any) -> None:
         form = SchemaForm(describe(Geometry), initial=dump(self.session.project_data().geometry),
@@ -300,7 +303,8 @@ class Inspector(QWidget):
     def _edit_part(self, kind: str, key: Any) -> None:
         def build():
             p = self.session.project_data()                 # a snapshot read when the page is built (again after an apply)
-            schema = {"properties": {"material": {"type": "string", "default": p.assignment.get(key, ""), "nullable": True},
+            schema = {"properties": {"material": {"type": "string", "default": p.assignment.get(key, ""), "nullable": True,
+                                                  "description": "The material of this part; empty = the default material (page Parts)"},
                                      "shell_thickness": {"type": "number", "unit": "mm", "minimum": 0.0, "default": p.shell_thickness.get(key, 0.0),
                                                          "description": "Surface parts of the shell analyses; 0 = not a shell"},
                                      "shell_offset": {"type": "number", "default": p.shell_offset.get(key, 0.0),
@@ -331,13 +335,13 @@ class Inspector(QWidget):
         lc = next(c for c in a.cases if c.name == key[1])
         self._set_page(None, i18n.tr("Load case {name}", name=key[1]),
                        i18n.tr("Analysis {a}: {n} load(s): {kinds}. Rename it from the context menu of the tree.", a=key[0],
-                               n=len(lc.loads), kinds=", ".join(f.KIND for f in lc.loads)), None)
+                               n=len(lc.loads), kinds=", ".join(kind_title(f.KIND) for f in lc.loads)), None)
 
     def _edit_link(self, kind: str, key: Any) -> None:
         a = self.session.project_data().analysis(key[0])
-        self._set_page(None, i18n.tr("Link {name}", name=key[1]),
-                       i18n.tr("Analysis {a} takes the results of {source} as {name}.", a=key[0], source=a.links[key[1]], name=key[1]),
-                       None)
+        role = i18n.role_title(key[1])
+        self._set_page(None, i18n.tr("Link: {name}", name=role),
+                       i18n.tr("Analysis {a} takes the results of {source} ({name}).", a=key[0], source=a.links[key[1]], name=role), None)
 
     # -- forms of the model
     def _edit_material(self, kind: str, key: Any) -> None:
@@ -406,9 +410,10 @@ class Inspector(QWidget):
             init = dump(p.mesh_settings(name)) if not adding else {}
             init.update(initial or {})
             if adding:
-                schema = {**schema, "properties": {"name": {"type": "string", "default": f"mesh {len(p.mesh_names()) + 1}"},
-                                                   "copy_from": {"type": "string", "enum": p.mesh_names(), "default": DEFAULT_MESH},
-                                                   **schema["properties"]}, "required": []}
+                new = {"name": {"type": "string", "default": f"mesh {len(p.mesh_names()) + 1}", "description": NAME_HELP},
+                       "copy_from": {"type": "string", "enum": p.mesh_names(), "x-names": True, "default": DEFAULT_MESH,
+                                     "description": "The mesh whose settings fill the fields that are not given."}}
+                schema = {**schema, "properties": {**new, **schema["properties"]}, "required": []}
             return SchemaForm(schema, initial=init, context=self.context(), validator=lambda v: load(
                 MeshSettings, {k: x for k, x in v.items() if k not in ("name", "copy_from")}, "mesh"))
 
@@ -454,17 +459,19 @@ class Inspector(QWidget):
             if v:
                 self.session.run("set_settings", analysis=key, **v)
             return "update", "analysis", key
-        links = ", ".join(f"{r} <- {s}" for r, s in a.links.items())
-        self._set_page(build(), i18n.tr("Analysis {name} ({type})", name=key, type=a.type),
-                       (i18n.tr(meta.get("help", "")) + (i18n.tr("\nLinks: {links}", links=links) if links else "")).strip(),
+        links = ", ".join(f"{i18n.role_title(r)} ← {s}" for r, s in a.links.items())
+        self._set_page(build(), i18n.tr("Analysis {name} ({type})", name=key, type=kind_title(a.type)),
+                       (readable_text(i18n.tr(meta.get("help", ""))) + (i18n.tr("\nLinks: {links}", links=links) if links else "")).strip(),
                        apply)
 
     def _new_analysis(self, kind: str, key: Any, initial: dict | None) -> None:
         def build():
             p = self.session.project_data()
-            schema = {"properties": {"name": {"type": "string", "default": f"Analysis_{len(p.analyses) + 1}"},
-                                     "type": {"type": "string", "enum": list(self.analysis_types()["types"]), "default": "static"},
-                                     "mesh": {"type": "string", "enum": p.mesh_names(), "default": DEFAULT_MESH}}}
+            schema = {"properties": {"name": {"type": "string", "default": f"Analysis_{len(p.analyses) + 1}", "description": NAME_HELP},
+                                     "type": {"type": "string", "enum": list(self.analysis_types()["types"]), "default": "static",
+                                              "description": "What is calculated. The type of an analysis cannot be changed later."},
+                                     "mesh": {"type": "string", "enum": p.mesh_names(), "x-names": True, "default": DEFAULT_MESH,
+                                              "description": "The mesh that the analysis uses."}}}
             return SchemaForm(schema, initial=initial)
 
         def apply():
@@ -489,7 +496,7 @@ class Inspector(QWidget):
         analysis, case, index, f = self._feature_state(kind, key)
         domain = "probe" if kind == "probe" else kind
         if f.KIND not in self._fschemas:                     # a feature of a missing optional module
-            self._inactive_page(f"{f.KIND} ({i18n.tr(kind)})", f.KIND)
+            self._inactive_page(f"{f.KIND} ({i18n.tr(kind)})", f.KIND)        # its title is in the missing module
             return
 
         def build():
@@ -501,10 +508,16 @@ class Inspector(QWidget):
             v = self.form.values(omit_none=False)
             self.session.run("update_feature", analysis=analysis, domain=domain, index=index, in_case=case, **v)
             return "update", kind, key
-        self._set_page(build(), f"{f.KIND} ({i18n.tr(kind)})", i18n.tr("Analysis {name}", name=analysis)
+        self._set_page(build(), f"{kind_title(f.KIND)} ({i18n.tr(kind)})", i18n.tr("Analysis {name}", name=analysis)
                        + (i18n.tr(", load case {case}", case=case) if case else ""), apply)
+        self.lbl_title.setToolTip(self._kind_tip(f.KIND))
 
     _edit_support = _edit_load = _edit_connection = _edit_probe = _edit_feature
+
+    def _kind_tip(self, kind: str) -> str:
+        """The tool tip of a kind of support, load, connection: what it does, its name in the commands."""
+        return tip_html(i18n.tr(self._fschemas[kind].get("description", "")), i18n.tr("Name in commands: {name}", name=kind),
+                        names=names_of(self._fschemas[kind], kind))
 
     def _kinds_for(self, analysis: str, domain: str) -> list[str]:
         p = self.session.project_data()
@@ -527,14 +540,16 @@ class Inspector(QWidget):
         kinds = self._kinds_for(analysis, domain)
         if not kinds:
             a = self.session.project_data().analysis(analysis)
-            self._set_page(None, i18n.tr("New {what}", what=i18n.tr(domain)),
-                           i18n.tr("The analysis type {type} has no {what} features.", type=a.type, what=i18n.tr(domain)), None)
+            text = i18n.tr("The analysis type {type} takes none of: {what}.", type=kind_title(a.type),
+                           what=i18n.tr(f"{domain}s".capitalize()).lower())
+            self._set_page(None, i18n.tr(f"New {domain}"), text, None)
             return
         self.row_kind.show()
         self.cmb_kind.blockSignals(True)
         self.cmb_kind.clear()
-        for k in kinds:
-            self.cmb_kind.addItem(f"{k}  -  {i18n.tr(self._fschemas[k].get('title', k))}" if domain != "probe" else k, k)
+        for i, k in enumerate(kinds):
+            self.cmb_kind.addItem(kind_title(k), k)
+            self.cmb_kind.setItemData(i, self._kind_tip(k), Qt.ItemDataRole.ToolTipRole)
         self.cmb_kind.blockSignals(False)
         self._new_context = (domain, analysis, initial)
         self._feature_form(domain, analysis, initial)
@@ -546,6 +561,7 @@ class Inspector(QWidget):
 
     def _feature_form(self, domain: str, analysis: str, initial: dict | None) -> None:
         kind = self.cmb_kind.currentData()
+        self.cmb_kind.setToolTip(self._kind_tip(kind))
         schema = dict(self._fschemas[kind])
         ctx = self.context(analysis)
         a = self.session.project_data().analysis(analysis)
@@ -577,7 +593,7 @@ class Inspector(QWidget):
             args = dict(v) if domain == "probe" else {"kind": kind, **v}
             self.session.run(cmd, analysis=analysis, **args)
             return "add", domain, (analysis, len(getattr(self.session.project_data().analysis(analysis), domain + "s")) - 1)
-        self._set_page(build(), i18n.tr("New {what} ({analysis})", what=i18n.tr(domain), analysis=analysis), "", apply)
+        self._set_page(build(), f"{i18n.tr(f'New {domain}')} ({analysis})", "", apply)
         self.row_kind.show()
 
     # ---------------------------------------------------------------- apply and revert
@@ -596,7 +612,8 @@ class Inspector(QWidget):
             return False
         self._start = {} if self.form is None else self.form.quiet_values()
         self._message("Added." if action == "add" else "Applied.", ok=True)
-        self.status.emit(f"{action}: {kind} {key if not isinstance(key, tuple) else ''}".strip())
+        done = i18n.tr("Added." if action == "add" else "Applied.")
+        self.status.emit(f"{done} {i18n.tr(kind)} {key if not isinstance(key, tuple) else ''}".strip())
         self.modified.emit(action, kind, key)
         if action == "add":                                # show the new item for editing
             self.show_item(kind, key)

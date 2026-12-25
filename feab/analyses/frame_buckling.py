@@ -1,5 +1,5 @@
 """Linear buckling of a frame: (K + lambda K_G) phi = 0 with K_G from the axial forces of the ONE load case of the
-analysis (the reference load), on `segments` elements per straight member.
+analysis (the reference load), on several elements per straight member.
 
 Sign convention: K_G is assembled with the axial force N positive in tension, so a compressed member has a negative
 K_G and the critical state is K phi = lambda B phi with B = -K_G; the load factors lambda > 0 multiply the reference load

@@ -79,7 +79,7 @@ a { color: var(--accent-2); }
 <li><a href="#chapter-8">8. Tools: help for each window</a></li>
 <li><a href="#chapter-9">9. Program window</a></li>
 <li><a href="#chapter-10">Appendix A: MCP server</a></li></ol>
-  <div class="nav-foot">Documentation build: 2026-12-23</div>
+  <div class="nav-foot">Documentation build: 2026-12-25</div>
 </nav>
 <main id="top"><div class="container">
   <header class="hero">
@@ -801,7 +801,7 @@ python -I -m feab run project.feabpack.zip --save-results   # on the server: wri
 <h4 id="ch8-steps">Steps</h4>
 <ol>
 <li><strong>Start point</strong> and <strong>End point</strong> in mm. Read the coordinates with <strong>Probe</strong> or <strong>Measure</strong> in the view. For linearization, put the points on the two surfaces of the wall, the path normal to the wall.</li>
-<li><strong>Points</strong> = number of points on the path (odd: Simpson rule; 21 to 41 is sufficient).</li>
+<li><strong>Number of points</strong> on the path (odd: Simpson rule; 21 to 41 is sufficient).</li>
 <li><strong>Run</strong>. The tab <strong>Plot</strong> shows the fields along the length s [mm].</li>
 </ol>
 <h4 id="ch8-result">Result</h4>
@@ -809,7 +809,7 @@ python -I -m feab run project.feabpack.zip --save-results   # on the server: wri
 <h4 id="ch8-caution">Caution</h4>
 <p>A point outside the mesh (more than 5 % of the element size) is an error. Do not put the path through a singularity.</p>
 <h4 id="ch8-fields-of-the-form">Fields of the form</h4>
-<div class="table-wrap"><table><thead><tr><th>Field</th><th>Meaning</th><th>Default</th></tr></thead><tbody><tr><td>Analysis * (<code>analysis</code>)</td><td>The analysis to evaluate. It must be solved and its result up to date.</td><td></td></tr><tr><td>Start point * (<code>start</code>)</td><td>Start of the path (x, y, z). Linearization: a point on the surface of the wall.</td><td>[0.0, 0.0, 0.0] mm</td></tr><tr><td>End point * (<code>end</code>)</td><td>End of the path (x, y, z). Linearization: the point on the opposite surface of the wall.</td><td>[100.0, 0.0, 0.0] mm</td></tr><tr><td>Points (<code>points</code>)</td><td>Number of equally spaced points on the path (odd: Simpson rule).</td><td>21</td></tr><tr><td>Load case (<code>case</code>)</td><td>The load case to evaluate (empty = the case with the extreme value).</td><td></td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Field</th><th>Meaning</th><th>Default</th></tr></thead><tbody><tr><td>Analysis * (<code>analysis</code>)</td><td>The analysis to evaluate. It must be solved and its result up to date.</td><td></td></tr><tr><td>Start point * (<code>start</code>)</td><td>Start of the path (x, y, z). Linearization: a point on the surface of the wall.</td><td>[0.0, 0.0, 0.0] mm</td></tr><tr><td>End point * (<code>end</code>)</td><td>End of the path (x, y, z). Linearization: the point on the opposite surface of the wall.</td><td>[100.0, 0.0, 0.0] mm</td></tr><tr><td>Number of points (<code>points</code>)</td><td>Number of equally spaced points on the path (odd: Simpson rule).</td><td>21</td></tr><tr><td>Load case (<code>case</code>)</td><td>The load case to evaluate (empty = the case with the extreme value).</td><td></td></tr></tbody></table></div>
 <h3 id="ch8-section-force">Section Force</h3>
 <p>Command: <code>section_force</code></p>
 <p><em>Force and moment through a cut of the model (a plane by a point and a normal): internal forces as for a beam.</em></p>
@@ -884,7 +884,7 @@ python -I -m feab run project.feabpack.zip --save-results   # on the server: wri
 <h4 id="ch8-caution">Caution</h4>
 <p>Each variable action is taken as unfavourable. The permanent actions are all with gamma_G,sup or all with gamma_G,inf.</p>
 <h4 id="ch8-fields-of-the-form">Fields of the form</h4>
-<div class="table-wrap"><table><thead><tr><th>Field</th><th>Meaning</th><th>Default</th></tr></thead><tbody><tr><td>Analysis * (<code>analysis</code>)</td><td>The analysis to evaluate. It must be solved and its result up to date.</td><td></td></tr><tr><td>ULS expression (<code>expression</code>)</td><td>6.10 = one expression; 6.10ab = the less favourable of 6.10a and 6.10b. (<code>6.10</code>, <code>6.10ab</code>)</td><td><code>6.10</code></td></tr><tr><td>gamma_G,sup (<code>gamma_G_sup</code>)</td><td>Partial factor of the permanent actions, unfavourable.</td><td>1.35</td></tr><tr><td>gamma_G,inf (<code>gamma_G_inf</code>)</td><td>Partial factor of the permanent actions, favourable.</td><td>1.0</td></tr><tr><td>gamma_Q (<code>gamma_Q</code>)</td><td>Partial factor of the variable actions.</td><td>1.5</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Field</th><th>Meaning</th><th>Default</th></tr></thead><tbody><tr><td>Analysis * (<code>analysis</code>)</td><td>The analysis to evaluate. It must be solved and its result up to date.</td><td></td></tr><tr><td>ULS expression (<code>expression</code>)</td><td>6.10 = one expression; 6.10ab = the less favourable of 6.10a and 6.10b. (<code>6.10</code>, <code>6.10ab</code>)</td><td><code>6.10</code></td></tr><tr><td>Factor of the permanent actions gamma_G,sup (<code>gamma_G_sup</code>)</td><td>Partial factor of the permanent actions, unfavourable.</td><td>1.35</td></tr><tr><td>Factor of the favourable permanent actions gamma_G,inf (<code>gamma_G_inf</code>)</td><td>Partial factor of the permanent actions, favourable.</td><td>1.0</td></tr><tr><td>Factor of the variable actions gamma_Q (<code>gamma_Q</code>)</td><td>Partial factor of the variable actions.</td><td>1.5</td></tr></tbody></table></div>
 <h3 id="ch8-envelope">Envelope</h3>
 <p>Command: <code>envelope</code></p>
 <p><em>Envelope of a result over the combinations or cases: in each node the largest (smallest) value and the governing case.</em></p>
@@ -947,7 +947,7 @@ python -I -m feab run project.feabpack.zip --save-results   # on the server: wri
 <h4 id="ch8-caution">Caution</h4>
 <p>The buckling lengths are the member lengths (factor 1). Other factors and restrained members: the command <code>steel_check</code> (MCP, command line).</p>
 <h4 id="ch8-fields-of-the-form">Fields of the form</h4>
-<div class="table-wrap"><table><thead><tr><th>Field</th><th>Meaning</th><th>Default</th></tr></thead><tbody><tr><td>Analysis * (<code>analysis</code>)</td><td>The analysis to evaluate. It must be solved and its result up to date.</td><td></td></tr><tr><td>Load cases (<code>cases</code>)</td><td>Names of load cases or combinations, separated by commas (empty = all).</td><td></td></tr><tr><td>gamma_M0 (<code>gamma_M0</code>)</td><td>Partial factor of the cross-section resistance (EN 1993-1-1, 6.1; national annex).</td><td>1.0</td></tr><tr><td>gamma_M1 (<code>gamma_M1</code>)</td><td>Partial factor of the member resistance to buckling (EN 1993-1-1, 6.1; national annex).</td><td>1.0</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Field</th><th>Meaning</th><th>Default</th></tr></thead><tbody><tr><td>Analysis * (<code>analysis</code>)</td><td>The analysis to evaluate. It must be solved and its result up to date.</td><td></td></tr><tr><td>Load cases (<code>cases</code>)</td><td>Names of load cases or combinations, separated by commas (empty = all).</td><td></td></tr><tr><td>Partial factor of the cross-section gamma_M0 (<code>gamma_M0</code>)</td><td>Partial factor of the cross-section resistance (EN 1993-1-1, 6.1; national annex).</td><td>1.0</td></tr><tr><td>Partial factor of the buckling gamma_M1 (<code>gamma_M1</code>)</td><td>Partial factor of the member resistance to buckling (EN 1993-1-1, 6.1; national annex).</td><td>1.0</td></tr></tbody></table></div>
 <h3 id="ch8-sine-assessment">Sine Assessment</h3>
 <p>Command: <code>sine_assessment</code></p>
 <p><em>Sine vibration at a probe: resonances, amplification Q and the margin to a limit in dB, with notching of the input.</em></p>

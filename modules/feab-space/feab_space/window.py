@@ -8,13 +8,13 @@ from pathlib import Path
 from feab.modules import Tool, ToolContext, prop, vector
 
 FACTORS = {
-    "FOSY": prop("number", 1.1, "FOSY", "Factor of safety on yield (ECSS-E-ST-32-10: 1.1 for flight hardware).", minimum=0.1),
-    "FOSU": prop(
-        "number", 1.25, "FOSU", "Factor of safety on ultimate (ECSS-E-ST-32-10: 1.25 for flight hardware).", minimum=0.1
-    ),
-    "KM": prop("number", 1.0, "KM", "Model factor (uncertainty of the model; 1 = none).", minimum=0.1),
-    "KP": prop("number", 1.0, "KP", "Project factor (a margin that the project asks for; 1 = none).", minimum=0.1),
-    "KQ": prop("number", 1.0, "KQ", "Qualification factor (1 = none).", minimum=0.1),
+    "FOSY": prop("number", 1.1, "Factor of safety on yield FOSY",
+                 "Factor of safety on yield (ECSS-E-ST-32-10: 1.1 for flight hardware).", minimum=0.1),
+    "FOSU": prop("number", 1.25, "Factor of safety on ultimate FOSU",
+                 "Factor of safety on ultimate (ECSS-E-ST-32-10: 1.25 for flight hardware).", minimum=0.1),
+    "KM": prop("number", 1.0, "Model factor KM", "Model factor (uncertainty of the model; 1 = none).", minimum=0.1),
+    "KP": prop("number", 1.0, "Project factor KP", "Project factor (a margin that the project asks for; 1 = none).", minimum=0.1),
+    "KQ": prop("number", 1.0, "Qualification factor KQ", "Qualification factor (1 = none).", minimum=0.1),
 }
 
 GMAT = {
@@ -38,7 +38,7 @@ def _import_gmat(c: ToolContext) -> dict:
                 c.active,
                 "Analysis",
                 "The heat or transient_heat analysis that gets the load.",
-                **({"enum": list(c.analyses)} if c.analyses else {}),
+                **({"enum": list(c.analyses), "x-names": True} if c.analyses else {}),
             ),
             "case": prop(
                 "string",
@@ -106,8 +106,9 @@ def _bolt_margins(c: ToolContext) -> dict:
             ),
             "FOSY": FACTORS["FOSY"],
             "FOSU": FACTORS["FOSU"],
-            "FOS_sep": prop("number", 1.2, "FOS separation", "Factor of safety on joint separation (gapping).", minimum=0.1),
-            "FOS_slip": prop("number", 1.1, "FOS slip", "Factor of safety on slip.", minimum=0.1),
+            "FOS_sep": prop("number", 1.2, "Factor of safety on separation FOS_sep",
+                            "Factor of safety on joint separation (gapping).", minimum=0.1),
+            "FOS_slip": prop("number", 1.1, "Factor of safety on slip FOS_slip", "Factor of safety on slip.", minimum=0.1),
             "mu": prop(
                 "number",
                 0.0,
@@ -187,7 +188,7 @@ Statiku se šrouby (jako **Posouzení šroubů**).
 
 ### Pole
 - **Rozptyl předpětí**: přesnost utahování (0,25 = ±25 % momentový klíč; 0,1 úhlové utažení).
-- **FOSY**, **FOSU**, **FOS rozevření**, **FOS prokluz**: součinitele bezpečnosti.
+- **FOSY**, **FOSU**, **FOS_sep** (rozevření), **FOS_slip** (prokluz): součinitele bezpečnosti.
 - **Součinitel tření**: > 0 zapne posudek prokluzu.
 
 ### Výsledek
@@ -203,7 +204,7 @@ A static analysis with bolts (as **Bolt Assessment**).
 
 ### Fields
 - **Preload scatter**: accuracy of the tightening (0.25 = ±25 % torque wrench; 0.1 angle-controlled).
-- **FOSY**, **FOSU**, **FOS separation**, **FOS slip**: factors of safety.
+- **FOSY**, **FOSU**, **FOS_sep** (separation), **FOS_slip** (slip): factors of safety.
 - **Friction coefficient**: > 0 adds the slip check.
 
 ### Result
@@ -227,3 +228,44 @@ TOOLS = (
 )
 STYLES = {"orbit_load": ("Orbital heating", (0.98, 0.75, 0.10))}
 CATALOGS = {"cs": json.loads((Path(__file__).parent / "window_cs.json").read_text(encoding="utf-8"))}
+
+# names of the fields of the features and of the values of the combo boxes: (English, Czech), keys as in feab.ui.field_labels
+NAMES: dict[str, tuple[str, str]] = {
+    "orbit_load.points": ("Points of the orbit", "Body dráhy"),
+    "points.time": ("Time", "Čas"),
+    "points.to_sun": ("To the Sun", "Ke Slunci"),
+    "points.to_planet": ("To the planet", "K planetě"),
+    "points.distance": ("Distance from the planet", "Vzdálenost od planety"),
+    "points.sunlit": ("Sunlit part", "Osvětlená část"),
+    "orbit_load.planet_radius": ("Radius of the planet", "Poloměr planety"),
+    "orbit_load.albedo": ("Albedo", "Albedo"),
+    "orbit_load.planet_infrared": ("Infrared of the planet", "Infračervené záření planety"),
+    "orbit_load.planet_infrared_day": ("Infrared of the day side", "Infračervené záření denní strany"),
+    "orbit_load.rings": ("Rings of rays", "Prstence paprsků"),
+    # ---- the columns of the results of the tools
+    "column.MoS_min": ("Smallest margin MoS", "Nejmenší rezerva MoS"),
+    "column.MoS_yield": ("Margin to yield MoS_y", "Rezerva k mezi kluzu MoS_y"),
+    "column.MoS_ultimate": ("Margin to ultimate MoS_u", "Rezerva k mezi pevnosti MoS_u"),
+    "column.MoS_slip": ("Margin to slip MoS_slip", "Rezerva k prokluzu MoS_slip"),
+    "column.MoS_separation": ("Margin to separation MoS_sep", "Rezerva k rozevření spoje MoS_sep"),
+    "column.sigma_design": ("Design stress σ_d", "Návrhové napětí σ_d"),
+    "column.spacecraft": ("Spacecraft", "Družice"),
+    "column.rows": ("Rows", "Řádky"),
+    "column.points": ("Points of the orbit", "Body dráhy"),
+    "column.frame": ("Coordinate system", "Souřadný systém"),
+    "column.planet": ("Planet", "Planeta"),
+    "column.attitude": ("Attitude", "Orientace"),
+    "column.sun": ("Sun", "Slunce"),
+    "column.period": ("Period", "Perioda"),
+    "column.duration": ("Duration", "Trvání"),
+    "column.beta": ("Beta angle β", "Úhel β"),
+    "column.eclipse_fraction": ("Eclipse part of the orbit", "Podíl dráhy ve stínu"),
+    "column.sun_flux": ("Solar flux", "Sluneční tok"),
+    "column.replaced": ("Replaced load", "Nahrazené zatížení"),
+}
+VALUES: dict[str, tuple[str, str]] = {
+    "planet.Earth": ("Earth", "Země"),
+    "planet.Moon": ("Moon", "Měsíc"),
+}
+FIELDS = {lang: {k: v[i] for k, v in NAMES.items()} for i, lang in enumerate(("en", "cs"))}
+ENUMS = {lang: {k: v[i] for k, v in VALUES.items()} for i, lang in enumerate(("en", "cs"))}

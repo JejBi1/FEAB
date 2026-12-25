@@ -390,7 +390,7 @@ class PlateCalc:
         if pl.cond > 1e12:
             warns.append(f"ill-conditioned segment system (cond {pl.cond:.1e})")
         self._common_warnings(res["w_max"], 2 * a, warns)
-        units = {"D": "N mm", "r": "mm", "w*": "mm", "M_*": "N mm / mm", "sigma_*": "MPa", "R": "N", "R_per_length": "N/mm",
+        units = {"D": "N mm", "r": "mm", "r_*": "mm", "w*": "mm", "M_*": "N mm / mm", "sigma_*": "MPa", "R": "N", "R_per_length": "N/mm",
                  "theta": "rad", "total_load": "N", "f1": "Hz", "lambda2": "-", "equivalent_radius": "mm"}
         return {"results": res, "units": units,
                 "method": ["Kirchhoff plate, axisymmetric: w = A + B rho^2 + C ln rho + K rho^2 ln rho + q a^4 rho^4 / (64 D) "

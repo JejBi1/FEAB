@@ -223,16 +223,17 @@ class FatigueSettings:
     damage limit; `sn_throat` checks throat stress ranges against them."""
     fat_sigma: float = field(36.0, unit="MPa", help="detail category for sigma_w (EN 1993-1-9 table 8.5: 36*)")
     fat_tau: float = field(80.0, unit="MPa", help="detail category for tau_w (80)")
-    curve: str = field("EN 1993-1-9", choices=("EN 1993-1-9", "IIW"))
+    curve: str = field("EN 1993-1-9", choices=("EN 1993-1-9", "IIW"),
+                       help="Standard that gives the S-N curves of the detail categories.")
     amplitude: str = field("variable", choices=("variable", "constant"),
                            help="IIW: constant = one range checked on the S-N curve (m = 22 beyond the knee, CV = 1.0; 4.3, "
                                 "3.2), variable = Miner sum (m2 = 2 m - 1, D = 0.5; 4.3.1)")
-    gamma_Ff: float = field(1.0, min=0.0)
-    gamma_Mf: float = field(1.15, min=0.0)
+    gamma_Ff: float = field(1.0, min=0.0, help="Partial factor of the stress range (EN 1993-1-9; 1.0).")
+    gamma_Mf: float = field(1.15, min=0.0, help="Partial factor of the fatigue strength (EN 1993-1-9, table 3.1: 1.0 to 1.35).")
     mean_stress: str = field("steady", choices=("steady", "varying"),
                              help="IIW: varying = strongly varying mean stress, D = 0.2 (4.3.1)")
-    D_limit: float | None = field(None, min=0.0, help="damage limit (None = 1.0 EN, IIW variable 0.5 or 0.2; not used for "
-                                                      "IIW constant)")
+    D_limit: float | None = field(None, min=0.0, help="Damage limit (None = 1.0 for EN, 0.5 or 0.2 for IIW with a "
+                                                      "variable stress range; IIW with a constant one has none)")
 
     def damage_limit(self) -> float:
         """Limit of a Miner sum: D_limit, else IIW 0.5 / 0.2 (variable amplitude) or 1.0 (EN; IIW constant)."""

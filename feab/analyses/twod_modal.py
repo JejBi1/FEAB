@@ -1,4 +1,4 @@
-"""Natural frequencies of a 2D section (the lowest `modes`): axisymmetric (only the axisymmetric modes), plane stress or
+"""Natural frequencies of a 2D section: axisymmetric (only the axisymmetric modes), plane stress or
 plane strain. Setting `solver`: feab (default, the own kernel: `_twod_own`) or calculix (*FREQUENCY of CAX6 / CPS6 /
 CPE6, `_twod`).
 

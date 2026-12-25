@@ -76,7 +76,7 @@ def test_table_titles_in_czech():
         f = SchemaForm({"properties": {"dims": {"type": "object", "additionalProperties": {"type": "number"}, "unit": "mm"}}})
         t = f.findChild(QTableWidget)
         heads = [t.horizontalHeaderItem(i).text() for i in range(t.columnCount())]
-        assert heads == ["název", "hodnota\n[mm]"]
+        assert heads == ["Název", "Hodnota\n[mm]"]
     finally:
         i18n.install(app, "en")
 

@@ -331,7 +331,7 @@ def test_report_dialog_and_report_from_the_window(quick, messages, monkeypatch, 
     quick.wait_idle(120_000)
     assert quick.session.state("Static") == "up_to_date"
     dlg = report_dialog.ReportDialog(quick.session, quick, "Static")
-    fields = [dlg.lst_fields.item(i).text() for i in range(dlg.lst_fields.count())]
+    fields = [dlg.lst_fields.item(i).data(Qt.ItemDataRole.UserRole) for i in range(dlg.lst_fields.count())]
     assert dlg.analyses() == ["Static"] and "von Mises [MPa]" in fields
     dlg.lst_fields.item(fields.index("von Mises [MPa]")).setCheckState(Qt.CheckState.Checked)
     dlg.cmb_lang.setCurrentIndex(1)
@@ -422,7 +422,7 @@ def test_legend_controls_reach_the_view(quick):
     w.set_phase("results")                                                   # the ribbon offers what a static result takes
     rb = w.ribbon.buttons
     assert rb["assess_welds"].isEnabled() and rb["hotspots"].isEnabled() and rb["animation"].isEnabled()
-    assert not rb["steel_check"].isEnabled() and "frame" in rb["steel_check"].toolTip()
+    assert not rb["steel_check"].isEnabled() and "Frame" in rb["steel_check"].toolTip()
     assert not rb["sine_assessment"].isEnabled()
     w.cmb_cmap.setCurrentIndex(w.cmb_cmap.findData("viridis"))
     w.chk_sym.setChecked(True)

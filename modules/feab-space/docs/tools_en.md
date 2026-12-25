@@ -38,11 +38,11 @@ The margin uses the largest stress of the part, also a singularity at a support.
 |---|---|---|
 | Analysis * (`analysis`) | The analysis to evaluate. It must be solved and its result up to date. |  |
 | Load cases (`cases`) | Names of load cases or combinations, separated by commas (empty = all). |  |
-| FOSY (`FOSY`) | Factor of safety on yield (ECSS-E-ST-32-10: 1.1 for flight hardware). | 1.1 |
-| FOSU (`FOSU`) | Factor of safety on ultimate (ECSS-E-ST-32-10: 1.25 for flight hardware). | 1.25 |
-| KM (`KM`) | Model factor (uncertainty of the model; 1 = none). | 1.0 |
-| KP (`KP`) | Project factor (a margin that the project asks for; 1 = none). | 1.0 |
-| KQ (`KQ`) | Qualification factor (1 = none). | 1.0 |
+| Factor of safety on yield FOSY (`FOSY`) | Factor of safety on yield (ECSS-E-ST-32-10: 1.1 for flight hardware). | 1.1 |
+| Factor of safety on ultimate FOSU (`FOSU`) | Factor of safety on ultimate (ECSS-E-ST-32-10: 1.25 for flight hardware). | 1.25 |
+| Model factor KM (`KM`) | Model factor (uncertainty of the model; 1 = none). | 1.0 |
+| Project factor KP (`KP`) | Project factor (a margin that the project asks for; 1 = none). | 1.0 |
+| Qualification factor KQ (`KQ`) | Qualification factor (1 = none). | 1.0 |
 
 ## Bolt Margins (ECSS)
 
@@ -58,7 +58,7 @@ A static analysis with bolts (as **Bolt Assessment**).
 
 ### Fields
 - **Preload scatter**: accuracy of the tightening (0.25 = ±25 % torque wrench; 0.1 angle-controlled).
-- **FOSY**, **FOSU**, **FOS separation**, **FOS slip**: factors of safety.
+- **FOSY**, **FOSU**, **FOS_sep** (separation), **FOS_slip** (slip): factors of safety.
 - **Friction coefficient**: > 0 adds the slip check.
 
 ### Result
@@ -71,8 +71,8 @@ Per bolt and case the margins (MoS) and the governing one, the smallest margin o
 | Analysis * (`analysis`) | The analysis to evaluate. It must be solved and its result up to date. |  |
 | Load cases (`cases`) | Names of load cases or combinations, separated by commas (empty = all). |  |
 | Preload scatter (`scatter`) | Scatter of the preload of the tightening method (0.25 = +-25 %, torque wrench). | 0.25 |
-| FOSY (`FOSY`) | Factor of safety on yield (ECSS-E-ST-32-10: 1.1 for flight hardware). | 1.1 |
-| FOSU (`FOSU`) | Factor of safety on ultimate (ECSS-E-ST-32-10: 1.25 for flight hardware). | 1.25 |
-| FOS separation (`FOS_sep`) | Factor of safety on joint separation (gapping). | 1.2 |
-| FOS slip (`FOS_slip`) | Factor of safety on slip. | 1.1 |
+| Factor of safety on yield FOSY (`FOSY`) | Factor of safety on yield (ECSS-E-ST-32-10: 1.1 for flight hardware). | 1.1 |
+| Factor of safety on ultimate FOSU (`FOSU`) | Factor of safety on ultimate (ECSS-E-ST-32-10: 1.25 for flight hardware). | 1.25 |
+| Factor of safety on separation FOS_sep (`FOS_sep`) | Factor of safety on joint separation (gapping). | 1.2 |
+| Factor of safety on slip FOS_slip (`FOS_slip`) | Factor of safety on slip. | 1.1 |
 | Friction coefficient (`mu`) | Friction in the joint plane for the slip margin. 0 = no slip check. | 0.0 |

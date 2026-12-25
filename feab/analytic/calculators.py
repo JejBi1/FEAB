@@ -47,7 +47,7 @@ class SectionCalc(SectionInput):
         p = self.resolve()
         res = {**p.to_dict(), "iy": p.iy, "iz": p.iz, "mass_per_length": p.mass_kg_per_m(self.density)}
         thin = p.shape in ("channel", "sheet_channel", "angle", "tee")
-        return {"results": res, "units": {**UNITS, "iy": "mm", "iz": "mm", "mass_per_length": "kg/m"},
+        return {"results": res, "units": {**UNITS, "iy": "mm", "iz": "mm", "mass_per_length": "kg/m", "dims": "mm"},
                 "method": [p.source, "A, I, W by closed formulas or by Green integration of the outline"],
                 "validity": {"warping_and_shear_centre": "thin-walled approximation" if thin else "exact / not needed",
                              "Wt": "nominal I_t / t_max" if thin or p.shape == "i" else "per the formula",
@@ -150,7 +150,7 @@ class ColumnCalc:
     A_s: float | None = field(None, unit="mm^2")
     tetmajer: str | None = field(None, choices=(*buckling.TETMAJER, "custom"),
                                  help="regimes Euler / Tetmajer / short column: a book material or 'custom' (tet_a ...)")
-    tet_a: float | None = field(None, unit="MPa", help="custom: sigma_k = a - b lambda + c lambda^2")
+    tet_a: float | None = field(None, unit="MPa", help="custom: coefficient a in sigma_k = a - b lambda + c lambda^2")
     tet_b: float | None = field(None, unit="MPa", min=0.0)
     tet_c: float = field(0.0, unit="MPa")
     lambda_p: float | None = field(None, min=0.0, help="custom: limit slenderness of Euler (or give sigma_p)")

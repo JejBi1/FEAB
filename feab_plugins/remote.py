@@ -36,7 +36,7 @@ def _reference(ctx: Context, selection: str, point) -> tuple[np.ndarray, np.ndar
 class RemoteForce(Feature):
     """A force and a moment at a reference point, carried to the selected faces: deformable = the distributing coupling
     (the faces keep their stiffness), rigid = the faces move rigidly with the point (in every load case of the analysis).
-    The components are global, or in the axes of a coordinate system `csys` (a cylindrical one: its axes at the point)."""
+    The components are global, or in the axes of a coordinate system (a cylindrical one: its axes at the point)."""
 
     selection: str = field(help="Selection of faces")
     F: Vec3 = field((0.0, 0.0, 0.0), unit="N", help="Force at the point")
@@ -72,12 +72,12 @@ class RemoteSupport(Feature):
 
     selection: str = field(help="Selection of faces")
     point: Vec3 | None = field(None, unit="mm", help="Reference point (none = the area centroid of the faces)")
-    ux: float | None = field(0.0, unit="mm")
-    uy: float | None = field(0.0, unit="mm")
-    uz: float | None = field(0.0, unit="mm")
-    rx: float | None = field(None, unit="rad")
-    ry: float | None = field(None, unit="rad")
-    rz: float | None = field(None, unit="rad")
+    ux: float | None = field(0.0, unit="mm", help="Displacement in the direction x. Empty = free.")
+    uy: float | None = field(0.0, unit="mm", help="Displacement in the direction y. Empty = free.")
+    uz: float | None = field(0.0, unit="mm", help="Displacement in the direction z. Empty = free.")
+    rx: float | None = field(None, unit="rad", help="Rotation about the axis x. Empty = free.")
+    ry: float | None = field(None, unit="rad", help="Rotation about the axis y. Empty = free.")
+    rz: float | None = field(None, unit="rad", help="Rotation about the axis z. Empty = free.")
 
     def validate(self) -> None:
         if all(v is None for v in (self.ux, self.uy, self.uz, self.rx, self.ry, self.rz)):
@@ -93,7 +93,7 @@ class RemoteSupport(Feature):
         ctx.add_reaction_dofs(self.selection, [d for d in dofs if b.is_dependent(d)])
 
 
-@feature("remote_displacement", "load", "Remote displacement in a load case (nonlinear_static)")
+@feature("remote_displacement", "load", "Remote displacement in a load case (nonlinear statics)")
 class RemoteDisplacement(Feature):
     """The value of the reference point of a `remote_support` (the same selection and point) in this load case: the support
     decides which components are held, this load sets their value in the steps of this case (a remote displacement that
@@ -102,12 +102,15 @@ class RemoteDisplacement(Feature):
 
     selection: str = field(help="Selection of faces of a remote_support")
     point: Vec3 | None = field(None, unit="mm", help="Reference point of that remote_support (none = the area centroid)")
-    ux: float | None = field(None, unit="mm")
-    uy: float | None = field(None, unit="mm")
-    uz: float | None = field(None, unit="mm")
-    rx: float | None = field(None, unit="rad")
-    ry: float | None = field(None, unit="rad")
-    rz: float | None = field(None, unit="rad")
+    ux: float | None = field(None, unit="mm", help="Displacement in the direction x in this load case. "
+                                                    "Empty = the value of the support stays.")
+    uy: float | None = field(None, unit="mm", help="Displacement in the direction y in this load case. "
+                                                    "Empty = the value of the support stays.")
+    uz: float | None = field(None, unit="mm", help="Displacement in the direction z in this load case. "
+                                                    "Empty = the value of the support stays.")
+    rx: float | None = field(None, unit="rad", help="Rotation about the axis x in this load case. Empty = the value of the support stays.")
+    ry: float | None = field(None, unit="rad", help="Rotation about the axis y in this load case. Empty = the value of the support stays.")
+    rz: float | None = field(None, unit="rad", help="Rotation about the axis z in this load case. Empty = the value of the support stays.")
 
     def validate(self) -> None:
         if all(v is None for v in (self.ux, self.uy, self.uz, self.rx, self.ry, self.rz)):
@@ -130,7 +133,7 @@ class RemoteDisplacement(Feature):
 @feature("cylindrical_support", "support", "Cylindrical support")
 class CylindricalSupport(Feature):
     """Holds cylindrical faces (a pin, a hole, a bearing seat) in the radial, tangential and / or axial direction. The axis
-    is fitted to the faces, or given by a cylindrical coordinate system `csys`. radial only = the faces may turn and slide
+    is fitted to the faces, or given by a cylindrical coordinate system. Radial only = the faces may turn and slide
     along the axis; + tangential = no turning; + axial = held in every direction."""
 
     selection: str = field(help="Selection of cylindrical faces")

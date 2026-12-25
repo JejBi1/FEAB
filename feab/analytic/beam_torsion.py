@@ -140,7 +140,7 @@ class BeamTorsionCalc:
             warns.append("no torque given: bending only")
         rows = []
         if self.Re is not None:
-            rows.append(Row("equivalent", f"sigma_eq <= R_e / S ({self.criterion.replace('_', ' ')})", res["sigma_eq_max"],
+            rows.append(Row("equivalent", f"sigma_eq <= R_e / S ({'von Mises' if k == 3 else 'Tresca'})", res["sigma_eq_max"],
                             self.Re / self.safety, "MPa"))
             res["safety_factor"] = self.Re / res["sigma_eq_max"] if res["sigma_eq_max"] > 0 else math.inf
         total = sum(v for v, _x in tq)
@@ -152,7 +152,9 @@ class BeamTorsionCalc:
                  "sigma_eq_max": "MPa", "x_crit": "mm", "sigma_b_crit": "MPa", "tau_t_crit": "MPa", "w_max": "mm (positive down)",
                  "x_w_max": "mm", "phi_max": "rad", "phi_max_deg": "deg", "x_phi_max": "mm", "T_A": "N mm", "T_B": "N mm",
                  "R_*": "N", "M_*": "N mm", "W_el": "mm^3", "W_t": "mm^3", "I_t": "mm^4", "G": "MPa", "M_eq": "N mm",
-                 "safety_factor": "-"}
+                 "safety_factor": "-",
+                 **dict.fromkeys(("x", "w"), "mm"), **dict.fromkeys(("M", "T"), "N mm"), "phi": "rad",      # curves, points
+                 **dict.fromkeys(("sigma_b", "tau_t", "sigma_eq"), "MPa")}
         return {"results": res, "units": units,
                 "method": ["bending: Macaulay singularity functions (as the beam calculator), sigma_b = |M| / W_el",
                            "torsion: T(x) from the torques and the held end(s); tau_t = |T| / W_t; phi = int T / (G I_t) dx",

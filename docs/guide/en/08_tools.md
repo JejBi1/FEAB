@@ -187,7 +187,7 @@ A solved analysis with a solid (tet10) mesh.
 #### Steps
 1. **Start point** and **End point** in mm. Read the coordinates with **Probe** or **Measure** in the view.
    For linearization, put the points on the two surfaces of the wall, the path normal to the wall.
-2. **Points** = number of points on the path (odd: Simpson rule; 21 to 41 is sufficient).
+2. **Number of points** on the path (odd: Simpson rule; 21 to 41 is sufficient).
 3. **Run**. The tab **Plot** shows the fields along the length s [mm].
 
 #### Result
@@ -204,7 +204,7 @@ A point outside the mesh (more than 5 % of the element size) is an error. Do not
 | Analysis * (`analysis`) | The analysis to evaluate. It must be solved and its result up to date. |  |
 | Start point * (`start`) | Start of the path (x, y, z). Linearization: a point on the surface of the wall. | [0.0, 0.0, 0.0] mm |
 | End point * (`end`) | End of the path (x, y, z). Linearization: the point on the opposite surface of the wall. | [100.0, 0.0, 0.0] mm |
-| Points (`points`) | Number of equally spaced points on the path (odd: Simpson rule). | 21 |
+| Number of points (`points`) | Number of equally spaced points on the path (odd: Simpson rule). | 21 |
 | Load case (`case`) | The load case to evaluate (empty = the case with the extreme value). |  |
 
 ### Section Force
@@ -338,9 +338,9 @@ Each variable action is taken as unfavourable. The permanent actions are all wit
 |---|---|---|
 | Analysis * (`analysis`) | The analysis to evaluate. It must be solved and its result up to date. |  |
 | ULS expression (`expression`) | 6.10 = one expression; 6.10ab = the less favourable of 6.10a and 6.10b. (`6.10`, `6.10ab`) | `6.10` |
-| gamma_G,sup (`gamma_G_sup`) | Partial factor of the permanent actions, unfavourable. | 1.35 |
-| gamma_G,inf (`gamma_G_inf`) | Partial factor of the permanent actions, favourable. | 1.0 |
-| gamma_Q (`gamma_Q`) | Partial factor of the variable actions. | 1.5 |
+| Factor of the permanent actions gamma_G,sup (`gamma_G_sup`) | Partial factor of the permanent actions, unfavourable. | 1.35 |
+| Factor of the favourable permanent actions gamma_G,inf (`gamma_G_inf`) | Partial factor of the permanent actions, favourable. | 1.0 |
+| Factor of the variable actions gamma_Q (`gamma_Q`) | Partial factor of the variable actions. | 1.5 |
 
 ### Envelope
 
@@ -457,8 +457,8 @@ The buckling lengths are the member lengths (factor 1). Other factors and restra
 |---|---|---|
 | Analysis * (`analysis`) | The analysis to evaluate. It must be solved and its result up to date. |  |
 | Load cases (`cases`) | Names of load cases or combinations, separated by commas (empty = all). |  |
-| gamma_M0 (`gamma_M0`) | Partial factor of the cross-section resistance (EN 1993-1-1, 6.1; national annex). | 1.0 |
-| gamma_M1 (`gamma_M1`) | Partial factor of the member resistance to buckling (EN 1993-1-1, 6.1; national annex). | 1.0 |
+| Partial factor of the cross-section gamma_M0 (`gamma_M0`) | Partial factor of the cross-section resistance (EN 1993-1-1, 6.1; national annex). | 1.0 |
+| Partial factor of the buckling gamma_M1 (`gamma_M1`) | Partial factor of the member resistance to buckling (EN 1993-1-1, 6.1; national annex). | 1.0 |
 
 ### Sine Assessment
 

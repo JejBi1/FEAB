@@ -148,8 +148,10 @@ class Bolt(Feature):
     d: float = field(unit="mm", min=0.0, help="Nominal thread diameter")
     pitch: float | None = field(None, unit="mm", help="None = ISO 261 coarse")
     bolt_class: str = field("8.8", help="ISO 898-1 / ISO 3506-1 class")
-    head_type: str = field("hex", choices=("hex", "socket"))
-    connection: str = field("nut", choices=("nut", "tapped"))
+    head_type: str = field("hex", choices=("hex", "socket"), help="Head of the bolt: it gives the size of the bearing face and "
+                                                                       "the mass of the head.")
+    connection: str = field("nut", choices=("nut", "tapped"),
+                            help="What holds the thread: a nut, or a thread cut in the part.")
     shank: list[tuple[float, float]] = field(default_factory=list, unit="mm",
                                              help="Unthreaded pieces inside the grip [(length, diameter)]")
     preload: float | None = field(None, unit="N", min=0.0, help="Preload F_V in the preload case (None = no preload)")
@@ -170,7 +172,7 @@ class Bolt(Feature):
     k_peak: float = field(1.0, min=0.0, help="Clamp separation check: F_K,static - k x amplitude (harmonic, response "
                           "spectrum peak) >= F_K,req")
     k_random: float = field(3.0, min=0.0, help="Clamp separation check of random vibration: F_K,static - k x RMS >= F_K,req")
-    clamp_phi: float | None = field(None, help="Load factor Phi of VDI 2230 (for example Phi_n of bolt_joint) for a second "
+    clamp_phi: float | None = field(None, help="Load factor Phi of VDI 2230 (for example Phi_n of the bolt calculator) for a second "
                                     "estimate F_K,VDI = F_V - (1 - Phi) F_A (None = only Phi from the FE)")
 
     def validate(self) -> None:

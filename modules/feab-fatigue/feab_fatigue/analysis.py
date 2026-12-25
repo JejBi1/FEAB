@@ -68,6 +68,39 @@ CHOICES = {"equivalent": ("signed_von_mises", "max_principal", "critical_plane")
            "spectral_method": ("dirlik", "narrow_band"), "cp_criterion": ("findley", "normal", "fatemi_socie", "brown_miller"),
            "life_model": ("stress_life", "strain_life"), "en_mean_stress": ("swt", "morrow", "none"),
            "notch": ("neuber", "glinka", "none"), "en_estimate": ("none", "uniform_material_law")}
+SETTINGS_HELP = {
+    "blocks": "How many repetitions of the load history the part must survive. The safety is calculated for this number.",
+    "closed_blocks": "The load history repeats without a break, so every cycle of it closes. 1 = yes, 0 = no: an open rest counts as "
+                     "half cycles.",
+    "equivalent": "One stress that stands for the whole stress state: von Mises with the sign of the largest principal stress, that "
+                  "principal stress, or the search for the critical plane (loads that turn the principal directions).",
+    "mean_stress": "How a tensile mean stress lowers the allowed amplitude (stress-life). It needs the tensile strength Rm of the "
+                   "material.",
+    "refine": "1 = only the given points of the history. A larger number divides every interval, for loads that change at different "
+              "times.",
+    "marin": "Multiplies the fatigue limit of the material: surface, size, reliability and other effects together, for example 0.7. "
+             "1 = none.",
+    "exposure_s": "How long the random vibration acts. Needed when the source is a random vibration analysis.",
+    "spectral_method": "Random vibration: how the cycles are counted from the spectrum. Dirlik is the usual choice, narrow band is "
+                       "on the safe side.",
+    "worst": "How many nodes with the largest damage the result lists.",
+    "cp_criterion": "Critical plane: Findley and the normal stress belong to stress-life, Fatemi-Socie and Brown-Miller to "
+                    "strain-life.",
+    "cp_ratio": "Findley: fatigue limit in alternating bending divided by the one in alternating torsion, above 1 and at most 2. "
+                "1.732 = ductile steel (von Mises).",
+    "cp_planes": "How many planes are tried at every node, at least 10. More planes are more accurate and slower.",
+    "cp_directions": "In how many directions of a plane the shear stress is followed, at least 4.",
+    "cp_candidates": "How many of the worst planes are searched again with a finer step, at least 1.",
+    "life_model": "Stress-life: elastic stresses and many cycles. Strain-life: local plastic strain in a notch and few cycles.",
+    "en_mean_stress": "Strain-life: how the mean stress changes the life.",
+    "notch": "Strain-life: how the elastic stress of the model is turned into the local stress and strain. None = the stress is "
+             "taken as it is.",
+    "en_estimate": "Strain-life: what to do when the material has no strain-life data. The estimate takes them from the tensile "
+                   "strength Rm.",
+    "sequence_memory": "Strain-life: 1 = the order of the loads counts, every cycle has its own local mean stress. 0 = every cycle "
+                       "on its own.",
+}
+SETTINGS_UNITS = {"exposure_s": "s"}
 Results = FatigueResults
 STRAIN_CRITERIA = ("fatemi_socie", "brown_miller")   # strain-based critical-plane criteria (life_model strain_life)
 SINE_SAMPLES = 24               # points per cycle of a sine channel (plus its exact peaks)

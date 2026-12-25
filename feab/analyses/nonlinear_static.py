@@ -80,21 +80,16 @@ OPTIONAL_INPUTS = ("imperfection",)
 TEXT_SETTINGS = ("sequence", "output_times", "rigid_faces")
 CHOICES = {"rigid_faces": ("auto", "equations", "rigid_body")}
 SETTINGS_HELP = {
-    "sequence": "the steps: 'Case*factor, Case*factor, ...' (exact load case names, factor default 1; empty = every case "
-                "once at factor 1). A step applies factor x the loads, the prescribed values (remote_displacement, "
-                "case_displacement of the case, else the support values) and the temperature change of its case, going "
-                "linearly from the end of the step before; e.g. 'Hold*1, Lift*1, Lift*0' = hold, lift, unload",
-    "output_times": "total times of extra result frames, e.g. '0.25, 0.5, 1.5' (step j runs over (j - 1, j]; within a step "
-                    "the loads and prescribed values go linearly, so a time is a fraction of the lift of that step); the "
-                    "step ends are always written. Empty = the step ends only",
-    "limit_load": "1 = output after every increment and the last converged state when ccx stops converging (the limit "
-                  "point: info limit_load_factor, load_path), not an error",
-    "initial_increment": "the first increment as a fraction of a step (step time 1)",
-    "equilibrium_tol": "the largest relative residual RF - F of the free DOFs of a step result",
-    "residual_tol": "the residual criterion R_n of the ccx Newton iteration (*CONTROLS, PARAMETERS=FIELD)",
-    "rigid_faces": "how the rigid faces of remote loads, supports and point masses are written: rigid_body = *RIGID BODY "
-                   "(exact under large rotations), equations = linear *EQUATION (small rotations), auto = rigid_body "
-                   "with NLGEOM, else equations",
+    "sequence": "The steps, for example 'Hold*1, Lift*1, Lift*0' = hold, lift, unload: load case * factor (without a factor: 1). A step "
+                "goes linearly from the end of the step before to its own loads, prescribed displacements and temperatures. Empty = every "
+                "load case once with factor 1.",
+    "output_times": "Total times of extra saved states, for example '0.25, 0.5, 1.5'. Step 1 runs from 0 to 1, step 2 from 1 to 2, so "
+                    "0.25 is a quarter of step 1. The end of every step is always saved. Empty = only the ends.",
+    "limit_load": "1 = the calculation follows the load until the structure cannot carry more, and gives the last converged state "
+                  "and its load factor. 0 = a step that does not converge is an error.",
+    "initial_increment": "First increment as a fraction of a step (the time of a step is 1).",
+    "rigid_faces": "How the faces held or loaded as rigid are written. Rigid body: exact also for large rotations. Linear equations: small "
+                   "rotations only. Automatic: a rigid body with large deformation, else equations.",
 }
 MATERIAL_DATA = True                        # the hardening data of the materials (dm.info["material_data"])
 CONSTRAINTS = True                          # bolts and constraint equations: *EQUATION + mode springs in the deck

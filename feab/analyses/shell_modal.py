@@ -1,4 +1,4 @@
-"""Natural frequencies of thin-walled parts solved by CalculiX with S6 shell elements (*FREQUENCY, the lowest `modes`).
+"""Natural frequencies of thin-walled parts solved by CalculiX with S6 shell elements (*FREQUENCY).
 
 The same shell model as `shell_static` (supports `shell_support`; without a support = a free body: CalculiX gives the 6
 rigid-body modes, which are reported as frequency 0 in addition to the requested modes). Results = `ModalResults`:

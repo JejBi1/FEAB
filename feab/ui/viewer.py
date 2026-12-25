@@ -37,6 +37,8 @@ from vtkmodules.vtkRenderingCore import (
 )
 
 from feab.ui.colormaps import COLORMAPS, DEFAULT as DEFAULT_COLORMAP, DEFAULT_BANDS, colormap_rgb
+from feab.ui.i18n import language, lookup
+from feab.ui.result_names import legend_text
 from feab.ui.scene import arrow_mesh, auto_scale, legend_entries, legend_range, legend_ticks, on_surface, surface_nodes, value_filter, reference_point, value_extrema
 from feab.ui.vtkwidget import OffscreenVTKWidget, offscreen_window
 
@@ -155,6 +157,7 @@ class VtkScene:
     of the result view (stale badge, setup markers, min / max markers, undeformed outline, deformation scale, probe)."""
 
     def __init__(self) -> None:
+        self.language = ""                                      # of the texts in the picture ("" = that of the window)
         self.renderer = vtkRenderer()
         self.renderer.GradientBackgroundOn()
 
@@ -456,6 +459,10 @@ class VtkScene:
             self._refresh_undeformed()
         self.undef_actor.SetVisibility(bool(show))
 
+    def _tr(self, text: str, **values) -> str:
+        """A text of the picture in the language of the scene."""
+        return lookup(text, self.language or language()).format(**values)
+
     def set_time_label(self, text: str | None) -> None:
         """Text on top of the view (the output time of a time result); None / empty hides it."""
         self.time_actor.SetVisibility(bool(text))
@@ -465,7 +472,7 @@ class VtkScene:
     def _update_scale_text(self, scale: float) -> None:
         self.scale_actor.SetVisibility(bool(scale))
         if scale:
-            self.scale_actor.SetInput(f"Deformation scale: x {scale:.4g}")
+            self.scale_actor.SetInput(self._tr("Deformation scale: x {scale}", scale=f"{scale:.4g}"))
 
     def set_frame(self, frame_data: dict) -> None:
         coords = np.asarray(frame_data["points"], dtype=np.float64)
@@ -515,7 +522,7 @@ class VtkScene:
             disp = view.displacement(case, step) if view.disp is not None else None
             scale = float(scale_mult) * auto_scale(nodes, disp) if disp is not None else 0.0
             self.update_geometry(nodes, disp, scale)
-            self.set_coloring("Result", view.field(name, case, step), name)
+            self.set_coloring("Result", view.field(name, case, step), legend_text(name, self.language))
             self._shown_key, self._shown_disp = (view, *key), disp       # the same picture again is not drawn again
         return {"field": name, "case": case, "step": view.step_index(step), "scale": self.deform_scale,
                 "disp": self._shown_disp, "range": self.shown_range, "data": self.data_range}
@@ -661,7 +668,7 @@ class VtkScene:
             lab.SetVisibility(ex is not None)
             if ex is not None:
                 node, val = ex[key]
-                lab.SetInput(f"{key} {val:.4g} (node {node})")
+                lab.SetInput(self._tr("{key} {value} (node {node})", key=key, value=f"{val:.4g}", node=node))
         self.mm_actor.SetVisibility(ex is not None)
         self._place_extrema()
 
@@ -685,7 +692,7 @@ class VtkScene:
         """Mark what is shown as out of date (model changed after the mesh / result was made): a badge on the view."""
         self.stale = bool(stale)
         if stale:
-            self.stale_actor.SetInput(text)
+            self.stale_actor.SetInput(self._tr(text))
         self.stale_actor.SetVisibility(self.stale)
 
     def show_setup(self, markers: list[dict]) -> None:
@@ -742,7 +749,7 @@ class VtkScene:
         entries = legend_entries(markers)
         self.setup_legend.SetNumberOfEntries(len(entries))
         for i, (label, color) in enumerate(entries):
-            self.setup_legend.SetEntry(i, self._legend_symbol, label, tuple(float(c) for c in color))
+            self.setup_legend.SetEntry(i, self._legend_symbol, self._tr(label), tuple(float(c) for c in color))
         h = 0.034 * max(len(entries), 1) + 0.02
         self.setup_legend.GetPositionCoordinate().SetValue(0.82, 0.97 - h)
         self.setup_legend.GetPosition2Coordinate().SetValue(0.17, h)

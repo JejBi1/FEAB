@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QListWi
 
 from feab import modules
 from feab.ui import i18n
-from feab.ui.richtext import literal
+from feab.ui.richtext import literal, symbol_tip
 
 GALLERY = Path(__file__).resolve().parents[2] / "examples" / "gallery"
 CARD = QSize(260, 162)                    # picture size of a card (the pictures are 400 x 250)
@@ -121,7 +121,7 @@ class StartPage(QWidget):
         if e["image"] is not None:
             pic.setIcon(QPixmap(str(e["image"])))
             pic.setIconSize(CARD)
-        pic.setToolTip(e["text"])
+        pic.setToolTip(symbol_tip(e["text"]))
         pic.clicked.connect(lambda _=False, n=e["name"]: self.exampleChosen.emit(n))
         self.cards[e["name"]] = pic
         v.addWidget(pic)
@@ -133,7 +133,7 @@ class StartPage(QWidget):
         d.setObjectName("startCardText")
         d.setWordWrap(True)
         v.addWidget(d)
-        tags = QLabel("  ".join(f"#{x}" for x in e["tags"]))
+        tags = QLabel("  ".join(i18n.tr(f"#{x}") for x in e["tags"]))
         tags.setObjectName("startCardTags")
         v.addWidget(tags)
         v.addStretch(1)

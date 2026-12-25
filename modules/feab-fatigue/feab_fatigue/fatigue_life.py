@@ -25,6 +25,8 @@ from feab.analytic.registry import add_texts, calculator
 from feab.model.schema import SchemaError, field
 
 RELIABILITY = {50.0: 1.0, 90.0: 0.897, 95.0: 0.868, 99.0: 0.814, 99.9: 0.753, 99.99: 0.702}   # Shigley table 6-5
+_BELOW_KNEE = {"original": "no damage (original Miner rule)", "elementary": "the same slope (elementary Miner rule)", "haibach": "Haibach",
+               "custom": "given"}                                                                 # the S-N curve below the knee
 MEAN = ("none", "goodman", "gerber", "soderberg", "fkm", "swt")
 
 
@@ -99,13 +101,13 @@ class FatigueLifeCalc:
     N_D: float = field(1.0e6, min=1.0, help="cycles at the knee of the S-N curve")
     k: float = field(5.0, min=1.0, help="slope of the S-N curve above the knee")
     miner: str = field("haibach", choices=("original", "elementary", "haibach", "custom"),
-                       help="below the knee: original = fatigue limit, elementary = slope k, Haibach = 2k - 1, custom = k2")
+                       help="Below the knee. original: fatigue limit. elementary: slope k. haibach: slope 2k - 1. custom: slope k2")
     k2: float | None = field(None, min=1.0, help="custom: slope below the knee")
     K_f: float = field(1.0, min=1.0, help="fatigue notch factor")
     C_surface: float = field(1.0, min=0.0, max=1.0, help="surface factor")
     C_size: float = field(1.0, min=0.0, max=1.0, help="size factor")
     reliability: float = field(50.0, choices=tuple(RELIABILITY), help="survival probability in percent")
-    K_total: float | None = field(None, min=0.0, help="total reduction factor (overrides K_f, C_surface, C_size, reliability)")
+    K_total: float | None = field(None, min=0.0, help="total reduction factor (replaces K_f, C_surface, C_size and the reliability)")
     mean_stress: str = field("goodman", choices=MEAN, help="mean stress correction")
     D_limit: float = field(1.0, min=0.0, help="allowed damage sum")
     j_required: float = field(1.0, min=0.0, help="required safety factor on the stress amplitude")
@@ -241,9 +243,10 @@ class FatigueLifeCalc:
                  "haigh": {"x": "MPa", "S_a": "MPa"}, "sn_curve": {"x": "cycles", "S_a": "MPa"},
                  "rainflow": {"range": "MPa", "mean": "MPa", "count": "cycles"}}
         return {"results": res, "units": units, "checks": rows, "self_check": checks, "warnings": warns,
-                "method": [f"S-N: N = N_D (S_D / S)^k, k = {k:g}, below the knee {self.miner} (k2 = {k2:g}); "
+                "method": [f"S-N: N = N_D (S_D / S)^k, k = {k:g}, below the knee {_BELOW_KNEE[self.miner]} (k2 = {k2:g}); "
                            f"S_D = sigma_W / K_total = {sW:.4g} / {Kt:.4g}",
-                           f"mean stress: {self.mean_stress}, S_ar = S_a S_D / S_A(S_m)" if self.mean_stress not in ("swt", "fkm")
+                           f"mean stress: {self.mean_stress.capitalize()}, S_ar = S_a S_D / S_A(S_m)"
+                           if self.mean_stress not in ("swt", "fkm")
                            else "mean stress: FKM, S_ar = S_W of the Haigh diagram through (S_m, S_a), M = a_M 1e-3 Rm + b_M = "
                            f"{self._M():.3g} ({self.group})"
                            if self.mean_stress == "fkm"

@@ -10,7 +10,9 @@ the setting 'language' of the window (menu View > Language, from the next start)
 Texts that the code makes (status messages, dialog titles, texts with numbers) go through `tr(template, **values)`: the
 template is the key, the values are put in after the translation. The help texts of the forms (the descriptions and titles
 of the schemas: features, analysis types, settings, materials, calculators) are in `feab/ui/data/cs.json` (`help_catalog`);
-`schema(s)` gives a schema with them translated. Messages of the engine (errors of a command) stay in English.
+`schema(s)` gives a schema with them translated. The names of the fields without a title and of the values of the combo boxes are
+in `feab.ui.field_labels`, in both languages (`field_title`, `enum_title`, `columns`). Messages of the engine
+(errors of a command) stay in English.
 """
 from __future__ import annotations
 
@@ -18,9 +20,12 @@ import copy
 import functools
 import json
 import os
+import re
+from collections.abc import Callable
 from pathlib import Path
 
 from feab import modules
+from feab.ui import field_labels
 
 LANGUAGES = {"en": "English", "cs": "Čeština"}
 
@@ -239,7 +244,7 @@ CS = {
     "Part:": "Díl:",
     "Reference X:": "Referenční X:",
     "Thickness [mm]": "Tloušťka [mm]",
-    "Angle [deg]": "Úhel [deg]",
+    "rpm": "ot/min", "Angle [°]": "Úhel [°]", "DIN (old)": "DIN (starší)",
     "Add ply": "Přidat vrstvu",
     "Remove ply": "Odebrat vrstvu",
     "Nodes": "Uzly",
@@ -248,7 +253,8 @@ CS = {
     "Sections": "Průřezy",
     "EN Profile": "EN profil",
     "Shape": "Tvar",
-    "Dims JSON": "Rozměry JSON",
+    "Dimensions (JSON)": "Rozměry (JSON)",
+    "Truss = axial force only (hinged ends, no torsion)": "Táhlo a vzpěra přenáší jen osovou sílu (klouby na koncích, bez krutu)",
     "Add section": "Přidat průřez",
     "Members": "Pruty",
     "Start": "Začátek",
@@ -262,9 +268,9 @@ CS = {
     "building the model": "sestavení modelu",
     # inspector
     "Fix the marked fields first.": "Nejdřív opravte označená pole.", "Added.": "Přidáno.", "Applied.": "Použito.",
-    "Right-click for the menu: add a {what}.": "Pravým tlačítkem otevřete nabídku: přidat {what}.",
+    "Right-click it in the tree: {action}": "Klikněte na skupinu ve stromu pravým tlačítkem: {action}",
     "material": "materiál", "selection": "výběr", "csys": "souřadný systém", "coordinate system": "souřadný systém", "mesh": "síť",
-    "analysis": "analýzu", "support": "podporu", "load": "zatížení", "connection": "spoj", "probe": "sondu",
+    "analysis": "analýza", "support": "podpora", "load": "zatížení", "connection": "spoj", "probe": "sonda",
     "load case": "zatěžovací stav", "part": "díl", "Loads": "Zatížení",
     "A STEP file must exist (a relative path is read from the folder of the project).":
         "Soubor STEP musí existovat (relativní cesta se čte ze složky projektu).",
@@ -276,20 +282,26 @@ CS = {
     "Load case {name}": "Zatěžovací stav {name}",
     "Analysis {a}: {n} load(s): {kinds}. Rename it from the context menu of the tree.":
         "Analýza {a}: zatížení {n}: {kinds}. Přejmenujete ho v kontextové nabídce stromu.",
-    "Link {name}": "Vazba {name}", "Analysis {a} takes the results of {source} as {name}.": "Analýza {a} přebírá výsledky {source} jako {name}.",
+    "Link: {name}": "Vazba: {name}",
+    "Analysis {a} takes the results of {source} ({name}).": "Analýza {a} přebírá výsledky analýzy {source} ({name}).",
     "Material {name}": "Materiál {name}", "Rename it from the context menu of the tree.": "Přejmenujete ho v kontextové nabídce stromu.",
     "New material": "Nový materiál", "New selection": "Nový výběr", "Selection {name}": "Výběr {name}",
     "Faces, parts, a plane or a box; every given rule must hold.": "Plochy, díly, rovina nebo kvádr; platit musí každé zadané pravidlo.",
     "New coordinate system": "Nový souřadný systém", "Coordinate system {name}": "Souřadný systém {name}",
-    "Origin, z axis and x axis (made normal to z). Cylindrical: r, theta, z about the z axis.":
-        "Počátek, osa z a osa x (kolmá k z). Válcový: r, theta, z kolem osy z.",
+    "Origin, z axis and x axis (made normal to z). Cylindrical: r, θ, z about the z axis.":
+        "Počátek, osa z a osa x (kolmá k z). Válcový: r, θ, z kolem osy z.",
     "New mesh": "Nová síť", "Mesh {name}": "Síť {name}", "Only the analyses on this mesh become out of date.": "Neaktuální budou jen analýzy na této síti.",
     "Named mesh of the analysis": "Pojmenovaná síť analýzy", "required before the solve": "povinné před řešením",
     "Analysis {name} ({type})": "Analýza {name} ({type})", "\nLinks: {links}": "\nVazby: {links}",
     "New analysis": "Nová analýza", "The settings come after it is added.": "Nastavení následuje po přidání.",
-    "Analysis {name}": "Analýza {name}", ", load case {case}": ", zatěžovací stav {case}", "New {what}": "Nový prvek: {what}",
-    "The analysis type {type} has no {what} features.": "Typ analýzy {type} nemá prvky typu {what}.",
-    "New {what} ({analysis})": "Nový prvek: {what} ({analysis})",
+    "Analysis {name}": "Analýza {name}", ", load case {case}": ", zatěžovací stav {case}",
+    "New support": "Nová podpora", "New load": "Nové zatížení", "New connection": "Nový spoj", "New probe": "Nová sonda",
+    "The analysis type {type} takes none of: {what}.": "Typ analýzy {type} nepřijímá: {what}.",
+    "The name under which the other pages and the results show it.": "Název, pod kterým ji ukazují ostatní stránky a výsledky.",
+    "The material of this part; empty = the default material (page Parts)":
+        "Materiál tohoto dílu; prázdné = výchozí materiál (stránka Díly)",
+    "The mesh whose settings fill the fields that are not given.": "Síť, z jejíhož nastavení se doplní nezadaná pole.",
+    "What is calculated. The type of an analysis cannot be changed later.": "Co se počítá. Typ analýzy už později nejde změnit.",
     "Load case: an existing one or a new name": "Zatěžovací stav: existující nebo nový název",
     "Parameters": "Parametry", "Options": "Volby", "Other": "Ostatní", "Identification": "Identifikace", "Elastic": "Pružnost",
     "Peaks": "Špičky", "No cut": "Neořezávat", "Cut 0.1 % peaks": "Oříznout 0,1 % špiček", "Cut 0.5 % peaks": "Oříznout 0,5 % špiček",
@@ -321,9 +333,13 @@ CS = {
     "Name": "Název", "Kind": "Druh", "State": "Stav", "solved": "vyřešeno", "stale": "neaktuální", "error": "chyba",
     "incomplete": "neúplné", "meshed": "zasíťováno", "not meshed": "nezasíťováno", "ok": "ok", "shown": "zobrazen",
     "hidden": "skrytý", "ignored": "vynechán",
-    "{n} box(es)": "kvádry: {n}", "Add {what}...": "Přidat {what}...", "load case {case!r} of {analysis!r}": "zatěžovací stav {case!r} analýzy {analysis!r}",
-    "{what} {kind} of {analysis!r}": "{what} {kind} analýzy {analysis!r}", "load {kind} of case {case!r}": "zatížení {kind} stavu {case!r}",
-    "Delete the {what}?": "Smazat {what}?", "Delete it with those anyway?": "Přesto smazat i s nimi?", "Rename": "Přejmenovat",
+    "{n} box(es)": "kvádry: {n}",
+    "Add material...": "Přidat materiál...", "Add selection...": "Přidat výběr...", "Add mesh...": "Přidat síť...",
+    "Add coordinate system...": "Přidat souřadný systém...", "Add analysis...": "Přidat analýzu...", "Add support...": "Přidat podporu...",
+    "Add load...": "Přidat zatížení...", "Add connection...": "Přidat spoj...", "Add probe...": "Přidat sondu...",
+    "load case {case!r} of {analysis!r}": "zatěžovací stav {case!r} analýzy {analysis!r}",
+    '"{kind}" of {analysis!r}': "„{kind}“ analýzy {analysis!r}", '"{kind}" of the case {case!r}': "„{kind}“ stavu {case!r}",
+    "Delete the {what}?": "Smazat: {what}?", "Delete it with those anyway?": "Přesto smazat i s nimi?", "Rename": "Přejmenovat",
     "New name of the {what}:": "Nový název ({what}):",
     # results panel
     "Extremes": "Extrémy", "Reactions": "Reakce", "Safety": "Bezpečnost", "Modes": "Tvary", "Warnings": "Varování",
@@ -420,12 +436,12 @@ CS = {
     "Hollow rectangle (SHS, RHS)": "Uzavřený profil (SHS, RHS)", "Bent C (sheet)": "Ohýbaný C (plech)",
     "Own dimensions": "Vlastní rozměry", "Size": "Velikost", "Choose the type of the section": "Zvolte druh průřezu",
     "choose the type of the section": "zvolte druh průřezu", "choose the size of the profile": "zvolte velikost profilu",
-    "dimension {k} is missing": "chybí rozměr {k}", "height h": "výška h", "width b": "šířka b",
-    "web thickness t_w": "tloušťka stojiny t_w", "flange thickness t_f": "tloušťka pásnice t_f", "thickness t": "tloušťka t",
-    "diameter d": "průměr d", "outer diameter D": "vnější průměr D", "root radius r": "poloměr zaoblení r",
-    "bottom flange width b_2": "šířka dolní pásnice b_2", "bottom flange thickness t_f2": "tloušťka dolní pásnice t_f2",
-    "outer corner radius r_o": "vnější poloměr rohu r_o", "inner radius r_i": "vnitřní poloměr r_i",
-    "root radius r_1": "poloměr zaoblení r_1", "toe radius r_2": "poloměr hrany r_2",
+    "dimension {k} is missing": "chybí rozměr {k}", "Height h": "Výška h", "Width b": "Šířka b",
+    "Web thickness t_w": "Tloušťka stojiny t_w", "Flange thickness t_f": "Tloušťka pásnice t_f", "Thickness t": "Tloušťka t",
+    "Diameter d": "Průměr d", "Outer diameter D": "Vnější průměr D", "Root radius r": "Poloměr zaoblení r",
+    "Bottom flange width b_2": "Šířka dolní pásnice b_2", "Bottom flange thickness t_f2": "Tloušťka dolní pásnice t_f2",
+    "Outer corner radius r_o": "Vnější poloměr rohu r_o", "Inner radius r_i": "Vnitřní poloměr r_i",
+    "Root radius r_1": "Poloměr zaoblení r_1", "Toe radius r_2": "Poloměr hrany r_2",
     "L equal": "L rovnoramenný", "L unequal": "L nerovnoramenný", "CHS (circular hollow sections)": "CHS (kruhové trubky)",
     "SHS (EN 10219, cold-formed)": "SHS (EN 10219, za studena)", "SHS (EN 10210, hot-finished)": "SHS (EN 10210, za tepla)",
     "RHS (EN 10219, cold-formed)": "RHS (EN 10219, za studena)", "RHS (EN 10210, hot-finished)": "RHS (EN 10210, za tepla)",
@@ -441,17 +457,69 @@ CS = {
         "Zakřivený prut mezi dvěma uzly: vzepětí, poloměr nebo půlkruh",
     "Add the two end nodes of the arc first": "Nejdřív přidejte oba koncové uzly oblouku",
     # the model card of the analysis schematic (feab/ui/schematic.py)
-    "Add analysis on the mesh {mesh}...": "Přidat analýzu na síť {mesh}...", "Add material...": "Přidat materiál...",
-    "Add mesh...": "Přidat síť...", "Use the mesh": "Použít síť", "{name} uses the mesh {mesh}": "{name} používá síť {mesh}",
+    "Add analysis on the mesh {mesh}...": "Přidat analýzu na síť {mesh}...",
+    "Use the mesh": "Použít síť", "{name} uses the mesh {mesh}": "{name} používá síť {mesh}",
     "No analyses yet — right-click the model or the empty area to add an analysis":
         "Zatím žádné analýzy — klikněte pravým tlačítkem na model nebo na prázdné místo a přidejte analýzu",
+    # the forms (feab/ui/forms.py): tool tips and messages about a value
+    "At least {lo}": "Nejméně {lo}", "At most {hi}": "Nejvýše {hi}", "From {lo} to {hi}": "Od {lo} do {hi}",
+    "Name in commands: {name}": "Název v příkazech: {name}", "Value in commands: {value}": "Hodnota v příkazech: {value}",
+    "{need} item(s) required, got {n}": "počet položek má být {need}, zadáno {n}",
+    "{need} row(s) required, got {n}": "počet řádků má být {need}, zadáno {n}",
+    "{v} is below the minimum {lo}": "{v} je menší než minimum {lo}",
+    "{v} is above the maximum {hi}": "{v} je větší než maximum {hi}", "{text!r} is not a whole number": "{text!r} není celé číslo",
+    "{text!r} is not a number": "{text!r} není číslo", "a finite number is required": "je potřeba konečné číslo",
+    "required": "povinné pole",
+    "empty": "prázdné", "choose {what}": "vyberte: {what}", "choose {what} (none exists yet)": "vyberte: {what} (zatím žádný není)",
+    "{n} names are required": "je potřeba tolik názvů: {n}", "invalid JSON ({why}, position {pos})": "neplatný JSON ({why}, pozice {pos})",
+    "not a number": "není číslo", "not a whole number": "není celé číslo", "not a finite number": "není konečné číslo",
+    "row {r}, {column}: {text!r} ({why})": "řádek {r}, {column}: {text!r} ({why})", "row {r}: a name is required": "řádek {r}: chybí název",
+    "row {r}: {name!r} is listed twice": "řádek {r}: {name!r} je tam dvakrát",
+    # numbers typed by the user (feab/ui/numbers.py)
+    "{text!r} has two meanings: separate the numbers by semicolons (1,5; 2) or write a decimal point (1.5, 2)":
+        "{text!r} má dva významy: oddělte čísla středníkem (1,5; 2), nebo pište desetinnou tečku (1.5, 2)",
+    # the tool tips (feab/ui/tips.py)
+    "off": "vypnuto", "on": "zapnuto",
+    # 
+    "{text!r} is not one of {names}": "{text!r} není z nabídky {names}",
+    # model tree: details
+    "material {name}": "materiál {name}", "thickness {t} mm": "tloušťka {t} mm", "{n} face(s)": "ploch: {n}", "rule": "pravidlo",
+    "origin {o}, z {z}, x {x}": "počátek {o}, z {z}, x {x}", "size {h}": "velikost {h}", "{n} nodes": "uzlů: {n}",
+    "used by {names}": "používá: {names}", "not used by any analysis": "nepoužívá ji žádná analýza",
+    "{type} on the mesh {mesh}": "{type} na síti {mesh}", "inactive": "neaktivní", "unknown selection {name!r}": "neznámý výběr {name!r}",
+    "{n} load(s)": "zatížení: {n}", "result": "výsledek",
+    "this item has no name: give it one in its form": "tato položka nemá název: zadejte ho v jejím formuláři",
+    # tags of the gallery
+    "#static": "#statika", "#heat": "#teplo", "#modal": "#kmitání", "#frame": "#rám", "#steel": "#ocel", "#nonlinear": "#nelineární",
+    "#fatigue": "#únava",
+    # the Properties panel
+    "Nothing selected.": "Nic není vybráno.",
+    # the texts in the 3D view
+    "Displacement {name}": "Posuv {name}", "Velocity {name}": "Rychlost {name}", "Stress {name}": "Napětí {name}",
+    "Mode {n} ({value})": "Vlastní tvar {n} ({value})", "load factor {value}": "součinitel zatížení {value}",
+    "Deformation scale: x {scale}": "Měřítko deformace: x {scale}", "{key} {value} (node {node})": "{key} {value} (uzel {node})",
+    "OUT OF DATE": "NEAKTUÁLNÍ", "Acceleration": "Zrychlení", "Base excitation": "Buzení základny", "Bolt": "Šroub",
+    "Cavity radiation": "Sálání v dutině", "Compression-only support": "Podpora jen v tlaku", "Contact": "Kontakt",
+    "Elastic support": "Pružná podpora", "Node load": "Zatížení uzlu", "Radiation": "Sálání", "Rotation": "Rotace",
+    "Surface mass": "Plošná hmota",
+    # the plots
+    "peak": "špička", "frequency": "frekvence", "time": "čas", "phase [°]": "fáze [°]",
+    "Probe {name}: {quantity}": "Sonda {name}: {quantity}",
+    "Bolt {name}": "Šroub {name}", "{quantity} at {point}": "{quantity} v bodě {point}", "Point history": "Průběh v bodě",
+    "(click a point)": "(klikněte na bod)",
+    # the plots
+    "(all cases)": "(všechny stavy)",
+    # the result tables
+    "step {n} (load factor {value})": "krok {n} (součinitel zatížení {value})", "CHECK": "ZKONTROLOVAT",
 }
 
-# form field names (the schema's own names) and enum values shown in Czech; the raw name stays in the tooltip
-FIELDS_CS = {'ambient': 'Okolní teplota', 'amplitude': 'Amplituda', 'angular_acceleration': 'Úhlové zrychlení', 'axes': 'Osy', 'axial': 'Osová', 'axis': 'Osa', 'axis_point': 'Bod na ose', 'base_case': 'Výchozí zatěžovací stav', 'base_material': 'Základní materiál', 'base_state': 'Výchozí stav', 'basis': 'Modální báze', 'beams': 'Pruty', 'behavior': 'Chování', 'blocks': 'Bloky', 'bolt_class': 'Třída pevnosti šroubu', 'case': 'Zatěžovací stav', 'cg_tol': 'Tolerance těžiště', 'clamp_min': 'Mez sevření', 'clamp_phi': 'Úhel sevření', 'closed': 'Uzavřený', 'combination': 'Kombinace', 'connection': 'Spoj', 'creep_max_increment': 'Největší přírůstek tečení', 'creep_time': 'Doba tečení', 'creep_tol': 'Tolerance tečení', 'csys': 'Souřadný systém', 'curve': 'Časová křivka', 'cutoff_Hz': 'Mezní frekvence', 'damping': 'Tlumení', 'density': 'Hustota', 'desired_iterations': 'Žádaný počet iterací', 'direction': 'Směr', 'duration': 'Trvání', 'edges': 'Hrany', 'emissivity': 'Emisivita', 'end_time': 'Konečný čas', 'equilibrium_tol': 'Tolerance rovnováhy', 'equivalent': 'Ekvivalentní napětí', 'expression': 'Výraz', 'failure_criterion': 'Kritérium porušení', 'fatigue': 'Únava', 'filler': 'Přídavný materiál', 'filter_radius': 'Poloměr filtru', 'fittings': 'Prvky', 'fixed': 'Pevné', 'fixed_increments': 'Pevné přírůstky', 'fluid_density': 'Hustota kapaliny', 'follow_source_time': 'Sledovat čas zdroje', 'force': 'Síla', 'frames': 'Snímky', 'free_modes': 'Volné tvary', 'gradient': 'Gradient', 'gravity': 'Tíže', 'head': 'Hlava', 'head_type': 'Typ hlavy', 'high': 'Horní', 'imperfection': 'Imperfekce', 'imperfection_amplitude': 'Amplituda imperfekce', 'imperfection_mode': 'Tvar imperfekce', 'include_preload': 'Včetně předpětí', 'inertia': 'Setrvačnost', 'initial_increment': 'Počáteční přírůstek', 'initial_temperature': 'Počáteční teplota', 'interference': 'Přesah', 'iterations': 'Iterace', 'joint': 'Spojení', 'k_normal': 'Normálová tuhost', 'k_peak': 'Součinitel špičky', 'k_random': 'Součinitel náhodného kmitání', 'k_tangential': 'Tečná tuhost', 'keep_boundary': 'Ponechat okraj', 'keep_files': 'Ponechat soubory', 'kind': 'Druh', 'limit_load': 'Mezní zatížení', 'lines': 'Čáry', 'load_case': 'Zatěžovací stav', 'load_factor_max': 'Největší součinitel zatížení', 'location': 'Umístění', 'low': 'Dolní', 'mass': 'Hmotnost', 'mass_tol': 'Tolerance hmotnosti', 'master': 'Řídicí plocha', 'material_temperature': 'Teplota materiálu', 'max_displacement': 'Největší posuv', 'max_increment': 'Největší přírůstek', 'max_increments': 'Nejvíce přírůstků', 'max_iterations': 'Nejvíce iterací', 'max_patches': 'Nejvíce plošek', 'max_steps': 'Nejvíce kroků', 'max_substeps': 'Nejvíce podkroků', 'mean': 'Střední', 'mean_stress': 'Střední napětí', 'member': 'Prut', 'members': 'Pruty', 'method': 'Metoda', 'min_increment': 'Nejmenší přírůstek', 'modes': 'Počet tvarů', 'moment': 'Moment', 'move': 'Posun', 'name': 'Název', 'nlgeom': 'Velké deformace', 'node': 'Uzel', 'notch': 'Vrub', 'nut': 'Matice', 'open_root': 'Otevřený kořen', 'origin': 'Počátek', 'output_interval': 'Interval výstupu', 'parts': 'Díly', 'patch_size': 'Velikost plošky', 'penalty': 'Penalta', 'per_area': 'Na plochu', 'phase_deg': 'Fáze', 'pitch': 'Stoupání', 'plasticity': 'Plasticita', 'point': 'Bod', 'points': 'Body', 'preload': 'Předpětí', 'preload_case': 'Stav předpětí', 'psd': 'Spektrální hustota (PSD)', 'quantities': 'Veličiny', 'radial': 'Radiální', 'rayleigh_a': 'Rayleigh a', 'rayleigh_b': 'Rayleigh b', 'rays': 'Paprsky', 'refine': 'Zjemnění', 'residual_tol': 'Tolerance rezidua', 'root_contact': 'Kontakt v kořeni', 'root_mu': 'Tření v kořeni', 'root_stiffness': 'Tuhost kořene', 'samples': 'Vzorky', 'saved_states': 'Uložené stavy', 'scale': 'Měřítko', 'sectors': 'Výseče', 'segments': 'Úseky', 'selection': 'Výběr', 'selections': 'Výběry', 'sequence': 'Posloupnost', 'output_times': 'Časy výstupu', 'rigid_faces': 'Tuhé plochy', 'shank': 'Dřík', 'shape': 'Tvar', 'slave': 'Podřízená plocha', 'slip_F_Q': 'Prokluz F_Q', 'solver': 'Řešič', 'source': 'Zdroj', 'space_temperature': 'Teplota prostoru', 'spacing': 'Rozteč', 'speed': 'Otáčky', 'springs': 'Pružiny', 'srs': 'Spektrum odezvy (SRS)', 'stiffness': 'Tuhost', 'surface_point': 'Bod na povrchu', 'surface_pressure': 'Povrchový tlak', 'table': 'Tabulka', 'tangential': 'Tečná', 'target_cg_x': 'Cílové těžiště x', 'target_cg_y': 'Cílové těžiště y', 'target_cg_z': 'Cílové těžiště z', 'target_mass': 'Cílová hmotnost', 'thickness': 'Tloušťka', 'threads': 'Vlákna', 'time': 'Čas', 'time_step': 'Časový krok', 'tolerance': 'Tolerance', 'torsion': 'Krut', 'type': 'Typ', 'value': 'Hodnota', 'volume_fraction': 'Objemový podíl', 'washer_head': 'Podložka pod hlavou', 'washer_nut': 'Podložka pod maticí', 'width': 'Šířka', 'worst': 'Nejhorší', 'x_min': 'x min', 'theta': 'theta', 'fu': 'f_u', 'fy': 'f_y', 'gamma_M0': 'gamma_M0', 'gamma_M2': 'gamma_M2'}
-ENUMS_CS = {'static': 'Statika', 'heat': 'Vedení tepla', 'transient_heat': 'Přechodné vedení tepla', 'transient': 'Přechodová dynamika', 'explicit_dynamics': 'Explicitní dynamika', 'modal': 'Vlastní kmitání', 'harmonic': 'Harmonická odezva', 'random_vibration': 'Náhodné kmitání', 'response_spectrum': 'Spektrum odezvy', 'frame_static': 'Statika rámu', 'frame_modal': 'Vlastní kmitání rámu', 'frame_buckling': 'Vzpěr rámu', 'buckling': 'Vzpěr', 'arc_length': 'Délka oblouku (velké deformace)', 'topology': 'Topologická optimalizace', 'nonlinear_static': 'Nelineární statika', 'nonlinear_dynamic': 'Nelineární dynamika', 'shell_static': 'Statika skořepin', 'shell_modal': 'Vlastní kmitání skořepin', 'twod_static': '2D statika', 'twod_modal': '2D vlastní kmitání', 'model_check': 'Kontrola modelu'}
-ROLES_CS = {'base_state': 'výchozí stav', 'basis': 'modální báze', 'source': 'zdroj', 'temperature': 'teplota', 'prestress': 'předpětí'}
+# the roles of the links between analyses (English, Czech)
+ROLES = {"base_state": ("base state", "výchozí stav"), "basis": ("modal basis", "modální báze"), "source": ("source", "zdroj"),
+         "temperature": ("temperature", "teplota"), "prestress": ("prestress", "předpětí"),
+         "imperfection": ("shape of the imperfection", "tvar imperfekce")}
 CATALOGS = {"cs": CS}
+_PLACE_RE = re.compile(r"\{([a-z]+)\}")
+_BREAK_RE = re.compile(r"(\s*[()]\s*|[,;:]\s+)")
 _lang = "en"
 
 
@@ -474,19 +542,40 @@ def help_catalog(lang: str) -> dict[str, str]:
     return {**modules.catalog(lang), **json.loads(path.read_text(encoding="utf-8"))}
 
 
-def field_title(name: str) -> str:
-    """The label of a form field without a schema title: Czech words for the field name, a symbol (F, M, mu) as it is."""
-    return FIELDS_CS.get(name) or modules.fields("cs").get(name, name) if _lang == "cs" else name
+def _named(own: dict[str, tuple[str, str]], added: Callable[[str], dict[str, str]], name: str, parent: str,
+           lang: str = "") -> str | None:
+    """The name in `lang` (else the language of the window): "parent.name" goes before "name", a name of FEAB before one of a
+    module (`added`)."""
+    lang = lang or _lang
+    for key in (f"{parent}.{name}", name) if parent else (name,):
+        text = own[key][1 if lang == "cs" else 0] if key in own else added(lang).get(key) or added("en").get(key)
+        if text:
+            return text
+    return None
 
 
-def enum_title(value) -> str:
-    """The label of an enum value: 'Statika (static)' in Czech for the known ones, the value itself otherwise."""
-    t = (ENUMS_CS.get(value) or modules.enums("cs").get(value)) if _lang == "cs" and isinstance(value, str) else None
-    return f"{t} ({value})" if t else str(value)
+def field_title(name: str, parent: str = "") -> str:
+    """The label of a form field without a title in its schema. `parent` = what the field belongs to: the kind of the feature, the
+    name of the object or list, "settings" for an analysis (`feab.ui.field_labels`)."""
+    return _named(field_labels.FIELDS, modules.fields, name, parent) or field_labels.words(name)
+
+
+def enum_title(value, field: str = "", lang: str = "") -> str:
+    """The name of a value of the combo box of `field` ("Statics" for static); the value itself when it has none (M8, S235)."""
+    if value == "" and f"{field}." not in {**field_labels.VALUES, **modules.enums("en")}:
+        return ""
+    return _named(field_labels.VALUES, modules.enums, str(value), field, lang) or str(value)
+
+
+def columns(name: str, parent: str = "") -> tuple[str, ...]:
+    """The titles of the columns of a table whose rows are plain numbers or names (() = none are given)."""
+    cols = field_labels.COLUMNS.get(f"{parent}.{name}") or field_labels.COLUMNS.get(name)
+    return cols[1 if _lang == "cs" else 0] if cols else ()
 
 
 def role_title(role: str) -> str:
-    return ROLES_CS.get(role, role) if _lang == "cs" else role
+    """The name of the role of a link between two analyses."""
+    return ROLES[role][1 if _lang == "cs" else 0] if role in ROLES else field_labels.words(role).lower()
 
 
 def lookup(text: str, lang: str) -> str:
@@ -494,11 +583,45 @@ def lookup(text: str, lang: str) -> str:
     return text if lang == "en" else CATALOGS.get(lang, {}).get(text) or help_catalog(lang).get(text, text)
 
 
-def tr(text: str, **values) -> str:
+def tr(text: str, /, **values) -> str:
     """The text in the language of the window (the text itself when it has no translation); `values` are put into the
     {placeholders} of the (translated) template."""
     text = lookup(text, _lang)
     return text.format(**values) if values else text
+
+
+@functools.lru_cache(maxsize=None)
+def _templates(lang: str) -> list[tuple[re.Pattern, str]]:
+    """The texts of the help catalog with {placeholders} as patterns, the one with the most fixed letters first."""
+    found = []
+    for text, translated in help_catalog(lang).items():
+        parts = _PLACE_RE.split(text)                       # text, name, text, name, ...
+        fixed = "".join(parts[::2])
+        if len(parts) > 1 and sum(c.isalpha() for c in fixed) >= 4:
+            pattern = "".join(re.escape(p) if i % 2 == 0 else f"(?P<{p}>.+?)" for i, p in enumerate(parts))
+            found.append((len(fixed), re.compile(pattern, re.DOTALL), translated))
+    return [(pattern, translated) for _n, pattern, translated in sorted(found, key=lambda f: -f[0])]
+
+
+def sentence(text: str) -> str:
+    """A finished text of the engine (a warning, a note) in the language of the window. The catalog has it as it is, or as a
+    template: "L0 = {a} mm is too short" is the text of every number (a word put into it is translated too)."""
+    out = lookup(text, _lang)
+    if _lang == "en" or out != text:
+        return out
+    for pattern, translated in _templates(_lang):
+        if m := pattern.fullmatch(text):
+            return translated.format(**{name: phrase(value) for name, value in m.groupdict().items()})
+    return text
+
+
+def phrase(text: str) -> str:
+    """A short text of the engine (the title of a check, a unit with a remark, a value) in the language of the window: the whole
+    `sentence`, else its parts between brackets, commas, colons and semicolons one by one ("S_H <= S_f (operating)")."""
+    out = sentence(text)
+    if _lang == "en" or out != text:
+        return out
+    return "".join(p if i % 2 else sentence(p) for i, p in enumerate(_BREAK_RE.split(text)))
 
 
 def schema(s):
@@ -510,7 +633,7 @@ def schema(s):
         if isinstance(v, dict):
             out = {k: (tr(x) if k in ("description", "title", "help") and isinstance(x, str) else walk(x)) for k, x in v.items()}
             if isinstance(v.get("description"), str):
-                out["x-description-en"] = v["description"]          # the code may read the English text
+                out.setdefault("x-description-en", v["description"])   # the code may read the English text
             return out
         if isinstance(v, list):
             return [walk(x) for x in v]

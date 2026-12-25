@@ -16,10 +16,10 @@ SHAPES = ("table", "sine")
 @feature("load_history", "load", "Load history (fatigue channel)")
 class LoadHistory(Feature):
     """table: the factor of the case is linear between the (time, factor) points (the end values hold outside).
-    sine: mean + amplitude sin(2 pi cycles t / duration + phase) over the block length `duration`."""
+    sine: `mean` + `amplitude` sin(2 pi n t / `duration` + phase), n = the cycles in a block."""
 
     load_case: str = field(help="Load case of the linked static analysis")
-    shape: str = field("table", choices=SHAPES, help="table | sine")
+    shape: str = field("table", choices=SHAPES, help="table: points in time. sine: a sine wave.")
     points: list[tuple[float, float]] = field(default_factory=list, unit="s, -", help="table: (time, factor) points")
     amplitude: float = field(0.0, help="sine: amplitude of the factor")
     mean: float = field(0.0, help="sine: mean value of the factor")

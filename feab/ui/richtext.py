@@ -1,9 +1,11 @@
 """Engineering symbols written properly: 'F_M,max <= F_M,zul' -> F<sub>M,max</sub> ≤ F<sub>M,zul</sub>.
 
 `symbol_html(text)` turns the plain notation of the engine (index after '_', Greek letters spelled out, '<=') into HTML
-for Qt rich text: Greek names become letters, the index after '_' a subscript (up to a space or an operator), '<=' and
-'>=' the signs ≤ ≥. `RichDelegate` draws table cells with it (the item keeps the plain text: copying, sorting, tests);
-a QLabel shows it with `Qt.TextFormat.RichText`.
+for Qt rich text: Greek names become letters, the index after '_' a subscript (up to a space or an operator), the power after
+'^' a superscript, '<=' and '>=' the signs ≤ ≥, 'sqrt(' the root √(, 'int' the integral ∫. `RichDelegate` draws table cells with
+it (the item keeps the plain text: copying, sorting, tests); a QLabel shows it with `Qt.TextFormat.RichText`.
+
+`RichHeader` is a table header whose titles have symbols. The tool tips of the forms: `feab.ui.tips`.
 
 `literal(text)` is for the widgets without a plain-text switch (a tool tip, the label of QInputDialog): a name from a
 project file that looks like HTML is shown as it is, not read as HTML (see `feab.ui.dialogs`)."""
@@ -14,28 +16,35 @@ import re
 
 from PySide6.QtCore import QSize
 from PySide6.QtGui import QAbstractTextDocumentLayout, QPalette, Qt, QTextDocument
-from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
+from PySide6.QtWidgets import QHeaderView, QStyle, QStyledItemDelegate, QStyleOptionHeader, QStyleOptionViewItem
 
-GREEK = {"alpha": "α", "beta": "β", "gamma": "γ", "delta": "δ", "Delta": "Δ", "epsilon": "ε", "eps": "ε", "zeta": "ζ", "eta": "η",
-         "theta": "θ", "kappa": "κ", "lambda": "λ", "mu": "μ", "nu": "ν", "xi": "ξ", "pi": "π", "rho": "ρ", "sigma": "σ",
-         "tau": "τ", "phi": "φ", "chi": "χ", "psi": "ψ", "omega": "ω", "Omega": "Ω", "Phi": "Φ", "Sigma": "Σ"}
-_GREEK_RE = re.compile(r"(?<![A-Za-z])(" + "|".join(sorted(GREEK, key=len, reverse=True)) + r")(?![a-z])")
+from feab.ui.tips import GREEK, GREEK_RE
+
+_SIGN = {"perp": "⊥", "par": "∥"}                                     # s_perp, t_par: the stresses in the throat of a weld
 STRENGTH = {"Rp0.2": "p0,2", "Rp02": "p0,2", "Rm": "m", "ReH": "eH", "Re": "e"}   # strengths of a material: R + index
-_STRENGTH_RE = re.compile(r"\b(Rp0\.2|Rp02|Rm|ReH|Re)\b")
-_SUB_RE = re.compile(r"(?<=[^\s_(])_([^\s_<>=+*/()\[\]]+)")
+_STRENGTH_RE = re.compile(r"\b(Rp0\.2|Rp02|Rm|ReH|Re)\b(,(?:max|min)\b)?")
+_SUB_RE = re.compile(r"(?<=[^\s_(])_([^\s_<>=+*/^()\[\]|]+)")
+_INT_RE = re.compile(r"\bint\b(?= )")
+_SUP_RE = re.compile(r"\^(?:\(([^()]+)\)|(-?\w+(?:\.\d+)?))")            # d^2, 10^6, K^-1, (S_D / S)^k, 2^(n-1)
 
 
 def greek(text: str) -> str:
     """Greek letters spelled out ('sigma_a', 'tau', 'Delta T') written as letters."""
-    return _GREEK_RE.sub(lambda m: GREEK[m.group(1)], text)
+    return GREEK_RE.sub(lambda m: GREEK[m.group(1)], text)
 
 
 def symbol_html(text: str) -> str:
     """HTML of a text with engineering symbols (see the module text); plain text stays as it is (escaped)."""
     t = html.escape(greek(str(text)), quote=False)
-    t = t.replace("&lt;=", "≤").replace("&gt;=", "≥")
-    t = _STRENGTH_RE.sub(lambda m: f"R<sub>{STRENGTH[m.group(1)]}</sub>", t)
-    return _SUB_RE.sub(_sub, t)
+    t = t.replace("&lt;=", "≤").replace("&gt;=", "≥").replace("sqrt(", "√(").replace("+-", "±")
+    t = _INT_RE.sub("∫", t)
+    t = _STRENGTH_RE.sub(lambda m: f"R<sub>{STRENGTH[m.group(1)]}{m.group(2) or ''}</sub>", t)
+    return _SUP_RE.sub(lambda m: f"<sup>{m.group(1) or m.group(2)}</sup>", _SUB_RE.sub(_sub, t))
+
+
+def symbol_tip(text: str) -> str:
+    """A tool tip with the symbols of `symbol_html`; as HTML a long one is broken into lines."""
+    return f"<qt>{symbol_html(text)}</qt>" if text else ""
 
 
 def literal(text: str) -> str:
@@ -52,7 +61,32 @@ def _sub(m: re.Match) -> str:
     """The index as a subscript; a comma or a full stop that ends it belongs to the sentence ('F_Q, mu_T')."""
     idx = m.group(1)
     core = idx.rstrip(",.;:")
-    return f"<sub>{core}</sub>{idx[len(core):]}"
+    return f"<sub>{_SIGN.get(core, core)}</sub>{idx[len(core):]}"
+
+
+def _document(font, text: str) -> QTextDocument:
+    doc = QTextDocument()
+    doc.setDefaultFont(font)
+    doc.setDocumentMargin(0)
+    doc.setHtml(symbol_html(text))
+    return doc
+
+
+def symbol_width(font, text: str) -> int:
+    """The width [px] of a text drawn by `draw_symbols`."""
+    return int(_document(font, text).idealWidth()) + 1
+
+
+def draw_symbols(painter, rect, text: str, left: bool = False) -> None:
+    """Draw one line of `symbol_html` in the colour of the pen, in the middle of `rect` (`left`: at its left side)."""
+    doc = _document(painter.font(), text)
+    ctx = QAbstractTextDocumentLayout.PaintContext()
+    ctx.palette.setColor(QPalette.ColorRole.Text, painter.pen().color())
+    painter.save()
+    dx = 0.0 if left else (rect.width() - doc.idealWidth()) / 2.0
+    painter.translate(rect.x() + dx, rect.y() + (rect.height() - doc.size().height()) / 2.0)
+    doc.documentLayout().draw(painter, ctx)
+    painter.restore()
 
 
 class RichDelegate(QStyledItemDelegate):
@@ -78,9 +112,10 @@ class RichDelegate(QStyledItemDelegate):
         fg = index.data(9)                                  # Qt.ForegroundRole: a coloured cell keeps its colour
         ctx.palette.setColor(QPalette.ColorRole.Text, fg.color() if fg is not None and not opt.state & QStyle.StateFlag.State_Selected
                              else opt.palette.color(role))
+        shift = max(opt.rect.width() - int(doc.idealWidth()), 0) if opt.displayAlignment & Qt.AlignmentFlag.AlignRight else 0
         painter.save()
-        painter.translate(opt.rect.topLeft())
-        painter.setClipRect(opt.rect.translated(-opt.rect.topLeft()))
+        painter.setClipRect(opt.rect)
+        painter.translate(opt.rect.x() + shift, opt.rect.y() + max((opt.rect.height() - doc.size().height()) / 2.0, 0.0))
         doc.documentLayout().draw(painter, ctx)
         painter.restore()
 
@@ -89,3 +124,43 @@ class RichDelegate(QStyledItemDelegate):
         self.initStyleOption(opt, index)
         doc = self._doc(opt, opt.text)
         return QSize(int(doc.idealWidth()) + 6, max(int(doc.size().height()), super().sizeHint(option, index).height()))
+
+
+class RichHeader(QHeaderView):
+    """The horizontal header of a table whose titles are drawn as `symbol_html` (subscripts, Greek letters); a title may have
+    several lines."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(Qt.Orientation.Horizontal, parent)
+        self.setSectionsClickable(True)
+        self.setHighlightSections(False)
+
+    def _doc(self, section: int) -> QTextDocument:
+        text = str(self.model().headerData(section, Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole) or "")
+        doc = QTextDocument()
+        doc.setDefaultFont(self.font())
+        doc.setDocumentMargin(3)
+        doc.setHtml('<div align="center">' + symbol_html(text).replace("\n", "<br>") + "</div>")
+        return doc
+
+    def sectionSizeFromContents(self, section: int) -> QSize:
+        doc = self._doc(section)
+        return QSize(int(doc.idealWidth()) + 8, int(doc.size().height()) + 2)
+
+    def paintSection(self, painter, rect, section: int) -> None:
+        opt = QStyleOptionHeader()
+        self.initStyleOption(opt)
+        self.initStyleOptionForIndex(opt, section)
+        opt.rect, opt.text = rect, ""
+        painter.save()
+        self.style().drawControl(QStyle.ControlElement.CE_Header, opt, painter, self)
+        painter.restore()
+        doc = self._doc(section)
+        doc.setTextWidth(rect.width())
+        ctx = QAbstractTextDocumentLayout.PaintContext()
+        ctx.palette.setColor(QPalette.ColorRole.Text, opt.palette.color(QPalette.ColorRole.ButtonText))
+        painter.save()
+        painter.setClipRect(rect)
+        painter.translate(rect.x(), rect.y() + max((rect.height() - doc.size().height()) / 2.0, 0.0))
+        doc.documentLayout().draw(painter, ctx)
+        painter.restore()

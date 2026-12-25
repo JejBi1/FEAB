@@ -64,7 +64,7 @@ Nabídka **Zobrazení > Kamera** (a klávesové zkratky):
 
 - **Celý model** (`F`)
 - **Izo** (`Ctrl+0`)
-- **Pohled podél X** (`Ctrl+1`), **Pohled podél Y** (`Ctrl+2`), **Pohled podél Z** (`Ctrl+3`)
+- **Pohled ve směru X** (`Ctrl+1`), **Pohled ve směru Y** (`Ctrl+2`), **Pohled ve směru Z** (`Ctrl+3`)
 
 ## Zobrazení výsledku, legenda a filtr hodnot
 

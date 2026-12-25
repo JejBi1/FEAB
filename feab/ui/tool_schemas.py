@@ -58,18 +58,23 @@ def needs_analysis(cmd: str) -> bool:
     return tool.needs_analysis if tool is not None else cmd not in NO_ANALYSIS
 
 
+def _names(names: list[str]) -> dict[str, Any]:
+    """The part of a field that offers names of the project ({} = none yet, the field is a text): never translated."""
+    return {"enum": names, "x-names": True} if any(names) else {}
+
+
 def analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str], probes: list[str],
                      combinations: list[str] | None = None) -> dict:
     """Build a JSON schema for the parameters of `cmd`."""
     first = active if active in analyses else (analyses[0] if analyses else "")
     an_prop = prop("string", first, "Analysis", "The analysis to evaluate. It must be solved and its result up to date.",
-                 **({"enum": analyses} if analyses else {}))
+                 **_names(analyses))
     probe_prop = prop("string", probes[0] if probes else "", "Probe", "The probe (a point of the model) whose response is evaluated.",
-                    **({"enum": probes} if probes else {}))
+                    **_names(probes))
     case_prop = prop("string", cases[0] if cases else "", "Load case", "The load case to evaluate.",
-                   **({"enum": cases} if cases else {}))
+                   **_names(cases))
     any_case = prop("string", "", "Load case", "The load case to evaluate (empty = the case with the extreme value).",
-                  **({"enum": ["", *cases]} if cases else {}), **{"x-labels": {"": "(automatic)"}})
+                  **_names(["", *cases]), **{"x-labels": {"": "(automatic)"}})
     cases_prop = prop("string", "", "Load cases", "Names of load cases or combinations, separated by commas (empty = all).")
     tool = modules.tools().get(cmd)
     if tool is not None:
@@ -111,7 +116,7 @@ def analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str]
                                        "case": prop("string", cases[0] if cases else "", "Load case",
                                                   "Quantity von Mises: the load case whose largest stress is tracked "
                                                   "(an analysis with more than one case needs it).",
-                                                  **({"enum": cases} if cases else {})),
+                                                  **_names(cases)),
                                        "mode": prop("integer", 1, "Mode", "Quantity frequency: the number of the elastic mode.",
                                                   minimum=1)},
                         "required": ["analysis"]},
@@ -134,14 +139,17 @@ def analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str]
         "assess_bolts": {"properties": {"analysis": an_prop, "cases": cases_prop}, "required": ["analysis"]},
         "assess_welds": {"properties": {"analysis": an_prop, "cases": cases_prop}, "required": ["analysis"]},
         "steel_check": {"properties": {"analysis": an_prop, "cases": cases_prop,
-                                       "gamma_M0": prop("number", 1.0, "gamma_M0", "Partial factor of the cross-section "
-                                                      "resistance (EN 1993-1-1, 6.1; national annex).", minimum=0.5),
-                                       "gamma_M1": prop("number", 1.0, "gamma_M1", "Partial factor of the member resistance "
-                                                      "to buckling (EN 1993-1-1, 6.1; national annex).", minimum=0.5)},
+                                       "gamma_M0": prop("number", 1.0, "Partial factor of the cross-section gamma_M0",
+                                                      "Partial factor of the cross-section resistance (EN 1993-1-1, 6.1; national annex).",
+                                                      minimum=0.5),
+                                       "gamma_M1": prop("number", 1.0, "Partial factor of the buckling gamma_M1",
+                                                      "Partial factor of the member resistance to buckling (EN 1993-1-1, 6.1; "
+                                                      "national annex).",
+                                                      minimum=0.5)},
                         "required": ["analysis"]},
         "plasticity_assessment": {"properties": {"analysis": an_prop,
                                                  "case": prop("string", "", "Load case", "The load case to evaluate (empty "
-                                                            "= all cases).", **({"enum": ["", *cases]} if cases else {}),
+                                                            "= all cases).", **_names(["", *cases]),
                                                             **{"x-labels": {"": "(all)"}}),
                                                  "n": prop("integer", 5, "Number of peaks", "How many stress peaks are "
                                                          "evaluated per case.", minimum=1, maximum=50),
@@ -163,12 +171,12 @@ def analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str]
                                                "expression": prop("string", "6.10", "ULS expression", "6.10 = one "
                                                                 "expression; 6.10ab = the less favourable of 6.10a and "
                                                                 "6.10b.", enum=["6.10", "6.10ab"]),
-                                               "gamma_G_sup": prop("number", 1.35, "gamma_G,sup", "Partial factor of the "
-                                                                 "permanent actions, unfavourable.", minimum=0.0),
-                                               "gamma_G_inf": prop("number", 1.0, "gamma_G,inf", "Partial factor of the "
-                                                                 "permanent actions, favourable.", minimum=0.0),
-                                               "gamma_Q": prop("number", 1.5, "gamma_Q", "Partial factor of the variable "
-                                                             "actions.", minimum=0.0)},
+                                               "gamma_G_sup": prop("number", 1.35, "Factor of the permanent actions gamma_G,sup",
+                                                                 "Partial factor of the permanent actions, unfavourable.", minimum=0.0),
+                                               "gamma_G_inf": prop("number", 1.0, "Factor of the favourable permanent actions gamma_G,inf",
+                                                                 "Partial factor of the permanent actions, favourable.", minimum=0.0),
+                                               "gamma_Q": prop("number", 1.5, "Factor of the variable actions gamma_Q",
+                                                             "Partial factor of the variable actions.", minimum=0.0)},
                                 "required": ["analysis"]},
         "add_combination": {"properties": {"analysis": an_prop,
                                            "name": prop("string", "ULS_1", "Name", "Name of the new combination (not the "
@@ -185,7 +193,7 @@ def analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str]
         "remove_combination": {"properties": {"analysis": an_prop,
                                               "name": prop("string", "", "Combination", "The combination to remove "
                                                          "(empty = all combinations of the analysis).",
-                                                         **({"enum": ["", *combos]} if combos else {}),
+                                                         **_names(["", *combos]),
                                                          **{"x-labels": {"": "(all)"}})},
                                "required": ["analysis"]},
         "set_case_category": {"properties": {"analysis": an_prop, "case": case_prop,
@@ -243,7 +251,7 @@ def analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str]
                               "the surface of the wall."),
                 "end": vector([100.0, 0.0, 0.0], "End point", "End of the path (x, y, z). Linearization: the point on the "
                             "opposite surface of the wall."),
-                "points": prop("integer", 21, "Points", "Number of equally spaced points on the path (odd: Simpson rule).",
+                "points": prop("integer", 21, "Number of points", "Number of equally spaced points on the path (odd: Simpson rule).",
                              minimum=2, maximum=500),
                 "case": any_case,
             },

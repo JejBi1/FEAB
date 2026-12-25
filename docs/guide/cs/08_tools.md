@@ -82,7 +82,7 @@ Jen pro lineární statiku (superpozice neplatí pro nelineární úlohy).
 | Analýza * (`analysis`) | Analýza, která se vyhodnotí. Musí být vyřešená a její výsledek aktuální. |  |
 | Název * (`name`) | Název nové kombinace (nesmí být názvem zatěžovacího stavu). Stejný název kombinaci nahradí. | `ULS_1` |
 | Součinitele (JSON) * (`factors_json`) | Zatěžovací stav a jeho součinitel, např. {"Dead": 1.35, "Snow": 1.5}. Názvy musí být zatěžovací stavy analýzy. | `{"Load": 1.35}` |
-| Druh (`kind`) | Co kombinace posuzuje (MSÚ, MSP ...). Obálka umí ukázat jen jeden druh. (`ULS`, `ULS accidental`, `SLS characteristic`, `SLS frequent`, `SLS quasi-permanent`) |  |
+| Druh (`kind`) | Co kombinace posuzuje (MSÚ, MSP ...). Obálka umí ukázat jen jeden druh. (`ULS` = MSÚ, `ULS accidental` = MSÚ mimořádná, `SLS characteristic` = MSP charakteristická, `SLS frequent` = MSP častá, `SLS quasi-permanent` = MSP kvazistálá) |  |
 
 ### Odebrat kombinaci
 
@@ -184,7 +184,7 @@ Vyřešenou analýzu se sítí z objemových prvků (tet10).
 #### Postup
 1. **Počáteční bod** a **Koncový bod** v mm. Souřadnice odečtete nástrojem **Sonda** nebo **Měřit** v pohledu.
    Pro linearizaci volte body na obou površích stěny, dráhu kolmo na stěnu.
-2. **Body** = počet bodů na dráze (lichý počet: Simpsonovo pravidlo, 21 až 41 stačí).
+2. **Počet bodů** na dráze (lichý počet: Simpsonovo pravidlo, 21 až 41 stačí).
 3. **Spustit**. Karta **Graf** ukáže průběh polí po délce s [mm].
 
 #### Výsledek
@@ -201,7 +201,7 @@ Bod mimo síť (dál než 5 % velikosti prvku) je chyba. Dráhu nevolte přes si
 | Analýza * (`analysis`) | Analýza, která se vyhodnotí. Musí být vyřešená a její výsledek aktuální. |  |
 | Počáteční bod * (`start`) | Začátek dráhy (x, y, z). Linearizace: bod na povrchu stěny. | [0.0, 0.0, 0.0] mm |
 | Koncový bod * (`end`) | Konec dráhy (x, y, z). Linearizace: bod na protějším povrchu stěny. | [100.0, 0.0, 0.0] mm |
-| Body (`points`) | Počet rovnoměrně rozložených bodů na dráze (lichý: Simpsonovo pravidlo). | 21 |
+| Počet bodů (`points`) | Počet rovnoměrně rozložených bodů na dráze (lichý: Simpsonovo pravidlo). | 21 |
 | Zatěžovací stav (`case`) | Zatěžovací stav, který se vyhodnotí (prázdné = stav s extrémní hodnotou). |  |
 
 ### Řezová síla
@@ -332,9 +332,9 @@ Každé proměnné zatížení se bere jako nepříznivé. Stálá zatížení j
 |---|---|---|
 | Analýza * (`analysis`) | Analýza, která se vyhodnotí. Musí být vyřešená a její výsledek aktuální. |  |
 | Výraz MSÚ (`expression`) | 6.10 = jeden výraz; 6.10ab = méně příznivý z výrazů 6.10a a 6.10b. (`6.10`, `6.10ab`) | `6.10` |
-| gamma_G,sup (`gamma_G_sup`) | Dílčí součinitel stálých zatížení, nepříznivé působení. | 1.35 |
-| gamma_G,inf (`gamma_G_inf`) | Dílčí součinitel stálých zatížení, příznivé působení. | 1.0 |
-| gamma_Q (`gamma_Q`) | Dílčí součinitel proměnných zatížení. | 1.5 |
+| Součinitel stálých zatížení gamma_G,sup (`gamma_G_sup`) | Dílčí součinitel stálých zatížení, nepříznivé působení. | 1.35 |
+| Součinitel příznivých stálých zatížení gamma_G,inf (`gamma_G_inf`) | Dílčí součinitel stálých zatížení, příznivé působení. | 1.0 |
+| Součinitel proměnných zatížení gamma_Q (`gamma_Q`) | Dílčí součinitel proměnných zatížení. | 1.5 |
 
 ### Obálka
 
@@ -363,7 +363,7 @@ Extrém, jeho uzel a rozhodující stav, seznam rozhodujících stavů s počtem
 |---|---|---|
 | Analýza * (`analysis`) | Analýza, která se vyhodnotí. Musí být vyřešená a její výsledek aktuální. |  |
 | Přes (`over`) | Které stavy obálka zahrne. (`combinations` = Kombinace, `cases` = Zatěžovací stavy, `all` = Stavy i kombinace) | `combinations` |
-| Druh (`kind`) | Jen kombinace tohoto druhu (prázdné = všechny). (`ULS`, `ULS accidental`, `SLS characteristic`, `SLS frequent`, `SLS quasi-permanent`) |  |
+| Druh (`kind`) | Jen kombinace tohoto druhu (prázdné = všechny). (`ULS` = MSÚ, `ULS accidental` = MSÚ mimořádná, `SLS characteristic` = MSP charakteristická, `SLS frequent` = MSP častá, `SLS quasi-permanent` = MSP kvazistálá) |  |
 | Největší hodnoty (`largest`) | Zapnuto: největší hodnota v každém uzlu. Vypnuto: nejmenší hodnota. | True |
 | Rozhodující stavy (`top`) | Kolik rozhodujících stavů se vypíše. | 5 |
 
@@ -450,8 +450,8 @@ Vzpěrné délky jsou rovny délce prutu (součinitel 1). Jiné součinitele a s
 |---|---|---|
 | Analýza * (`analysis`) | Analýza, která se vyhodnotí. Musí být vyřešená a její výsledek aktuální. |  |
 | Zatěžovací stavy (`cases`) | Názvy zatěžovacích stavů nebo kombinací oddělené čárkou (prázdné = všechny). |  |
-| gamma_M0 (`gamma_M0`) | Dílčí součinitel únosnosti průřezu (EN 1993-1-1, 6.1; národní příloha). | 1.0 |
-| gamma_M1 (`gamma_M1`) | Dílčí součinitel únosnosti prutu při ztrátě stability (EN 1993-1-1, 6.1; národní příloha). | 1.0 |
+| Dílčí součinitel průřezu gamma_M0 (`gamma_M0`) | Dílčí součinitel únosnosti průřezu (EN 1993-1-1, 6.1; národní příloha). | 1.0 |
+| Dílčí součinitel vzpěru gamma_M1 (`gamma_M1`) | Dílčí součinitel únosnosti prutu při ztrátě stability (EN 1993-1-1, 6.1; národní příloha). | 1.0 |
 
 ### Sinusové vyhodnocení
 

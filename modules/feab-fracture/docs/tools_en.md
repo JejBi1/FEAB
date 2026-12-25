@@ -45,7 +45,7 @@ environment use the values of the standard.
 | Plate width (`width`) | Plate width (0 = wide plate). | 0.0 mm |
 | Cracked surface (`location`) | Cylinder: the surface at the start point. (`inside` = Inside, `outside` = Outside) | `inside` |
 | Orientation (`orientation`) | Cylinder: crack along the axis (hoop stress) or around it (axial stress). (`axial` = Axial, `circumferential` = Circumferential) | `axial` |
-| Inner radius Ri (`Ri`) | Cylinder: inner radius. | 0.0 mm |
+| Inner radius R_i (`Ri`) | Cylinder: inner radius. | 0.0 mm |
 | Bar diameter D (`D`) | Bar diameter (0 = the length of the path). | 0.0 mm |
 | Hole radius (`hole_radius`) | Plate with a hole: hole radius. | 0.0 mm |
 | Cracks at the hole (`cracks`) | Hole: a crack on one side or on both sides. (`1`, `2`) | 1 |
@@ -56,11 +56,11 @@ environment use the values of the standard.
 | Load case (`case`) | The load case to evaluate. |  |
 | Case of the minimum (`case_min`) | Case of the minimum stress of the cycle (empty = range factor x case). |  |
 | Range factor (`range_factor`) | Stress range / stress of the case. | 1.0 |
-| Toughness K_mat * (`K_mat`) | Fracture toughness of the material. | 100.0 MPa sqrt(m) |
-| Re (`Re`) | Yield strength (0 = from the material). | 0.0 MPa |
-| Rm (`Rm`) | Tensile strength (0 = from the material). | 0.0 MPa |
-| Paris C (`C`) | Paris law coefficient C (da/dN in mm/cycle, dK in MPa sqrt(m)). | 1.65e-08 |
-| Paris m (`m`) | Paris law exponent m. | 3.0 |
-| Threshold dK_th (`dK_th`) | Threshold of the stress intensity range: no growth below it. | 2.0 MPa sqrt(m) |
+| Toughness K_mat * (`K_mat`) | Fracture toughness of the material. | 100.0 MPa √m |
+| Yield strength Re (`Re`) | Yield strength (0 = from the material). | 0.0 MPa |
+| Tensile strength Rm (`Rm`) | Tensile strength (0 = from the material). | 0.0 MPa |
+| Paris constant C (`C`) | Paris law coefficient C (da/dN in mm/cycle, dK in MPa sqrt(m)). | 1.65e-08 |
+| Paris exponent m (`m`) | Paris law exponent m. | 3.0 |
+| Threshold dK_th (`dK_th`) | Threshold of the stress intensity range: no growth below it. | 2.0 MPa √m |
 | Cycles per block (`cycles_per_block`) | Cycles of the load in one block (for example one flight, one day). | 1.0 |
 | Required life (`design_blocks`) | Required life in blocks (0 = not checked). | 0.0 |

@@ -43,7 +43,8 @@ def test_result_helpers():
                     "diagram / short": [1, 2]}
     assert flatten({"M": {"max": {"value": 5.0, "x": 2.0}}}) == [("M / max", 5.0, 2.0)]
     assert unit_of("reactions / R_A", {"R_*": "N"}) == "N" and unit_of("rows [1] / a", {"a": "mm"}) == "mm"
-    assert unit_of("n", {}) == ""
+    assert unit_of("n", {}) == "" and unit_of("weld / a", {"weld": {"a": "mm"}}) == "mm"
+    assert unit_of("weld / b", {"weld": {"a": "mm"}}) == ""
     (title, ax, x, ys), = curves(res)
     assert title == "diagram" and ax == "x" and list(ys) == ["V"] and len(x) == 10
     assert worst([{"utilization": 0.3}, {"utilization": None}, {"utilization": 0.8}]) == 0.8 and worst([]) is None

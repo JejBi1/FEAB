@@ -1,7 +1,8 @@
 """Analysis types. Each module declares PHYSICS, SETTINGS (name -> default, None = required), Results and
 `solve(dm, budget_gb=, precision=, threads=)` that runs inside the compute worker process. EXCITATIONS (optional,
 default none) = the base excitation features (sine_base, random_base, shock_base, base_acceleration_history) that the
-type uses; the session refuses an excitation feature in an analysis type that does not declare it.
+type uses; the session refuses an excitation feature in an analysis type that does not declare it. SETTINGS_HELP and
+SETTINGS_UNITS (name -> text, unit) explain the settings that `_settings_help` does not (see `settings_texts`).
 
 Time integration exists in both forms: implicit (one factorization, any step: `transient_heat` theta >= 0.5,
 `transient`) and explicit (no factorization, step below the stability limit: `transient_heat` theta = 0,
@@ -23,6 +24,7 @@ from feab.analyses import shell_modal, shell_static
 from feab.analyses import twod_modal, twod_static
 from feab.analyses import topology
 from feab.analyses import arc_length
+from feab.analyses import _settings_help
 
 TYPES = {"static": static, "heat": heat, "transient_heat": transient_heat, "transient": transient,
          "explicit_dynamics": explicit_dynamics, "modal": modal, "harmonic": harmonic, "random_vibration": random_vibration,
@@ -41,6 +43,11 @@ def temperature_coverage(project, a) -> str | None:
     check_setup warning; `_temperature.coverage`)."""
     from feab.analyses._temperature import coverage
     return coverage(project, a)
+
+
+def settings_texts(kind: str) -> tuple[dict[str, str], dict[str, str]]:
+    """(what the settings of an analysis type mean, their units): {setting: text}, {setting: unit}."""
+    return _settings_help.of_type(kind, TYPES[kind])
 
 
 def capabilities_of(kind: str) -> frozenset[str]:

@@ -18,7 +18,7 @@ def _export_ansys(c: ToolContext) -> dict:
                 "File",
                 "The input file of Ansys Mechanical APDL to write (relative = the folder of the project).",
             ),
-            "modes": prop("integer", 0, "Modes", "Number of modes of a modal analysis (0 = as in the analysis).", minimum=0),
+            "modes": prop("integer", 0, "Number of modes", "Number of modes of a modal analysis (0 = as in the analysis).", minimum=0),
         },
         "required": ["analysis", "path"],
     }

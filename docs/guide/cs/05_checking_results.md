@@ -23,10 +23,10 @@ Taková špička není skutečné napětí.
 
 Jak je poznat a co s nimi:
 
-- **Hotspoty** (fáze Výsledky): seznam největších lokálních extrémů. Špička v rohu podpory nebo v bodě síly = singularita.
+- **Horká místa** (fáze Výsledky): seznam největších lokálních extrémů. Špička v rohu podpory nebo v bodě síly = singularita.
 - **Špičky** > **Oříznout 0,5 % špiček** v panelu **Zobrazení výsledku**: singulární místa zešednou, zbytek dostane celou škálu.
 - Posuvník **Max** stáhněte dolů: uvidíte rozložení pod špičkou.
-- **Cesta** (dráha a linearizace napětí): membránové a ohybové napětí přes stěnu podle ASME VIII-2 5-A místo špičky.
+- **Dráha** (dráha a linearizace napětí): membránové a ohybové napětí přes stěnu podle ASME VIII-2 5-A místo špičky.
 - **Plasticita** (Neuber / Glinka): lokální pružně plastický odhad špičky nad mezí kluzu.
 - V geometrii dejte vnitřním rohům skutečný rádius. Bodovou sílu rozložte na plochu (otisk v síti nebo
   `remote_force`).

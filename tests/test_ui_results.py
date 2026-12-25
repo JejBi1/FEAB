@@ -59,7 +59,7 @@ def test_panel_static_tables_and_signals(app, sess):
     nf = len(describe(res).fields)
     assert p.tbl_extremes.rowCount() == nf * 2
     rows = {(p.tbl_extremes.item(r, 0).text(), p.tbl_extremes.item(r, 1).text()): r for r in range(p.tbl_extremes.rowCount())}
-    r = rows[("Press", "von Mises [MPa]")]
+    r = rows[("Press", "von Mises stress [MPa]")]
     assert float(p.tbl_extremes.item(r, 3).text()) == pytest.approx(res.vm[:, 1].max(), rel=1e-4)
     assert int(p.tbl_extremes.item(r, 4).text()) == int(np.argmax(res.vm[:, 1]))
     assert p.tbl_reactions.rowCount() == 2 and p.tbl_reactions.item(0, 1).text() == "F5"
@@ -119,9 +119,9 @@ def test_probe_series_of_complex_vector_curves():
                        "input_g": {"unit": "g", "components": None, "cases": {"A": [1.0, 1.0, 1.0], "B": [2.0, 2.0, 2.0]}}}}
     d = probe_series(data)
     assert d["keys"] == ["u_mm", "input_g"] and set(d["series"]) == {"A x", "A y", "A z", "B x", "B y", "B z"}
-    assert np.array_equal(d["series"]["A y"], [2, 5, 8]) and d["xlabel"] == "frequency [Hz]" and d["ylabel"] == "u_mm [mm]"
+    assert np.array_equal(d["series"]["A y"], [2, 5, 8]) and d["xlabel"] == "frequency [Hz]" and d["ylabel"] == "Displacement [mm]"
     ph = probe_series(data, "u_mm", phase=True)
-    assert np.array_equal(ph["series"]["A x"], [0, 10, 20]) and ph["ylabel"] == "phase [deg]"
+    assert np.array_equal(ph["series"]["A x"], [0, 10, 20]) and ph["ylabel"] == "phase [°]"
     sc = probe_series(data, "input_g")
     assert set(sc["series"]) == {"A", "B"} and np.array_equal(sc["series"]["B"], [2, 2, 2])
     spectrum = {"probe": "P", "kind": "spectrum", "axis": "", "values": [], "curves": {"acc_g": {"unit": "g", "components": ["x"], "cases": {"A": [[3.0]]}}}}
@@ -138,11 +138,13 @@ def test_bolt_and_history_series():
     data = {"bolt": "B1", "kind": "transient", "axis": "time_s", "values": [0.0, 1.0, 2.0], "components": comps,
             "units": ["N"] * 9, "cases": {"C": a.tolist()}}
     d = bolt_series(data)
-    assert list(d["series"]) == ["N", "F_clamp"] and np.array_equal(d["series"]["F_clamp"], a[:, 8]) and d["xlabel"] == "time [s]"
-    assert list(bolt_series(data, ("Vy",))["series"]) == ["Vy"]
+    assert list(d["series"]) == ["Axial force N", "Clamp force"]
+    assert np.array_equal(d["series"]["Clamp force"], a[:, 8]) and d["xlabel"] == "time [s]"
+    assert list(bolt_series(data, ("Vy",))["series"]) == ["Shear force Vy"]
     out = {"point": [1.0, 2.0, 3.0], "times": [0.0, 1.0], "history": {"S": {"Uz [mm]": [0.0, 2.0], "|U| [mm]": [0.0, 3.0]}}}
     h = history_series(out, "|U| [mm]")
-    assert h["xlabel"] == "time [s]" and np.array_equal(h["series"]["|U| [mm]"], [0.0, 3.0]) and "[1.0, 2.0, 3.0]" in h["title"]
+    assert h["xlabel"] == "time [s]" and np.array_equal(h["series"]["Displacement |U| [mm]"], [0.0, 3.0])
+    assert "[1.0, 2.0, 3.0]" in h["title"]
     with pytest.raises(ValueError, match="history"):
         history_series({"point": [0, 0, 0]})
 
@@ -167,20 +169,20 @@ def test_plots_widget_probe_and_history(app, sess, tmp_path):
     w.set_session(sess, "H")
     assert w.sources == ["Probe"] and w.cmb_item.currentText() == "Tip" and w.plot.series_names()
     r = sess.results("H")
-    assert w.plot.title() == "Probe Tip: u_mm"
+    assert w.plot.title() == "Probe Tip: Displacement" and w.cmb_qty.shown_text() == "Displacement [mm]"
     mag = sess.run("probe_curves", analysis="H", probe="Tip", quantity="u_mm")["curves"]["u_mm"]["cases"]["Sine"]["magnitude"]
     assert np.allclose(w.plot.series_points("y")[:, 1], np.asarray(mag)[:, 1])
     assert np.allclose(w.plot.series_points("y")[:, 0], r.frequencies)
     w.cmb_qty.setCurrentText("acc_g")
     w.refresh()
-    assert w.plot.title() == "Probe Tip: acc_g"
+    assert w.plot.title() == "Probe Tip: Acceleration"
     w.chk_phase.setChecked(True)
-    assert w.plot.ylabel() == "phase [deg]"
+    assert w.plot.ylabel() == "phase [°]"
     w.chk_phase.setChecked(False)
     titles = []
     w.plotted.connect(titles.append)
     w.show_probe("Tip", "transmissibility")
-    assert titles[-1] == "Probe Tip: transmissibility"
+    assert titles[-1] == "Probe Tip: Transmissibility"
     assert w.plot.save_png(str(tmp_path / "plot.png"))
     w.set_session(sess, "Static")
     assert w.sources == [] and w.plot.series_names() == []
@@ -194,7 +196,8 @@ def test_plots_widget_probe_and_history(app, sess, tmp_path):
     pts = w.plot.series_points(w.plot.series_names()[0])
     assert len(pts) == len(tr.times) and np.allclose(pts[:, 0], tr.times) and got and "at [5.0, 5.0, 60.0]" in got[-1]
     d = w.show_point_history([5.0, 5.0, 60.0], "Uy [mm]")
-    assert d["ylabel"] == "Uy [mm]" and np.allclose(w.plot.series_points(w.plot.series_names()[0])[:, 1], d["series"][w.plot.series_names()[0]])
+    name = w.plot.series_names()[0]
+    assert d["ylabel"] == "Displacement Uy [mm]" and np.allclose(w.plot.series_points(name)[:, 1], d["series"][name])
     w.set_session(sess, "Unsolved-name-that-does-not-exist")
     assert w.sources == []
 

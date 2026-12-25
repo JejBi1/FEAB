@@ -281,7 +281,7 @@ RESULT_TITLES: dict[str, str] = {
     "weld.A": "Throat area of the welds A_w",
     "points": "Weld point",
     "governing": "Governing point",
-    "line": "Weld number",
+    "line": "Weld line (counted from 0)",
     "end": "End",
     "side": "Side",
     "y": "Coordinate y",

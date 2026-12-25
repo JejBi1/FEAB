@@ -123,7 +123,7 @@ Fáze **Výsledky**. Panel **Zobrazení výsledku**:
   - počet `pásma` (0 = plynule), barevná mapa, **Obrátit**,
   - **Legenda**: **Vpravo / Vlevo / Skrytá**, **Min/Max** = značky extrémů.
 - **Filtr hodnot**: **Zobrazit jen od** ... **do** kreslí jen povrch v rozsahu.
-- **Výchozí** vrátí výchozí zobrazení.
+- **Obnovit výchozí** vrátí výchozí zobrazení.
 
 Panel **Výsledky** dole:
 
@@ -139,8 +139,8 @@ Další nástroje:
 - **Řez**: rovina řezu **X / Y / Z**, posuvník, **Otočit**.
 - **Porovnat**: druhý pohled vedle hlavního s jinou analýzou nebo stavem, stejná kamera a stejné barvy.
 - **Animace**: tvary, časové a zatěžovací kroky se přehrávají (**Přehrát**, krok vpřed / vzad, **Opakovat**, rychlost).
-- Pás **NÁSTROJE**: **Hotspoty** (největší lokální extrémy), **Cesta** (průběh po úsečce, linearizace napětí),
-  **Síla v řezu**.
+- Pás **NÁSTROJE**: **Horká místa** (největší lokální extrémy), **Dráha** (průběh po úsečce, linearizace napětí),
+  **Řezová síla**.
 
 ## Krok 10: Zpráva a export
 

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QMenu, QWidget
 
 from feab.ui import i18n
 from feab.ui.theme import palette
+from feab.ui.tips import kind_title
 
 _STATE_MARK = {
     "up_to_date": ("✓", "#15803d"),
@@ -251,7 +252,8 @@ class SchematicWidget(QWidget):
             (f"3. {i18n.tr('Setup')}", "input_missing" if state == "input_missing" else "up_to_date", "setup"),
             (f"4. {i18n.tr('Results')}", state, "results"),
         ]
-        rects = self._draw_box(p, r, f"{letter}: {name} ({kind})", "sel_bg", [(label, st) for label, st, _ in steps], pal, head_h, row_h)
+        rects = self._draw_box(p, r, f"{letter}: {name} ({kind_title(kind)})", "sel_bg", [(label, st) for label, st, _ in steps],
+                               pal, head_h, row_h)
         self._hitboxes += [(rr, name, phase) for rr, (_label, _st, phase) in zip(rects, steps)]
 
     def mousePressEvent(self, event) -> None:

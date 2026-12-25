@@ -44,7 +44,7 @@ prostředí volte podle normy.
 | Šířka desky (`width`) | Šířka desky (0 = široká deska). | 0.0 mm |
 | Povrch s trhlinou (`location`) | Válec: povrch v počátečním bodě. (`inside` = Uvnitř, `outside` = Vně) | `inside` |
 | Orientace (`orientation`) | Válec: trhlina podél osy (obvodové napětí), nebo kolem osy (osové napětí). (`axial` = Podélná, `circumferential` = Obvodová) | `axial` |
-| Vnitřní poloměr Ri (`Ri`) | Válec: vnitřní poloměr. | 0.0 mm |
+| Vnitřní poloměr R_i (`Ri`) | Válec: vnitřní poloměr. | 0.0 mm |
 | Průměr tyče D (`D`) | Průměr tyče (0 = délka dráhy). | 0.0 mm |
 | Poloměr díry (`hole_radius`) | Deska s dírou: poloměr díry. | 0.0 mm |
 | Trhliny u díry (`cracks`) | Díra: trhlina na jedné, nebo na obou stranách. (`1`, `2`) | 1 |
@@ -55,11 +55,11 @@ prostředí volte podle normy.
 | Zatěžovací stav (`case`) | Zatěžovací stav, který se vyhodnotí. |  |
 | Stav minima (`case_min`) | Stav s nejmenším napětím cyklu (prázdné = součinitel rozkmitu × stav). |  |
 | Součinitel rozkmitu (`range_factor`) | Rozkmit napětí / napětí stavu. | 1.0 |
-| Houževnatost K_mat * (`K_mat`) | Lomová houževnatost materiálu. | 100.0 MPa sqrt(m) |
-| Re (`Re`) | Mez kluzu (0 = z materiálu). | 0.0 MPa |
-| Rm (`Rm`) | Mez pevnosti (0 = z materiálu). | 0.0 MPa |
-| Paris C (`C`) | Součinitel C Parisova zákona (da/dN v mm/cyklus, dK v MPa sqrt(m)). | 1.65e-08 |
-| Paris m (`m`) | Exponent m Parisova zákona. | 3.0 |
-| Práh dK_th (`dK_th`) | Prahový rozkmit součinitele intenzity napětí: pod ním trhlina neroste. | 2.0 MPa sqrt(m) |
+| Houževnatost K_mat * (`K_mat`) | Lomová houževnatost materiálu. | 100.0 MPa √m |
+| Mez kluzu Re (`Re`) | Mez kluzu (0 = z materiálu). | 0.0 MPa |
+| Mez pevnosti Rm (`Rm`) | Mez pevnosti (0 = z materiálu). | 0.0 MPa |
+| Parisova konstanta C (`C`) | Součinitel C Parisova zákona (da/dN v mm/cyklus, dK v MPa sqrt(m)). | 1.65e-08 |
+| Parisův exponent m (`m`) | Exponent m Parisova zákona. | 3.0 |
+| Práh dK_th (`dK_th`) | Prahový rozkmit součinitele intenzity napětí: pod ním trhlina neroste. | 2.0 MPa √m |
 | Cyklů v bloku (`cycles_per_block`) | Počet cyklů zatížení v jednom bloku (např. jeden let, jeden den). | 1.0 |
 | Požadovaná životnost (`design_blocks`) | Požadovaná životnost v blocích (0 = bez kontroly). | 0.0 |

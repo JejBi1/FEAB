@@ -3,6 +3,7 @@
 `title(kind, path)` = the name of a field: an entry `"kind.path"` (path = the field names joined by '.', a list item adds
 '[]': `layers[].t`) wins over `"path"` and over the bare field name (the common names of `FIELD_TITLES`). `registry.kinds`
 puts it into the schema as "title" of the property, the form shows it as the label (the field name stays in the tool tip).
+`help_text(kind, path)` = what the field means, for a field without a text of its own (`FIELD_HELP`, looked up the same way).
 """
 from __future__ import annotations
 
@@ -60,10 +61,10 @@ FIELD_TITLES: dict[str, str] = {
     "en1993": "EN 1993-1-8 check",
     "en1993.fu": "Plate ultimate strength f_u",
     "en1993.t": "Plate thickness for bearing t",
-    "en1993.e1": "End distance e1",
-    "en1993.e2": "Edge distance e2",
-    "en1993.p1": "Spacing p1",
-    "en1993.p2": "Spacing p2",
+    "en1993.e1": "End distance e_1",
+    "en1993.e2": "Edge distance e_2",
+    "en1993.p1": "Spacing p_1",
+    "en1993.p2": "Spacing p_2",
     "en1993.n_shear": "Number of shear planes",
     "en1993.thread_in_shear": "Thread in the shear plane",
     "en1993.countersunk": "Countersunk bolt",
@@ -197,8 +198,8 @@ FIELD_TITLES: dict[str, str] = {
     "plate.rings[].F": "Ring force F",
     "plate.P": "Concentrated force P",
     "plate.load_radius": "Load circle radius r_0",
-    "plate.x0": "Patch centre x0",
-    "plate.y0": "Patch centre y0",
+    "plate.x0": "Patch centre x_0",
+    "plate.y0": "Patch centre y_0",
     "plate.u": "Patch size u",
     "plate.v": "Patch size v",
     "plate.points": "Number of profile points",
@@ -242,15 +243,86 @@ FIELD_TITLES: dict[str, str] = {
     "damping.eta": "Loss factor η",
     "damping.Q": "Quality factor Q",
     "damping.f_n": "Natural frequency f_n",
-    "damping.f1": "Frequency f1",
-    "damping.f2": "Frequency f2",
+    "damping.f1": "Frequency f_1",
+    "damping.f2": "Frequency f_2",
     "damping.log_decrement": "Logarithmic decrement δ",
-    "damping.zeta1": "Damping ratio at f1 ζ1",
-    "damping.zeta2": "Damping ratio at f2 ζ2",
+    "damping.zeta1": "Damping ratio at f_1 ζ_1",
+    "damping.zeta2": "Damping ratio at f_2 ζ_2",
 }
+
+
+FIELD_HELP: dict[str, str] = {
+    # common
+    "E": "Modulus of elasticity of the material in tension (steel about 210 000 MPa).",
+    "nu": "Ratio of the transverse to the axial strain (steel 0.3).",
+    "G": "Modulus of elasticity in shear (steel about 81 000 MPa). Empty = E / (2 (1 + ν)).",
+    "alpha": "Extension per kelvin (steel 1.2e-5). 0 = no thermal expansion.",
+    "density": "Mass per volume (steel 7.85e-9 t/mm³).",
+    "rho": "Mass per volume (steel 7.85e-9 t/mm³).",
+    "section": "A rolled profile from the tables or a shape with its own dimensions. It gives the area and the second moments of "
+               "area.",
+    "loads": "Forces, moments and distributed loads on the beam. A force down is positive.",
+    "left": "How the left end is held.",
+    "right": "How the right end is held.",
+    "axis": "Axis of the section that the beam bends about: y = the strong one, z = the weak one.",
+    "length": "Length between the two ends.",
+    "modes": "How many of the lowest natural frequencies are calculated.",
+    "V_y": "Shear force along y in the plane of the joint.",
+    "V_z": "Shear force along z in the plane of the joint.",
+    "M_y": "Bending moment about the axis y.",
+    "M_z": "Bending moment about the axis z.",
+    "bolt_class": "Strength of the bolt, for example 8.8: tensile strength 800 MPa, yield strength 640 MPa.",
+    "gamma_M2": "Partial factor of the resistance of bolts and welds (EN 1993-1-8; 1.25).",
+    "gamma_M3": "Partial factor of the resistance to slip (EN 1993-1-8; 1.25).",
+    "k_s": "Factor of the holes for the slip resistance (EN 1993-1-8, table 3.6): 1.0 = normal holes, less for oversized and slotted "
+           "ones.",
+    "thread_in_shear": "On: the shear plane goes through the thread, the shear resistance uses the stress area.",
+    "countersunk": "The head is countersunk: the resistances in tension and bearing are smaller.",
+    "en1993": "Also the check of the bolts by EN 1993-1-8: shear, bearing, tension, slip.",
+    "head": "Head of the bolt: it gives the size of the bearing face.",
+    # one calculator
+    "continuous_beam.spans": "Distances between neighbouring supports from the left.",
+    "continuous_beam.overhang": "Length of the beam beyond the left and the right end support.",
+    "continuous_beam.points": "More positions x where the results are listed.",
+    "continuous_beam.diagram": "Also the diagrams of the shear force, the moment and the deflection as numbers.",
+    "column.I": "For the bending axis of the buckling. Empty = from the cross-section.",
+    "column.case": "Supports of the ends: they give the effective length of the column.",
+    "column.A": "Empty = from the cross-section.",
+    "column.fy": "For the buckling resistance by EN 1993-1-1. Empty = no check.",
+    "column.gamma_M1": "Partial factor of the resistance to buckling (EN 1993-1-1; 1.0).",
+    "column.A_s": "Area that carries the shear force, for the shear correction.",
+    "column.tet_b": "Own values: coefficient b in σ_k = a - b λ + c λ².",
+    "column.tet_c": "Own values: coefficient c in σ_k = a - b λ + c λ².",
+    "ring.A": "Empty = from the cross-section.",
+    "bolt_joint.connection": "Through-bolted joint with a nut, or a thread cut in the last part.",
+    "bolt_joint.bolt_material": "Material of a bolt that has no property class. Off = by the property class.",
+    "bolt_joint.bolt_material.name": "Name for the report.",
+    "bolt_joint.bolt_material.Rm": "Smallest tensile strength of the bolt.",
+    "bolt_joint.bolt_material.Rp02": "Smallest yield strength (0.2 % proof strength) of the bolt.",
+    "weld.lines": "Every fillet weld is one line in the plane of the joint: start, end, throat.",
+    "weld.lines[].end": "(y, z) in the plane of the joint.",
+    "weld.N": "Force perpendicular to the plane of the joint, tension positive.",
+    "weld.M_x": "Moment about the axis perpendicular to the plane of the joint.",
+    "weld.fatigue": "Also the fatigue check of the welds for the given ranges of the loads.",
+    "plate.shape": "Circular (also with a hole in the middle) or rectangular.",
+    "plate.y0": "Rectangular plate: centre of the loaded patch. Empty = the middle of the plate.",
+    "torsion_section.shape": "Shape of the section. Thin-walled: made of strips (open) or with closed cells.",
+    "torsion_section.strips[].length": "Length of the mid-line of the strip.",
+    "torsion_section.strips[].t": "Thickness of the strip.",
+    "torsion_section.walls[].t": "Thickness of the wall.",
+}
+
+
+def _find(texts: dict[str, str], kind: str, path: str) -> str:
+    leaf = path.rsplit(".", 1)[-1].removesuffix("[]")
+    return texts.get(f"{kind}.{path}") or texts.get(path) or texts.get(leaf, "")
 
 
 def title(kind: str, path: str) -> str:
     """The readable name of a field ('' = none: the form shows the field name)."""
-    leaf = path.rsplit(".", 1)[-1].removesuffix("[]")
-    return FIELD_TITLES.get(f"{kind}.{path}") or FIELD_TITLES.get(path) or FIELD_TITLES.get(leaf, "")
+    return _find(FIELD_TITLES, kind, path)
+
+
+def help_text(kind: str, path: str) -> str:
+    """What a field without a help text of its own means ('' = none)."""
+    return _find(FIELD_HELP, kind, path)

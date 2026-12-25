@@ -66,7 +66,7 @@ def _crack_assessment(c: ToolContext) -> dict:
                 enum=["axial", "circumferential"],
                 **{"x-labels": {"axial": "Axial", "circumferential": "Circumferential"}},
             ),
-            "Ri": prop("number", 0.0, "Inner radius Ri", "Cylinder: inner radius.", minimum=0.0, unit="mm"),
+            "Ri": prop("number", 0.0, "Inner radius R_i", "Cylinder: inner radius.", minimum=0.0, unit="mm"),
             "D": prop("number", 0.0, "Bar diameter D", "Bar diameter (0 = the length of the path).", minimum=0.0, unit="mm"),
             "hole_radius": prop("number", 0.0, "Hole radius", "Plate with a hole: hole radius.", minimum=0.0, unit="mm"),
             "cracks": prop("integer", 1, "Cracks at the hole", "Hole: a crack on one side or on both sides.", enum=[1, 2]),
@@ -95,18 +95,18 @@ def _crack_assessment(c: ToolContext) -> dict:
                 "Case of the minimum",
                 "Case of the minimum stress of the cycle (empty = range factor x case).",
                 enum=["", *c.case_names],
-                **{"x-labels": {"": "(range factor)"}},
+                **{"x-names": True, "x-labels": {"": "(range factor)"}},
             ),
             "range_factor": prop("number", 1.0, "Range factor", "Stress range / stress of the case."),
             "K_mat": prop(
                 "number", 100.0, "Toughness K_mat", "Fracture toughness of the material.", minimum=0.0, unit="MPa sqrt(m)"
             ),
-            "Re": prop("number", 0.0, "Re", "Yield strength (0 = from the material).", minimum=0.0, unit="MPa"),
-            "Rm": prop("number", 0.0, "Rm", "Tensile strength (0 = from the material).", minimum=0.0, unit="MPa"),
+            "Re": prop("number", 0.0, "Yield strength Re", "Yield strength (0 = from the material).", minimum=0.0, unit="MPa"),
+            "Rm": prop("number", 0.0, "Tensile strength Rm", "Tensile strength (0 = from the material).", minimum=0.0, unit="MPa"),
             "C": prop(
-                "number", 1.65e-8, "Paris C", "Paris law coefficient C (da/dN in mm/cycle, dK in MPa sqrt(m)).", minimum=0.0
+                "number", 1.65e-8, "Paris constant C", "Paris law coefficient C (da/dN in mm/cycle, dK in MPa sqrt(m)).", minimum=0.0
             ),
-            "m": prop("number", 3.0, "Paris m", "Paris law exponent m.", minimum=0.0),
+            "m": prop("number", 3.0, "Paris exponent m", "Paris law exponent m.", minimum=0.0),
             "dK_th": prop(
                 "number",
                 2.0,
@@ -217,3 +217,13 @@ TOOLS = (
     Tool("stress_intensity", "Stress Intensity (J, K) of a Meshed Crack", "Assessments", _stress_intensity),
 )
 CATALOGS = {"cs": json.loads((Path(__file__).parent / "window_cs.json").read_text(encoding="utf-8"))}
+
+COLUMNS = {                                    # of the results of the tools: (English, Czech)
+    "column.J": ("J integral [N/mm]", "J integrál [N/mm]"),
+    "column.J_spread": ("Spread of J between the contours", "Rozptyl J mezi konturami"),
+    "column.K_I": ("K_I [MPa√m]", "K_I [MPa√m]"),
+    "column.K_II": ("K_II [MPa√m]", "K_II [MPa√m]"),
+    "column.K_III": ("K_III [MPa√m]", "K_III [MPa√m]"),
+    "column.K_J": ("K_J [MPa√m]", "K_J [MPa√m]"),
+}
+FIELDS = {lang: {k: v[i] for k, v in COLUMNS.items()} for i, lang in enumerate(("en", "cs"))}

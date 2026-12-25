@@ -56,7 +56,7 @@ TABLE_PROPS = ("E", "nu", "alpha", "k", "cp", "Re", "Rm")
 
 @dc.dataclass
 class Material:
-    name: str
+    name: str = field(help="The name shown in the model tree and used by the other parts of the project.")
     E: float = field(unit="MPa", min=0.0, help="Young's modulus")
     nu: float = field(0.3, min=-0.99, max=0.4999, help="Poisson's ratio")
     rho: float = field(7.85e-9, unit="t/mm^3", min=0.0, help="Density")
@@ -110,7 +110,7 @@ class Material:
     en_bm_s: float = field(0.5, min=0.0, help="Brown-Miller normal strain factor S in gamma_a + S d_eps_n (0.5 = the common form)")
     # orthotropic elasticity in the axes of a rectangular coordinate system (E = E1, nu = nu12); expansion stays isotropic
     model: str = field("isotropic", choices=MATERIAL_MODELS,
-                       help="isotropic (E, nu) | orthotropic (E = E1, nu = nu12 and the fields below, axes of `orientation`)")
+                       help="isotropic (E, nu) | orthotropic (E = E1, nu = nu12 and the fields below, in the axes of the material)")
     E2: float = field(0.0, unit="MPa", min=0.0, help="Orthotropic: Young's modulus along axis 2")
     E3: float = field(0.0, unit="MPa", min=0.0, help="Orthotropic: Young's modulus along axis 3")
     nu13: float = field(0.0, min=-0.99, max=0.99, help="Orthotropic: Poisson's ratio 13 (strain -nu13 sigma1 / E1 along 3)")
@@ -215,9 +215,10 @@ class CoordinateSystem:
     """A named coordinate system: `origin`, the `z` axis and the `x` axis (made normal to z; y = z x x). Rectangular = the
     axes x y z; cylindrical = radial, tangential and axial (r, theta, z) about the z axis through the origin."""
 
-    name: str
-    kind: str = field("rectangular", choices=CSYS_KINDS)
-    origin: Vec3 = field((0.0, 0.0, 0.0), unit="mm")
+    name: str = field(help="The name shown in the model tree and used by the other parts of the project.")
+    kind: str = field("rectangular", choices=CSYS_KINDS, help="Rectangular: the axes x, y, z. Cylindrical: radial, tangential and "
+                                                                          "axial direction.")
+    origin: Vec3 = field((0.0, 0.0, 0.0), unit="mm", help="Origin of the coordinate system in global coordinates.")
     z: Vec3 = field((0.0, 0.0, 1.0), help="Direction of the z axis (the axis of a cylindrical system)")
     x: Vec3 = field((1.0, 0.0, 0.0), help="Direction of the x axis (made normal to z; theta = 0 of a cylindrical system)")
 
@@ -236,13 +237,14 @@ class Geometry:
     """Where the shapes come from: a CAD file (STEP, IGES, BREP), a mesh file whose boundary becomes the solid (STL, Gmsh
     .msh, Nastran .bdf, .unv, .vtk, Abaqus / CalculiX .inp; it is meshed again) or boxes for tests and quick models."""
 
-    kind: str = field("step", choices=("step", "mesh", "boxes"))
+    kind: str = field("step", choices=("step", "mesh", "boxes"), help="Where the shape comes from: a CAD file, a mesh file, or boxes "
+                                                                         "given by numbers.")
     path: str = field("", help="CAD file (STEP, IGES, BREP) or mesh file (STL, MSH, BDF, UNV, VTK, INP), relative to the "
                                "project file")
     feature_angle: float = field(40.0, unit="deg", min=1.0, max=90.0,
                                  help="mesh file: the boundary is split into faces where neighbouring triangles turn by more")
     boxes: list[tuple[float, float, float, float, float, float]] = field(
-        default_factory=list, unit="mm", help="x, y, z, dx, dy, dz of each box (kind 'boxes'); touching boxes are meshed conforming")
+        default_factory=list, unit="mm", help="x, y, z, dx, dy, dz of each box; touching boxes are meshed conforming")
 
     def validate(self) -> None:
         if self.kind in ("step", "mesh") and not self.path:
@@ -291,7 +293,7 @@ class ShellLayup:
 class RefineSphere:
     """Local refinement: element size `size` inside the sphere, growing to the global size over `transition` outside it."""
 
-    center: Vec3 = field(unit="mm")
+    center: Vec3 = field(unit="mm", help="Centre of the sphere.")
     radius: float = field(unit="mm", min=0.0, help="Radius of the sphere")
     size: float = field(unit="mm", min=1e-6, help="Element size inside the sphere")
     transition: float = field(0.0, unit="mm", min=0.0, help="Distance over which the size grows to the global size "
@@ -329,7 +331,7 @@ class Imprint:
     `sphere` (circle) or `box` (rectangle) rule of a selection: a load or support patch without editing the CAD."""
 
     face: int = field(help="Geometry face number")
-    shape: str = field("circle", choices=("circle", "rectangle"))
+    shape: str = field("circle", choices=("circle", "rectangle"), help="Shape of the curve that divides the face.")
     center: Vec3 = field((0.0, 0.0, 0.0), unit="mm", help="circle: centre (on the face)")
     radius: float = field(0.0, unit="mm", min=0.0, help="circle: radius")
     lo: Vec3 = field((0.0, 0.0, 0.0), unit="mm", help="rectangle: one corner (on the face)")
@@ -372,21 +374,21 @@ OPTIONAL_MESH_KEYS = ("algorithm_2d", "threads", "curvature_elements", "high_ord
 
 @dc.dataclass
 class Plane:
-    point: Vec3 = field(unit="mm")
-    normal: Vec3 = field()
-    tol: float = field(1e-3, unit="mm", min=0.0)
+    point: Vec3 = field(unit="mm", help="Any point of the plane.")
+    normal: Vec3 = field(help="Direction perpendicular to the plane (any length).")
+    tol: float = field(1e-3, unit="mm", min=0.0, help="Largest distance of a face from the plane.")
 
 
 @dc.dataclass
 class Sphere:
-    center: Vec3 = field(unit="mm")
-    radius: float = field(unit="mm", min=0.0)
+    center: Vec3 = field(unit="mm", help="Centre of the sphere.")
+    radius: float = field(unit="mm", min=0.0, help="Radius of the sphere")
 
 
 @dc.dataclass
 class Box:
-    lo: Vec3 = field(unit="mm")
-    hi: Vec3 = field(unit="mm")
+    lo: Vec3 = field(unit="mm", help="Corner of the box with the smallest x, y, z.")
+    hi: Vec3 = field(unit="mm", help="Corner of the box with the largest x, y, z.")
 
 
 @dc.dataclass
@@ -395,14 +397,14 @@ class Selection:
     hold (AND); no rule = all outer faces of the parts. With curves or points the selection takes faces only when `faces`
     are given too; `plane` and `box` filter the curves (all nodes of a line element) and the points as well."""
 
-    name: str
+    name: str = field(help="The name shown in the model tree and used by the other parts of the project.")
     faces: list[int] = field(default_factory=list, help="Geometry face numbers (the numbers the viewer shows)")
     edges: list[int] = field(default_factory=list, help="Geometry curve numbers (edge selection)")
     points: list[int] = field(default_factory=list, help="Geometry point numbers (point selection)")
     parts: list[str] = field(default_factory=list, help="Only faces of these parts")
-    plane: Plane | None = None
-    box: Box | None = None
-    sphere: Sphere | None = None
+    plane: Plane | None = field(None, help="Only what lies in this plane.")
+    box: Box | None = field(None, help="Only what lies inside this box.")
+    sphere: Sphere | None = field(None, help="Only what lies inside this sphere.")
 
     @property
     def has_point_rules(self) -> bool:

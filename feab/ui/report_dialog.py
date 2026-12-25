@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 
 from feab.app.session import Session
 from feab.ui.i18n import tr
+from feab.ui.result_names import quantity_text
 
 LANG_NAMES = (("cs", "Čeština"), ("en", "English"))
 
@@ -60,7 +61,7 @@ class ReportDialog(QDialog):
             self.cmb_lang.addItem(name, code)
         form.addRow("Language:", self.cmb_lang)
         self.edt_title = QLineEdit()
-        self.edt_title.setPlaceholderText("(default)")
+        self.edt_title.setPlaceholderText(tr("(default)"))
         form.addRow("Title:", self.edt_title)
         lay.addLayout(form)
         self.chk_images = QCheckBox("Pictures of the setup and of the results")
@@ -98,13 +99,14 @@ class ReportDialog(QDialog):
                 if f in seen:
                     continue
                 seen.add(f)
-                it = QListWidgetItem(f)
+                it = QListWidgetItem(quantity_text(f))
+                it.setData(Qt.ItemDataRole.UserRole, f)                    # the name of the field in the commands
                 it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 it.setCheckState(Qt.CheckState.Checked if f in ticked else Qt.CheckState.Unchecked)
                 self.lst_fields.addItem(it)
 
     def fields(self) -> list[str]:
-        return [self.lst_fields.item(i).text() for i in range(self.lst_fields.count())
+        return [self.lst_fields.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.lst_fields.count())
                 if self.lst_fields.item(i).checkState() == Qt.CheckState.Checked]
 
     def _browse(self) -> None:

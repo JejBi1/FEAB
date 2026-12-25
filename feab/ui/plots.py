@@ -11,9 +11,13 @@ from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPalette
 from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from feab.app.results_api import describe
-from feab.ui.i18n import tr
+from feab.ui.i18n import enum_title, tr
+from feab.ui.numbers import unit_text
+from feab.ui.result_names import NamedCombo, case_text, quantity_name, quantity_text
+from feab.ui.richtext import draw_symbols, symbol_width
 
 DEFAULT_BOLT_COMPONENTS = ("N", "F_clamp")
+N_TICKS = 5
 
 
 # ------------------------------------------------------------------------------------------------ pure: JSON -> series
@@ -34,9 +38,9 @@ def _columns(a: np.ndarray, comps) -> dict[str, np.ndarray]:
 def axis_label(axis: str) -> str:
     """'frequency_Hz' -> 'frequency [Hz]', '' -> 'peak' (a response spectrum has peak values, no axis)."""
     if not axis:
-        return "peak"
+        return tr("peak")
     name, _, unit = axis.rpartition("_")
-    return f"{name} [{unit}]" if name else axis
+    return f"{tr(name)} [{unit}]" if name else tr(axis)
 
 
 def probe_series(data: dict, key: str = "", phase: bool = False) -> dict:
@@ -53,16 +57,22 @@ def probe_series(data: dict, key: str = "", phase: bool = False) -> dict:
     n = 0
     for case, v in cases.items():
         for comp, y in _columns(_amp(v, phase), c.get("components")).items():
-            series[" ".join(x for x in ((case if len(cases) > 1 else ""), comp) if x) or k] = y
+            series[" ".join(x for x in ((case if len(cases) > 1 else ""), comp) if x) or quantity_name(k)] = y
             n = len(y)
     x = np.asarray(data.get("values") or [], float)
     peaks = not len(x)                                      # response spectrum: peak values without an axis
     if peaks:
         x = np.arange(1, n + 1, dtype=float)
-    unit = c.get("unit", "")
-    ylab = f"{k} [{unit}]" if unit else k
+    unit = unit_text(c.get("unit", ""))
+    ylab = f"{quantity_name(k)} [{unit}]" if unit else quantity_name(k)
     return {"x": x, "series": series, "xlabel": axis_label("" if peaks else data.get("axis") or ""),
-            "ylabel": "phase [deg]" if phase else ylab, "title": f"Probe {data.get('probe', '')}: {k}", "keys": keys}
+            "ylabel": tr("phase [°]") if phase else ylab,
+            "title": tr("Probe {name}: {quantity}", name=data.get("probe", ""), quantity=quantity_name(k)), "keys": keys}
+
+
+def bolt_force(component: str) -> str:
+    """The name of a section force of a bolt: 'Vy' -> 'Shear force Vy'."""
+    return enum_title(component, "bolt_force")
 
 
 def bolt_series(data: dict, components: tuple[str, ...] = DEFAULT_BOLT_COMPONENTS, phase: bool = False) -> dict:
@@ -74,12 +84,13 @@ def bolt_series(data: dict, components: tuple[str, ...] = DEFAULT_BOLT_COMPONENT
     for case, v in cases.items():
         a = _amp(v, phase)
         for c in sel:
-            series[" ".join(x for x in ((case if len(cases) > 1 else ""), c) if x)] = a[:, comps.index(c)]
+            series[" ".join(x for x in ((case if len(cases) > 1 else ""), bolt_force(c)) if x)] = a[:, comps.index(c)]
     x = np.asarray(data.get("values") or [], float)
     if not len(x):
         x = np.arange(1, len(next(iter(series.values()))) + 1, dtype=float) if series else x
-    return {"x": x, "series": series, "xlabel": axis_label(data.get("axis") or ""), "ylabel": "phase [deg]" if phase else ", ".join(sel),
-            "title": f"Bolt {data.get('bolt', '')}", "components": comps}
+    return {"x": x, "series": series, "xlabel": axis_label(data.get("axis") or ""),
+            "ylabel": tr("phase [°]") if phase else ", ".join(map(bolt_force, sel)),
+            "title": tr("Bolt {name}", name=data.get("bolt", "")), "components": comps}
 
 
 def history_series(out: dict, field: str = "") -> dict:
@@ -90,10 +101,10 @@ def history_series(out: dict, field: str = "") -> dict:
     cases = list(hist)
     fields = list(hist[cases[0]])
     f = field if field in fields else fields[0]
-    series = {(case if len(cases) > 1 else f): np.asarray(hist[case][f], float) for case in cases}
+    series = {(case if len(cases) > 1 else quantity_text(f)): np.asarray(hist[case][f], float) for case in cases}
     p = [round(float(v), 3) for v in out["point"]]
-    return {"x": np.asarray(out["times"], float), "series": series, "xlabel": "time [s]", "ylabel": f,
-            "title": f"{f} at {p}", "fields": fields}
+    return {"x": np.asarray(out["times"], float), "series": series, "xlabel": axis_label("time_s"), "ylabel": quantity_text(f),
+            "title": tr("{quantity} at {point}", quantity=quantity_text(f), point=p), "fields": fields}
 
 
 # ------------------------------------------------------------------------------------------------ the chart
@@ -122,14 +133,17 @@ class CurvePlot(QWidget):
         self._title = ""
         self._logx = False
         self._logy = False
+        self._symbols = False
         self._xrange: tuple[float, float] = (0.0, 1.0)
         self._yrange: tuple[float, float] = (0.0, 1.0)
         self.update()
 
     def set_series(self, x, series: dict[str, np.ndarray], xlabel: str = "", ylabel: str = "", title: str = "",
-                   logx: bool = False, logy: bool = False) -> None:
-        """Plot `series` {name: y} over x. Log axes drop the points that are not positive."""
+                   logx: bool = False, logy: bool = False, symbols: bool = False) -> None:
+        """Plot `series` {name: y} over x. Log axes drop the points that are not positive. `symbols`: the texts have engineering
+        symbols (F_M,max is drawn with a subscript); names from a project are drawn as they are."""
         self.clear()
+        self._symbols = symbols
         x = np.asarray(x, float)
         xs, ys = [], []
         for name, y in series.items():
@@ -192,6 +206,12 @@ class CurvePlot(QWidget):
         lo, hi = rng
         return 10 ** (np.log10(lo) + t * (np.log10(hi) - np.log10(lo))) if log else lo + t * (hi - lo)
 
+    def _text(self, p: QPainter, rect: QRectF, text: str, left: bool = False) -> None:
+        if self._symbols:
+            draw_symbols(p, rect, text, left)
+        else:
+            p.drawText(rect, Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignLeft if left else Qt.AlignmentFlag.AlignHCenter), text)
+
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -206,53 +226,56 @@ class CurvePlot(QWidget):
 
         fm = QFontMetrics(self.font())
         top_pad = (fm.height() + 10) if self._title else 12
-        leg_h = (fm.height() + 10) if self._series else 0
+        legend = list(self._series) != [self._title]                 # one curve under its own name needs no legend
+        leg_h = (fm.height() + 10) if self._series and legend else 0
         bot_pad = fm.height() * 2 + 12 + leg_h
-        left_pad = 68
         right_pad = 16
-        plot = QRectF(left_pad, top_pad, max(40.0, self.width() - left_pad - right_pad),
-                      max(30.0, self.height() - top_pad - bot_pad))
+        height = max(30.0, self.height() - top_pad - bot_pad)
+        n_x, n_y = N_TICKS, max(1, min(N_TICKS, int(height / (1.4 * fm.height()))))          # a low chart has fewer numbers
+        y_ticks = [f"{self._value_at(i / n_y, self._yrange, self._logy):.4g}" for i in range(n_y + 1)]
+        name_w = fm.height() + 6 if self._ylabel else 0                                    # the upright name, then the numbers
+        left_pad = max(68, name_w + max(map(fm.horizontalAdvance, y_ticks)) + 10)
+        plot = QRectF(left_pad, top_pad, max(40.0, self.width() - left_pad - right_pad), height)
 
         if self._title:
             p.setPen(fg)
             f = p.font()
             f.setBold(True)
             p.setFont(f)
-            p.drawText(QRectF(left_pad, 2, plot.width(), fm.height() + 6), Qt.AlignmentFlag.AlignCenter, self._title)
+            self._text(p, QRectF(left_pad, 2, plot.width(), fm.height() + 6), self._title)
             f.setBold(False)
             p.setFont(f)
 
         # grid and ticks
         has_pts = any(len(pts) for pts in self._series.values())
-        n_ticks = 5
-        for i in range(n_ticks + 1):
-            t = i / n_ticks
-            gx = plot.left() + t * plot.width()
-            gy = plot.bottom() - t * plot.height()
+        for i in range(n_x + 1):
+            gx = plot.left() + i / n_x * plot.width()
             p.setPen(QPen(grid_col, 1.0))
             p.drawLine(QPointF(gx, plot.top()), QPointF(gx, plot.bottom()))
+            if has_pts:
+                p.setPen(fg)
+                p.drawText(QRectF(gx - 34, plot.bottom() + 2, 68, fm.height()), Qt.AlignmentFlag.AlignCenter,
+                           f"{self._value_at(i / n_x, self._xrange, self._logx):.4g}")
+        for i, text in enumerate(y_ticks):
+            gy = plot.bottom() - i / n_y * plot.height()
+            p.setPen(QPen(grid_col, 1.0))
             p.drawLine(QPointF(plot.left(), gy), QPointF(plot.right(), gy))
             if has_pts:
-                xv = self._value_at(t, self._xrange, self._logx)
-                yv = self._value_at(t, self._yrange, self._logy)
                 p.setPen(fg)
-                p.drawText(QRectF(gx - 34, plot.bottom() + 2, 68, fm.height()), Qt.AlignmentFlag.AlignCenter, f"{xv:.4g}")
-                p.drawText(QRectF(4, gy - fm.height() / 2, left_pad - 10, fm.height()),
-                           Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, f"{yv:.4g}")
+                p.drawText(QRectF(name_w, gy - fm.height() / 2, left_pad - 6 - name_w, fm.height()),
+                           Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, text)
 
         p.setPen(QPen(axis_col, 1.0))
         p.drawRect(plot)
 
         p.setPen(fg)
         if self._xlabel:
-            p.drawText(QRectF(plot.left(), plot.bottom() + fm.height() + 4, plot.width(), fm.height()),
-                       Qt.AlignmentFlag.AlignCenter, self._xlabel)
+            self._text(p, QRectF(plot.left(), plot.bottom() + fm.height() + 4, plot.width(), fm.height()), self._xlabel)
         if self._ylabel:
             p.save()
-            p.translate(14, plot.center().y())
+            p.translate(fm.height() / 2 + 3, plot.center().y())
             p.rotate(-90)
-            p.drawText(QRectF(-plot.height() / 2, -fm.height() / 2, plot.height(), fm.height()),
-                       Qt.AlignmentFlag.AlignCenter, self._ylabel)
+            self._text(p, QRectF(-plot.height() / 2, -fm.height() / 2, plot.height(), fm.height()), self._ylabel)
             p.restore()
 
         p.save()
@@ -273,7 +296,7 @@ class CurvePlot(QWidget):
                 p.drawPath(path)
         p.restore()
 
-        if self._series:
+        if self._series and legend:
             lx = plot.left()
             ly = self.height() - fm.height() - 4
             for idx, name in enumerate(self._series):
@@ -281,8 +304,8 @@ class CurvePlot(QWidget):
                 p.setPen(QPen(col, 2.5))
                 p.drawLine(QPointF(lx, ly + fm.height() / 2), QPointF(lx + 14, ly + fm.height() / 2))
                 p.setPen(fg)
-                tw = fm.horizontalAdvance(name) + 12
-                p.drawText(QRectF(lx + 18, ly, tw, fm.height()), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, name)
+                tw = (symbol_width(p.font(), name) if self._symbols else fm.horizontalAdvance(name)) + 12
+                self._text(p, QRectF(lx + 18, ly, tw, fm.height()), name, left=True)
                 lx += 18 + tw
                 if lx > self.width() - 40:
                     break
@@ -301,7 +324,8 @@ class PlotsWidget(QWidget):
         self.session = None
         self.analysis = ""
         self._point: list[float] | None = None
-        self.cmb_source, self.cmb_item, self.cmb_qty, self.cmb_case = QComboBox(), QComboBox(), QComboBox(), QComboBox()
+        self.cmb_source, self.cmb_item = NamedCombo(tr), NamedCombo(tr)
+        self.cmb_qty, self.cmb_case = NamedCombo(self._quantity), NamedCombo(self._case)
         self.chk_phase, self.chk_logx = QCheckBox("phase"), QCheckBox("log f")
         self.lbl = QLabel("")
         self.lbl.setTextFormat(Qt.TextFormat.PlainText)              # errors name the items of the project
@@ -320,6 +344,13 @@ class PlotsWidget(QWidget):
             w.activated.connect(lambda _i: self.refresh())
         self.chk_phase.toggled.connect(lambda _b: self.refresh())
         self.chk_logx.toggled.connect(lambda _b: self.refresh())
+
+    def _quantity(self, code: str) -> str:
+        return bolt_force(code) if self.cmb_source.currentText() == "Bolt" else quantity_text(code)
+
+    @staticmethod
+    def _case(name: str) -> str:
+        return case_text(name) if name else tr("(all cases)")
 
     # ------------------------------------------------------------------------------------------------ session
     def set_session(self, session, analysis: str) -> None:

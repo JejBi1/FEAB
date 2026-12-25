@@ -107,8 +107,9 @@ def _png(scene, size: tuple[int, int]) -> bytes:
         rw.RemoveRenderer(scene.renderer)
 
 
-def _scene(surf: dict, nodes: np.ndarray, disp=None, scale: float = 0.0):
+def _scene(surf: dict, nodes: np.ndarray, disp=None, scale: float = 0.0, lang: str = "en"):
     sc = _load()()
+    sc.language = lang
     sc.set_surface(surf)
     sc.update_geometry(nodes, disp, scale)
     sc.set_edges(True)
@@ -164,9 +165,10 @@ def render_setup(surf: dict, support_faces: set[int], load_faces: set[int], labe
 
 
 def render_result(surf: dict, nodes: np.ndarray, values: np.ndarray, title: str, disp: np.ndarray | None = None,
-                  scale: float = 0.0, size: tuple[int, int] = SIZE) -> bytes:
-    """A scalar field (nodal values) on the (deformed) model with a colour bar."""
-    sc = _scene(surf, nodes, disp, scale if disp is not None else 0.0)
-    sc.set_coloring("Result", np.asarray(values, float), title)
+                  scale: float = 0.0, size: tuple[int, int] = SIZE, lang: str = "en") -> bytes:
+    """A scalar field (nodal values) on the (deformed) model with a colour bar; `title` = the name of the field."""
+    from feab.ui.result_names import legend_text
+    sc = _scene(surf, nodes, disp, scale if disp is not None else 0.0, lang)
+    sc.set_coloring("Result", np.asarray(values, float), legend_text(title, lang))
     sc.set_view("iso")
     return _png(sc, size)

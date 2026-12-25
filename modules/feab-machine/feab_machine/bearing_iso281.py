@@ -77,7 +77,7 @@ class RollingBearingCalc:
     Fr: float = sfield(unit="N", min=0.0, help="radial force")
     n: float = sfield(unit="1/min", min=0.0, help="speed")
     Fa: float = sfield(0.0, unit="N", min=0.0, help="axial force")
-    type: str = sfield("deep_groove_ball", choices=TYPES,
+    type: str = sfield("deep_groove_ball", choices=TYPES, labels={"ball": "Ball, own X and Y", "roller": "Roller, own X and Y"},
                        help="deep_groove_ball = X, Y from the ISO 281 table; ball, roller = X, Y given; the other types "
                             "by ISO 281 / ISO 76 and the catalogue e, Y")
     f0: float | None = sfield(None, min=0.0, help="deep_groove_ball, angular_contact_ball 15 deg: factor f0 of the bearing "
@@ -91,8 +91,8 @@ class RollingBearingCalc:
     Y: float = sfield(0.0, min=0.0, help="ball, roller: axial factor; tapered_roller (single), cylindrical_roller "
                                          "(locating): Y of the catalogue")
     e: float | None = sfield(None, min=0.0, help="ball, roller: limit of Fa / Fr (Fa / Fr <= e: X = 1, Y = 0; None = X, Y "
-                                                 "always); self_aligning_ball, tapered, spherical, cylindrical_roller: e "
-                                                 "of the catalogue")
+                                                 "always); self_aligning_ball, tapered_roller, spherical_roller, "
+                                                 "cylindrical_roller: e of the catalogue")
     Y1: float | None = sfield(None, min=0.0, help="double row (self-aligning, spherical, pair): Y for Fa / Fr <= e "
                                                   "(None = from e by ISO 281)")
     Y2: float | None = sfield(None, min=0.0, help="double row (self-aligning, spherical, pair): Y for Fa / Fr > e "

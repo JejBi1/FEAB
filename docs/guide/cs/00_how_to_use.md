@@ -36,7 +36,7 @@ Vpravo na liště fází jsou vždy dostupná dvě tlačítka: **Kalkulačky** (
 | `Shift + klik` | Přidání nebo odebrání další plochy/hrany/bodu do výběru |
 | `F` | Přiblížení na celý model (**Celý model**) |
 | `Ctrl+0` | Izometrický pohled (**Izo**) |
-| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Pohled podél osy X / Y / Z |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Pohled ve směru osy X / Y / Z |
 | `Ctrl+Z` / `Ctrl+Y` | **Zpět** / **Znovu** |
 | `Ctrl+N` / `Ctrl+O` / `Ctrl+S` | Nový projekt / Otevřít / Uložit |
 
@@ -51,7 +51,7 @@ Vpravo na liště fází jsou vždy dostupná dvě tlačítka: **Kalkulačky** (
 5. **Nastavte analýzu.** Ve fázi **Nastavení** přidejte analýzu (např. `static`), podpory (`fixed`) a zatížení (`force`, `pressure`).
 6. **Zkontrolujte a řešte.** Klikněte na **Kontrola** a pak na **Řešit**.
 7. **Ověřte výsledek.** Zkontrolujte tabulku **Reakce**, deformovaný tvar a rozložení napětí.
-8. **Vyhodnoťte a exportujte.** Použijte **Sondu**, **Měření**, **Řez**, **Porovnat** nebo posudky a uložte zprávu (PDF, DOCX, HTML) či data (CSV, VTU, PNG, GIF).
+8. **Vyhodnoťte a exportujte.** Použijte **Sondu**, **Měřit**, **Řez**, **Porovnat** nebo posudky a uložte zprávu (PDF, DOCX, HTML) či data (CSV, VTU, PNG, GIF).
 
 ## Kdy použít kalkulačky a kde hledat nápovědu
 

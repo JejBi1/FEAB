@@ -66,7 +66,8 @@ class SnapFitCalc:
 class FrictionCalc(NeedsFields):
     """Coulomb friction: a weight on an inclined plane (forces along the plane up and down, self-locking), a power screw
     (raising and lowering torque, efficiency, self-locking) or a belt on a pulley (Euler-Eytelwein, V-belt)."""
-    case: str = sfield(choices=("inclined_plane", "screw", "belt"))
+    case: str = sfield(choices=("inclined_plane", "screw", "belt"),
+                       help="What the friction acts on; the case decides which of the fields are used.")
     mu: float = sfield(min=0.0, help="friction coefficient")
     G: float | None = sfield(None, unit="N", min=0.0, help="inclined plane: weight")
     angle: float | None = sfield(None, unit="deg", min=0.0, max=89.0, help="inclined plane: slope")

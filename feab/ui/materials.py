@@ -19,6 +19,8 @@ from feab.model.project import hyper_initial
 from feab.model.library import library_groups, library_material, library_materials, library_note
 from feab.ui.forms import SchemaForm, default_for
 from feab.ui.i18n import tr
+from feab.ui.material_library import shown_text
+from feab.ui.tips import tip_html
 
 GROUPS: list[tuple[str, list[str]]] = [
     ("Identification", ["name"]),
@@ -82,7 +84,7 @@ class MaterialEditor(QWidget):
         self.cmb_library.addItem(tr("(choose a material)"), "")
         for g in library_groups():
             for m in library_materials(group=g):
-                self.cmb_library.addItem(f"{m['name']}  -  {tr(g)}", m["id"])
+                self.cmb_library.addItem(f"{shown_text(m['name'])}  -  {tr(g)}", m["id"])
         self.cmb_library.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.cmb_library.setMinimumContentsLength(18)
         row.addWidget(self.cmb_library, 1)
@@ -119,7 +121,7 @@ class MaterialEditor(QWidget):
     def _show_note(self) -> None:
         """A short line under the picker; the whole note of the library (units, limits of the values) in its tooltip."""
         self.lbl_source.setText(tr("Typical values for a first design; the equivalent grades are approximate: check the standard."))
-        self.lbl_source.setToolTip(tr(library_note()))
+        self.lbl_source.setToolTip(tip_html(tr(library_note())))
 
     def _library_changed(self, _i: int) -> None:
         key = self.cmb_library.currentData() or ""

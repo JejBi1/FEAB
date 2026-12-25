@@ -27,6 +27,7 @@ from feab.ui import i18n
 from feab.ui.dialogs import QMessageBox, modal          # plain text: names and errors come from project files
 from feab.ui.forms import SciSpin
 from feab.ui.numbers import fmt, number, numbers
+from feab.ui.result_names import NamedCombo, NameDelegate
 
 
 def _cell(text: str) -> QTableWidgetItem:
@@ -201,7 +202,7 @@ class LayupEditorDialog(QDialog):
         lay.addLayout(top)
 
         self.tbl = QTableWidget(0, 3, self)
-        self.tbl.setHorizontalHeaderLabels([i18n.tr("Material"), i18n.tr("Thickness [mm]"), i18n.tr("Angle [deg]")])
+        self.tbl.setHorizontalHeaderLabels([i18n.tr("Material"), i18n.tr("Thickness [mm]"), i18n.tr("Angle [°]")])
         lay.addWidget(self.tbl, 1)
 
         btns = QHBoxLayout()
@@ -288,14 +289,16 @@ class FrameEditorDialog(QDialog):
                                           lambda _=False: self._add_node(f"N{self.tbl_nodes.rowCount() + 1}", 0.0, 0.0, 0.0)))
         self.tbl_sec = self._table_tab(
             tabs, i18n.tr("Sections"),
-            [i18n.tr("Name"), i18n.tr("Material"), i18n.tr("EN Profile"), i18n.tr("Shape"), i18n.tr("Dims JSON")],
+            [i18n.tr("Name"), i18n.tr("Material"), i18n.tr("EN Profile"), i18n.tr("Shape"), i18n.tr("Dimensions (JSON)")],
             (i18n.tr("Add section"),
              lambda _=False: self._add_sec(f"S{self.tbl_sec.rowCount() + 1}", default_mat, "IPE 120", "", "{}")),
             (i18n.tr("Choose..."), i18n.tr("Choose the section of the selected row"), lambda _=False: self.choose_section()))
+        self.tbl_sec.setItemDelegateForColumn(3, NameDelegate(lambda c: i18n.enum_title(c, "shape"), self.tbl_sec))
         self.tbl_sec.cellDoubleClicked.connect(lambda r, c: self.choose_section(r) if c in (2, 3, 4) else None)
         self.tbl_mem = self._table_tab(
             tabs, i18n.tr("Members"),
-            [i18n.tr("Name"), i18n.tr("Start"), i18n.tr("End"), i18n.tr("Section"), i18n.tr("Kind"), i18n.tr("Arc through x, y, z [mm]")],
+            [i18n.tr("Name"), i18n.tr("Start"), i18n.tr("End"), i18n.tr("Cross-section"), i18n.tr("Kind"),
+             i18n.tr("Arc through x, y, z [mm]")],
             (i18n.tr("Add member"), lambda _=False: self._add_mem(f"M{self.tbl_mem.rowCount() + 1}", "A", "B", "S1", "beam")),
             (i18n.tr("Add arc..."), i18n.tr("A curved member between two nodes: rise, radius or a semicircle"),
              lambda _=False: self.add_arc()))
@@ -329,6 +332,7 @@ class FrameEditorDialog(QDialog):
         lay = QVBoxLayout(w)
         tbl = QTableWidget(0, len(headers), w)
         tbl.setHorizontalHeaderLabels(headers)
+        tbl.horizontalHeader().setStretchLastSection(True)
         lay.addWidget(tbl, 1)
         b_add, b_del = QPushButton(add[0], w), QPushButton(i18n.tr("Remove"), w)     # made before extra: the Tab order
         b_add.clicked.connect(add[1])
@@ -359,7 +363,12 @@ class FrameEditorDialog(QDialog):
         _append(self.tbl_sec, (name, mat, prof, shape, dims))
 
     def _add_mem(self, name: str, st: str, en: str, sec: str, kind: str, through=None) -> None:
-        _append(self.tbl_mem, (name, st, en, sec, kind, ", ".join(fmt(v) for v in through) if through else ""))
+        _append(self.tbl_mem, (name, st, en, sec, "", ", ".join(fmt(v) for v in through) if through else ""))
+        box = NamedCombo(lambda c: i18n.enum_title(c, "member"), self.tbl_mem)
+        box.addItems(["beam", "truss"])
+        box.setCurrentText(kind)
+        box.setToolTip(i18n.tr("Truss = axial force only (hinged ends, no torsion)"))
+        self.tbl_mem.setCellWidget(self.tbl_mem.rowCount() - 1, 4, box)
 
     def _nodes(self) -> dict[str, list[float]]:
         out = {}
@@ -436,7 +445,7 @@ class FrameEditorDialog(QDialog):
                      "start": self.tbl_mem.item(r, 1).text().strip(),
                      "end": self.tbl_mem.item(r, 2).text().strip(),
                      "section": self.tbl_mem.item(r, 3).text().strip(),
-                     "kind": (self.tbl_mem.item(r, 4).text().strip() or "beam")}
+                     "kind": self.tbl_mem.cellWidget(r, 4).currentText()}
                 thr = _vec(self.tbl_mem.item(r, 5).text() if self.tbl_mem.item(r, 5) else "")
                 if thr is not None:
                     m["through"] = thr

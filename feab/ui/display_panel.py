@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHB
 from feab.ui.colormaps import COLORMAPS, DEFAULT as DEFAULT_COLORMAP, DEFAULT_BANDS
 from feab.ui.forms import SciSpin
 from feab.ui.i18n import tr
+from feab.ui.result_names import NamedCombo, case_text, quantity_text
+from feab.ui.richtext import symbol_tip
 
 CMAP_LABELS = {"rainbow": "Rainbow", "jet": "Jet", "turbo": "Turbo", "viridis": "Viridis", "coolwarm": "Blue-white-red",
                "grey": "Grey"}
@@ -40,7 +42,7 @@ class ResultDisplay(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.cmb_field, self.cmb_case, self.cmb_csys = QComboBox(), QComboBox(), QComboBox()
+        self.cmb_field, self.cmb_case, self.cmb_csys = NamedCombo(quantity_text), NamedCombo(case_text), QComboBox()
         self.cmb_field.setToolTip(tr("The field the surface is coloured with"))
         self.cmb_case.setToolTip(tr("The load case, mode or combination that is shown"))
         self.cmb_csys.setToolTip(tr("Components of displacements and stresses also in the axes of a coordinate system"))
@@ -63,8 +65,8 @@ class ResultDisplay(QWidget):
         self.cmb_clip = QComboBox()
         for p, label in CLIPS:
             self.cmb_clip.addItem(tr(label), p)
-        self.cmb_clip.setToolTip(tr("Automatic range without the highest (and lowest) values: singular peaks at corners, "
-                                    "point loads and supports turn grey and the rest gets the whole colour scale"))
+        self.cmb_clip.setToolTip(symbol_tip(tr("Automatic range without the highest (and lowest) values: singular peaks at corners, "
+                                               "point loads and supports turn grey and the rest gets the whole colour scale")))
         self.chk_reverse = QCheckBox(tr("Reverse"))
         self.chk_reverse.setToolTip(tr("Colour map upside down (high values blue)"))
         self.chk_outside = QCheckBox(tr("Grey outside"))

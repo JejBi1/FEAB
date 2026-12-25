@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
 from feab.analytic import profiles, shapes
 from feab.analytic.section import SectionError
 from feab.ui import i18n
+from feab.ui.richtext import symbol_html
 
 # the types in the order of the buttons: (shape of `shapes.SHAPES`, title, sketch path in a 24 x 24 box, fill rule)
 TYPES: list[tuple[str, str, str]] = [
@@ -36,10 +37,10 @@ TYPE_TITLE = {k: t for k, t, _p in TYPES}
 FAMILY_PREFIX = {"i": ("IPE", "HE"), "channel": ("UP",), "angle": ("L",), "tube": ("CHS",), "rhs": ("SHS", "RHS")}
 OPTIONAL_DIMS = {"i": ("r", "b2", "tf2"), "channel": ("r",), "angle": ("b", "r1", "r2"), "tee": ("r",), "rhs": ("b", "ro", "ri"),
                  "sheet_channel": ("ri",)}
-DIM_TITLES = {"h": "height h", "b": "width b", "tw": "web thickness t_w", "tf": "flange thickness t_f", "t": "thickness t",
-              "d": "diameter d", "D": "outer diameter D", "r": "root radius r", "b2": "bottom flange width b_2",
-              "tf2": "bottom flange thickness t_f2", "ro": "outer corner radius r_o", "ri": "inner radius r_i",
-              "r1": "root radius r_1", "r2": "toe radius r_2"}
+DIM_TITLES = {"h": "Height h", "b": "Width b", "tw": "Web thickness t_w", "tf": "Flange thickness t_f", "t": "Thickness t",
+              "d": "Diameter d", "D": "Outer diameter D", "r": "Root radius r", "b2": "Bottom flange width b_2",
+              "tf2": "Bottom flange thickness t_f2", "ro": "Outer corner radius r_o", "ri": "Inner radius r_i",
+              "r1": "Root radius r_1", "r2": "Toe radius r_2"}
 OWN = "Own dimensions"
 
 
@@ -90,7 +91,7 @@ def _num(text: str) -> float | None:
     try:
         return float(text)
     except ValueError:
-        raise ValueError(f"{text!r} is not a number") from None
+        raise ValueError(i18n.tr("{text!r} is not a number", text=text)) from None
 
 
 class SectionEditor(QWidget):
@@ -132,7 +133,6 @@ class SectionEditor(QWidget):
         self.lbl_props = QLabel(self)
         self.lbl_props.setStyleSheet("color: gray;")
         self.lbl_props.setWordWrap(True)
-        self.lbl_props.setTextFormat(Qt.TextFormat.PlainText)        # or the error, which quotes the values of the section
         self.lbl_type = QLabel(self)
         self.lbl_type.setStyleSheet("font-weight: 600;")
         top = QFormLayout()
@@ -184,7 +184,8 @@ class SectionEditor(QWidget):
             if name not in req:
                 ed.setPlaceholderText(i18n.tr("(default)"))
             ed.textChanged.connect(lambda _t: self._emit())
-            title = i18n.tr(DIM_TITLES.get(name, name)) + (" *" if name in req else "")
+            title = QLabel(symbol_html(i18n.tr(DIM_TITLES.get(name, name))) + (" *" if name in req else ""), self.dims_box)
+            title.setTextFormat(Qt.TextFormat.RichText)
             unit = QLabel("mm", self.dims_box)
             unit.setStyleSheet("color: gray;")
             row = QHBoxLayout()
@@ -233,8 +234,10 @@ class SectionEditor(QWidget):
         try:
             v = self.get()
             p = profiles.get(v["profile"]) if v.get("profile") else shapes.parametric(v["shape"], **v["dims"])
-            self.lbl_props.setText(f"A = {p.A:.5g} mm²,  I_y = {p.Iy:.5g} mm⁴,  I_z = {p.Iz:.5g} mm⁴,  I_t = {p.J:.5g} mm⁴")
+            self.lbl_props.setTextFormat(Qt.TextFormat.RichText)
+            self.lbl_props.setText(symbol_html(f"A = {p.A:.5g} mm², I_y = {p.Iy:.5g} mm⁴, I_z = {p.Iz:.5g} mm⁴, I_t = {p.J:.5g} mm⁴"))
         except (ValueError, SectionError, TypeError, KeyError) as e:
+            self.lbl_props.setTextFormat(Qt.TextFormat.PlainText)    # an error quotes the values of the section
             self.lbl_props.setText(str(e) if self._type else i18n.tr("Choose the type of the section"))
 
     # ---------------------------------------------------------------- value
@@ -302,7 +305,7 @@ class SectionDialog(QDialog):
 
     def __init__(self, value: dict | None = None, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle(i18n.tr("Section"))
+        self.setWindowTitle(i18n.tr("Cross-section"))
         self.editor = SectionEditor(self)
         self.editor.set(value or {})
         box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)

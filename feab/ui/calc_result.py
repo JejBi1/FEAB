@@ -20,18 +20,24 @@ import json
 import re
 
 import numpy as np
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QLabel, QPlainTextEdit, QProgressBar, QScrollArea, QTableWidget,
-                               QTabWidget, QVBoxLayout, QWidget)
+                               QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 
 from feab.ui import results_panel
-from feab.ui.i18n import tr
+from feab.ui.calc_labels import result_title
+from feab.ui.i18n import enum_title, phrase, sentence, tr
+from feab.ui.numbers import unit_text
 from feab.ui.plots import CurvePlot
 from feab.ui.results_panel import _item
-from feab.ui.richtext import RichDelegate, greek
+from feab.ui.richtext import GREEK, RichDelegate, greek, symbol_html, symbol_tip, symbol_width
 
 ABSCISSAE = ("x", "r", "s", "t", "f")
 CURVE_MIN = 6                       # a numeric list at least this long is a curve, not a table row
+LOG_RANGE = 1e3                     # an abscissa over more than this range is logarithmic (cycles of an S-N curve)
+CHECK_WIDTH = 380                   # px, the widest column of the names of the checks when there are notes
+VALUE_WIDTH = 220                   # px, the widest column of the values: a long text (it has a tool tip) does not push the numbers away
 _GREEN, _AMBER, _RED = QColor(46, 160, 90), QColor(214, 150, 20), QColor(210, 60, 50)
 
 
@@ -65,7 +71,7 @@ def flatten(results, prefix: str = "") -> list[tuple[str, object, object]]:
                 if v and all(isinstance(x, dict) for x in v):
                     for i, x in enumerate(v, 1):
                         rows += flatten(x, f"{path} [{i}]")
-                elif all(not isinstance(x, (dict, list)) for x in v):
+                elif v and all(not isinstance(x, (dict, list)) for x in v):
                     rows.append((path, v, None))
             else:
                 rows.append((path, v, None))
@@ -74,7 +80,6 @@ def flatten(results, prefix: str = "") -> list[tuple[str, object, object]]:
 
 def label(kind: str, path: str) -> str:
     """'reactions / R_A' -> 'Support reactions · Reaction R_A' (in the language of the window)."""
-    from feab.ui.calc_labels import result_title
     out = []
     for part in (p.strip() for p in path.split("/")):
         key, idx = re.match(r"(.*?)(\s*\[\d+\])?$", part).groups()
@@ -84,15 +89,14 @@ def label(kind: str, path: str) -> str:
 
 
 def unit_of(path: str, units: dict) -> str:
-    """The unit of a result: its key (the last part of the path) or a pattern 'R_*' of the calculator's units."""
-    units = units or {}
-    for key in reversed([p.strip() for p in path.split("/")]):
-        key = re.sub(r"\s*\[\d+\]$", "", key)
-        if key in units:
-            return str(units[key])
-        for pat, u in units.items():
-            if pat.endswith("*") and key.startswith(pat[:-1]):
-                return str(u)
+    """The unit of a result: its key (the last part of the path) or a pattern 'R_*' of the calculator's units; the units of a group
+    of results may be a dict of their own ({"weld": {"a": "mm"}})."""
+    keys = [re.sub(r"\s*\[\d+\]$", "", p.strip()) for p in path.split("/")]
+    for i in reversed(range(len(keys))):
+        u = (units or {}).get(keys[i]) or next((u for pat, u in (units or {}).items()
+                                                if pat.endswith("*") and keys[i].startswith(pat[:-1])), "")
+        if u and (text := unit_of(" / ".join(keys[i + 1:]), u) if isinstance(u, dict) else str(u)):
+            return text
     return ""
 
 
@@ -123,6 +127,24 @@ def fmt(v) -> str:
     return "-" if v is None else str(v)
 
 
+def text_of(path: str, v) -> str:
+    """A result as it is shown: a number, or a text of the calculator ("rolled", "outer surface") in the language of the window."""
+    if not isinstance(v, str):
+        return fmt(v)
+    name = enum_title(v, re.sub(r"\s*\[\d+\]$", "", path.split("/")[-1].strip()))
+    return name if name != v else phrase(v)
+
+
+def unit_shown(unit) -> str:
+    """'mm^2' -> 'mm²'; the remark of a unit in the language of the window: 'mm (positive down)'."""
+    return unit_text(phrase(str(unit or "")))
+
+
+def validity_name(key: str) -> str:
+    """The heading of a remark on validity: 'shear_areas' -> 'Shear areas'; a symbol ('D_A', 'chi') stays."""
+    return key if key in GREEK or any(c.isupper() for c in key) else tr(key.replace("_", " ").capitalize())
+
+
 def worst(checks: list[dict]) -> float | None:
     us = [c["utilization"] for c in checks or [] if isinstance(c.get("utilization"), (int, float))]
     return max(us) if us else None
@@ -147,14 +169,15 @@ class CalcResultView(QWidget):
         self.tbl_results = _table(["Quantity", "Value", "Unit", "Position"])
         self.tbl_checks = _table(["Check", "Utilization", "Demand", "Limit", "Unit", "Note"])
         self._rich = RichDelegate(self)                              # F_M,max -> F with the subscript M,max
-        for t in (self.tbl_results, self.tbl_checks):
-            t.setItemDelegateForColumn(0, self._rich)
+        for t, cols in ((self.tbl_results, (0, 1)), (self.tbl_checks, (0, 5))):
+            for c in cols:
+                t.setItemDelegateForColumn(c, self._rich)
         self.curve_box = QWidget()
         self._curve_lay = QVBoxLayout(self.curve_box)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(self.curve_box)
-        self.txt_notes = QPlainTextEdit()
+        self.txt_notes = QTextEdit()
         self.txt_notes.setReadOnly(True)
         self.txt_json = QPlainTextEdit()
         self.txt_json.setReadOnly(True)
@@ -181,6 +204,15 @@ class CalcResultView(QWidget):
         self.lbl_status.setText(message and tr("Not calculated"))
         self.lbl_status.setStyleSheet(f"color: {_RED.name()}; font-weight: 600;" if message else "")
 
+    def _fit_checks(self, notes: bool) -> None:
+        """The name of a check gets the room; when there are notes, they get what the names leave."""
+        h = self.tbl_checks.horizontalHeader()
+        h.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive if notes else QHeaderView.ResizeMode.Stretch)
+        h.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch if notes else QHeaderView.ResizeMode.ResizeToContents)
+        if notes:
+            titles = [self.tbl_checks.item(r, 0).text() for r in range(self.tbl_checks.rowCount())]
+            self.tbl_checks.setColumnWidth(0, min(CHECK_WIDTH, 12 + int(max(symbol_width(self.tbl_checks.font(), t) for t in titles))))
+
     def set_output(self, out: dict) -> None:
         """Show the dict that `calculate` returned."""
         self.clear()
@@ -189,42 +221,53 @@ class CalcResultView(QWidget):
         kind = str(out.get("kind", ""))
         self.tbl_results.setRowCount(len(rows))
         for r, (path, v, at) in enumerate(rows):
-            self.tbl_results.setItem(r, 0, _item(label(kind, path), tip=path))
-            self.tbl_results.setItem(r, 1, _item(fmt(v), right=isinstance(v, (int, float))))
-            self.tbl_results.setItem(r, 2, _item(unit_of(path, units)))
-            ux = unit_of("x", units) or "mm"
+            self.tbl_results.setItem(r, 0, _item(label(kind, path), tip=tr("Name in commands: {name}", name=path)))
+            value = text_of(path, v)
+            self.tbl_results.setItem(r, 1, _item(value, right=isinstance(v, (int, float)),
+                                                 tip=symbol_tip(value) if len(value) > 24 else ""))
+            self.tbl_results.setItem(r, 2, _item(unit_shown(unit_of(path, units))))
+            ux = unit_shown(unit_of("x", units)) or "mm"
             self.tbl_results.setItem(r, 3, _item("" if at is None else f"x = {fmt(at)} {ux}"))
+        h = self.tbl_results.horizontalHeader()
+        h.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        self.tbl_results.setColumnWidth(1, min(VALUE_WIDTH, max(self.tbl_results.sizeHintForColumn(1), h.sectionSizeHint(1)) + 8))
         checks = out.get("checks") or []
         self.tbl_checks.setRowCount(len(checks))
         for r, c in enumerate(checks):
             u = c.get("utilization")
             color = None if u is None else (_GREEN if u <= 0.9 else _AMBER if u <= 1.0 else _RED)
-            title = str(c.get("title") or c.get("key", "")).replace("<=", "≤").replace(">=", "≥")
-            self.tbl_checks.setItem(r, 0, _item(title, tip=f"{c.get('key', '')}: {title}"))
+            title = phrase(str(c.get("title") or c.get("key", ""))).replace("<=", "≤").replace(">=", "≥")
+            self.tbl_checks.setItem(r, 0, _item(title, tip=symbol_tip(title)))
             bar = QProgressBar()
             bar.setRange(0, 100)
             bar.setValue(int(min(max(u or 0.0, 0.0), 1.0) * 100))
             bar.setFormat(f"{100 * u:.0f} %" if u is not None else "-")
+            bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
             if color is not None:
                 bar.setStyleSheet(f"QProgressBar::chunk {{ background: {color.name()}; }}")
             self.tbl_checks.setCellWidget(r, 1, bar)
             for col, key in ((2, "demand"), (3, "limit"), (4, "unit"), (5, "note")):
-                self.tbl_checks.setItem(r, col, _item(fmt(c.get(key)), right=col in (2, 3)))
-        for title, ax, x, ys in curves(res):
+                value = unit_shown(c.get(key)) if key == "unit" else phrase(str(c.get(key) or "")) if key == "note" else fmt(c.get(key))
+                self.tbl_checks.setItem(r, col, _item(value, right=col in (2, 3), tip=symbol_tip(value) if key == "note" else ""))
+        self._fit_checks(any(c.get("note") for c in checks))
+        shown = curves(res)
+        for group, ax, x, ys in shown:
+            head = f"{label(kind, group)} · " if len({g for g, *_ in shown}) > 1 else ""
             for name, y in ys.items():
                 p = CurvePlot()
-                name_t = label(str(out.get("kind", "")), name)
                 p.setMinimumHeight(150)
-                uy, ux = unit_of(name, units), unit_of(ax, units)
-                p.set_series(x, {name_t: y}, xlabel=f"{symbol(ax)} [{ux}]" if ux else symbol(ax),
-                             ylabel=f"{symbol(name)} [{uy}]" if uy else symbol(name), title=name_t)
+                uy, ux = (unit_shown(unit_of(f"{group} / {k}", units)) for k in (name, ax))
+                xs = result_title(kind, f"{group}.{ax}") or symbol(ax)                       # what the abscissa of this curve is
+                title = head + label(kind, name)
+                p.set_series(x, {title: y}, xlabel=f"{xs} [{ux}]" if ux else xs, ylabel=f"{symbol(name)} [{uy}]" if uy else symbol(name),
+                             title=title, logx=bool(x.min() > 0 and x.max() > LOG_RANGE * x.min()), symbols=True)
                 self._curve_lay.addWidget(p)
                 self.plots.append(p)
-        notes = ([f"⚠ {w}" for w in out.get("warnings") or []] + [f"• {m}" for m in out.get("method") or []]
-                 + [f"{k}: {v}" for k, v in (out.get("validity") or {}).items()])
+        notes = ([f"⚠ {sentence(w)}" for w in out.get("warnings") or []] + [f"• {sentence(m)}" for m in out.get("method") or []]
+                 + [f"{validity_name(k)}: {text_of(k, v)}" for k, v in (out.get("validity") or {}).items()])
         bad_self = [s for s in out.get("self_check") or [] if not s.get("ok")]
         notes += [f"✗ {tr('Self-check failed')}: {s.get('name')} = {fmt(s.get('value'))}" for s in bad_self]
-        self.txt_notes.setPlainText("\n".join(notes))
+        self.txt_notes.setHtml("<br>".join(symbol_html(n) for n in notes))
         self.txt_json.setPlainText(json.dumps(out, indent=2, default=str, ensure_ascii=False))
         for k, show in (("results", bool(rows)), ("checks", bool(checks)), ("curves", bool(self.plots)), ("notes", bool(notes)),
                         ("json", True)):

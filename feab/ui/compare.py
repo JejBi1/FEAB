@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QVBoxLayout, QWidg
 
 from feab.app.results_api import describe
 from feab.ui.i18n import tr
+from feab.ui.result_names import NamedCombo, case_text
 from feab.ui.scene import surface_triangles
 from feab.ui.viewer import VtkViewer
 
@@ -30,7 +31,7 @@ class CompareView(QWidget):
     def __init__(self, session, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.session = session
-        self.cmb_analysis, self.cmb_case = QComboBox(), QComboBox()
+        self.cmb_analysis, self.cmb_case = QComboBox(), NamedCombo(case_text)
         self.cmb_analysis.setToolTip(tr("The solved analysis shown beside the main view"))
         self._viewer: VtkViewer | None = None                   # made when first needed: a VTK view costs seconds to start
         self._view, self._mesh_key, self._observer = None, None, None

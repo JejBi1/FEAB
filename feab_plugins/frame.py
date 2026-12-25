@@ -17,8 +17,10 @@ class FrameSupport(Feature):
     """Held components of a frame node and springs (also rotational) instead of a constraint."""
 
     node: str = field(help="Frame node")
-    fixed: list[str] = field(default_factory=lambda: list(COMPONENTS), help=f"held components: {' '.join(COMPONENTS)}")
-    springs: dict[str, float] = field(default_factory=dict, unit="N/mm, N mm/rad", help="component -> stiffness (> 0)")
+    fixed: list[str] = field(default_factory=lambda: list(COMPONENTS), choices=COMPONENTS, unique=True,
+                             help="Held components: the displacements ux, uy, uz and the rotations rx, ry, rz")
+    springs: dict[str, float] = field(default_factory=dict, unit="N/mm, N mm/rad", choices=COMPONENTS,
+                                      help="Component on a spring instead of a constraint, and its stiffness (> 0)")
 
     def validate(self) -> None:
         bad = sorted((set(self.fixed) | set(self.springs)) - set(COMPONENTS))
@@ -46,8 +48,8 @@ class NodeLoad(Feature):
     """Concentrated force and moment at a frame node."""
 
     node: str = field(help="Frame node")
-    force: Vec3 = field((0.0, 0.0, 0.0), unit="N")
-    moment: Vec3 = field((0.0, 0.0, 0.0), unit="N mm")
+    force: Vec3 = field((0.0, 0.0, 0.0), unit="N", help="Force in global axes.")
+    moment: Vec3 = field((0.0, 0.0, 0.0), unit="N mm", help="Moment in global axes.")
 
     def apply_shell(self, ctx) -> None:
         f = np.zeros((len(ctx.fixed) // 6, 3))
@@ -67,8 +69,8 @@ class MemberLoad(Feature):
     """Distributed load along a member, linear from q (start) to q_end (end; None = uniform); on an arc along its length."""
 
     member: str = field(help="Frame member")
-    q: Vec3 = field(unit="N/mm")
-    q_end: Vec3 | None = field(None, unit="N/mm")
+    q: Vec3 = field(unit="N/mm", help="Load per length at the start of the member.")
+    q_end: Vec3 | None = field(None, unit="N/mm", help="Load per length at the end of the member. Off = the same as at the start.")
     axes: str = field("global", choices=("global", "local"), help="local = member axes x, y, z")
 
     def apply_frame(self, loads) -> None:
@@ -81,9 +83,9 @@ class MemberTemperature(Feature):
     grad_z = T(+z edge) - T(-z edge) bends about y, grad_y likewise along y. alpha from the section material."""
 
     members: list[str] = field(default_factory=list, help="members (empty = all)")
-    dT: float = field(0.0, unit="K")
-    grad_z: float = field(0.0, unit="K")
-    grad_y: float = field(0.0, unit="K")
+    dT: float = field(0.0, unit="K", help="Change of the temperature of the whole section: the member gets longer or shorter.")
+    grad_z: float = field(0.0, unit="K", help="Temperature of the edge at +z minus the one at -z: the member bends about y.")
+    grad_y: float = field(0.0, unit="K", help="Temperature of the edge at +y minus the one at -y: the member bends about z.")
 
     def apply_frame(self, loads) -> None:
         loads.temperature(self.members, self.dT, self.grad_z, self.grad_y)

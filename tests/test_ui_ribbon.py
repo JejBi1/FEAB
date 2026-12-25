@@ -26,7 +26,7 @@ def test_availability_follows_the_declared_result_kinds():
     assert availability(meta["plasticity_assessment"], "static", True) == ""
     assert availability(meta["plasticity_assessment"], "static", False) == "Solve the analysis first"
     why = availability(meta["steel_check"], "static", True)
-    assert "frame" in why and "static" in why
+    assert "Frame" in why and "Statics" in why                             # the names of the window, not the codes
     assert availability(meta["hotspots"], "modal", True) == "" and availability(meta["hotspots"], "frame", True)
 
 

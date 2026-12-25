@@ -36,7 +36,7 @@ from feab.mesh.transfer import FACES6
 from feab.model.schema import Feature, SchemaError, feature, field
 
 
-@feature("contact", "connection", "Contact pair (CalculiX, nonlinear_static)")
+@feature("contact", "connection", "Contact pair (nonlinear statics)")
 class Contact(Feature):
     """Surface-to-surface penalty contact: two face selections, or the interface of two parts meshed together."""
 
@@ -154,7 +154,7 @@ class Contact(Feature):
         return slave, master
 
 
-@feature("compression_only_support", "support", "Compression-only support (CalculiX, nonlinear_static)")
+@feature("compression_only_support", "support", "Compression-only support (nonlinear statics)")
 class CompressionOnlySupport(Feature):
     """The faces may lift off but not move into the support: a contact pair with a rigid ground (CalculiX,
     nonlinear_static). The deck writer generates the ground: one fixed tet10 on every face (its base = a copy of the face,

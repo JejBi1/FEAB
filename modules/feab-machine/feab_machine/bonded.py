@@ -53,12 +53,12 @@ class BondedLapCalc:
     """Adhesive shear stress distribution of a single or double lap joint by the Volkersen shear-lag model (unequal
     adherends allowed), peak against the mean F/(bL); for the single lap the Goland-Reissner bending moment factor and an
     estimate of the peel stress at the overlap end."""
-    joint: str = sfield(choices=("single", "double"))
+    joint: str = sfield(choices=("single", "double"), help="Single lap: two sheets overlap. Double lap: a sheet between two others.")
     F: float = sfield(unit="N", help="joint force")
     b: float = sfield(unit="mm", min=0.0, help="overlap width")
     L: float = sfield(unit="mm", min=0.0, help="overlap length")
     E1: float = sfield(unit="MPa", min=0.0, help="adherend 1 (single: loaded at x = 0; double: each outer adherend)")
-    t1: float = sfield(unit="mm", min=0.0)
+    t1: float = sfield(unit="mm", min=0.0, help="Thickness of sheet 1 (double lap: of each outer sheet).")
     Ga: float = sfield(unit="MPa", min=0.0, help="adhesive shear modulus")
     ta: float = sfield(unit="mm", min=0.0, help="adhesive thickness")
     E2: float | None = sfield(None, unit="MPa", min=0.0, help="adherend 2 (double: the inner adherend); empty = as 1")

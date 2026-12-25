@@ -6,6 +6,7 @@ holds and how entries compare is decided by `feab.model.library` behind the sess
 from __future__ import annotations
 
 import html
+import re
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QHeaderView, QLabel,
@@ -13,14 +14,37 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QDialogBut
                                QWidget)
 
 from feab.model.library import search_key, search_text
-from feab.ui.i18n import language, tr
-from feab.ui.richtext import RichDelegate, symbol_html
+from feab.ui.i18n import language, phrase, tr
+from feab.ui.richtext import RichDelegate, RichHeader, symbol_html
+from feab.ui.tips import tip_html
 
 # property -> (label, factor from the units of Material to the shown unit, shown unit)
 SHOWN = {"E": ("E", 1.0, "MPa"), "nu": ("nu", 1.0, ""), "rho": ("rho", 1e12, "kg/m³"), "alpha": ("alpha", 1e6, "10⁻⁶/K"),
          "k": ("lambda", 1.0, "W/(m·K)"), "cp": ("c_p", 1.0, "J/(kg·K)"), "Re": ("R_e", 1.0, "MPa"), "Rm": ("R_m", 1.0, "MPa")}
 COLUMNS = ("name", "group", "W.Nr.", "E", "Re", "Rm", "rho")
 SECTIONS = {"designation": "Designation by standard", "property": "Properties", "standard": "Re / Rm by the standard of the grade"}
+
+# the Czech words in the names, notes and sources of the ČSN steels, for the English window
+CZECH = {"přibližně": "approximately", "neověřeno": "not verified", "nejbližší v": "the nearest in", "nejbližší": "the nearest",
+         "blízká": "near",
+         "TŽ AISI neuvádí": "TŽ gives no AISI", "zdroj neuvádí": "not given by the source", "uvádí": "gives", "dle": "after",
+         "také": "also",
+         "neuvedeno": "not given", "výkovky": "forgings", "tyče": "bars", "tyč válcovanou za tepla": "hot rolled bar",
+         "ploché výrobky": "flat products",
+         "ploché": "flat products", "plech": "plate", "odděleně litá zkušební tyč": "separately cast test bar",
+         "tloušťka stěny": "wall thickness",
+         "až": "to", "i více": "and more", "letecká varianta": "aircraft grade", "rozměr neuveden": "size not given",
+         "list VUT pro": "sheet of VUT for",
+         "prokalitelnost v oleji do": "hardenable in oil to", "zušlechtěné díly do": "quenched and tempered parts to",
+         "zušlechtění do": "quenched and tempered to", "zřejmě překlep": "probably a misprint", "pro tloušťku": "for the thickness",
+         "desky": "plates", "prokalitelnost tyčí do 90 mm na": "hardenable in bars to 90 mm at", "prokalitelnost": "hardenable in"}
+_CZECH_RE = re.compile(r"(?<!\w)(" + "|".join(sorted(map(re.escape, CZECH), key=len, reverse=True)) + r")(?!\w)")
+
+
+def shown_text(text: str) -> str:
+    """A name, a designation or a note of the library in the language of the window (the name of the material in the project is the
+    `id` of the entry, not this text)."""
+    return _CZECH_RE.sub(lambda m: CZECH[m.group(1)], text) if language() == "en" else phrase(text)
 
 
 def shown(prop: str, value) -> str:
@@ -57,14 +81,15 @@ class MaterialLibrary(QDialog):
         self.cmb_family = QComboBox(self)
         for text, code in (("All standards", ""), ("EN and others", "EN"), ("ČSN (Czech steels with states)", "ČSN")):
             self.cmb_family.addItem(tr(text), code)
-        self.cmb_family.setToolTip(tr("ČSN: each steel with its states of heat treatment (.1 normalized, .3 soft annealed, "
-                                      ".6 quenched and tempered ...)"))
+        self.cmb_family.setToolTip(tip_html(tr("ČSN: each steel with its states of heat treatment (.1 normalized, .3 soft annealed, "
+                                               ".6 quenched and tempered ...)")))
         top = QHBoxLayout()
         top.addWidget(self.edit, 1)
         top.addWidget(self.cmb_group)
         top.addWidget(self.cmb_family)
 
         self.table = QTableWidget(len(self.entries), len(COLUMNS), self)
+        self.table.setHorizontalHeader(RichHeader(self.table))
         self.table.setHorizontalHeaderLabels([head(c) if c in SHOWN else tr(c.capitalize()) if c != "W.Nr." else c
                                               for c in COLUMNS])
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -72,7 +97,7 @@ class MaterialLibrary(QDialog):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().hide()
         for r, m in enumerate(self.entries.values()):
-            cells = (m["name"], tr(m["group"]), m.get("standards", {}).get("W.Nr.", m["designation"]),
+            cells = (shown_text(m["name"]), tr(m["group"]), shown_text(m.get("standards", {}).get("W.Nr.", m["designation"])),
                      *(m["props"].get(p) for p in COLUMNS[3:]))
             for c, v in enumerate(cells):
                 it = QTableWidgetItem()
@@ -110,7 +135,7 @@ class MaterialLibrary(QDialog):
         split.setSizes([620, 560])
         self.note = QLabel(tr("Typical values for a first design; the equivalent grades are approximate: check the standard."),
                            self)
-        self.note.setToolTip(tr(data["note"]))                    # the whole note (units, limits of the values)
+        self.note.setToolTip(tip_html(tr(data["note"])))                 # the whole note (units, limits of the values)
         self.note.setWordWrap(True)
         self.note.setObjectName("hint")
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
@@ -142,7 +167,7 @@ class MaterialLibrary(QDialog):
         n = 0
         for r in range(self.table.rowCount()):
             m = self.entries[self.table.item(r, 0).data(Qt.ItemDataRole.UserRole)]
-            text = search_text(m) + search_key(tr(m["group"]))
+            text = search_text(m) + search_key(shown_text(m["name"]) + tr(m["group"]))
             hide = (bool(grp) and m["group"] != grp) or (bool(q) and q not in text) or \
                 (bool(fam) and m.get("family", "EN") != fam)
             self.table.setRowHidden(r, hide)
@@ -191,10 +216,10 @@ class MaterialLibrary(QDialog):
         e = html.escape
         rows = "".join(f"<tr><td>{symbol_html(head(p))}</td><td align='right'><b>{shown(p, v)}</b></td></tr>"
                        for p, v in ((p, m["props"].get(p)) for p in SHOWN) if v is not None)
-        std = "".join(f"<tr><td>{e(k)}</td><td><b>{e(v)}</b></td></tr>" for k, v in m.get("standards", {}).items())
+        std = "".join(f"<tr><td>{e(tr(k))}</td><td><b>{e(shown_text(v))}</b></td></tr>" for k, v in m.get("standards", {}).items())
         vals = "".join(f"<tr><td>{e(v['standard'])}</td><td align='right'>{v['Re']:g}</td><td align='right'>{v['Rm']:g}</td>"
-                       f"<td>{e(tr(v.get('note', '')))}</td></tr>" for v in m.get("standard_values", []))
-        out = [f"<h3>{e(m['name'])}</h3><p>{e(tr(m['group']))} · {e(m['designation'])}</p>"]
+                       f"<td>{e(shown_text(v.get('note', '')))}</td></tr>" for v in m.get("standard_values", []))
+        out = [f"<h3>{e(shown_text(m['name']))}</h3><p>{e(tr(m['group']))} · {e(shown_text(m['designation']))}</p>"]
         csn = m.get("csn")
         if csn:
             lang = language()
@@ -215,7 +240,7 @@ class MaterialLibrary(QDialog):
                 states.append(f"<tr><td>{link}</td><td>{e(pick(o['csn']['state_text']))}</td>"
                               f"<td align='right'>{shown('Re', o['props']['Re'])}</td>"
                               f"<td align='right'>{shown('Rm', o['props']['Rm'])}</td>"
-                              f"<td>{e(o['standard_values'][0]['note'])}</td></tr>")
+                              f"<td>{e(shown_text(o['standard_values'][0]['note']))}</td></tr>")
             out.append(f"<h4>{e(tr('States of the steel (supplementary number of ČSN)'))}</h4>"
                        f"<table cellspacing='0' cellpadding='3'><tr><th></th><th align='left'>{e(tr('State'))}</th>"
                        f"<th>R<sub>e</sub> [MPa]</th><th>R<sub>m</sub> [MPa]</th><th></th></tr>{''.join(states)}</table>")
@@ -226,10 +251,10 @@ class MaterialLibrary(QDialog):
         if std:
             out.append(f"<h4>{e(tr('Designation by standard'))}</h4><table cellspacing='0' cellpadding='3'>{std}</table>")
         if vals:
-            out.append(f"<h4>{e(tr('Re / Rm by the standard of the grade'))}</h4><table cellspacing='0' cellpadding='3'>"
+            out.append(f"<h4>{symbol_html(tr('Re / Rm by the standard of the grade'))}</h4><table cellspacing='0' cellpadding='3'>"
                        f"<tr><th align='left'>{e(tr('Standard'))}</th><th>R<sub>e</sub></th><th>R<sub>m</sub></th>"
                        f"<th></th></tr>{vals}</table>")
-        out.append(f"<p style='color: gray'>{e(tr('Source'))}: {e(m['source'])}</p>")
+        out.append(f"<p style='color: gray'>{e(tr('Source'))}: {e(m['source'] if language() == 'en' else phrase(m['source']))}</p>")
         return "".join(out)
 
     def fill_compare(self, keys: list[str]) -> None:
@@ -243,7 +268,7 @@ class MaterialLibrary(QDialog):
             return
         out = self.session.run("compare_materials", keys=keys)
         t.setColumnCount(1 + len(out["materials"]))
-        t.setHorizontalHeaderLabels(["", *out["materials"]])
+        t.setHorizontalHeaderLabels(["", *map(shown_text, out["materials"])])
         rows: list[tuple[str, list[str], bool]] = []
         section = ""
         for row in out["rows"]:
@@ -253,7 +278,7 @@ class MaterialLibrary(QDialog):
             if section == "property":
                 rows.append((head(row["label"]), [shown(row["label"], v) for v in row["values"]], False))
             else:
-                rows.append((row["label"], [str(v) for v in row["values"]], False))
+                rows.append((tr(row["label"]), [shown_text(str(v)) for v in row["values"]], False))
         t.setRowCount(len(rows))
         for r, (label, values, heading) in enumerate(rows):
             it = QTableWidgetItem(label)

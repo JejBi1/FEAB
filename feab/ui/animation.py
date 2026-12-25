@@ -33,6 +33,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSlider, QToolBu
 from feab.ui.forms import SciSpin
 from feab.ui.scene import auto_scale
 from feab.ui.i18n import tr
+from feab.ui.result_names import case_text
 
 _UNSET = object()
 STEPS_PER_SECOND = 10.0         # a time result runs through its output times at this rate (speed 1)
@@ -158,8 +159,9 @@ class ResultAnimation(QObject):
             return ""
         if self.mode == "sequence":
             row = (v.path or [{}])[j] if j < len(v.path or []) else {}
-            lf = row.get("load_factor")
-            return f"{v.cases[j]}   ({tr('state')} {j + 1} / {self.n_steps}" + (f", λ = {lf:.4g})" if lf is not None else ")")
+            lf, case = row.get("load_factor"), v.cases[j]
+            factor = "" if lf is None or "load factor" in case else ", " + tr("load factor {value}", value=f"{lf:.4g}")
+            return f"{case_text(case)}   ({tr('state')} {j + 1} / {self.n_steps}{factor})"
         if v.times is not None:
             return f"t = {float(v.times[j]):.5g} s   ({tr('step')} {j + 1} / {v.n_steps})"
         return ""

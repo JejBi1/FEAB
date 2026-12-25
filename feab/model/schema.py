@@ -27,9 +27,11 @@ class SchemaError(ValueError):
 
 
 def field(default: Any = dc.MISSING, *, unit: str = "", help: str = "", min: float | None = None, max: float | None = None,
-          choices: tuple | None = None, default_factory: Any = dc.MISSING):
-    """A dataclass field with the metadata of the schema (unit, help text, range, allowed values)."""
-    md = {"unit": unit, "help": help, "min": min, "max": max, "choices": choices}
+          choices: tuple | None = None, labels: dict[str, str] | None = None, unique: bool = False, default_factory: Any = dc.MISSING):
+    """A dataclass field with the metadata of the schema (unit, help text, range, allowed values). The `choices` of a list are
+    those of its items, of a dict those of its keys (the class checks them itself, in `validate`); `unique` = each at most once.
+    `labels` = names of values for the window, where the name of the same value of another field does not fit."""
+    md = {"unit": unit, "help": help, "min": min, "max": max, "choices": choices, "labels": labels, "unique": unique}
     if default_factory is not dc.MISSING:
         return dc.field(default_factory=default_factory, metadata=md)
     return dc.field(default=default, metadata=md)
@@ -193,7 +195,7 @@ def _check_range(cls, f: dc.Field, value: Any, path: str) -> None:
         raise SchemaError(f"{path}: {value} is below the minimum {md['min']}")
     if md.get("max") is not None and value > md["max"]:
         raise SchemaError(f"{path}: {value} is above the maximum {md['max']}")
-    if md.get("choices") and value not in md["choices"]:
+    if md.get("choices") and not isinstance(value, (list, dict)) and value not in md["choices"]:
         raise SchemaError(f"{path}: {value!r} is not one of {', '.join(map(str, md['choices']))}")
 
 
@@ -320,7 +322,12 @@ def describe(cls) -> dict:
         if md.get("max") is not None:
             s["maximum"] = md["max"]
         if md.get("choices"):
-            s["enum"] = list(md["choices"])
+            holder = s["items"] if s.get("type") == "array" else s.setdefault("propertyNames", {}) if s.get("type") == "object" else s
+            holder["enum"] = list(md["choices"])
+        if md.get("labels"):
+            s["x-labels"] = dict(md["labels"])
+        if md.get("unique"):
+            s["uniqueItems"] = True
         if f.default is not dc.MISSING:
             s["default"] = dump(f.default)
         elif f.default_factory is dc.MISSING:

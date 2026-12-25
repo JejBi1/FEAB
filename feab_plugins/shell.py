@@ -16,12 +16,14 @@ SUPPORT_DOFS = {"fixed": (0, 1, 2, 3, 4, 5), "pinned": (0, 1, 2)}
 
 @feature("shell_support", "support", "Shell support", physics="shell")
 class ShellSupport(Feature):
-    """fixed = all six DOFs (clamped), pinned = the three translations, symmetry = the displacement normal to the plane of
-    the selection and the rotations about the two axes in that plane, roller = the displacement along `direction`.
+    """fixed: all six DOFs (clamped). pinned: the three translations. symmetry: the displacement normal to the plane of
+    the selection and the rotations about the two axes in that plane. roller: the displacement along `direction`.
     A symmetry plane or a direction that is not along a global axis is held in local node axes (*TRANSFORM)."""
 
     selection: str = field(help="Selection (nodes by its rules: a plane through an edge picks the edge)")
-    type: str = field("fixed", choices=("fixed", "pinned", "symmetry", "roller"), help="fixed | pinned | symmetry | roller")
+    type: str = field("fixed", choices=("fixed", "pinned", "symmetry", "roller"),
+                      help="fixed: no displacement, no rotation. pinned: no displacement. symmetry: the plane of symmetry. "
+                           "roller: held in one direction only.")
     direction: Vec3 | None = field(None, help="roller: the held direction (any; not along a global axis = local axes)")
 
     def validate(self) -> None:
@@ -56,12 +58,12 @@ class ShellDisplacement(Feature):
     x-y) hold only the in-plane rotation of that plane (local node axes)."""
 
     selection: str = field(help="Selection (nodes by its rules)")
-    ux: float | None = field(None, unit="mm")
-    uy: float | None = field(None, unit="mm")
-    uz: float | None = field(None, unit="mm")
-    rx: float | None = field(None, unit="rad")
-    ry: float | None = field(None, unit="rad")
-    rz: float | None = field(None, unit="rad")
+    ux: float | None = field(None, unit="mm", help="Displacement in the direction x. Empty = free.")
+    uy: float | None = field(None, unit="mm", help="Displacement in the direction y. Empty = free.")
+    uz: float | None = field(None, unit="mm", help="Displacement in the direction z. Empty = free.")
+    rx: float | None = field(None, unit="rad", help="Rotation about the axis x. Empty = free.")
+    ry: float | None = field(None, unit="rad", help="Rotation about the axis y. Empty = free.")
+    rz: float | None = field(None, unit="rad", help="Rotation about the axis z. Empty = free.")
 
     def validate(self) -> None:
         if all(v is None for v in (self.ux, self.uy, self.uz, self.rx, self.ry, self.rz)):

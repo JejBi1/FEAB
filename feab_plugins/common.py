@@ -27,7 +27,7 @@ class Curve:
     sine: sin(2 pi frequency (t - start)) from `start` on, for `duration` (0 = no end), 0 outside.
     """
 
-    shape: str = field("table", choices=CURVE_SHAPES, help="table | ramp | sine | half_sine")
+    shape: str = field("table", choices=CURVE_SHAPES, help="Shape of the curve over time.")
     points: list[tuple[float, float]] = field(default_factory=list, unit="s, -", help="table: (time, factor) points")
     start: float = field(0.0, unit="s", min=0.0, help="ramp, sine, half_sine: start time")
     duration: float = field(0.0, unit="s", min=0.0, help="ramp: rise time; half_sine: pulse length; sine: length (0 = no end)")

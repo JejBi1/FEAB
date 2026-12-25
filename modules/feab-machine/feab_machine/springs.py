@@ -75,7 +75,8 @@ class HelicalSpringCalc(NeedsFields):
     """Cylindrical helical compression, extension and torsion springs of round wire (rate, corrected shear or bending
     stress, solid length, buckling of compression springs, surge frequency) and disc springs (Almen-Laszlo force,
     stiffness and stresses at the points OM, I-IV)."""
-    type: str = sfield(choices=("compression", "extension", "torsion", "disc"))
+    type: str = sfield(choices=("compression", "extension", "torsion", "disc"),
+                       help="Kind of the spring; it decides which of the fields are used.")
     d: float | None = sfield(None, unit="mm", min=0.0, help="wire diameter")
     D: float | None = sfield(None, unit="mm", min=0.0, help="mean coil diameter")
     n: float | None = sfield(None, unit="-", min=0.0, help="number of active coils")

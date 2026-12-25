@@ -18,9 +18,10 @@ plugins, analyses with `feab.analyses`, the window texts with the window), in ev
   GROUP = (key, title) of the picker, and NO_LOADS = True when the type needs no load;
 - `calculators`: Python modules whose `@calculator` classes become calculators;
 - `window`: a Python module without Qt that describes the tools for the window: TOOLS (a tuple of `Tool`), STYLES {feature
-  kind: (label, colour)}, CATALOGS {language: {English text: translation}}, ENUMS {language: {value: name}}
-  (analysis types), FIELDS {language: {field or setting: label}}, CALCULATORS {kind: `Calculator`}; each of them optional. The names of the fields and the worked example of a calculator are no part of
-  the window: `feab.analytic.registry.add_texts`.
+  kind: (label, colour)}, CATALOGS {language: {English text: translation}}, ENUMS {language: {value: name}} (analysis
+  types and the values of the combo boxes), FIELDS {language: {field: label}} (with the keys of `feab.ui.field_labels`:
+  "name", "parent.name", "settings.name"; English "en" and "cs"), CALCULATORS {kind: `Calculator`}; each of them optional. The
+  names of the fields and the worked example of a calculator are no part of the window: `feab.analytic.registry.add_texts`.
 
 A module that cannot be imported, or was made for another version of this interface, is left out with a warning. The user
 switches a module off with `set_disabled` (window: menu Tools > Optional modules); that holds for the window, the MCP server
@@ -386,7 +387,7 @@ def catalog(lang: str) -> dict[str, str]:
 
 @functools.cache
 def enums(lang: str) -> dict[str, str]:
-    """Names of the values (analysis types ...) that the active modules bring."""
+    """Names of the values (analysis types, combo boxes) that the active modules bring."""
     return {k: v for w in _windows() for k, v in getattr(w, "ENUMS", {}).get(lang, {}).items()}
 
 

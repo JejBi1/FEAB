@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from feab.analytic.checks import Row
-from feab.analytic.titles import FIELD_TITLES, title
+from feab.analytic.titles import FIELD_TITLES, help_text, title
 from feab.model.schema import SchemaError, describe, load
 
 CALCULATORS: dict[str, type] = {}
@@ -82,6 +82,8 @@ def _put_titles(kind: str, props: dict, prefix: str) -> None:
         t = title(kind, path)
         if t and "title" not in spec:
             spec["title"] = t
+        if "description" not in spec and (h := help_text(kind, path)):
+            spec["description"] = h
         if spec.get("type") == "object":
             _put_titles(kind, spec.get("properties") or {}, path + ".")
         elif spec.get("type") == "array" and isinstance(spec.get("items"), dict):

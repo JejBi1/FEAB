@@ -1,4 +1,4 @@
-"""Natural frequencies and mode shapes: K phi = lambda M phi with the consistent mass, the lowest `modes` modes.
+"""Natural frequencies and mode shapes: K phi = lambda M phi with the consistent mass, as many of the lowest modes as asked for.
 
 The eigen problem goes through the shared driver `_eigen.lowest` (no own eigensolver): dense LAPACK up to
 `DENSE_LIMIT` free DOFs, otherwise Lanczos of ARPACK over ONE rslab factor of K + s M (the shift -s below the spectrum keeps

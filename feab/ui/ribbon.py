@@ -14,7 +14,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
 from feab.ui import theme
-from feab.ui.i18n import tr
+from feab.ui.i18n import enum_title, tr
 from feab.ui.richtext import literal
 
 SEP_WIDTH = 3                   # px of a group separator
@@ -40,7 +40,8 @@ def availability(meta: dict, kind: str, solved: bool) -> str:
     if not solved:
         return tr("Solve the analysis first")
     if kind not in kinds:
-        return tr("Needs a {kinds} result (this one: {kind})", kinds=" / ".join(kinds), kind=kind or "-")
+        return tr("Needs a {kinds} result (this one: {kind})", kinds=" / ".join(enum_title(k, "result") for k in kinds),
+                  kind=enum_title(kind, "result") or "-")
     return ""
 
 

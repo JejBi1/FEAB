@@ -33,8 +33,9 @@ from feab.app.session import CommandError, Session
 from feab.model import DEFAULT_MESH, SchemaError, dump, field_role
 from feab.model.schema import InactiveFeature
 from feab.ui.dialogs import QMessageBox                    # plain text: names come from project files
-from feab.ui.i18n import tr
+from feab.ui.i18n import enum_title, role_title, tr
 from feab.ui.richtext import literal
+from feab.ui.tips import kind_title
 
 ROLE = Qt.ItemDataRole.UserRole
 STATE_TEXT = {"up_to_date": "solved", "needs_update": "stale", "failed": "error", "input_missing": "incomplete"}
@@ -49,6 +50,11 @@ ADD_KIND = {"materials": "material", "selections": "selection", "coordinate_syst
             "loads": "load", "connections": "connection", "probes": "probe"}
 LABEL = {"material": "material", "selection": "selection", "csys": "coordinate system", "mesh": "mesh", "analysis": "analysis", "support": "support",
          "load": "load", "connection": "connection", "probe": "probe", "case": "load case"}
+
+
+def add_text(group: str) -> str:
+    """The menu entry (English) that adds an item to a group of the tree: "Add coordinate system..."."""
+    return f"Add {LABEL[ADD_KIND[group]]}..."
 
 
 class _View(QTreeWidget):
@@ -132,7 +138,8 @@ class ModelTree(QWidget):
         sel_names = {s.name for s in p.selections}
 
         g = dump(p.geometry)
-        self._add(v, "geometry", "", tr("Geometry"), g["kind"], "", detail=(g["path"] if g["kind"] == "step" else tr("{n} box(es)", n=len(g['boxes']))))
+        self._add(v, "geometry", "", tr("Geometry"), enum_title(g["kind"], "kind"), "",
+                  detail=tr("{n} box(es)", n=len(g["boxes"])) if g["kind"] == "boxes" else g["path"])
 
         names = next((m.part_names for m in (self.session.cached_mesh(n) for n in p.mesh_names()) if m is not None), [])
         names = [*names, *(x for x in p.ignored_parts if x not in names)]       # an ignored part is not in the mesh
@@ -141,33 +148,37 @@ class ModelTree(QWidget):
             th = p.shell_thickness.get(pn)
             mat = p.assignment.get(pn) or p.default_material or "-"
             state = "ignored" if pn in p.ignored_parts else "hidden" if pn in p.hidden_parts else ""
-            self._add(parts, "part", pn, pn, mat, state, detail=f"material {mat}" + (f", thickness {th:g} mm" if th else "")
-                      + (f", {state}" if state else ""))
+            self._add(parts, "part", pn, pn, mat, state, detail=tr("material {name}", name=mat)
+                      + (", " + tr("thickness {t} mm", t=f"{th:g}") if th else "") + (f", {tr(state)}" if state else ""))
 
         mats = self._group(v, "materials", "Materials", count=len(p.materials))
         for m in p.materials:
-            self._add(mats, "material", m.name, m.name, f"E {m.E:g}", "", detail=f"E = {m.E:g} MPa, nu = {m.nu:g}")
+            self._add(mats, "material", m.name, m.name, f"E {m.E:g}", "", detail=f"E = {m.E:g} MPa, ν = {m.nu:g}")
 
         sels = self._group(v, "selections", "Selections", count=len(p.selections))
         for s in p.selections:
-            self._add(sels, "selection", s.name, s.name, f"{len(s.faces)} face(s)" if s.faces else "rule", "")
+            self._add(sels, "selection", s.name, s.name, tr("{n} face(s)", n=len(s.faces)) if s.faces else tr("rule"), "")
 
         css = self._group(v, "coordinate_systems", "Coordinate systems", count=len(p.coordinate_systems))
         for c in p.coordinate_systems:
-            self._add(css, "csys", c.name, c.name, c.kind, "", detail=f"origin {tuple(c.origin)}, z {tuple(c.z)}, x {tuple(c.x)}")
+            self._add(css, "csys", c.name, c.name, enum_title(c.kind, "kind"), "",
+                      detail=tr("origin {o}, z {z}, x {x}", o=tuple(c.origin), z=tuple(c.z), x=tuple(c.x)))
 
         meshes = self._group(v, "meshes", "Meshes", count=len(p.mesh_names()))
         for mn in p.mesh_names():
             cm = self.session.cached_mesh(mn)
             users = [a.name for a in p.analyses if a.mesh == mn]
-            self._add(meshes, "mesh", mn, mn, f"size {p.mesh_settings(mn).size:g}", "meshed" if cm is not None else "not meshed",
-                      detail=(f"{cm.n_nodes} nodes; " if cm is not None else "") + (f"used by {', '.join(users)}" if users else "unused"))
+            self._add(meshes, "mesh", mn, mn, tr("size {h}", h=f"{p.mesh_settings(mn).size:g}"),
+                      "meshed" if cm is not None else "not meshed",
+                      detail=(tr("{n} nodes", n=cm.n_nodes) + "; " if cm is not None else "")
+                      + (tr("used by {names}", names=", ".join(users)) if users else tr("not used by any analysis")))
 
         anas = self._group(v, "analyses", "Analyses", count=len(p.analyses))
         for a in p.analyses:
             state = STATE_TEXT.get(states.get(a.name, ""), states.get(a.name, ""))
-            ait = self._add(anas, "analysis", a.name, a.name, a.type, state,
-                            detail=f"{a.type} on mesh {a.mesh}" + (f"; error: {self.session.failure(a.name)}" if state == "error" else ""))
+            ait = self._add(anas, "analysis", a.name, a.name, enum_title(a.type), state,
+                            detail=tr("{type} on the mesh {mesh}", type=enum_title(a.type), mesh=a.mesh)
+                            + (f"; {tr('error')}: {self.session.failure(a.name)}" if state == "error" else ""))
             self._analysis(ait, a, sel_names, state)
 
         for it in self._items():
@@ -189,20 +200,27 @@ class ModelTree(QWidget):
             """('ok' | 'error', the reason) of a feature: a selection it names must exist, its optional module
             must be there."""
             if isinstance(f, InactiveFeature):
-                return "error", "inactive: " + modules.missing_text(repr(f.KIND), p_modules.get(f.KIND, ""))
+                return "error", tr("inactive") + ": " + modules.missing_text(repr(f.KIND), p_modules.get(f.KIND, ""))
             bad = []
             for fld in f.__dataclass_fields__:
                 role, val = field_role(fld), getattr(f, fld)
                 if role == "selection" and val and val not in sel_names:
-                    bad.append(f"unknown selection {val!r}")
+                    bad.append(tr("unknown selection {name!r}", name=val))
                 elif role == "selections":
-                    bad += [f"unknown selection {x!r}" for x in val if x not in sel_names]
+                    bad += [tr("unknown selection {name!r}", name=x) for x in val if x not in sel_names]
             return ("error", "; ".join(bad)) if bad else ("ok", "")
+
+        def row(parent, kind: str, key: tuple, f) -> None:
+            """The row of a feature: what it is and where ("Fixed support → Root"); its name in the commands is in the tool tip."""
+            state, why = check(f)
+            title, target = kind_title(f.KIND), _target(f)
+            self._add(parent, kind, key, f"{title} → {target}" if target else title, tr(kind), state,
+                      detail="\n".join(x for x in (why, tr("Name in commands: {name}", name=f.KIND)) if x))
 
         if a.links:
             grp = self._group(ait, "links", "Links", name, len(a.links))
             for role, src in a.links.items():
-                self._add(grp, "link", (name, role), role, src, "ok", detail=f"{role} <- {src}")
+                self._add(grp, "link", (name, role), role_title(role), src, "ok", detail=f"{role_title(role)} ← {src}")
         for kind, attr, title in (("support", "supports", "Supports"), ("connection", "connections", "Connections"),
                                   ("probe", "probes", "Probes")):
             items = getattr(a, attr)
@@ -210,21 +228,19 @@ class ModelTree(QWidget):
                 continue
             grp = self._group(ait, attr, title, name, len(items))
             for i, f in enumerate(items):
-                s, why = check(f)
-                self._add(grp, kind, (name, i), f"{f.KIND} -> {_target(f)}" if _target(f) else f.KIND, f.KIND, s, detail=why)
+                row(grp, kind, (name, i), f)
         if a.cases:
             grp = self._group(ait, "loads", "Load cases", name, len(a.cases))
             for c in a.cases:
-                cit = self._add(grp, "case", (name, c.name), c.name, f"{len(c.loads)} load(s)", "")
+                cit = self._add(grp, "case", (name, c.name), c.name, tr("{n} load(s)", n=len(c.loads)), "")
                 for i, f in enumerate(c.loads):
-                    s, why = check(f)
-                    self._add(cit, "load", (name, c.name, i), f"{f.KIND} -> {_target(f)}" if _target(f) else f.KIND, f.KIND, s, detail=why)
+                    row(cit, "load", (name, c.name, i), f)
         if state == "solved":
             res = self.session.results(name)
             cases = list(getattr(res, "case_names", None) or [])
             grp = self._group(ait, "results", "Results", name, len(cases) or 1)
             for c in cases or [""]:
-                self._add(grp, "result", (name, c), c or "results", "result", "solved")
+                self._add(grp, "result", (name, c), c or tr("Results"), tr("result"), "solved")
 
     def _group(self, parent, kind: str, title: str, key: Any = "", count: int = 0) -> QTreeWidgetItem:
         """A group row (bold) with the number of its items in the column Kind."""
@@ -325,7 +341,7 @@ class ModelTree(QWidget):
             if ok:
                 menu.addAction(text, fn)
         if kind in ADD_KIND:
-            menu.addAction(tr("Add {what}...", what=tr(LABEL[ADD_KIND[kind]])), lambda: self.addRequested.emit(ADD_KIND[kind], key))
+            menu.addAction(tr(add_text(kind)), lambda: self.addRequested.emit(ADD_KIND[kind], key))
         if kind == "part":                                     # hide / ignore without editing the geometry
             p = self.session.project_data()
             now = "ignored" if key in p.ignored_parts else "hidden" if key in p.hidden_parts else "shown"
@@ -349,7 +365,7 @@ class ModelTree(QWidget):
 
     # ---------------------------------------------------------------- actions through the session
     def _title(self, kind: str, key: Any) -> str:
-        """The name of an item as a person reads it ("load force of case Down")."""
+        """The name of an item as a person reads it ('"Force" of the case 'Down'')."""
         if kind in ("material", "selection", "csys", "mesh", "analysis"):
             return f"{tr(LABEL[kind])} {key!r}"
         a = self.session.project_data().analysis(key[0]) if isinstance(key, tuple) and key else None
@@ -358,9 +374,10 @@ class ModelTree(QWidget):
         if kind == "link":
             return tr("link {role!r} of {analysis!r}", role=key[1], analysis=key[0])
         if a is not None and kind in ("support", "connection", "probe"):
-            return tr("{what} {kind} of {analysis!r}", what=tr(kind), kind=getattr(a, kind + 's')[key[1]].KIND, analysis=key[0])
+            return tr('"{kind}" of {analysis!r}', kind=kind_title(getattr(a, kind + "s")[key[1]].KIND), analysis=key[0])
         if a is not None and kind == "load":
-            return tr("load {kind} of case {case!r}", kind=next(c for c in a.cases if c.name == key[1]).loads[key[2]].KIND, case=key[1])
+            load = next(c for c in a.cases if c.name == key[1]).loads[key[2]]
+            return tr('"{kind}" of the case {case!r}', kind=kind_title(load.KIND), case=key[1])
         return f"{kind} {key!r}"
 
     def _feature_name(self, kind: str, key: tuple) -> str:
@@ -424,8 +441,9 @@ class ModelTree(QWidget):
             elif kind in ("connection", "probe"):
                 analysis, old = key[0], self._feature_name(kind, key)
                 if not old:
-                    raise CommandError(f"this {kind} has no name: give it one in its form")
-            new = new_name if new_name is not None else self.ask_text(tr("Rename"), tr("New name of the {what}:", what=self._title(kind, key)), old)
+                    raise CommandError(tr("this item has no name: give it one in its form"))
+            new = new_name if new_name is not None else self.ask_text(
+                tr("Rename"), tr("New name of the {what}:", what=self._title(kind, key)), old)
             if not new or new == old:
                 return False
             self.session.run("rename", kind=kind, name=old, new_name=new, analysis=analysis)

@@ -21,11 +21,12 @@ def _in_plane(v, what: str, axisym: bool = False) -> np.ndarray:
 
 @feature("twod_support", "support", "2D support", physics="twod")
 class TwodSupport(Feature):
-    """fixed = both displacements, symmetry = the displacement normal to the plane rule of the selection (x or y),
-    roller = the displacement along `direction` (x or y). Inclined supports are not in this version."""
+    """fixed: both displacements. symmetry: the displacement normal to the plane rule of the selection (x or y).
+    roller: the displacement along `direction` (x or y). Inclined supports are not in this version."""
 
     selection: str = field(help="Selection (nodes by its rules: a plane through an edge picks the edge)")
-    type: str = field("fixed", choices=("fixed", "symmetry", "roller"), help="fixed | symmetry | roller")
+    type: str = field("fixed", choices=("fixed", "symmetry", "roller"),
+                      help="fixed: no displacement. symmetry: the line of symmetry. roller: held in one direction only.")
     direction: Vec3 | None = field(None, help="roller: the held direction, (1, 0, 0) or (0, 1, 0)")
 
     def validate(self) -> None:

@@ -150,7 +150,7 @@ def test_sequence_animation_steps_through_the_states(app, viewer):
     anim.set_result(view, 1, "von Mises [MPa]")
     sc = viewer.scene
     assert anim.mode == "sequence" and anim.n_steps == 4 and anim.step == 1
-    assert "λ = 0.55" in sc.time_actor.GetInput() and "2 / 4" in sc.time_actor.GetInput()
+    assert "load factor 0.55" in sc.time_actor.GetInput() and "2 / 4" in sc.time_actor.GetInput()
     anim.play()
     assert sc.legend_opts["range"] == (0.0, pytest.approx(r.vm[:, 3].max()))                  # fixed over all states
     anim.show_phase(0.9)

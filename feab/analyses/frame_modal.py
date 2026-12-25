@@ -1,5 +1,5 @@
 """Natural frequencies of a frame: K phi = lambda M phi with the consistent Timoshenko mass (translation, rotary inertia,
-torsion) on `segments` elements per straight member (the mass is not exact on one element: O(h^2)).
+torsion) on several elements per straight member (the mass is not exact on one element: O(h^2)).
 
 The eigen problem goes through the shared driver `_eigen.lowest`: dense LAPACK up to DENSE_LIMIT free DOFs, otherwise
 Lanczos of ARPACK over one rslab factor of K + s M with the completeness proved by the Sturm count; every pair is checked

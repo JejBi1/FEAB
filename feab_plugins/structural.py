@@ -21,14 +21,14 @@ class Fixed(Feature):
 
 @feature("displacement", "support", "Prescribed displacement")
 class Displacement(Feature):
-    """Given displacement components of the selected faces; an empty component stays free. With a coordinate system `csys`
+    """Given displacement components of the selected faces; an empty component stays free. With a coordinate system
     the components are in its axes (a cylindrical one: ux = radial, uy = tangential, uz = axial at every node; a direction
     that is not along a global axis becomes a constraint equation per node)."""
 
     selection: str = field(help="Selection of faces, curves or points")
-    ux: float | None = field(None, unit="mm")
-    uy: float | None = field(None, unit="mm")
-    uz: float | None = field(None, unit="mm")
+    ux: float | None = field(None, unit="mm", help="Displacement in the direction x. Empty = free.")
+    uy: float | None = field(None, unit="mm", help="Displacement in the direction y. Empty = free.")
+    uz: float | None = field(None, unit="mm", help="Displacement in the direction z. Empty = free.")
     csys: str = field("", help="Coordinate system of the components ('' = global)")
 
     def validate(self) -> None:
@@ -42,16 +42,19 @@ class Displacement(Feature):
         ctx.fix(self.selection, ctx.nodes_of(self.selection), [c for c, _ in comps], [v for _, v in comps])
 
 
-@feature("case_displacement", "load", "Prescribed displacement in a load case (nonlinear_static)")
+@feature("case_displacement", "load", "Prescribed displacement in a load case (nonlinear statics)")
 class CaseDisplacement(Feature):
     """The value of displacement components that a `displacement` support holds on the same nodes, in this load case (the
     steps of a nonlinear_static analysis: a displacement that changes from step to step). An empty component keeps the
     value of the support; every named component must be held by a support (global axes)."""
 
     selection: str = field(help="Selection of faces, curves or points")
-    ux: float | None = field(None, unit="mm")
-    uy: float | None = field(None, unit="mm")
-    uz: float | None = field(None, unit="mm")
+    ux: float | None = field(None, unit="mm", help="Displacement in the direction x in this load case. "
+                                                    "Empty = the value of the support stays.")
+    uy: float | None = field(None, unit="mm", help="Displacement in the direction y in this load case. "
+                                                    "Empty = the value of the support stays.")
+    uz: float | None = field(None, unit="mm", help="Displacement in the direction z in this load case. "
+                                                    "Empty = the value of the support stays.")
 
     def validate(self) -> None:
         if self.ux is None and self.uy is None and self.uz is None:
@@ -128,7 +131,7 @@ class Acceleration(Feature):
 
 @feature("base_acceleration_history", "load", "Base acceleration history")
 class BaseAccelerationHistory(Feature):
-    """Acceleration of the base over time (transient, explicit_dynamics): every supported DOF moves together with the
+    """Acceleration of the base over time (`transient`, explicit_dynamics): every supported DOF moves together with the
     base; the results are relative to the base, plus the absolute acceleration. Give a table or a curve with a level."""
 
     direction: Vec3 = field(help="Direction of the base motion")

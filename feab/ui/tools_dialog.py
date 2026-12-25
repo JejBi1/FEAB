@@ -30,16 +30,13 @@ from shiboken6 import isValid
 
 from feab.app.session import CommandError, Session
 from feab.model import SchemaError
-from feab.ui import i18n, tool_help
+from feab.ui import i18n, result_columns, tool_help
 from feab.ui.dialogs import QMessageBox                    # plain text: errors quote the values of the form
 from feab.ui.forms import FormContext, SchemaForm
 from feab.ui.plots import CurvePlot
-from feab.ui.tool_schemas import TOOL_TITLES, analysis_schema, is_long, needs_analysis, tool_title
-
-# readable headers of the common columns of the results (Czech in the catalog of feab.ui.i18n)
-COLUMNS = {"rank": "Rank", "node": "Node", "xyz": "x, y, z [mm]", "value": "Value", "share_of_extreme": "Share of the extreme",
-           "part": "Part", "case": "Case", "item": "Item", "name": "Name", "governing_case": "Governing case",
-           "utilization": "Utilization", "passed": "Passed", "error": "Error", "point": "Point"}
+from feab.ui.result_names import quantity_text
+from feab.ui.richtext import RichDelegate, RichHeader
+from feab.ui.tool_schemas import analysis_schema, is_long, needs_analysis, tool_title
 
 
 def _extract_rows(out: Any) -> list[dict]:
@@ -143,6 +140,8 @@ class CommandRunnerDialog(QDialog):
 
         self.tabs = QTabWidget(self)
         self.table = QTableWidget(self)
+        self.table.setHorizontalHeader(RichHeader(self.table))
+        self._rich = RichDelegate(self)
         self.plot = CurvePlot(self)
         self.txt = QPlainTextEdit(self)
         self.txt.setReadOnly(True)
@@ -255,15 +254,21 @@ class CommandRunnerDialog(QDialog):
         rows = _extract_rows(out)
         self.table.clear()
         if rows:
-            cols = list(dict.fromkeys(k for r in rows for k in r))
+            cols, data = result_columns.table(rows)
+            single = cols == ["item", "value"]                             # one row per value of a flat result
             self.table.setRowCount(len(rows))
             self.table.setColumnCount(len(cols))
-            self.table.setHorizontalHeaderLabels([i18n.tr(COLUMNS.get(c, c)) for c in cols])
-            for i, r in enumerate(rows):
-                for j, c in enumerate(cols):
-                    v = r.get(c, "")
-                    txt = f"{v:.5g}" if isinstance(v, float) else str(v)
+            self.table.setHorizontalHeaderLabels([result_columns.column_title(c) for c in cols])
+            for j, c in enumerate(cols):                                    # symbols in a check, not in a name of the project
+                self.table.setItemDelegateForColumn(j, self._rich if c in ("title", "note") else None)
+                self.table.horizontalHeaderItem(j).setToolTip(i18n.tr("Name in commands: {name}", name=c))
+            for i, r in enumerate(data):
+                for j, (c, v) in enumerate(zip(cols, r)):
+                    txt = (result_columns.item_title(v) if single and c == "item"
+                           else result_columns.cell_text(str(r[0]) if single else c, v))
                     it = QTableWidgetItem(txt)
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                     it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
                     self.table.setItem(i, j, it)
             self.table.resizeColumnsToContents()
@@ -276,10 +281,10 @@ class CommandRunnerDialog(QDialog):
         # Plot path_results if present (s_mm + values dict)
         self.plot.clear()
         if isinstance(out, dict) and isinstance(out.get("s_mm"), list) and len(out["s_mm"]) >= 2 and isinstance(out.get("values"), dict):
-            series = {k: v for k, v in out["values"].items() if isinstance(v, list) and len(v) == len(out["s_mm"])
+            series = {quantity_text(k): v for k, v in out["values"].items() if isinstance(v, list) and len(v) == len(out["s_mm"])
                       and all(isinstance(x, (int, float)) for x in v)}
             if series:
-                self.plot.set_series(out["s_mm"], series, xlabel="s [mm]", ylabel="value", title=self.cmd)
+                self.plot.set_series(out["s_mm"], series, xlabel="s [mm]", ylabel=i18n.tr("Value"), title=i18n.tr(tool_title(self.cmd)))
                 self.tabs.setTabVisible(1, True)
         self.executed.emit(self.cmd)
         return out
@@ -308,7 +313,7 @@ class ToolHelpDialog(QDialog):
             head.setFont(f)
             self.list.addItem(head)
             for c in cmds:
-                it = QListWidgetItem("   " + i18n.tr(TOOL_TITLES.get(c, c)))
+                it = QListWidgetItem("   " + i18n.tr(tool_title(c)))
                 it.setData(Qt.ItemDataRole.UserRole, c)
                 self.list.addItem(it)
         self.list.currentItemChanged.connect(

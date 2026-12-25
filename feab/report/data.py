@@ -412,7 +412,7 @@ def _result_pictures(doc: Doc, a: Analysis, mesh, surf: dict, view, o: Options) 
             try:
                 disp = view.displacement(k, -1)
                 scale = auto_scale(mesh.nodes, disp) if disp is not None else 0.0
-                png = images.render_result(surf, mesh.nodes, view.field(fname, k, -1), fname, disp, scale)
+                png = images.render_result(surf, mesh.nodes, view.field(fname, k, -1), fname, disp, scale, lang=doc.lang)
                 cap = f"{a.name} - {fname}, {doc.t('case_label')} {view.cases[k]}"
                 doc.img(png, cap + (f"; {doc.t('deformed_note')[:-1]} x{scale:.3g}" if disp is not None and scale else ""))
             except Exception as e:                                # a picture must never stop a report
