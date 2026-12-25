@@ -166,8 +166,8 @@ Typické chyby:
 
 - Materiál bez `Re` zůstane pružný (varování `material_property`).
 - Příliš velký první přírůstek nekonverguje. Zmenšete `initial_increment`.
-- Kontakt bez podpory v tečném směru je mechanismus, dokud nedosedne. Přidejte malé tření nebo pružnou podporu
-  `elastic_support`.
+- Kontakt bez podpory v tečném směru je mechanismus, dokud nedosedne. Přidejte malé tření nebo podporu
+  v tomto směru (ne `elastic_support`: nelineární analýzy ji odmítnou).
 
 CalculiX nemá metodu délky oblouku. Pružný mezní bod počítá typ `arc_length` (ukázka **Mezní bod** na úvodní stránce).
 

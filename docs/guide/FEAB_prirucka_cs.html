@@ -396,7 +396,7 @@ a { color: var(--accent-2); }
 <ul>
 <li>Materiál bez <code>Re</code> zůstane pružný (varování <code>material_property</code>).</li>
 <li>Příliš velký první přírůstek nekonverguje. Zmenšete <code>initial_increment</code>.</li>
-<li>Kontakt bez podpory v tečném směru je mechanismus, dokud nedosedne. Přidejte malé tření nebo pružnou podporu <code>elastic_support</code>.</li>
+<li>Kontakt bez podpory v tečném směru je mechanismus, dokud nedosedne. Přidejte malé tření nebo podporu v tomto směru (ne <code>elastic_support</code>: nelineární analýzy ji odmítnou).</li>
 </ul>
 <p>CalculiX nemá metodu délky oblouku. Pružný mezní bod počítá typ <code>arc_length</code> (ukázka <strong>Mezní bod</strong> na úvodní stránce).</p>
 <h2 id="ch3-svary-a-šrouby-posudky">Svary a šrouby (posudky)</h2>

@@ -396,7 +396,7 @@ a { color: var(--accent-2); }
 <ul>
 <li>A material without <code>Re</code> stays elastic (warning <code>material_property</code>).</li>
 <li>A first increment that is too large does not converge. Lower <code>initial_increment</code>.</li>
-<li>Contact without a support in the tangential direction is a mechanism until the contact closes. Add a little friction or an <code>elastic_support</code>.</li>
+<li>Contact without a support in the tangential direction is a mechanism until the contact closes. Add a little friction or a support in that direction (not <code>elastic_support</code>: the nonlinear analyses refuse it).</li>
 </ul>
 <p>CalculiX has no arc-length method. An elastic limit point is solved by the type <code>arc_length</code> (example <strong>Limit point</strong> on the start page).</p>
 <h2 id="ch3-welds-and-bolts-assessments">Welds and bolts (assessments)</h2>

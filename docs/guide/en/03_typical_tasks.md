@@ -167,8 +167,8 @@ Typical mistakes:
 
 - A material without `Re` stays elastic (warning `material_property`).
 - A first increment that is too large does not converge. Lower `initial_increment`.
-- Contact without a support in the tangential direction is a mechanism until the contact closes. Add a little friction or an
-  `elastic_support`.
+- Contact without a support in the tangential direction is a mechanism until the contact closes. Add a little friction or a
+  support in that direction (not `elastic_support`: the nonlinear analyses refuse it).
 
 CalculiX has no arc-length method. An elastic limit point is solved by the type `arc_length` (example **Limit point** on the
 start page).
