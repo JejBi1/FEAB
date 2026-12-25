@@ -1,6 +1,6 @@
 [project]
 name = "feab-ansys"
-version = "0.5.0"
+version = "0.5.1"
 description = "Optional FEAB module: Ansys cross-check (Mechanical APDL input of the same mesh, reader of its result files, comparison). Not affiliated with ANSYS, Inc."
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"

@@ -1,6 +1,6 @@
 [project]
 name = "feab-nastran"
-version = "0.5.0"
+version = "0.5.1"
 description = "Optional FEAB module: Nastran cross-check (bulk data export, OP2 reader and comparison, MYSTRAN runs)"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"

@@ -1125,7 +1125,7 @@ def find_iscc(given: str | None) -> Path:
 
 
 def numeric_version(v: str) -> str:
-    """0.5.0 -> 0.5.0.0 (the file version of Windows has four numbers)."""
+    """0.5.1 -> 0.5.1.0 (the file version of Windows has four numbers)."""
     nums = ["".join(filter(str.isdigit, part)) or "0" for part in v.split(".")]
     return ".".join((nums + ["0"] * 4)[:4])
 

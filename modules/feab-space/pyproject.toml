@@ -1,6 +1,6 @@
 [project]
 name = "feab-space"
-version = "0.5.0"
+version = "0.5.1"
 description = "Optional FEAB module for spacecraft: orbital heating, the orbit from a report of GMAT, ECSS margins of safety of the structure and of the bolts"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"

@@ -1,6 +1,6 @@
 [project]
 name = "feab-machine"
-version = "0.5.0"
+version = "0.5.1"
 description = "Optional FEAB module: calculators of machine parts (shaft, bearing, key, pin, rivet, spring, flange, press fit, bonded joint, snap-fit, friction, hardness)"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"
