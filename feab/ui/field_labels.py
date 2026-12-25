@@ -69,7 +69,6 @@ FIELDS: dict[str, tuple[str, str]] = {
     "mesh": ("Mesh", "Síť"),
     "material": ("Material", "Materiál"),
     "case": ("Load case", "Zatěžovací stav"),
-    "load_case": ("Load case", "Zatěžovací stav"),
     "selection": ("Selection", "Výběr"),
     "selections": ("Selections", "Výběry"),
     "csys": ("Coordinate system", "Souřadný systém"),
