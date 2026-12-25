@@ -164,7 +164,7 @@ def build(project, mesh, shell_nodes: np.ndarray, own: bool = False) -> Beams | 
             t_owner.append(mi)
             for n in (a, b):
                 mass[n] = mass.get(n, 0.0) + mat.rho * sec.A * L / 2
-            rec.update({"element": "SPRINGA", "k": float(mat.E * sec.A / L), "length": L, "axis": [float(v) for v in e],
+            rec.update({"element": "bar" if own else "SPRINGA", "k": float(mat.E * sec.A / L), "length": L, "axis": [float(v) for v in e],
                         "elements": 1, "along_shell": False, "curved": False, "nodes": [a, b]})
             members.append(rec)
             continue
@@ -234,7 +234,7 @@ def build(project, mesh, shell_nodes: np.ndarray, own: bool = False) -> Beams | 
             for n, w in zip(chain[j:j + 3], (1 / 6, 2 / 3, 1 / 6)):
                 bmass[n] = bmass.get(n, 0.0) + w * mat.rho * sec.A * Le
         R0 = el_axes[0]
-        rec.update({"element": "B32R", "ccx_section": typ, "dims": dims, "n1": [float(v) for v in R0[2]],
+        rec.update({"element": "beam" if own else "B32R", "ccx_section": typ, "dims": dims, "n1": [float(v) for v in R0[2]],
                     "axis": [float(v) for v in R0[0]], "y": [float(v) for v in R0[1]], "length": float(L),
                     "elements": (len(chain) - 1) // 2, "along_shell": bool(on.any()), "curved": m.through is not None,
                     "released": [end for end, s_ in (("start", sa != a), ("end", sb != b)) if s_],
@@ -251,13 +251,13 @@ def build(project, mesh, shell_nodes: np.ndarray, own: bool = False) -> Beams | 
                  np.array(trusses, np.int64).reshape(-1, 2), np.array(t_owner, np.int64), np.array(ties, np.int64).reshape(-1, 2))
 
 
-def info(b: Beams) -> dict:
-    """The beams for the info of a discrete model or a result (JSON)."""
+def info(b: Beams, own: bool = False) -> dict:
+    """The beams for the info of a discrete model or a result (JSON); `own` = for the own solver (`build`)."""
     return {"members": b.members, "first_node": b.first, "nodes": int(len(b.xyz)), "elements": int(len(b.elements)),
             "trusses": int(len(b.trusses)), "joints": {k: int(v) for k, v in b.joint.items()},
             "joined_to_mesh": sorted(k for k, v in b.joint.items() if v < b.first),
             "released_ends": [[int(a), int(f)] for a, f in b.ties],
-            "mass_t": float(b.node_mass.sum()), "element": "B32R (CalculiX: expanded to C3D20R); truss: SPRINGA"}
+            "mass_t": float(b.node_mass.sum()), "element": "Timoshenko beam of FEAB; truss: bar" if own else "B32R (CalculiX: expanded to C3D20R); truss: SPRINGA"}
 
 
 # ------------------------------------------------------------------------------------------------ section forces

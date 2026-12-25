@@ -2,7 +2,7 @@
 
 The base = every supported DOF moves together (a rigid shaker table); the response is relative to it. Tables are
 (frequency Hz, value) pairs, interpolated linearly in log-log (the way test specifications are written); outside the
-table the excitation is zero. Accelerations in g (9810 mm/s^2).
+table the excitation is zero, but a shock spectrum goes on (`response_spectrum.spectrum_at`). Accelerations in g (9810 mm/s^2).
 """
 from __future__ import annotations
 

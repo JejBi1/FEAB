@@ -333,7 +333,7 @@ class TemperatureExpression(Feature):
 
 @feature("temperature_field", "load", "Temperature from a heat analysis")
 class TemperatureField(Feature):
-    """Nodal temperatures of a case of a (transient) heat analysis on the same mesh; strain alpha (T - T_ref).
+    """Nodal temperatures of a case of a (transient) heat analysis (interpolated from another mesh); strain alpha (T - T_ref).
 
     In `transient` / explicit_dynamics the change acts from t = 0, times a(t) with a `curve`; with `follow_source_time` it
     follows the history of a transient heat source: at every structural time the temperature of the source at that time

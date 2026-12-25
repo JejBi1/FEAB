@@ -57,7 +57,7 @@ def test_stiffener_on_a_shell_line(tmp_path):
     I = b * h ** 3 / 12 + 10.0 * 1.0 ** 3 / 12 / (1 - NU ** 2)                  # bar + plate strip (plate stiffness)
     ref = F * L ** 3 / (3 * E * I) + F * L / (5 / 6 * G * b * h)
     w = -r.U[bm["joints"]["T"], 2, 0]
-    assert abs(w / ref - 1) < 0.02                                               # measured -0.6 %
+    assert abs(w / ref - 1) < 0.02                                               # measured -0.06 %
     assert abs(r.reactions["F"]["Root"][2] / F - 1) < 1e-6
     assert abs(r.reactions["F"]["Root"][4] / (-F * L) - 1) < 1e-5               # My about the origin
     weight = RHO * 9810 * (b * h * L + 10 * 1.0 * L)
@@ -271,15 +271,15 @@ def test_section_forces_of_rect_and_box(tmp_path, sec):
     assert _close(bf["Vy"], 0, F, 1e-5) and _close(bf["T"], 0, F * Lb, 1e-5) and _close(bf["Mz"], 0, F * Lb, 1e-5)
 
 
-@needs_ccx
-def test_truss_member(tmp_path):
-    """A truss member (SPRINGA) from the strip node J to T, T held across the bar: an axial tip force stretches it by
+@pytest.mark.parametrize("solver", ["feab", pytest.param("calculix", marks=needs_ccx)])
+def test_truss_member(tmp_path, solver):
+    """A truss member (CalculiX: SPRINGA) from the strip node J to T, T held across the bar: an axial tip force stretches it by
     F L / (E A) beyond J, N = F; under gravity the weight of strip and bar goes to the root and to T, half of the bar to
     each end; modal: the bar mass (MASS elements) is in the total mass of CalculiX."""
     D, t, Lb, F = 12.0, 1.5, 50.0, 100.0
     s = extension(tmp_path, member={"kind": "truss", "segments": 0})
     for name, typ in (("A", "shell_static"), ("M", "shell_modal")):
-        s.run("add_analysis", name=name, type=typ, beams=1, **({"modes": 3} if typ == "shell_modal" else {}))
+        s.run("add_analysis", name=name, type=typ, beams=1, solver=solver, **({"modes": 3} if typ == "shell_modal" else {}))
         s.run("add_support", analysis=name, kind="shell_support", selection="Root", type="fixed")
         s.run("add_support", analysis=name, kind="frame_support", node="T", fixed=["uy", "uz"])
     s.run("add_load", analysis="A", case="F", kind="node_load", node="T", force=[F, 0, 0])
@@ -289,7 +289,7 @@ def test_truss_member(tmp_path):
     A = math.pi / 4 * (D ** 2 - (D - 2 * t) ** 2)
     bm = r.info["beams"]
     J, T = bm["joints"]["J"], bm["joints"]["T"]
-    assert bm["members"][0]["element"] == "SPRINGA" and bm["trusses"] == 1 and bm["elements"] == 0
+    assert bm["members"][0]["element"] == ("bar" if solver == "feab" else "SPRINGA") and bm["trusses"] == 1 and bm["elements"] == 0
     assert abs((r.U[T, 0, 0] - r.U[J, 0, 0]) / (F * Lb / (E * A)) - 1) < 1e-6
     assert r.beam_forces["F"]["Arm"]["N"] == pytest.approx([F, F], rel=1e-6)
     weight = RHO * 9810 * (50 * 10 * 2.0 + A * Lb)

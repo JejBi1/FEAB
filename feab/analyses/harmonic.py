@@ -5,7 +5,7 @@ Two independent methods that check each other:
   truncated modes; one factorization of K, everything else is small. Modal damping ratio, structural eta, Rayleigh.
 - `direct`: the complex symmetric system (K (1 + i eta) + i w (a M + b K) - w^2 M) u = F at every frequency, one rslab
   symbolic analysis for the whole sweep and a numeric complex LDL^T factor per frequency. Exact for the given damping,
-  no basis needed; a modal damping ratio does not exist here (use eta or Rayleigh).
+  the modes of the linked basis are not used (only its supports); a modal damping ratio does not exist here (use eta or Rayleigh).
 
 Loads of a case: structural loads (force, pressure ...) with their amplitude at every frequency, and `sine_base`
 excitations (relative response to a moving base). Results: envelopes over frequency of the displacement amplitude, the

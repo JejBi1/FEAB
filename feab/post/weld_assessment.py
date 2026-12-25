@@ -62,7 +62,7 @@ LIMITATION = ("open root: the contact is bonded only in a strip along each weld 
               "all welds of a part pair is exact; the strip is a model of the weld, not a weld body. The bending moment of the "
               "throat counts for butt welds and for a joint with one open fillet line only. A linear analysis has no "
               "contact on the open root: its faces may pass through each other in compression, so the strips carry all of "
-              "the compression (conservative); the CalculiX nonlinear_static analysis models the root contact (root_contact)")
+              "the compression (conservative); the nonlinear analyses model the root contact (root_contact)")
 LIMITATION_BONDED = ("bonded root (open_root False): the force of a weld is the force of its cell of the bonded contact "
                      "face. The resultant through all welds of a part pair is exact; the distribution along the line and "
                      "the split between the welds are those of the bonded contact (the weld root is not opened)")

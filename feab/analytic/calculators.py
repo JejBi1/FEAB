@@ -73,7 +73,7 @@ class BeamCalc:
     shear: bool = field(False, help="Timoshenko shear deflection")
     G: float | None = field(None, unit="MPa", help="shear modulus (default E / 2(1 + nu))")
     nu: float = field(0.3, min=0.0, max=0.5)
-    A_s: float | None = field(None, unit="mm^2", help="shear area (default Av of the section)")
+    A_s: float | None = field(None, unit="mm^2", help="shear area (default: the elastic shear area of the section where known, else its Av)")
     points: list[float] = field(default_factory=list, unit="mm", help="positions to report V, M, phi, w at")
     diagram: bool = field(False, help="return the sampled diagrams")
 
@@ -234,7 +234,7 @@ class _CurvedStiffness:
     axial: bool = field(False, help="add the axial compliance (needs A or a section)")
     shear: bool = field(False, help="add the shear compliance")
     A: float | None = field(None, unit="mm^2")
-    A_s: float | None = field(None, unit="mm^2", help="shear area (default Av of the section or 5/6 A)")
+    A_s: float | None = field(None, unit="mm^2", help="shear area (default: the elastic shear area of the section where known, else its Av, or 5/6 A)")
     G: float | None = field(None, unit="MPa")
     nu: float = field(0.3, min=0.0, max=0.5)
 

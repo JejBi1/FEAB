@@ -153,8 +153,8 @@ def test_unsymmetric_strip_in_tension_follows_the_abd_inverse(tmp_path):
     assert r.info["balance"]["Pull"]["moment_imbalance"] is None          # composite: no expanded-node forces in ccx
 
 
-@needs_ccx
-def test_layup_of_equal_isotropic_plies_equals_the_plain_shell(tmp_path):
+@pytest.mark.parametrize("solver", ["feab", pytest.param("calculix", marks=needs_ccx)])
+def test_layup_of_equal_isotropic_plies_equals_the_plain_shell(tmp_path, solver):
     """Two steel plies of t/2 give the deflection and the natural frequencies of the plain steel shell of t."""
     L, b, t = 200.0, 10.0, 2.0
     out = {}
@@ -165,10 +165,10 @@ def test_layup_of_equal_isotropic_plies_equals_the_plain_shell(tmp_path):
             s.run("set_shell_layup", part=part, plies=[{"material": "Steel", "thickness": t / 2}] * 2)
         plane("Root", s, 0, 0.0)
         plane("Tip", s, 0, L)
-        s.run("add_analysis", name="A", type="shell_static")
+        s.run("add_analysis", name="A", type="shell_static", solver=solver)
         s.run("add_support", analysis="A", kind="shell_support", selection="Root", type="fixed")
         s.run("add_load", analysis="A", case="T", kind="shell_force", selection="Tip", F=[0, 0, -10.0])
-        s.run("add_analysis", name="M", type="shell_modal", modes=3)
+        s.run("add_analysis", name="M", type="shell_modal", modes=3, solver=solver)
         s.run("add_support", analysis="M", kind="shell_support", selection="Root", type="fixed")
         s.run("solve", analysis="A")
         s.run("solve", analysis="M")

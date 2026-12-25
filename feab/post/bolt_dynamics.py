@@ -1,11 +1,11 @@
 """Bolt section forces of the response analyses and the structural time integrations (FE bolt, `feab_plugins/bolt.py`).
 
 The analyses keep per bolt one compact array over their axis (`feab.analyses._space.COMPONENTS` = N, Vy, Vz, T, My and Mz
-at the head and at the nut end; N > 0 = tension):
-    harmonic           "forces"  complex (nf, 8, nc): amplitude and phase of every component per frequency
-    random_vibration   "psd"     (nf, 8, nc): one-sided PSD [N^2/Hz, (N mm)^2/Hz] of every component
-    response_spectrum  "peak"    (1, 8, nc): the combined (SRSS / CQC + missing mass) peak of every component
-    transient, explicit_dynamics  "forces" (ns, 8, nc): the TOTAL forces (preload included) at every time step
+at the head and at the nut end, then the clamp force F_clamp; N > 0 = tension):
+    harmonic           "forces"  complex (nf, 9, nc): amplitude and phase of every component per frequency
+    random_vibration   "psd"     (nf, 9, nc): one-sided PSD [N^2/Hz, (N mm)^2/Hz] of every component
+    response_spectrum  "peak"    (1, 9, nc): the combined (SRSS / CQC + missing mass) peak of every component
+    transient, explicit_dynamics  "forces" (ns, 9, nc): the TOTAL forces (preload included) at every time step
 
 The response analyses are a linear perturbation about the static state of the bolt (`info["bolt_preload"]`): from a
 linked static analysis, or F_V of the bolt. `peaks` gives the dynamic amplitude (harmonic: the largest amplitude over the

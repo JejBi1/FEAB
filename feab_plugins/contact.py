@@ -1,5 +1,5 @@
-"""Contact pair (connection): surface-to-surface penalty contact, solved by CalculiX in the analysis type
-`nonlinear_static` (`feab/backends/calculix/nonlinear.py`). Other analysis types refuse it.
+"""Contact pair (connection): surface-to-surface penalty contact, solved by CalculiX in the analysis types
+`nonlinear_static` and `nonlinear_dynamic` (`feab/backends/calculix/nonlinear.py`). Other analysis types refuse it.
 
 Two ways to give the pair:
 
@@ -36,7 +36,7 @@ from feab.mesh.transfer import FACES6
 from feab.model.schema import Feature, SchemaError, feature, field
 
 
-@feature("contact", "connection", "Contact pair (nonlinear statics)")
+@feature("contact", "connection", "Contact pair (nonlinear analyses)")
 class Contact(Feature):
     """Surface-to-surface penalty contact: two face selections, or the interface of two parts meshed together."""
 

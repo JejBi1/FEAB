@@ -251,7 +251,7 @@ class TransientResults(_Cases, _Saved):
     info: dict = dc.field(default_factory=dict)
     accel_g: np.ndarray | None = None   # (n, 3, nf, nc) absolute acceleration [g] (relative + base acceleration)
     probes: dict = dc.field(default_factory=dict)   # probe -> key -> history at every step (`feab.post.probes`, axis step_times)
-    bolts: dict = dc.field(default_factory=dict)    # bolt -> {"forces": (ns, 8, nc)} total forces at every step (`bolt_dynamics`)
+    bolts: dict = dc.field(default_factory=dict)    # bolt -> {"forces": (ns, 9, nc)} total forces at every step (`bolt_dynamics`)
     META = {"cases": "case_names", "info": "info"}
     NESTED = {"probes": "pr", "bolts": "bo"}
 

@@ -86,7 +86,7 @@ SETTINGS_HELP = {
     "output_times": "Total times of extra saved states, for example '0.25, 0.5, 1.5'. Step 1 runs from 0 to 1, step 2 from 1 to 2, so "
                     "0.25 is a quarter of step 1. The end of every step is always saved. Empty = only the ends.",
     "limit_load": "1 = the calculation follows the load until the structure cannot carry more, and gives the last converged state "
-                  "and its load factor. 0 = a step that does not converge is an error.",
+                  "and its load factor. 0 = a stop keeps the results before it, with a warning (an error when there are none).",
     "initial_increment": "First increment as a fraction of a step (the time of a step is 1).",
     "rigid_faces": "How the faces held or loaded as rigid are written. Rigid body: exact also for large rotations. Linear equations: small "
                    "rotations only. Automatic: a rigid body with large deformation, else equations.",

@@ -1350,8 +1350,8 @@ class Session:
                 mesh.require_tet10(f"analysis {a.name!r} ({a.type})")
         if not len(mesh.tets) and not mesh.is_hex and physics_of(self.project, a) not in ("shell", "twod", "thermal"):
             raise CommandError(f"analysis {a.name!r} ({a.type}): the geometry has only surface parts (shells); use "
-                               "shell_static, shell_modal or a response analysis on a shell_modal basis (twod_static or twod_modal for a planar 2D section). Solids "
-                               "and shells are not mixed in one analysis")
+                               "shell_static, shell_modal or a response analysis on a shell_modal basis (they also take solids next to the "
+                               "shells); for a planar 2D section twod_static or twod_modal")
         dm = self._built(a, mod, inputs, settings, for_worker=not self.in_process)   # the linked inputs (roles) attached
         self.check_stop()                                  # cancelled while the model was built: no worker was there to kill
         moved = {k: v.info["mesh_transfer"] for k, v in inputs.items()

@@ -24,7 +24,8 @@ no new factorization); radiation takes the ambient of t_{n+1} in f_r(T_{n+1}) an
 everything at the start time of each sub-step (forward Euler), the lumped capacity has no M_fc. All load cases march
 together as columns. Every case starts from `initial_temperature`.
 
-Temperature-dependent k and cp (`Material.temperature_table`, implicit scheme only): k(T) and rho cp of every element at
+Temperature-dependent k and cp (`Material.temperature_table`; the explicit scheme takes them without radiation and without curves of a
+prescribed temperature): k(T) and rho cp of every element at
 its mean temperature, the capacity as the secant (H(T_{n+1}) - H(T_n)) / (T_{n+1} - T_n) of the enthalpy H = int cp dT, so
 every step stores exactly the enthalpy change of each element (energy balance). Each step and case is iterated with the
 secant (Picard) matrix M(T)/dt + theta K(T) (+ the radiation tangent), assembled again at every iterate.

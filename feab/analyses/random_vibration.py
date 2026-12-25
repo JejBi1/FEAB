@@ -14,7 +14,7 @@ the field itself (`_acceleration`, real blocked products); the probes and bolts 
 Results are 1-sigma; the summary also gives 3-sigma explicitly (as users of commercial codes otherwise scale by hand).
 
 For spectral fatigue (`fatigue` linked to this analysis) the spectral moments m_p = integral f^p G_vm(f) df, p = 0, 1, 2, 4,
-of the equivalent von Mises stress process (Preumont and Pieffort 1994: its one-sided PSD is G_vm = trace(Q G_sigma),
+of the equivalent von Mises stress process (Preumont and Piefort 1994: its one-sided PSD is G_vm = trace(Q G_sigma),
 the same quadratic form as the Segalman RMS, so m_0 = the von Mises variance) are kept per node in `moments["vm_eq"]`
 (n, 4, nc) [MPa^2 Hz^p]; four numbers per node instead of the PSD.
 

@@ -1,10 +1,11 @@
-"""Linear statics of thin-walled parts (surface parts with a thickness) solved by CalculiX with S6 shell elements.
+"""Linear statics of thin-walled parts (surface parts with a thickness), solved by the own solver (default) or by CalculiX
+with S6 shell elements (setting `solver`).
 
 The mesh is the tri6 surface of the surface parts (faces of the STEP without a solid); `Project.shell_thickness` gives
-the thickness of every part, `Project.shell_offset` the position of the mesh in the wall. One *STATIC step per load case.
+the thickness of every part, `Project.shell_offset` the position of the mesh in the wall. CalculiX: one *STATIC step per load case.
 Supports `shell_support` (fixed, pinned, symmetry, roller; inclined ones in local node axes), `shell_displacement`
 (prescribed displacements and rotations), loads `shell_force` (over faces by area, or along an edge), `shell_moment`,
-`shell_pressure`, `shell_acceleration` (`feab_plugins/shell.py`). Results: displacements U of the mid-surface, rotations
+`shell_pressure`, `shell_acceleration` (`feab_plugins/shell.py`). Results: displacements U of the mid-surface (own solver: of the mesh nodes, also with an offset), rotations
 about the in-plane axes, stresses on the top (+t/2 from the mid-surface, side of the element normal), mid and bottom
 surfaces in global axes (`surface_stress` = in a surface frame), reactions [Fx Fy Fz Mx My Mz] per support. Equilibrium:
 the residual of the free translations and the global force balance (limit EQUILIBRIUM_TOL) and the global moment balance

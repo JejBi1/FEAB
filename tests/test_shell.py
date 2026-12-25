@@ -1,11 +1,12 @@
-"""Shells (shell_static, shell_modal; CalculiX S6) against closed forms: a cantilever strip (beam theory, nu = 0), a
-simply supported square plate under pressure (Timoshenko & Woinowsky-Krieger 1959, Table 8: w = 0.00406 q a^4 / D,
-sigma = 0.2874 q a^2 / t^2 for nu = 0.3), its half model with a symmetry support, the first natural frequencies of the
-strip and of the plate, the weight under gravity, and the refusals (solids mixed with shells, missing thickness).
-Then the additions: an offset stepped strip under an axial force (beam theory of the eccentric force), the strip with
-inclined supports (*TRANSFORM) against the same strip in global axes, an end moment and a prescribed end rotation
-(M L^2 / (2 E I), theta = M L / (E I)), stresses in a surface frame, and the free-free strip (6 rigid modes).
-The geometry is written as STEP by Gmsh (faces without a solid). The ccx tests are skipped when ccx is not found."""
+"""Shells (shell_static, shell_modal; the own solver and CalculiX S6) against closed forms: a cantilever strip (beam
+theory, nu = 0), a simply supported square plate under pressure (Timoshenko & Woinowsky-Krieger 1959, Table 8: w =
+0.00406 q a^4 / D, sigma = 0.2874 q a^2 / t^2 for nu = 0.3), its half model with a symmetry support, the first natural
+frequencies of the strip and of the plate, the weight under gravity, and the refusals (solids mixed with shells,
+missing thickness). Then the additions: an offset stepped strip under an axial force (beam theory of the eccentric
+force), the strip with inclined supports (*TRANSFORM) against the same strip in global axes, an end moment and a
+prescribed end rotation (M L^2 / (2 E I), theta = M L / (E I)), stresses in a surface frame, and the free-free strip
+(6 rigid modes). The geometry is written as STEP by Gmsh (faces without a solid). Every solution runs with both
+solvers; the ccx ones are skipped when ccx is not found."""
 import math
 import subprocess
 import sys
@@ -20,6 +21,13 @@ from feab.discrete import DiscretizationError
 
 needs_ccx = pytest.mark.skipif(calculix.find_ccx() is None, reason="CalculiX (ccx) not found: set FEAB_CCX")
 E, RHO = 210000.0, 7.85e-9
+
+
+@pytest.fixture(params=["feab", pytest.param("calculix", marks=needs_ccx)])
+def solver(request):
+    """The setting `solver` of the shell analyses: the own solver (always) and CalculiX (where it is installed)."""
+    return request.param
+
 
 STEP_SCRIPT = """
 import sys, gmsh
@@ -67,13 +75,12 @@ def near(s, res, point):
     return int(((m.nodes - point) ** 2).sum(axis=1).argmin())
 
 
-@needs_ccx
-def test_cantilever_strip_matches_beam_theory(tmp_path):
+def test_cantilever_strip_matches_beam_theory(tmp_path, solver):
     L, b, t, F = 200.0, 10.0, 2.0, 10.0
     s = session(tmp_path, [(0, 0, 0, L, b)], t, 2.5, nu=0.0)
     plane("Root", s, 0, 0.0)
     plane("Tip", s, 0, L)
-    s.run("add_analysis", name="A", type="shell_static")
+    s.run("add_analysis", name="A", type="shell_static", solver=solver)
     s.run("add_support", analysis="A", kind="shell_support", selection="Root", type="fixed")
     s.run("add_load", analysis="A", case="Tip load", kind="shell_force", selection="Tip", F=[0, 0, -F])
     s.run("solve", analysis="A")
@@ -96,13 +103,13 @@ def test_cantilever_strip_matches_beam_theory(tmp_path):
     assert summ["cases"]["Tip load"]["max_von_mises_top_MPa"] > sig
 
 
-def ss_plate(tmp_path, half=False):
+def ss_plate(tmp_path, solver, half=False):
     a, t = 100.0, 1.0
     s = session(tmp_path, [(0, 0, 0, a / 2 if half else a, a)], t, 5.0)
     for nm, ax, v in (("X0", 0, 0.0), ("Y0", 1, 0.0), ("Y1", 1, a)) + ((("X1", 0, a),) if not half else ()):
         plane(nm, s, ax, v)
     s.run("add_selection", name="Plate", parts=s.run("mesh")["parts"])
-    s.run("add_analysis", name="A", type="shell_static")
+    s.run("add_analysis", name="A", type="shell_static", solver=solver)
     for nm in ("X0", "Y0", "Y1") + (() if half else ("X1",)):
         s.run("add_support", analysis="A", kind="shell_support", selection=nm, type="pinned")
     if half:
@@ -112,10 +119,9 @@ def ss_plate(tmp_path, half=False):
     return s, a, t
 
 
-@needs_ccx
 @pytest.mark.parametrize("half", [False, True])
-def test_simply_supported_plate_matches_timoshenko(tmp_path, half):
-    s, a, t = ss_plate(tmp_path, half)
+def test_simply_supported_plate_matches_timoshenko(tmp_path, solver, half):
+    s, a, t = ss_plate(tmp_path, solver, half)
     s.run("solve", analysis="A")
     r = s.results("A")
     q, nu = 0.01, 0.3
@@ -129,9 +135,8 @@ def test_simply_supported_plate_matches_timoshenko(tmp_path, half):
     assert r.equilibrium["q"] < 1e-6
 
 
-@needs_ccx
-def test_gravity_reaction_is_the_weight(tmp_path):
-    s, a, t = ss_plate(tmp_path)
+def test_gravity_reaction_is_the_weight(tmp_path, solver):
+    s, a, t = ss_plate(tmp_path, solver)
     s.run("add_load", analysis="A", case="g", kind="shell_acceleration")
     s.run("solve", analysis="A")
     r = s.results("A")
@@ -140,19 +145,18 @@ def test_gravity_reaction_is_the_weight(tmp_path):
     assert abs(r.info["mass_t"] / (RHO * a * a * t) - 1) < 1e-9
 
 
-@needs_ccx
-def test_natural_frequencies_strip_and_plate(tmp_path):
+def test_natural_frequencies_strip_and_plate(tmp_path, solver):
     L, b, t = 200.0, 10.0, 2.0
     s = session(tmp_path / "strip", [(0, 0, 0, L, b)], t, 2.5, nu=0.0)
     plane("Root", s, 0, 0.0)
-    s.run("add_analysis", name="M", type="shell_modal", modes=3)
+    s.run("add_analysis", name="M", type="shell_modal", solver=solver, modes=3)
     s.run("add_support", analysis="M", kind="shell_support", selection="Root", type="fixed")
     s.run("solve", analysis="M")
     r = s.results("M")
     f1 = 1.875104 ** 2 / (2 * math.pi * L ** 2) * math.sqrt(E * b * t ** 3 / 12 / (RHO * b * t))
     assert abs(r.frequencies[0] / f1 - 1) < 0.01
-    s2, a, t2 = ss_plate(tmp_path / "plate")
-    s2.run("add_analysis", name="M", type="shell_modal", modes=4)
+    s2, a, t2 = ss_plate(tmp_path / "plate", solver)
+    s2.run("add_analysis", name="M", type="shell_modal", solver=solver, modes=4)
     for nm in ("X0", "X1", "Y0", "Y1"):
         s2.run("add_support", analysis="M", kind="shell_support", selection=nm, type="pinned")
     s2.run("solve", analysis="M")
@@ -210,8 +214,7 @@ def test_refusals_on_a_shell_mesh(tmp_path):
         s.run("set_shell_thickness", part=part, thickness=1.0, offset=float("nan"))
 
 
-@needs_ccx
-def test_offset_stepped_strip_bends_under_an_axial_force(tmp_path):
+def test_offset_stepped_strip_bends_under_an_axial_force(tmp_path, solver):
     """Two strips t1 2 mm and t2 4 mm with the mesh on their common bottom face (offset -0.5): the axial force at the tip
     acts on the mid-surface of the thick strip, e = (t2 - t1) / 2 above the mid-surface of the thin one, so the thin strip
     carries a constant moment F e: w_tip = kappa L1^2 / 2 + kappa L1 L2, kappa = F e / (E I1) (beam theory, nu 0)."""
@@ -222,7 +225,7 @@ def test_offset_stepped_strip_bends_under_an_axial_force(tmp_path):
     s.run("set_shell_thickness", part=p2, thickness=t2, offset=-0.5)
     plane("Root", s, 0, 0.0)
     plane("Tip", s, 0, L1 + L2)
-    s.run("add_analysis", name="A", type="shell_static")
+    s.run("add_analysis", name="A", type="shell_static", solver=solver)
     s.run("add_support", analysis="A", kind="shell_support", selection="Root", type="fixed")
     s.run("add_load", analysis="A", case="N", kind="shell_force", selection="Tip", F=[F, 0, 0])
     s.run("solve", analysis="A")
@@ -240,7 +243,7 @@ def test_offset_stepped_strip_bends_under_an_axial_force(tmp_path):
         assert {sec["offset"] for sec in r.info["deck"]["sections"]} == {-0.5}
 
 
-def strip_model(tmp_path, angle):
+def strip_model(tmp_path, angle, solver):
     """Cantilever strip held by a symmetry plane, a roller along the shell normal and a corner roller along the root edge
     (= clamped), meshed in global axes and then rotated by `angle` about z (the same mesh for every angle)."""
     L, b, t = 200.0, 10.0, 2.0
@@ -253,7 +256,7 @@ def strip_model(tmp_path, angle):
     s.run("add_selection", name="Tip", plane={"point": [L * c, L * sn, 0], "normal": ex, "tol": 1e-6})
     s.run("add_selection", name="Corner", plane={"point": [0, 0, 0], "normal": ex, "tol": 1e-6},
           box={"lo": [-1e-6, -1e-6, -1.0], "hi": [1e-6, 1e-6, 1.0]})
-    s.run("add_analysis", name="A", type="shell_static")
+    s.run("add_analysis", name="A", type="shell_static", solver=solver)
     s.run("add_support", analysis="A", kind="shell_support", selection="Root", type="symmetry")
     s.run("add_support", analysis="A", kind="shell_support", selection="Root", type="roller", direction=[0, 0, 1])
     s.run("add_support", analysis="A", kind="shell_support", selection="Corner", type="roller", direction=ey)
@@ -264,13 +267,12 @@ def strip_model(tmp_path, angle):
     return s, s.results("A"), np.array([ex, ey, [0, 0, 1]])
 
 
-@needs_ccx
-def test_inclined_supports_give_the_rotated_result(tmp_path):
+def test_inclined_supports_give_the_rotated_result(tmp_path, solver):
     """The strip in global axes and rotated by 30 degrees (local node axes, *TRANSFORM): the same displacements, reactions
     and surface-frame stresses in the strip axes. U and forces from the 7-digit .dat (1e-6), moments and stresses from the
     6-digit .frd (1e-5)."""
-    s0, r0, _ = strip_model(tmp_path / "a", 0.0)
-    s1, r1, Q = strip_model(tmp_path / "b", math.radians(30))
+    s0, r0, _ = strip_model(tmp_path / "a", 0.0, solver)
+    s1, r1, Q = strip_model(tmp_path / "b", math.radians(30), solver)
     if r0.info["backend"] == "calculix":
         assert r0.info["deck"]["transformed_nodes"] == 0 and r1.info["deck"]["transformed_nodes"] > 0
         assert "warnings" not in r0.info and "membrane" in r1.info["warnings"][0]    # in-plane hold in inclined axes
@@ -294,15 +296,14 @@ def test_inclined_supports_give_the_rotated_result(tmp_path):
         assert np.abs(l1[k] - l0[k]).max() < 1e-4 * np.abs(l0["top"]).max()
 
 
-@needs_ccx
-def test_end_moment_and_prescribed_rotation(tmp_path):
+def test_end_moment_and_prescribed_rotation(tmp_path, solver):
     L, b, t, M, th = 200.0, 10.0, 2.0, 1000.0, 0.01
     EI = E * b * t ** 3 / 12
     s = session(tmp_path, [(0, 0, 0, L, b)], t, 2.5, nu=0.0)
     plane("Root", s, 0, 0.0)
     plane("Tip", s, 0, L)
     for name in ("M", "R"):
-        s.run("add_analysis", name=name, type="shell_static")
+        s.run("add_analysis", name=name, type="shell_static", solver=solver)
         s.run("add_support", analysis=name, kind="shell_support", selection="Root", type="fixed")
     s.run("add_load", analysis="M", case="M", kind="shell_moment", selection="Tip", M=[0, M, 0])
     s.run("add_support", analysis="R", kind="shell_displacement", selection="Tip", ry=th)
@@ -324,11 +325,10 @@ def test_end_moment_and_prescribed_rotation(tmp_path):
         s.run("solve", analysis="M")
 
 
-@needs_ccx
-def test_free_free_strip_has_six_rigid_modes(tmp_path):
+def test_free_free_strip_has_six_rigid_modes(tmp_path, solver):
     L, b, t = 200.0, 10.0, 2.0
     s = session(tmp_path, [(0, 0, 0, L, b)], t, 2.5, nu=0.0)
-    s.run("add_analysis", name="M", type="shell_modal", modes=2)
+    s.run("add_analysis", name="M", type="shell_modal", solver=solver, modes=2)
     s.run("solve", analysis="M")
     r = s.results("M")
     assert r.rigid.tolist() == [True] * 6 + [False] * 2 and (r.frequencies[:6] == 0).all()

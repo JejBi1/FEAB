@@ -96,7 +96,7 @@ def _scatter_KM_rows(te, fr, t, own, with_M, g, indptr, indices, dK, dM, rhs_g, 
             if fj < 0:
                 gv = g[te[j]]
                 if gv != 0.0:
-                    rhs_g[fi] -= Ke[i, j] * gv              # prescribed temperatures are constant in time: no M term
+                    rhs_g[fi] -= Ke[i, j] * gv              # -K_fc g; a g(t) with its M term: `transient_heat._History`
             elif fj >= fi:
                 p = _find(indices, indptr[fi], indptr[fi + 1], fj)
                 dK[p] += Ke[i, j]

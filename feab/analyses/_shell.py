@@ -437,7 +437,7 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
         ctx.fixed[rot], ctx.g[rot], ctx.owner[rot] = False, 0.0, -1
         if np.abs(ctx.F.reshape(-1, 6, ctx.F.shape[1])[so][:, 3:]).max(initial=0.0) > 0:
             raise DiscretizationError("a moment acts on nodes without rotation (of the solids or of truss members alone): "
-                                      "put it on a shell or a beam, or use a remote load")
+                                      "put it on a shell or a beam, or give it as forces on the faces of the solid")
     if require_support and not ctx.fixed.any():
         raise DiscretizationError(f"analysis {analysis.name!r} has no support")
     names = [c.name for c in cases] or ["(no load)"]
@@ -446,14 +446,14 @@ def build(project, mesh, analysis, physics: str, inputs=None, settings=None, req
             "materials": [m.name for m in mats + smats],
             "thickness": {p: t_part[mesh.part_names.index(p)] for p in shell_names},
             "area": float(area.sum()), "mass_t": float(ctx.nodal_mass().sum()),
-            "element": "S6 (CalculiX: expanded to C3D15)",
+            "element": "tri6 shell of FEAB" if own else "S6 (CalculiX: expanded to C3D15)",
             "offset": {p: float(offs.get(p, 0.0)) for p in shell_names}}
     if len(mesh.tets):
         info["mixed"] = {"solid_parts": solid_names, "shell_parts": shell_names, "tet10": int(len(mesh.tets)),
                          "solid_mass_t": float(integrate.volume_scalar(mesh.nodes, mesh.tets, ctx.density).sum()),
-                         "coupling": "shared nodes: CalculiX ties the expanded shell to the solid elements there"}
+                         "coupling": "shared nodes" if own else "shared nodes: CalculiX ties the expanded shell to the solid elements there"}
     if beams is not None:
-        info["beams"] = _beams.info(beams)
+        info["beams"] = _beams.info(beams, own)
     if getattr(analysis, "combinations", None):          # superposed by the own solver (`_mixed.solve_static`)
         info["combinations"] = _combinations(analysis, names, own)
     if ctx.excitation:

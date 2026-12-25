@@ -60,7 +60,7 @@ def triangular(q: float, a: float, b: float, peak: str = "b") -> Distributed:
 
 def stiffness(E, I=None, section=None, axis="y", shear=False, G=None, nu=0.3, A=None, A_s=None, kappa=5 / 6):
     """-> (EI, 1/(kappa G A) or 0). Bending about y (load along z) takes Iy and the shear area for V_z, about z Iz and
-    V_y (`SectionProps.shear_area`: Timoshenko value where known, else Av)."""
+    V_y (`SectionProps.shear_area`: Timoshenko value where known, else Av; without one kappa A)."""
     if I is None:
         if section is None:
             raise ValueError("give the second moment of area I or a section")
@@ -288,7 +288,7 @@ def beam(L: float, loads: Sequence = (), supports=("pinned", "pinned"), *, E: fl
 
     supports: (left, right) of "free" | "pinned" | "fixed" | "guided" (phi = 0, V = 0), or a case of CASES.
     inner: positions of interior pinned supports [mm]. settlement: support deflections (positive down), order left end,
-    interior, right end. shear: Timoshenko shear deflection (G default E/2(1+nu), A_s default Av of the section or kappa A).
+    interior, right end. shear: Timoshenko shear deflection (G default E/2(1+nu), A_s default: `stiffness`).
     """
     left, right = CASES[supports] if isinstance(supports, str) else supports
     if left not in _SUP or right not in _SUP:

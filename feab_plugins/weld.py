@@ -5,7 +5,7 @@ stays bonded only in a strip along each weld line (width = `width`, else the leg
 without `width` bonds the whole contact). The other contact nodes get copies for the elements of the attached part A
 (`feab.mesh.split`, rule `weld_assessment.ROOT_RULE`), so the load goes from A into B only through the weld strips.
 `open_root` False keeps the whole contact bonded (the earlier model). A linear analysis lets the unwelded root faces
-pass through each other in compression; in the CalculiX analysis `nonlinear_static` the open root gets a contact pair
+pass through each other in compression; in the CalculiX analyses `nonlinear_static` and `nonlinear_dynamic` the open root gets a contact pair
 (`root_contact`, default on): slave = the root faces of A on the copied nodes, master = the same faces of B, penalty
 stiffness and friction as the connection `contact` (`root_stiffness`, `root_mu`), one pair per part pair. The feature checks the weld lines at the
 discretization (each line must lie on the edge of the contact of the two parts), and the session command
@@ -77,7 +77,7 @@ class Weld(Feature):
                                      "sqrt 2 a of a fillet, the whole contact of a butt weld; bonded root = the whole cell)")
     open_root: bool = field(True, help="Open the weld root: the contact is bonded only in the strips of the weld lines "
                                        "(False = the whole contact stays bonded)")
-    root_contact: bool = field(True, help="nonlinear_static: contact pair on the faces of the open root, so they do not pass "
+    root_contact: bool = field(True, help="Nonlinear analyses: contact pair on the faces of the open root, so they do not pass "
                                           "through each other in compression (False = they may; in linear analyses they always may)")
     root_mu: float = field(0.0, min=0.0, help="Coulomb friction coefficient of the root contact (0 = frictionless)")
     root_stiffness: float = field(0.0, unit="MPa/mm", min=0.0,

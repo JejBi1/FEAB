@@ -9,7 +9,7 @@ View factor of patch P to patch Q (Howell, Menguc & Siegel, ch. 4):
     F_PQ = 1/A_P sum_(facets a of P) int_a F_(dA(x) -> Q) dA,
 the inner part is EXACT for an unobstructed flat polygon (Lambert's contour formula for a differential area to a polygon,
 the facet of Q clipped by the tangent plane of x), the outer integral is a 3-point rule on each facet, refined into 4^k
-sub-triangles when the facet is large against its distance d to Q (k = ceil(log2(h / d)), at most MAX_LEVEL). Obstruction: the unobstructed value is multiplied by
+sub-triangles when the facet is large against its distance d to Q (k = 1 + ceil(log2(h / d)) for d < 2 h, at most MAX_LEVEL). Obstruction: the unobstructed value is multiplied by
 the visible fraction of `rays` fixed sample rays between the two patches (Moller-Trumbore ray-triangle tests on a
 bounding-volume hierarchy of all facets of the enclosure; the facets of P and Q do not block). Then reciprocity
 (A_P F_PQ = A_Q F_QP, symmetric mean) and closure (closed enclosure: row sums 1, symmetric scaling; open: the rest of each
@@ -125,7 +125,8 @@ def _outer(V, a, w0, x, na, Q, fptr, nrm, level, poly, tri):
 @nb.njit(parallel=True, cache=True)
 def _view_factors(V, nrm, fa, hf, fcen, fptr, cen, rad, area, max_level, F):
     """F[P, Q] for all pairs; the outer rule of facet a is refined (level k: 4^k sub-triangles) when the facet size h_a is
-    large against its distance to the bounding sphere of Q: k = ceil(log2(h_a / d)), at most max_level."""
+    large against its distance to the bounding sphere of Q: k = 1 + ceil(log2(h_a / d)) for
+    d < 2 h_a, at most max_level."""
     npch = len(fptr) - 1
     for idx in nb.prange(npch * npch):
         P = idx // npch
