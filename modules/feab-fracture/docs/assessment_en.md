@@ -1,145 +1,221 @@
 # crack_assessment
 
 ## Purpose
-An engineering critical assessment of a crack at a location of a solved static model, the way BS 7910 and API 579-1
-Part 9 do it on the stress through the wall: is the crack acceptable (failure assessment diagram), how large may it get
-(critical size) and how many cycles until it does (Paris growth).
+An engineering critical assessment of a crack at a location of a solved static model, in the way of BS 7910 and API 579-1 Part 9.
+It works on the stress through the wall and answers three questions:
+- is the crack acceptable (failure assessment diagram, FAD);
+- how large may it get (critical size);
+- how many cycles until it does (Paris growth).
+
+Two tools for a crack; both need a solved `static` analysis with a tet10 mesh:
+
+| | `crack_assessment` | [`stress_intensity`](en.md) |
+|---|---|---|
+| Crack | an input, not in the mesh | part of the mesh, a straight front |
+| K | handbook solution of the table below | J-integral of the FE solution |
+| Result | FAD, critical size, life | J, K_I, K_II, K_III along the front |
+| Use it for | the shapes and limits of the table, a wall stress close to membrane + bending | another geometry, mixed mode, a steep stress (a notch) |
+
+The input fields and their defaults: [tools of the module](tools_en.md#crack-assessment-bs-7910-fad-paris).
 
 ## Method
-The stress classification line from `start` (the cracked surface) to `end` (the opposite surface) is linearized by
-`path_results`; the opening stress is the normal component n.sigma.n of the membrane and bending tensors, n = the
-largest principal direction across the path (or `normal`). The cracked body `geometry` (plate, cylinder, bar, hole) and
-the crack `crack` pick one entry of the registry `feab_fracture.solutions.SOLUTIONS`: the geometry factors Y at the
-two crack-front points, the reference stress, the validity limits and the limit size (table below). Stress intensity of
-a plate (K = Y sigma sqrt(pi a), MPa sqrt(m)):
-- surface crack (depth a, half length c): Newman-Raju 1981, K = (sigma_m + H sigma_b) sqrt(pi a / Q) F at the deepest
-  point and at the surface point, finite width f_w = sqrt(sec(pi c / W sqrt(a/t)));
-- through crack (2c): K = (sigma_m + sigma_b) sqrt(pi c) sqrt(sec(pi c / W));
-- edge crack (a): Tada, F_t = r (0.752 + 2.02 x + 0.37 (1 - sin h)^3), F_b = r (0.923 + 0.199 (1 - sin h)^4),
-  x = a/t, h = pi x / 2, r = sqrt(tan h / h) / cos h.
-Plastic collapse of a plate: the BS 7910 Annex P reference stress (normal bending restraint), sigma_ref = (P_b +
-sqrt(P_b^2 + 9 P_m^2 (1 - alpha)^2)) / (3 (1 - alpha)^2), alpha = (a/t) / (1 + t/c) (surface, W >= 2 (c + t), else
-2 a c / (t W)), a/t (edge crack with `bending_restrained`, the surface flaw with c -> infinity); through crack sigma_ref = (P_b + sqrt(P_b^2 + 9 P_m^2))
-/ (3 (1 - 2c/W)). The edge crack free to bend (default) uses the plastic hinge of the ligament with the eccentric
-tension, (zeta P_m + P_b / 3 + sqrt((zeta P_m + P_b / 3)^2 + (1 - zeta)^2 P_m^2)) / (1 - zeta)^2, zeta = a/t ([10] L4,
-[13] L4). Option 1 FAD of BS 7910:2019 (7.3.3, continuous yielding): K_r = max K / K_mat, L_r = sigma_ref / Re,
-f(L_r) = (1 + L_r^2 / 2)^-0.5 (0.3 + 0.7 exp(-mu L_r^6)) for L_r <= 1, f(1) L_r^((N - 1) / (2 N)) above, 0 beyond
-L_r,max = (Re + Rm) / (2 Re); mu = min(0.001 E / Re, 0.6), N = 0.3 (1 - Re / Rm), E = 210 000 MPa (steel). Load factor = the factor on all stresses that puts the point on the line
-(bisection). Growth: da/dN = C dK_A^m at the deepest point and dc/dN = C dK_C^m at the surface point (no growth below
-dK_th; one of the two points above it is enough, the integration then follows that point), the stress range = `case` - `case_min` or `range_factor` x `case`.
+- Units: lengths in mm, stresses in MPa, K in MPa sqrt(m).
+- Crack: a = depth, c = half length on the surface, l = 2c.
+- Body: t = wall thickness, W = `width` (0 = wide), Ri = inner radius, D = bar diameter.
 
-The tabulated solutions of [13] give K = sqrt(pi a) sum sigma_i f_i for the wall stress sigma(u) = sum sigma_i (u/t)^i
-from the cracked surface; the linearized stress is sigma_0 = sigma_m + sigma_b, sigma_1 = -2 sigma_b, so Y_m = f_0 and
-Y_b = f_0 - 2 (a/t) f_1 for a surface crack, f_0 - 2 f_1 for a through crack (K with sqrt(pi c)), (1 - 2d/t) f_0 -
-2 (a/t) f_1 for an embedded crack. The tables are interpolated multilinearly in t/Ri, a/l and a/t (t/Ri = 0: the flat
-plate tables K1, K2 for an axial crack, the row Ri/t = infinity of K15, K16 for a circumferential one); outside them the
-command stops. Reference stresses of a cylinder are those of [13] appendix L for the membrane (global bending 0) plus the
-bending part of the plate solution of the same crack (P_b of the wall).
+Stress: [path_results](../../../docs/methods/en/results.md#path_results) linearizes the line from `start` (the cracked surface) to
+`end` (the opposite surface). The opening stress n.sigma.n of the membrane and bending tensors gives sigma_m and sigma_b. n is the
+largest principal direction across the path, or `normal`.
 
-| geometry / crack | input | K solution | reference stress | validity (else `CommandError`) |
+The body `geometry` and the crack `crack` choose the solution (`feab_fracture/solutions.py`):
+
+| geometry / crack | input | K solution | reference stress | validity (else an error) |
 |---|---|---|---|---|
 | plate / surface | a, c, `width` | Newman-Raju [1], finite width; optional weld toe M_k [15] | Annex P [8] | 0 < a/c <= 2, a < 0.8 t |
-| plate / embedded | a (half height), c, `d` (centre below `start`, 0 = mid-wall) | [13] K4, K5 | [13] L7 | a/c <= 1, 2a/t <= 0.5, a/d <= 0.9 to the nearer surface; grows with a/c kept, to min(0.25 t, 0.9 d) |
+| plate / embedded | a (half height), c, `d` (centre below `start`, 0 = mid-wall) | [13] K4, K5 | [13] L7 | a/c <= 1, 2a/t <= 0.5, a/d <= 0.9 to the nearer surface |
 | plate / corner | a (along the path), c (along the surface) | Newman-Raju [14] eq. 37-52 | Annex P surface flaw | 0.2 <= a/c <= 2, a < 0.8 t, c/W < 0.5 |
 | plate / through | c, `width` | sqrt(pi c) sqrt(sec(pi c / W)) | Annex P | c <= 0.4 W |
 | plate / edge | a | Tada [4] | free to bend [13] L4 (default); `bending_restrained`: Annex P | a < 0.8 t |
 | cylinder / surface, `orientation` axial | a, c, `Ri`, `location` | [13] K7, K8 (inside), K10, K11 (outside); optional M_k | [13] L13, L19 | Ri/t >= 4, 2 <= 2c/a <= 10, a < 0.8 t |
 | cylinder / surface, circumferential | as above | [13] K15, K16 (inside), K18, K19 (outside); optional M_k | [13] L28-L29, L34-L35 | Ri/t >= 1 (inside), 5 (outside), 2 <= 2c/a <= 32, a < 0.8 t |
 | cylinder / through, axial | c, `Ri`, `location` | [13] K13, K14 (shell bulging included) | [13] L25 (Folias-type factor) | 5 <= Ri/t <= 100, 1 <= 2c/t <= 50 |
-| cylinder / through, circumferential | as above | [13] K21, K22 | [13] L40-L41 | 5 <= Ri/t <= 100, 2c/Rm <= 1 (and above the shortest tabulated length) |
+| cylinder / through, circumferential | as above | [13] K21, K22 | [13] L40-L41 | 5 <= Ri/t <= 100, 2c/Rm <= 1 and above the shortest tabulated length (Rm = mean radius) |
 | bar / surface | a, c, `D` (0 = path length) | Raju-Newman [16] table 3 | plastic net section of the round ligament | 0.6 <= a/c <= 1, 0.05 <= a/D <= 0.35 |
 | bar / circumferential | a (all round) | Tada 27.1, 27.2 [4] (Benthem-Koiter) | [13] L49-L52 | a <= 0.4 D |
-| hole / through | c from the bore, `hole_radius`, `cracks` 1 / 2, `width` | Bowie, Newman's fit [17] eq. 14, finite width | net section (2r + n c) / W | (2r + n c) / (W - 2c + n c) <= 0.8 |
+| hole / through | c from the bore, `hole_radius` r, `cracks` n = 1 or 2, `width` | Bowie, Newman's fit [17] eq. 14, finite width | net section (2r + n c) / W | (2r + n c) / (W - 2c + n c) <= 0.8 |
 
-The weld toe M_k (`weld_toe`, attachment footprint `weld_L`, toe to toe) of Bowness and Lee as printed in [15]
-(A.80-A.83, T-butt / fillet weld, 45 deg, the 3D fits at the deepest and the surface point) multiplies a plate or
-cylinder surface crack; validity 0.005 < a/t < 1, 0.05 <= a/2c <= 0.5, L/t >= 0.5 (L/t above 2.75 taken as 2.75), M_k
-below 1 is 1. Not included: a corner crack at a hole (the Newman-Raju equation [14] eq. 62-94 is up to 54 % above the
-finite element table of Raju and Newman (NASA TM-78728) at the bore for a/c >= 1 and the data it was fitted to were not
-available), a straight-fronted crack in a bar (the equation printed in [15] A.88 is evidently misprinted).
+Weld toe (`weld_toe`): the factor M_k of Bowness and Lee multiplies K of a surface crack in a plate or cylinder.
+- The 3D fits as printed in [15] (A.80-A.83), at the deepest and the surface point; T-butt or fillet weld, 45 deg.
+- L = `weld_L` is the footprint of the attachment from toe to toe.
+- Validity: 0.005 < a/t < 1, 0.05 <= a/2c <= 0.5, L/t >= 0.5; L/t above 2.75 counts as 2.75.
+- M_k below 1 is 1. The fit for bending at the deepest point ends at a/t = 0.5; above it this M_k is 1.
+
+Not included:
+- a corner crack at a hole: for a/c >= 1 the Newman-Raju equation [14] eq. 62-94 is up to 54 % above finite elements at the bore
+  (table of Raju and Newman, NASA TM-78728). The data it was fitted to were not available;
+- a straight-fronted crack in a bar: the equation printed in [15] A.88 is evidently misprinted.
+
+Stress intensity of a plate, K = Y sigma sqrt(pi a) with the geometry factors Y at the two crack-front points:
+
+```
+surface [1]:  K = (sigma_m + H sigma_b) sqrt(pi a / Q) F      finite width in F: f_w = sqrt(sec(pi c / W sqrt(a/t)))
+through:      K = (sigma_m + sigma_b) sqrt(pi c) sqrt(sec(pi c / W))
+edge [4]:     F_t = r (0.752 + 2.02 x + 0.37 (1 - sin h)^3)   tension
+              F_b = r (0.923 + 0.199 (1 - sin h)^4)           bending
+              x = a/t,  h = pi x / 2,  r = sqrt(tan h / h) / cos h
+```
+
+Tabulated solutions [13]: the wall stress is a polynomial in the depth u and K = sqrt(pi a) sum sigma_i f_i. The linearized stress
+gives the geometry factors Y_m (membrane) and Y_b (bending):
+
+```
+surface:   sigma(u) = sum sigma_i (u/a)^i,  u from the cracked surface
+           sigma_0 = sigma_m + sigma_b,               sigma_1 = -2 (a/t) sigma_b
+           Y_m = f_0,  Y_b = f_0 - 2 (a/t) f_1
+embedded:  sigma(u) = sum sigma_i (u/a)^i,  u from the centre of the crack at the depth d
+           sigma_0 = sigma_m + (1 - 2d/t) sigma_b,    sigma_1 = -2 (a/t) sigma_b
+           Y_m = f_0,  Y_b = (1 - 2d/t) f_0 - 2 (a/t) f_1
+through:   sigma(u) = sum sigma_i (u/t)^i,  u from the surface at `start`,  K with sqrt(pi c)
+           sigma_0 = sigma_m + sigma_b,               sigma_1 = -2 sigma_b
+           Y_m = f_0,  Y_b = f_0 - 2 f_1
+```
+
+The interpolation is multilinear, for a surface crack in a cylinder in t/Ri, a/l and a/t. The flat plate, t/Ri = 0, comes from the
+tables K1, K2 for an axial crack and from the row Ri/t = infinity of K15, K16 for a circumferential one.
+
+Reference stress of a plate for plastic collapse, P_m = |sigma_m|, P_b = |sigma_b|:
+
+```
+Annex P, normal bending restraint [8]:
+  surface:   sigma_ref = (P_b + sqrt(P_b^2 + 9 P_m^2 (1 - alpha)^2)) / (3 (1 - alpha)^2)
+             alpha = (a/t) / (1 + t/c)  for W >= 2 (c + t),  else 2 a c / (t W)
+  edge, bending_restrained:  the same with alpha = a/t  (surface flaw with c -> infinity)
+  through:   sigma_ref = (P_b + sqrt(P_b^2 + 9 P_m^2)) / (3 (1 - 2c/W))
+edge, free to bend ([10] L4, [13] L4), zeta = a/t, q = zeta P_m + P_b / 3:
+             sigma_ref = (q + sqrt(q^2 + (1 - zeta)^2 P_m^2)) / (1 - zeta)^2
+```
+
+- Free to bend = the plastic hinge of the ligament with the eccentric tension.
+- Cylinder: the membrane solution of [13] appendix L (global bending 0) plus the bending part of the plate solution of the same
+  crack.
+
+Option 1 FAD of BS 7910:2019 (7.3.3, continuous yielding):
+
+```
+K_r = max K / K_mat            L_r = sigma_ref / Re          L_r,max = (Re + Rm) / (2 Re)
+f(L_r) = (1 + L_r^2 / 2)^-0.5 (0.3 + 0.7 exp(-mu L_r^6))     for L_r <= 1
+f(L_r) = f(1) L_r^((N - 1) / (2 N))                          for 1 < L_r <= L_r,max;  0 beyond
+mu = min(0.001 E / Re, 0.6)    N = 0.3 (1 - Re / Rm)
+```
+
+E is the modulus of the part material (210 000 MPa, steel, when it has none). The load factor is the factor on all stresses that
+puts the point on the line.
+
+Growth (Paris), with the stress range `case` - `case_min`, or `range_factor` x `case`:
+
+```
+da/dN = C dK_A^m  at the deepest point        dc/dN = C dK_C^m  at the surface point
+```
+
+A point does not grow below `dK_th`. One of the two points above it is enough for growth.
 
 ## Why this option
-- Option 1 needs only Re, Rm and K_mat and is conservative for all metals; the Newman-Raju fits are the standard surface
-  crack solution (within about 5 % of their finite element data for a/t <= 0.8).
-- The cylinder, embedded crack and bar tables of the Swedish handbook [13] are finite element data for a polynomial
-  stress (the linearized stress fits exactly), more general than the equations of BS 7910 Annex M; they are one data
-  file (`feab_fracture/fracture_tables.json`) read by one interpolation.
-- The edge crack is free to bend by default: a strip loaded in tension whose ligament may rotate (the usual FE submodel
-  case); the Annex P value with restrained bending is up to 2.4 x lower at a/t = 0.5 and is non-conservative there.
-  (Changed: the earlier default was the restrained value.)
-- The linearized stress of the line is what the solutions are made for (membrane + bending of a plate); the peak stress
-  is not used (conservative only when it is small: a crack at a notch needs a weight function solution).
-- Integrating a and c together keeps the crack shape evolving as the two K values dictate.
+- Option 1 needs only Re, Rm and K_mat and is conservative for all metals. The Newman-Raju fits are the standard surface crack
+  solution (within about 5 % of their finite element data for a/t <= 0.8).
+- The tables of the cylinder and the embedded crack [13] are finite element data for a polynomial stress, so the linearized stress
+  fits exactly. They are more general than the equations of BS 7910 Annex M. With the bar table [16] they are one data file
+  (`feab_fracture/fracture_tables.json`), read by one interpolation.
+- The edge crack is free to bend by default: a strip in tension whose ligament may rotate, the usual FE submodel case. **The Annex
+  P value with restrained bending is up to 2.4 x lower at a/t = 0.5, non-conservative there.**
+- The solutions are made for the linearized stress (membrane + bending of a plate). The peak stress is not used. This is
+  conservative only when it is small: a crack at a notch needs a weight function solution.
+- Integrating a and c together lets the crack shape follow the two K values.
 
 ## Internal procedure
-- All stresses primary: no secondary stress, no plasticity interaction rho, no residual stress.
-- Paris integration: 200 RK4 steps equally spaced in ln(a) (ln(c) for a through crack) with the cycles and the other size
-  as the state; the geometry factors are evaluated once per crack size for both points and both the range and the
-  maximum stresses. Two-point solutions grow a from the deepest point and c from the surface point; one-point solutions
-  the lead size (edge, circumferential bar crack: a; through cracks: c with the larger tip K; embedded: a with a/c kept,
-  the larger tip K). It stops at the limit size of the geometry (a = 0.8 t of a surface crack, c = 0.4 W of a through
-  crack in a plate, the table columns), at the end of the validity range (`end` = 'validity') or where the load factor at
-  the maximum stresses drops to 1 (linear interpolation in the last step). R ratio and crack closure are not modelled (the full range).
-- The critical size keeps the aspect ratio a/c (bisection on the scale of the crack); None = the limit size or the end
-  of the validity range is reached first.
-- Re and Rm default to the material of the part at `start`.
-- Default Paris constants: BS 7910 simplified law for steel in air (A = 5.21e-13 N, mm = 1.65e-8 mm/cycle with MPa
-  sqrt(m), m = 3, threshold 63 N/mm^1.5 = 2 MPa sqrt(m)).
+- All stresses are primary: no secondary stress, no plasticity interaction rho, no residual stress.
+- `Re`, `Rm` 0 = those of the material of the part at `start`.
+- Default Paris constants: the BS 7910 simplified law for steel in air. A = 5.21e-13 (N, mm) = 1.65e-8 mm/cycle with MPa sqrt(m),
+  m = 3, threshold 63 N/mm^1.5 = 2 MPa sqrt(m).
+- The critical size keeps the aspect ratio a/c. None = the limit size or the end of the validity range is reached first.
+- R ratio and crack closure are not modelled: the full range counts.
+
+Paris integration: 200 RK4 steps equally spaced in the logarithm of the leading size.
+
+| Crack | Growing size | Limit size |
+|---|---|---|
+| surface, corner | a from the deepest point, c from the surface point | a = 0.8 t (bar 0.35 D) |
+| edge; circumferential in a bar | a | 0.8 t; 0.4 D |
+| through (plate, cylinder, hole) | c with the larger tip K | plate c = 0.4 W; cylinder, hole: the end of the validity |
+| embedded | a with a/c kept, the larger tip K | min(0.25 t, 0.9 d) |
+
+Where a surface crack grows much faster in c than in a, or only its surface point is above `dK_th`, the steps run in ln(c).
+
+`end` says what stopped the growth:
+- `limit`: the limit size;
+- `validity`: the end of the validity range;
+- `fad`: the load factor at the maximum stresses drops to 1 (linear interpolation in the last step);
+- `threshold`: no point is above `dK_th`, the life is infinite.
 
 ## Checks
-- Unknown geometry or crack of the geometry, K_mat, a, c, C or m not positive, no Ri of a cylinder, no hole radius, a
-  weld toe without `weld_L` or not on a surface crack, a size outside the validity limits of the table above (a >= 0.8 t
-  of a surface crack), no Re or Rm < Re: `CommandError` with the broken limit.
-- Check rows: `fad` (K_r <= f(L_r)), `collapse` (L_r <= L_r,max), `load_factor` (informative) and `life` when
-  `design_blocks` > 0; `pass` = all counting rows <= 1.
-- A path outside the mesh: the errors of `path_results`.
+Refused, with the broken limit in the message:
+- an unknown geometry, or a crack that the geometry does not have;
+- K_mat, a, c, C or m not positive; a cylinder without `Ri`; a hole without `hole_radius`;
+- a weld toe without `weld_L` or not on a surface crack in a plate or cylinder;
+- a size outside the validity limits of the table;
+- no Re, or Rm < Re.
+
+A path outside the mesh gives the errors of `path_results`.
+
+Check rows: `fad` (K_r <= f(L_r)), `collapse` (L_r <= L_r,max), `load_factor` (informative), `life` when `design_blocks` > 0.
+`pass` = all counting rows <= 1.
 
 ## Validation
-- `tests/test_crack_assessment.py::test_newman_raju_against_hand_values_and_limits`: a/c = a/t = 0.2 F/sqrt(Q) = 1.1222 (hand
-  evaluation); long shallow crack 1.122; shallow semicircle 0.66 at the deepest point and 1.1 x that at the surface.
-- `test_through_and_edge_cracks`: the closed forms, Tada F(0.5) = 2.83 and the limit 1.122 of both edge crack factors.
-- `test_fad_curve_and_reference_stress`: f(1) = 0.5586, net section and limit moment of the reference stress, the load
-  factor lands on the FAD line.
-- `test_paris_through_crack_against_the_closed_form`: life to 1e-6 of the integral of da / (C (dS sqrt(pi a))^m); the
-  growth stopped by the FAD ends at the critical size (0.2 %).
-- `test_command_on_a_plate_in_tension_and_bending`: a cantilever plate, the membrane 100 MPa and bending 150 MPa of the
-  section from the FE path to 2 %, the K values and the history of the command.
-- `test_newman_raju_against_the_finite_element_table_of_nasa_tp_1578`: the equation against the finite element table of
-  [6] (a/c = 0.2 ... 2, a/t = 0.2 ... 0.8, c/b = 0.2, tension and bending, deepest and surface point): tension within 5 %
-  for a/t <= 0.6 and 8 % at a/t = 0.8 (the equation is 7 % above at a/c = 0.2, a/t = 0.8), bending within 0.07.
-- `test_option_1_fad_of_bs_7910_2019`: mu, N, the branch above L_r = 1 and its continuity, the cut-off, as quoted in [7].
-- `test_reference_stress_of_bs_7910_annex_p`: the surface flaw for W >= 2 (c + t) and below, the through-thickness flaw
-  (equations A.1, A.2 of [8]).
-- `test_saq_handbook_example_reference_stress_and_k`: the worked example of [10] (plate t = 40, W = 500 mm, surface crack
-  a = 9, 2c = 36 mm, primary membrane 100 MPa, R_p0.2 = 280 MPa): zeta = 0.0698 (= alpha), L_r = 0.384 reproduced; K at
-  the deepest / surface point 15.07 / 12.41 MPa sqrt(m) of the handbook's own tables within 3.4 % / 0.8 % (Newman-Raju);
-  the example assesses on the R6 Rev. 3 line (0.978 at L_r = 0.384), the Option 1 line gives 0.964.
-- `test_paris_esdep_worked_example`: the edge crack of [9] (2 -> 10 mm, 100 MPa, C = 2e-13 N mm, m = 3, Y = 1.12:
-  500 000 cycles) within 1 % (Tada's Y is 1.122 ... 1.125 instead of 1.12).
-- `test_every_geometry_assesses_and_grows`: every entry of the registry gives a FAD point, a critical size and a growth
-  history ending at the limit, the FAD line or the validity range; two-point solutions grow in a and c.
-- `test_corner_crack_against_the_finite_elements_of_nasa_tm_89070`: [14] eq. 37-52 against the FE table of [18] (c/b =
-  0.04, a/c 0.2 ... 2, a/t 0.2, 0.5): tension -3 ... +11 % (the equation above at the deepest point of a/c 0.2 ... 0.4,
-  a/t = 0.5), bending -0.05 ... +0.11 of the normalized factor.
-- `test_embedded_crack_tables_of_ssm_2018_18_against_newman_raju`: the tables K4, K5 of [13] (centred, membrane) within
-  1 % of the embedded crack equation of [14] (eq. 3-11) for a/c 0.125 ... 1, 2a/t 0.1 ... 0.5.
-- `test_edge_crack_reference_stress_free_to_bend`: [13] L4 = the plastic hinge of the ligament under eccentric tension
-  (482.84 MPa at a/t = 0.5, sigma_m = 100), 1.28 x the restrained value at a/t = 0.2.
-- `test_cylinder_tables_of_ssm_2018_18`: printed cells of [13] reproduced exactly (K7 Ri/t = 10, l/a = 5, a/t = 0.5:
-  1.058; Ri/t = 4, l/a = 2, a/t = 0.2: 0.643; K13-1 Ri/t = 5, l/t = 10: 2.396, 0.987; K21-1 Ri/t = 10, lm/Rm = 0.4:
-  1.583, 0.649); the start on the outside swaps the tips and the sign of the bending.
-- `test_axial_through_crack_bulging_against_folias`: the mean tip factor of K13, K14 within -4.1 ... +3.5 % of the
-  Folias factor sqrt(1 + 1.255 l^2 - 0.0135 l^4), l = c / sqrt(Rm t) (Erdogan and Kibler; Ri/t 5 ... 100, l 0.4 ... 2.1).
-- `test_circumferential_outside_crack_against_raju_newman`: K18, K19 of [13] within -1 ... +7 % of the FE table 1 of
-  [16] (R/t = 10, a/c 0.6 ... 1, a/t 0.2, 0.5).
-- `test_bar_cracks`: table 3 of [16] reproduced (a/c = 0.8, a/D = 0.2: 1.131, 1.200 in tension, 0.830, 1.028 in
-  bending); the circumferential crack (Tada) within 3 % in tension and 4 % in bending of [13] K26 (a/R 0.1 ... 0.8); the
-  net section of a shallow crack: sigma_m and 16 / (3 pi) of the elastic bending.
-- `test_through_cracks_at_a_hole_against_bowie`: the fit [17] 0 ... -3.6 % below the boundary collocation values of
-  [19] table I (two cracks, a/R 1.02 ... 4); one crack: 3.39 for a short and 0.707 for a long crack.
-- `test_weld_toe_mk`: M_k >= 1, 2.01 at the deepest point for a/B = 0.01, a/2c = 0.05, L/B = 2 (the 2D solution of
-  [20] gives 2.56 there), 1 for a deep crack, the product with the plate solution. (Only these properties: no published
-  table of the 3D fits was found.)
+`modules/feab-fracture/tests/test_crack_assessment.py`.
+
+Stress intensity:
+
+| Case | Reference | Deviation at most |
+|---|---|---|
+| Newman-Raju, a/c = a/t = 0.2 | hand: F/sqrt(Q) = 1.1222; long shallow crack 1.122; shallow semicircle 0.66 at the deepest point, 1.1 x that at the surface | 0.02 %; 1 % |
+| Newman-Raju, a/c 0.2 ... 2, a/t 0.2 ... 0.8, c/b = 0.2 | finite element table of [6] | tension 5 % for a/t <= 0.6, 8 % at 0.8 (7 % above at a/c = 0.2); bending 0.07 |
+| Worked example of [10] (below) | 15.07 / 12.41 MPa sqrt(m), deepest / surface point | 3.4 % / 0.8 % |
+| Edge crack | Tada F(0.5) = 2.83; limit 1.122 of both factors | 0.2 %; 0.1 % |
+| Corner crack [14], c/b = 0.04, a/c 0.2 ... 2, a/t 0.2, 0.5 | finite element table of [18] | tension -3 ... +11 % (above at the deepest point for a/c 0.2 ... 0.4, a/t = 0.5); bending -0.05 ... +0.11 |
+| Embedded crack, tables K4, K5 of [13], centred, membrane | equation of [14] eq. 3-11, a/c 0.125 ... 1, 2a/t 0.1 ... 0.5 | 1 % |
+| Cylinder tables of [13] | printed cells: K7 (Ri/t = 10, l/a = 5, a/t = 0.5) 1.058; (4, 2, 0.2) 0.643; K13-1 (Ri/t = 5, l/t = 10) 2.396, 0.987; K21-1 (Ri/t = 10, lm/Rm = 0.4) 1.583, 0.649 | exact |
+| Axial through crack, K13, K14, mean of the tips | Folias factor sqrt(1 + 1.255 l^2 - 0.0135 l^4), l = c / sqrt(Rm t) (Erdogan and Kibler), Ri/t 5 ... 100, l 0.4 ... 2.1 | -4.1 ... +3.5 % |
+| Circumferential outside crack, K18, K19 | finite element table 1 of [16], R/t = 10, a/c 0.6 ... 1, a/t 0.2, 0.5 | -1 ... +7 % |
+| Bar, surface crack, a/c = 0.8, a/D = 0.2 | table 3 of [16]: tension 1.131, 1.200, bending 0.830, 1.028 | exact |
+| Bar, circumferential crack (Tada), a/R 0.1 ... 0.8 | [13] K26 | tension 3 %, bending 4 % |
+| Two cracks at a hole, a/R 1.02 ... 4, fit [17] | boundary collocation of [19] table I | 0 ... -3.6 % |
+| One crack at a hole | 3.39 short, 0.707 long | 1 % |
+| Weld toe, a/B = 0.01, a/2c = 0.05, L/B = 2 | M_k 2.01 at the deepest point (the 2D solution of [20]: 2.56) | 0.02 |
+
+- An outside `start` of a cylinder swaps the tips and the sign of the bending.
+- Weld toe: also M_k >= 1, 1 for a deep crack, and the product with the plate solution. Only these properties are tested: no
+  published table of the 3D fits was found.
+
+FAD, reference stress and growth:
+
+| Case | Reference | Deviation at most |
+|---|---|---|
+| Option 1 line | mu, N, the branch above L_r = 1, its continuity and the cut-off as quoted in [7]; f(1) = 0.5586 for mu = 0.6 | exact |
+| Annex P: surface flaw, W above and below 2 (c + t); through flaw | equations A.1, A.2 of [8] | exact |
+| Edge crack, free to bend | plastic hinge: 482.84 MPa at a/t = 0.5, sigma_m = 100; 1.28 x the restrained value at a/t = 0.2 | exact |
+| Bar, shallow surface crack | plastic round section: sigma_m, and 3 pi / 16 of the elastic sigma_b | 0.1 % |
+| Load factor | the scaled point lies on the FAD line | exact |
+| Worked example of [10] | zeta = 0.0698 (= alpha), L_r = 0.384 | exact to the printed digits |
+| Paris, through crack | integral of da / (C (dS sqrt(pi a))^m) | 1e-6 |
+| Growth stopped by the FAD | ends at the critical size | 0.2 % |
+| Edge crack of [9], 2 -> 10 mm, 100 MPa, C = 2e-13 (N, mm), m = 3, Y = 1.12 | 500 000 cycles | 1 % (Tada's Y is 1.122 ... 1.125) |
+| Growth at the surface point only | step integration of both points | 5 % |
+| Command on a cantilever plate | membrane 100 MPa, bending 150 MPa of the section from the FE path | 2 % |
+
+- Worked example of [10]: plate t = 40, W = 500 mm, surface crack a = 9, 2c = 36 mm. Primary membrane 100 MPa, R_p0.2 = 280 MPa.
+  Its K comes from the tables of the handbook. It assesses on the R6 Rev. 3 line (0.978 at L_r = 0.384); the Option 1 line gives
+  0.964.
+- Every solution gives a FAD point, a critical size and a growth history that ends at the limit, the FAD line or the validity
+  range. Two-point solutions grow in a and c.
 
 ## Sources
 1. J. C. Newman, I. S. Raju: An empirical stress-intensity factor equation for the surface crack. Eng. Fract. Mech. 15
