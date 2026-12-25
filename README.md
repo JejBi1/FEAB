@@ -131,7 +131,7 @@ python -I -m feab commands
 python -I -m feab features
 ```
 
-You can also pack a project with its CAD files into one ZIP archive (`feab pack`), solve it on a remote machine or cluster (`examples/remote/`), and load the `.feabres.zip` results file back into the desktop window.
+You can also pack a project with its CAD files into one ZIP archive (`feab pack`), solve it on a remote machine or cluster (`examples/remote/`), and load the results file (`.feabres`) back into the desktop window.
 
 ### Desktop Window
 
@@ -140,6 +140,7 @@ Run `python -I -m feab ui` (requires the `ui` extra). Every UI action calls the 
 - **Start page and schematic:** Open recent files, launch solved gallery examples, or manage geometry, meshes, and linked analyses on the Analysis Schematic.
 - **Model tree and inspector:** Add and edit materials (library of 314 entries: 80 international ones and 157 Czech steel grades in their heat treatment states), coordinate systems, face/edge/point selections, meshes, supports, loads, connections, and probes.
 - **3D viewer and results:** Inspect deformed shapes, principal stresses, coordinate-system components, section planes, 12-band adjustable legends, value filters, side-by-side comparisons, time or load-path animations, and curve plots.
+- **Names and tooltips:** Forms, tables, and results show plain names, symbols, and units in the language of the window. A tooltip explains each field and gives its name in the commands and in the project file.
 - **Calculators and editors:** Use visual editors for 3D frames (including curved members and EN section sketches) and composite layups, or open the calculator window (`Tools > Calculators`).
 - **Reports and export:** Generate self-contained HTML, PDF, or Word (`DOCX`) calculation reports, and export PNG, animated GIF, CSV, or ParaView `VTU` files.
 - **Language:** Switch between English and Czech (`--lang cs`, `FEAB_LANG`, or `View > Language`).

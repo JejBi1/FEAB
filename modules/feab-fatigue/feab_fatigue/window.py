@@ -15,6 +15,7 @@ RESULTS = _data("window_results.json")
 
 # names of the settings and fields and of the values of the combo boxes: (English, Czech), keys as in feab.ui.field_labels
 NAMES: dict[str, tuple[str, str]] = {
+    "load_case": ("Load case", "Zatěžovací stav"),
     "settings.blocks": ("Required repetitions", "Požadovaný počet opakování"),
     "settings.closed_blocks": ("Repeated block", "Opakovaný blok"),
     "settings.equivalent": ("Equivalent stress", "Ekvivalentní napětí"),

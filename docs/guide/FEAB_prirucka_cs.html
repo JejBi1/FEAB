@@ -688,7 +688,7 @@ python -I -m feab run projekt.feabpack.zip --save-results   # na serveru: vznikn
 <p>Práva správce nejsou potřeba. Ve složce FEAB (rozbalený balíček ZIP):</p>
 <pre><code>bash installer/install_linux.sh            # .venv, spouštěče, kontrola Gmshe a CalculiXu
 ./feab-cli version</code></pre>
-<p>Podrobně: <a href="#instalace-na-linuxu">1. Instalace</a>. Skript potřebuje Python 3.11 nebo novější (<code>python3 --version</code>; na MetaCentru <code>module add python/3.11...</code>, nebo Miniforge v domovské složce). CalculiX je potřeba jen pro to, co počítá CalculiX (nelineární statika, hex20, skořepiny s <code>solver</code> = <code>calculix</code>): <code>conda install -c conda-forge calculix</code>, balík <code>calculix-ccx</code> (Ubuntu, Debian), nebo cesta v proměnné <code>FEAB_CCX</code>.</p>
+<p>Podrobně: <a href="#instalace-na-linuxu-ze-zipu">1. Instalace</a>. Skript potřebuje Python 3.11 nebo novější (<code>python3 --version</code>; na MetaCentru <code>module add python/3.11...</code>, nebo Miniforge v domovské složce). CalculiX je potřeba jen pro to, co počítá CalculiX (nelineární statika, hex20, skořepiny s <code>solver</code> = <code>calculix</code>): <code>conda install -c conda-forge calculix</code>, balík <code>calculix-ccx</code> (Ubuntu, Debian), nebo cesta v proměnné <code>FEAB_CCX</code>.</p>
 <p>Počet vláken: FEAB bere jádra, která úloha dostala (maska afinity procesu), ne všechna jádra uzlu. Proměnné <code>NUMBA_NUM_THREADS</code> a <code>OMP_NUM_THREADS</code> mají přednost.</p>
 <h2 id="ch7-cluster-s-frontou-úloh">Cluster s frontou úloh</h2>
 <p>Skripty pro frontu jsou v <code>examples/remote/</code>:</p>

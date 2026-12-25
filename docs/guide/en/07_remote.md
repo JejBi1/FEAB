@@ -63,7 +63,7 @@ bash installer/install_linux.sh            # .venv, launchers, check of Gmsh and
 ./feab-cli version
 ```
 
-Details: [1. Install](01_install.md#install-on-linux). The script needs Python 3.11 or newer (`python3 --version`; on MetaCentrum `module add python/3.11...`, or Miniforge in
+Details: [1. Install](01_install.md#installation-on-linux-from-the-zip). The script needs Python 3.11 or newer (`python3 --version`; on MetaCentrum `module add python/3.11...`, or Miniforge in
 the home folder). CalculiX is needed only for what CalculiX solves (nonlinear statics, hex20, shells with `solver` =
 `calculix`): `conda install -c conda-forge calculix`, the package `calculix-ccx` (Ubuntu, Debian), or the path in the
 variable `FEAB_CCX`.

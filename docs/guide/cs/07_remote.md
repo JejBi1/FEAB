@@ -59,7 +59,7 @@ bash installer/install_linux.sh            # .venv, spouštěče, kontrola Gmshe
 ./feab-cli version
 ```
 
-Podrobně: [1. Instalace](01_install.md#instalace-na-linuxu). Skript potřebuje Python 3.11 nebo novější (`python3 --version`; na MetaCentru `module add python/3.11...`, nebo
+Podrobně: [1. Instalace](01_install.md#instalace-na-linuxu-ze-zipu). Skript potřebuje Python 3.11 nebo novější (`python3 --version`; na MetaCentru `module add python/3.11...`, nebo
 Miniforge v domovské složce). CalculiX je potřeba jen pro to, co počítá CalculiX (nelineární statika, hex20, skořepiny
 s `solver` = `calculix`): `conda install -c conda-forge calculix`, balík `calculix-ccx` (Ubuntu, Debian), nebo cesta
 v proměnné `FEAB_CCX`.

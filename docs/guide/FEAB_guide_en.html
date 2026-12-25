@@ -688,7 +688,7 @@ python -I -m feab run project.feabpack.zip --save-results   # on the server: wri
 <p>No administrator rights are needed. In the FEAB folder (the unpacked package ZIP):</p>
 <pre><code>bash installer/install_linux.sh            # .venv, launchers, check of Gmsh and CalculiX
 ./feab-cli version</code></pre>
-<p>Details: <a href="#install-on-linux">1. Install</a>. The script needs Python 3.11 or newer (<code>python3 --version</code>; on MetaCentrum <code>module add python/3.11...</code>, or Miniforge in the home folder). CalculiX is needed only for what CalculiX solves (nonlinear statics, hex20, shells with <code>solver</code> = <code>calculix</code>): <code>conda install -c conda-forge calculix</code>, the package <code>calculix-ccx</code> (Ubuntu, Debian), or the path in the variable <code>FEAB_CCX</code>.</p>
+<p>Details: <a href="#installation-on-linux-from-the-zip">1. Install</a>. The script needs Python 3.11 or newer (<code>python3 --version</code>; on MetaCentrum <code>module add python/3.11...</code>, or Miniforge in the home folder). CalculiX is needed only for what CalculiX solves (nonlinear statics, hex20, shells with <code>solver</code> = <code>calculix</code>): <code>conda install -c conda-forge calculix</code>, the package <code>calculix-ccx</code> (Ubuntu, Debian), or the path in the variable <code>FEAB_CCX</code>.</p>
 <p>Threads: FEAB takes the cores the job was given (the affinity mask of the process), not all cores of the node. The variables <code>NUMBA_NUM_THREADS</code> and <code>OMP_NUM_THREADS</code> take precedence.</p>
 <h2 id="ch7-a-cluster-with-a-job-queue">A cluster with a job queue</h2>
 <p>Queue scripts are in <code>examples/remote/</code>:</p>

@@ -243,8 +243,8 @@ class CalcResultView(QWidget):
             bar.setValue(int(min(max(u or 0.0, 0.0), 1.0) * 100))
             bar.setFormat(f"{100 * u:.0f} %" if u is not None else "-")
             bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            if color is not None:
-                bar.setStyleSheet(f"QProgressBar::chunk {{ background: {color.name()}; }}")
+            chunk = f"QProgressBar::chunk {{ background: {color.name()}; }}" if color is not None else ""
+            bar.setStyleSheet(f"QProgressBar {{ border: none; background: transparent; }} {chunk}")    # no groove through the text
             self.tbl_checks.setCellWidget(r, 1, bar)
             for col, key in ((2, "demand"), (3, "limit"), (4, "unit"), (5, "note")):
                 value = unit_shown(c.get(key)) if key == "unit" else phrase(str(c.get(key) or "")) if key == "note" else fmt(c.get(key))
