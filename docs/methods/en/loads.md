@@ -1,59 +1,102 @@
 # Supports and loads
 
-The supports and loads beyond a plain fixed face, a prescribed displacement in global axes, a force and a pressure:
-remote loads and supports, supports in local axes, surface springs, point and surface masses, field loads, forces and supports on curves and points. Code: `feab_plugins/remote.py`, `feab/discrete/context.py`
-(`Context.fix_local`, `Context.rigid_face`), `feab/kernel/constraints.py`, `feab/kernel/integrate.py`, `feab/kernel/blocks.py`, `feab_plugins/masses.py`, `feab_plugins/loads.py`, `feab_plugins/structural.py`.
+Supports, loads and added masses of solid models, beyond a fixed face and a displacement in global axes. Shells, frames, 2D
+sections and heat analyses have loads and supports of their own and refuse these.
 
-The constraint equations of these features are eliminated like those of the FE bolt (`kernel.md#rigid_body_elimination`),
-so they work in every structural analysis with the capability "constraints": static, modal, buckling, model_check, the
-response analyses and the two time integrations. The Nastran export refuses them for now (no RBE2 / RBE3 cards yet).
+| Entry | Use it for | Kind | Analyses |
+|---|---|---|---|
+| [remote_force](#remote_force) | a force and a moment at a point outside the part | load | all; `rigid`: group C |
+| [remote_support](#remote_support) | a rigid clamp, a ball joint, a given motion of a point | support | C |
+| [cylindrical_support](#cylindrical_support) | a pin, a hole, a bearing seat | support | C |
+| [elastic_support](#elastic_support) | springs to the ground: a foundation, a pad | support | B |
+| [compression_only_support](#compression_only_support) | a base that pushes and does not pull | support | N |
+| [point_mass](#point_mass) | a unit modelled as a mass and an inertia | connection | B |
+| [surface_mass](#surface_mass) | paint, blankets, harness: mass without stiffness | connection | B |
+| [rotation](#rotation) | centrifugal force, angular acceleration | load | all except `topology` |
+| [hydrostatic_pressure](#hydrostatic_pressure) | the pressure of a liquid at rest | load | all |
+| [pressure](#pressure) | a uniform or linearly varying pressure | load | all |
+| [bearing_load](#bearing_load) | the radial force of a pin or a shaft | load | all |
+| [force](#force) | a total force on faces, curves or points | load | all |
+| [cyclic_symmetry](#cyclic_symmetry) | one sector of a body that repeats about an axis | support | C |
+
+Groups of analyses:
+- all: every structural analysis of solids that has load cases;
+- C (constraint equations between nodes): `static`, `modal`, `buckling`, `model_check`, `harmonic`, `random_vibration`,
+  `response_spectrum`, `transient`, `explicit_dynamics`, `nonlinear_static`, `nonlinear_dynamic`. `topology` and `arc_length`
+  refuse them;
+- B (stiffness and mass outside the mesh): group C without `nonlinear_static` and `nonlinear_dynamic`, because the CalculiX
+  deck does not hold them;
+- N (contact): `nonlinear_static` and `nonlinear_dynamic`.
+
+On a [hex20](kernel.md#hex20) mesh CalculiX solves `static` and `modal` too: they take neither constraint equations nor
+elastic supports. No analysis takes a compression-only support or a mass on this mesh.
+
+Exports and comparisons:
+- `export_calculix` writes the constraint equations and refuses springs and masses. `cross_check` refuses both.
+- The Nastran export writes the equations as `MPC`, springs and masses by their eigenmodes as `CELAS2` / `CONM2` with `MPC`.
+  It refuses contacts, a given non-zero value of a rigid face or of a support in local axes, and a temperature change in a
+  model with constraint equations.
+
+A load curve (`curve`, for the time integrations) belongs to `force`, `pressure`, `remote_force` and `acceleration`.
+
+How the program eliminates the equations: [rigid_body_elimination](kernel.md#rigid_body_elimination). Integration of the nodal
+forces: [load_integration](kernel.md#load_integration). Code: `feab_plugins/` (`remote.py`, `masses.py`, `loads.py`,
+`structural.py`, `contact.py`, `cyclic.py`).
 
 ## remote_force
 
 ### Purpose
-A force F and a moment M acting at a reference point outside the part (a lever, a shaft end, a mounted unit), carried to
-the selected faces. Two behaviours: `deformable` (the faces keep their own stiffness, like Nastran RBE3 or the distributing
-coupling of Abaqus) and `rigid` (the faces move as a rigid body with the point, like RBE2 or the kinematic coupling).
+A force `F` and a moment `M` at a reference point `point` outside the part (a lever, a shaft end, a mounted unit), carried to the
+selected faces. An empty `point` is the area centroid of the faces.
+
+| `behavior` | The faces | Use it for | Known as |
+|---|---|---|---|
+| `deformable` (default) | keep their stiffness | a flexible flange | RBE3 [1], distributing coupling [2] |
+| `rigid` | move as a rigid body with the point | a stiff mounted part | RBE2 [1], kinematic coupling [2] |
+
+The components are global or in the axes of `csys`. A cylindrical system gives its radial, tangential and axial directions at the
+point.
 
 ### Method
-Area A, centroid c and the polar tensor J = int (|r|^2 I - r r^T) dA, r = x - c, of the faces (`integrate.area_properties`).
-The moment about the centroid is M_c = M + (p - c) x F. The traction
+Deformable: a traction on the faces with the resultant F and the moment M about the point p.
 
-t(x) = F / A + a x (x - c),   a = J^-1 M_c
+```
+t(x) = F / A + a x (x - c)      a = J^-1 M_c      M_c = M + (p - c) x F
+J = int (|r|^2 I - r r^T) dA    r = x - c
+A, c = area and centroid of the faces
+```
 
-has the resultant F (the linear part integrates to zero about the centroid) and the moment M about p. Its consistent nodal
-forces come from the tri6 face quadrature (`integrate.remote_load`), the same as a pressure.
+The linear part has no resultant. The nodal forces are integrated as those of a pressure.
 
-Rigid: every node of the faces follows u = u_ref + theta x (x - p) of a pair of extra nodes at p (`Context.rigid_face`,
-`Builder.rigid_body`); the load is the same nodal force vector, which the rigid faces carry to the reference point.
-
-Components in global axes, or in the axes of a coordinate system `csys` (a cylindrical one: its radial, tangential and axial
-directions at the reference point). The load follows a load curve in the time integrations.
+Rigid: extra nodes at p have the motion u_ref, theta. Every node of the faces follows u = u_ref + theta x (x - p).
+The nodal forces are the same; the rigid faces carry them to the point.
 
 ### Why this option
-- The area-weighted distributing traction is the one closed form whose resultant and moment are exact for any face set and
-  any mesh; weighting by the nodal shares (RBE3 with unit weights) would depend on the mesh.
-- A rigid remote load stiffens the faces. That is the right model for a stiff mounted part and a wrong one for a flexible
-  flange, so the user picks it.
-- The point load (`node_load`) of a solid would be a singularity; the remote load avoids it.
+- The traction weighted by the area is exact for any faces and any mesh. Weights by nodes (RBE3 with unit weights) would depend
+  on the mesh.
+- A point load on a node of a solid is a singularity.
 
 ### Internal procedure
-- The reference point is given or the area centroid of the faces.
-- A rigid face is one pair of extra nodes per (selection, point); the same pair serves every load case of the analysis, so
-  the rigid faces stiffen all cases.
-- A component of a face node that a support holds already stays held (the rigid face touches the support); the warning of
-  the setup check names the nodes.
+- **A rigid remote load stiffens the faces in every load case of the analysis**, not only in its own.
+- A selection that is already rigid (`remote_support`, a rigid `point_mass`) stays one rigid body and takes the load.
+- A component of a face node that a support holds stays held: the rigid face touches the support. The setup check names the
+  nodes.
 
 ### Checks
 - Neither a force nor a moment: `SchemaError`.
 - A moment on faces that lie on a line (J singular, condition > 1e12): `DiscretizationError`.
-- Two rigid features on the same nodes: `ConstraintError` names the node and the first owner.
+- Two rigid selections that share nodes: an error names the node and the feature that already holds it.
 
 ### Validation
-- `tests/test_remote.py::test_distributing_load_has_the_force_and_moment_of_the_point`: resultant to 1e-12, moment to 1e-10.
-- `test_remote_force_at_the_centroid_equals_a_force`: identical to the `force` load.
-- `test_remote_moment_bends_a_cantilever_like_a_beam`: tip deflection M L^2 / (2 E I) to 3 %.
-- `test_rigid_remote_force_keeps_the_face_rigid`: the face nodes follow one rigid motion.
+`tests/test_remote.py`:
+
+| Case | Limit |
+|---|---|
+| Resultant; moment about the point | 1e-12; 1e-10 |
+| Force at the centroid against the load `force` | identical |
+| Moment on a cantilever: tip deflection M L^2 / (2 E I) | 3 % |
+
+A rigid load keeps the face nodes in one rigid motion.
 
 ### Sources
 1. MSC Nastran Quick Reference Guide, RBE2 and RBE3. (not verified)
@@ -62,30 +105,36 @@ directions at the reference point). The load follows a load curve in the time in
 ## remote_support
 
 ### Purpose
-A support at a reference point that holds the selected faces as one rigid body: a rigid clamp (all six components 0), a
-ball joint (rotations free), a remote displacement or rotation (a given value), or any mix.
+Holds the selected faces as one rigid body at a reference point (`point`, empty = the area centroid of the faces).
+
+| Support | Components |
+|---|---|
+| Ball joint (default) | `ux` `uy` `uz` = 0, rotations empty |
+| Rigid clamp | all six = 0 |
+| Remote displacement or rotation | the given value |
+
+`ux` `uy` `uz` in mm, `rx` `ry` `rz` in rad, global axes. An empty component is free. The load `remote_displacement` changes the
+value from case to case ([nonlinear_static](analyses_nonlinear.md#nonlinear_static)).
 
 ### Method
-The faces are made rigid about p (as `remote_force` rigid). The given components of the pair of extra nodes (ux uy uz in mm,
-rx ry rz in rad, global axes) are held at their values (`Builder.hold`). A held extra DOF is no unknown: every dependent DOF
-that names it as a master takes coefficient x value into its offset (`extra_fixed`, `extra_g` of `Constraints`).
+The faces are rigid about the point as in [remote_force](#remote_force). The held components are no unknowns: every node DOF that
+depends on one takes coefficient x value as a constant.
 
 ### Why this option
-- Held extra DOFs keep the system symmetric positive definite; Lagrange multipliers would not.
-- The reaction of the support = the sum of the internal forces of the tied face DOFs, so the equilibrium check covers it.
+- Held DOFs keep the system symmetric positive definite; Lagrange multipliers would not.
+- The reaction = the sum of the internal forces of the tied face DOFs, so the equilibrium check covers it.
 
 ### Internal procedure
-- The reaction set of the support is the face DOFs that its rigid body made dependent (`Context.reaction_dofs`).
-- A model held only by remote supports is accepted as supported. Eigen analyses and perturbations take the homogeneous
-  constraints: the held components at 0 and no offsets (`Constraints.homogeneous`).
+- A model held only by remote supports counts as supported.
+- Eigen analyses and perturbations hold the given components at 0.
 
 ### Checks
 - No component given: `SchemaError`.
+- Another rigid body on nodes of the faces: an error, as in [remote_force](#remote_force).
 
 ### Validation
-- `tests/test_remote.py::test_remote_support_clamping_everything_equals_a_fixed_face`.
-- `test_remote_displacement_moves_the_face_and_the_reaction_balances`.
-- `test_a_free_body_on_a_remote_support_only_is_accepted_and_modal_sees_the_holds`.
+`tests/test_remote.py`: all six components held equal a fixed face; a given displacement moves the face and the reaction
+balances; a body held only by a remote support is solved in `static` and `modal`.
 
 ### Sources
 1. MSC Nastran Quick Reference Guide, RBE2, SPC on the independent grid. (not verified)
@@ -93,40 +142,47 @@ that names it as a master takes coefficient x value into its offset (`extra_fixe
 ## cylindrical_support
 
 ### Purpose
-A pin, a hole or a bearing seat held in the radial, tangential and / or axial direction of its axis: radial only = the
-faces may turn about the axis and slide along it; + tangential = no turning; + axial = held in every direction.
+Holds a pin, a hole or a bearing seat in the directions of its axis:
+- `radial` (default on): the faces may turn about the axis and slide along it;
+- `tangential` (off): no turning;
+- `axial` (off): no sliding.
 
 ### Method
-The axis is a cylindrical coordinate system `csys`, or it is fitted to the faces (`csys.fit_cylinder`): the axis = the
-eigenvector of sum n n^T of the node normals with the smallest eigenvalue (the direction normal to all normals), the centre
-= the least-squares circle (Kasa) of the nodes projected on the plane normal to the axis. At every node the held local
-directions Q (rows) give the condition Q u = 0 (`Context.fix_local`).
+The axis is a cylindrical coordinate system `csys`, or it is fitted to the faces:
+- direction = the eigenvector of sum n n^T of the node normals n with the smallest eigenvalue (normal to all normals);
+- centre = the least-squares circle (Kasa [1]) of the nodes projected on the plane normal to the axis.
+
+At every node the held local directions, the rows of Q, give the condition Q u = v (here v = 0). It is solved for the
+components S and eliminated:
+
+```
+u_S = Q_S^-1 (v - Q_h g_h - Q_I u_I)
+S = the dependent components: the free ones with the largest |det Q_S|
+h = components that another support holds at g_h      I = the rest
+```
 
 ### Why this option
-- A direction along a global axis is a plain support (no equation).
-- Otherwise each node gets equations among its own three DOFs: u_S = Q_S^-1 (v - Q_h g_h - Q_I u_I), S = the dependent
-  components chosen as the best pivots (largest |det Q_S|) among the free ones, h = components that another support holds,
-  I = the rest. The system stays positive definite and needs no penalty.
+- Elimination keeps the system positive definite and needs no penalty.
 
 ### Internal procedure
-- All three directions held: a plain support with u = Q^T v in global axes.
-- A node tied by another feature, or whose free components cannot carry the condition (|det| < 1e-6), is skipped; the
-  setup warning names how many.
-- The same mechanism gives `displacement` with a coordinate system `csys` (rectangular: its axes; cylindrical: ux = radial,
-  uy = tangential, uz = axial at every node) and inclined rollers.
+- A held direction along a global axis, or all three directions held (u = Q^T v), is a plain support without equations.
+- A node that another feature ties, or whose free components cannot carry the condition (|det| < 1e-6), is left out. The setup
+  check gives the number of these nodes.
+- `displacement` with a `csys` works in the same way, also for inclined rollers. A rectangular system gives its axes, a
+  cylindrical one ux = radial, uy = tangential, uz = axial at every node.
 
 ### Checks
 - No direction held: `SchemaError`.
-- Faces that are not a cylinder (RMS of |distance - R| / R above 2 %) or whose normals do not turn about an axis:
-  `DiscretizationError` (give a cylindrical coordinate system instead).
+- Faces that are not a cylinder (RMS of |distance - R| / R above 2 %), or whose normals do not turn about an axis:
+  `DiscretizationError`. Give a cylindrical coordinate system then.
 - A node on the axis (no radial direction): `DiscretizationError`.
 
 ### Validation
-- `tests/test_remote.py::test_fitted_cylinder`: axis, centre and radius of a meshed tube.
-- `test_thick_tube_held_outside_under_inner_pressure_is_lame`: radial support of the outer face, inner pressure, the Lame
-  solution, for a fitted and a given axis.
-- `test_two_rotated_in_plane_components_equal_a_plain_support`, `test_an_inclined_roller_lets_the_face_slide_along_it`.
-- `test_cylindrical_support_on_a_flat_face_is_refused`.
+`tests/test_remote.py`:
+- the fitted axis, centre and radius of a meshed tube;
+- a thick tube held radially outside under inner pressure against the Lame solution, with a fitted and a given axis;
+- two rotated in-plane components equal a plain support; an inclined roller lets the face slide along it;
+- a flat face is refused.
 
 ### Sources
 1. I. Kasa: A circle fitting procedure and its error analysis. IEEE Trans. Instrumentation and Measurement 25 (1976) 8-14.
@@ -136,35 +192,40 @@ directions Q (rows) give the condition Q u = 0 (`Context.fix_local`).
 ## elastic_support
 
 ### Purpose
-Springs between faces and the ground: a foundation, a rubber pad, the stiffness of a neighbouring structure that is not
-modelled. Normal stiffness kn and tangential stiffness kt per area [N/mm^3]; the stiffness of a pad of modulus E and
-thickness t is E / t.
+Springs between faces and the ground: a foundation, a rubber pad, the stiffness of a neighbouring structure that is not in the
+model. Stiffness per area [N/mm^3]: `k_normal` = kn, `k_tangential` = kt (default 0 = the faces slide freely). A pad of modulus
+E and thickness t has the stiffness E / t.
 
 ### Method
-Per tri6 face K_e = int N^T S N dA, S = kn n n^T + kt (I - n n^T), n = the unit outward normal at each of the 6 points of
-the face rule (`integrate.face_spring`). The face matrices are stiffness blocks outside the mesh (`kernel.md#element_blocks`).
-The reaction of the support = - the sum of its spring forces K_e u.
+Per face, with the unit outward normal n at each of the 6 points of the face rule:
+
+```
+K_e = int N^T S N dA      S = kn n n^T + kt (I - n n^T)
+```
+
+The face matrices are stiffness blocks outside the mesh ([element_blocks](kernel.md#element_blocks)). The reaction = - the sum of
+the spring forces K_e u.
 
 ### Why this option
-- The consistent face matrix gives the exact total stiffness kn A and the right distribution on curved faces; lumped
-  node springs would depend on the mesh.
-- Winkler springs have no shear coupling between neighbouring points; a continuum foundation would need its own mesh.
+- The consistent face matrix gives the exact stiffness kn A, also on curved faces. Springs at the nodes would depend on the mesh.
+- Winkler springs [1] do not couple neighbouring points by shear; a continuum foundation would need its own mesh.
 
 ### Internal procedure
-- An elastic support counts as a support: an analysis held only by springs is solved (`DiscreteModel.supported`).
-- `model_check` leaves the springs out of the free-free check (they ground the model) and adds their reactions to the 1 g
-  check.
-- The CalculiX and Nastran exports refuse the springs for now.
+- An analysis held only by springs is solved.
+- `model_check` leaves the springs out of the free-free check and adds their reactions to the 1 g check.
 
 ### Checks
 - Both stiffnesses zero or one negative: `SchemaError`.
-- An analysis type without the constraint elimination (nonlinear_static, shells, 2D): `DiscretizationError`.
+- An analysis outside [group B](#supports-and-loads): an error.
 
 ### Validation
-- `tests/test_masses.py::test_face_spring_and_face_mass_integrate_the_area`: r^T K r = k A per direction.
-- `test_block_on_springs_under_pressure_settles_by_p_over_k`: settlement p / kn exact, reaction p A, equilibrium 1e-10.
-- `test_an_elastic_support_alone_is_a_support_and_bounces_at_sqrt_kA_over_m`: vertical and yaw frequency sqrt(k A / m)
-  of a stiff block on springs.
+`tests/test_masses.py`:
+
+| Case | Limit |
+|---|---|
+| r^T K r = k A per direction | 1e-12 |
+| Block under pressure: settlement p / kn, reaction p A | 1e-9, equilibrium 1e-10 |
+| Stiff block on springs alone: vertical and yaw frequency sqrt(k A / m) | 1e-4 |
 
 ### Sources
 1. E. Winkler: Die Lehre von der Elasticitaet und Festigkeit. Prag, 1867. (not verified)
@@ -173,46 +234,48 @@ The reaction of the support = - the sum of its spring forces K_e u.
 ## compression_only_support
 
 ### Purpose
-A support that pushes but does not pull: a part standing on a floor or a plate, a flange pressed onto a rigid base, a
-foundation that lets an edge lift off. Optional foundation modulus K [MPa/mm = N/mm^3] (a compression-only Winkler
-foundation), Coulomb friction mu and an initial gap.
+A support that pushes and does not pull: a part on a floor, a flange on a rigid base, a foundation from which an edge lifts off.
+The analysis starts with it as the only support. **Hold the part in the other directions** by rollers or friction.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `stiffness` | 0 = 10 x the smallest E per mm (almost rigid) | foundation modulus K [MPa/mm = N/mm^3] |
+| `mu` | 0 | Coulomb friction |
+| `gap` | 0 mm | initial gap |
 
 ### Method
-A contact pair (`connection contact`) whose master side is a rigid ground written by the CalculiX deck
-(`feab/backends/calculix/nonlinear.py`, `ground_elements`): on every supported tri6 face one C3D10 element whose face S1
-is a copy of the face (the copied nodes are shared by neighbouring faces) and whose apex lies one mean edge length outside
-the part; all ground nodes are held in every step. Normal behaviour: the linear penalty p = K x overclosure (K = the
-`stiffness`, 0 = 10 x the smallest E per mm, quasi-rigid), friction as in the contact pair, the gap as
-`*CLEARANCE VALUE = gap`. The reaction of the support = the force of the pair (*CONTACT PRINT CF, info["contacts"]); a
-pair without a printed force is open (force 0).
+A contact pair of [nonlinear_static](analyses_nonlinear.md#nonlinear_static) between the faces and a rigid ground, solved by
+CalculiX:
+- pressure p = K x overclosure (linear penalty), friction as in a contact pair, the gap as `*CLEARANCE`;
+- the reaction = the force of the pair (`*CONTACT PRINT`, CF). A pair without a printed force is open: force 0.
+
+The ground is one C3D10 element on every supported face. Its base is a copy of the face, its apex lies one mean edge length
+outside the part. All its nodes are held in every step.
 
 ### Why this option
-- The penalty contact of CalculiX is already verified in FEAB (pressure, friction, interference); a nonlinear spring
-  element (SPRINGA with a one-sided curve, GAPUNI) was tried: SPRINGA has no tangent at zero, GAPUNI gave twice the
-  displacement and an unbalanced reaction in CalculiX 2.23, so it is not used.
-- The ground elements need not be a mesh: their nodes are fixed, so they carry no strain; only the master surface counts.
-- The penalty K is exactly the modulus of a Winkler foundation that works in compression only.
+- K is exactly the modulus of a Winkler foundation [2] that works in compression only.
+- The penalty contact of CalculiX is verified in FEAB (pressure, friction, interference).
+- One-sided springs of CalculiX 2.23 are not used: SPRINGA has no tangent at zero, GAPUNI gave twice the displacement and an
+  unbalanced reaction.
+- The ground needs no regular mesh: its fixed nodes give no strain, only its contact face counts.
 
 ### Internal procedure
-- `discretize` adds a pair with `ground` = True and no master faces; `_add_contacts` writes only the slave faces.
-- The ground nodes are in the node set NG{i} (not NALL, so they are not printed); their `*BOUNDARY` follows the
-  `*BOUNDARY, OP=NEW` of every step, which would otherwise drop it.
-- The analysis runs with a compression-only support as its only support (no other fixed DOF needed); the part must be
-  held in the other directions (rollers, friction).
+- The results do not contain the ground nodes.
 
 ### Checks
-- Only the analysis type `nonlinear_static` (CalculiX): other types refuse the contact pairs (`DiscretizationError`).
-- A selection without mesh faces: `DiscretizationError`.
+- An analysis type without contacts: `DiscretizationError`.
+- A selection without mesh faces, or a hex20 mesh: `DiscretizationError`.
 
 ### Validation
-- `tests/test_nonlinear_static.py::test_compression_only_support_writes_a_fixed_ground_under_the_faces`: the ground
-  base lies on the face, the apex outside, positive C3D10 volume, mid-side nodes at the edge mid-points, held in every step.
-- `test_compression_only_support_carries_pressure`: a cube under p carries p A, the top settles by p h / E + p / K
-  (rel. 1e-4) with the default penalty and with K = 100 MPa/mm.
-- `test_compression_only_support_closes_its_gap_first`: gap 0.05 mm, pushed by 0.1 mm: p = (0.1 - gap) / (h / E + 1 / K)
-  to 1e-5.
-- `test_compression_only_support_lets_the_part_lift_off`: the cube hangs on its lifted top under its weight: the bottom
-  follows by 0.1 mm, the support force is 0, the top carries the weight.
+`tests/test_nonlinear_static.py`:
+
+| Case | Limit |
+|---|---|
+| Cube under p, K default and 100 MPa/mm: force p A, the top settles by p h / E + p / K | 1e-4 |
+| Gap 0.05 mm, pushed by 0.1 mm: p = (0.1 - gap) / (h / E + 1 / K) | 1e-5 |
+| Cube lifted by its top: the bottom follows by 0.1 mm, support force 0, the top carries the weight | 1e-4 mm, weight 1e-5 |
+
+The geometry of the ground in the deck is tested too.
 
 ### Sources
 1. CalculiX 2.23 User's Manual: *CONTACT PAIR, *SURFACE BEHAVIOR, *CLEARANCE. (not verified)
@@ -221,41 +284,51 @@ pair without a printed force is open (force 0).
 ## point_mass
 
 ### Purpose
-A unit modelled as its mass (electronics box, battery, reaction wheel, camera): mass m and inertia tensor J about its
-centre of gravity at a point, carried by its mounting faces. The Nastran equivalent is CONM2 on RBE2 or RBE3.
+A unit modelled as its mass (electronics box, battery, reaction wheel, camera), carried by its mounting faces.
+
+| Field | Meaning |
+|---|---|
+| `mass` | m [t]; 1 kg = 0.001 t |
+| `point` | centre of gravity; empty = the area centroid of the faces |
+| `inertia` | Ixx, Iyy, Izz, Ixy, Iyz, Ixz about the centre of gravity [t mm^2], global axes, default 0 |
+| `behavior` | `rigid` (default): a stiff unit bolted at many points, stiffens the faces (CONM2 on RBE2) |
+| | `deformable`: a unit on a flexible panel, the faces keep their stiffness (CONM2 on RBE3) |
 
 ### Method
-- Rigid (RBE2): the faces are rigid about the point (as `remote_force` rigid); the 6 x 6 mass [m I, 0; 0, J] sits on the
-  pair of extra nodes at the point (`constraints.rigid_mass`).
-- Deformable (RBE3): the point moves as u_p = D^T u, D (3 k x 6) = the nodal forces of the distributing coupling of a unit
-  force and moment at the point (`integrate.remote_operator`); the kinetic energy 1/2 u_p^T M_p u_p gives the block
-  D M_p D^T on the face DOFs. For a rigid motion of the faces D^T u is exactly (t, theta), so the mass properties are exact.
-- Inertia loads: a uniform acceleration a gives M_p (a, 0) (rigid: on the pair, `Space.inertia`; deformable: the block
-  times a, a nodal load); a rotation gives F = m a(p) and M = - omega x (J omega) - J alpha e, carried by the distributing
-  coupling.
+- Rigid: the faces are rigid about the point as in [remote_force](#remote_force). The 6 x 6 mass M_p = [m I, 0; 0, J] sits on the
+  extra nodes at the point.
+- Deformable: the point moves as u_p = D^T u. The columns of D are the nodal forces of the deformable remote load for a unit force
+  and moment. The kinetic energy 1/2 u_p^T M_p u_p gives the mass block D M_p D^T on the face DOFs. For a rigid motion of the
+  faces D^T u is exact, so the mass properties are exact.
+
+Inertia loads:
+- a uniform acceleration a: M_p (a, 0);
+- a [rotation](#rotation) omega, alpha about the axis e: F = m a(p) and M = - omega x (J omega) - J alpha e, carried as a
+  deformable remote load.
 
 ### Why this option
-- Rigid stiffens the mounting faces (a stiff unit bolted at many points); deformable leaves them their stiffness (a unit on
-  a flexible panel). Both are common in spacecraft models, so the user picks.
-- The RBE3 mass is a dense block over the face nodes; the size is limited to 6000 DOFs (about 2000 nodes).
+- Both models are common in spacecraft structures, so the user picks.
+- The deformable mass is a dense block over the face nodes, so it is limited to 6000 DOFs (about 2000 nodes).
 
 ### Internal procedure
-- The point = the given centre of gravity, or the area centroid of the faces.
-- `model_check` reports the mass properties with the point masses (R^T M R) and compares them with the sum of the element
-  integration and R^T M_b R of the blocks.
-- Lumped mass (explicit dynamics): the rigid block exactly; the RBE3 block by the HRZ rule per component (its rotary
-  inertia is lost there).
+- A rigid point mass on a selection that is already rigid (`remote_support`, a rigid `remote_force`) joins that body. Its mass
+  acts at its own point, off the reference point of the support.
+- `model_check` includes the point masses in the mass properties and in their check.
+- Lumped mass (`explicit_dynamics`): the rigid mass is exact. The deformable mass is lumped by the HRZ rule per component and
+  loses its rotary inertia.
 
 ### Checks
-- Mass <= 0, an inertia tensor that is not positive semi-definite: `SchemaError`.
-- Two rigid features on the same nodes: `ConstraintError`.
+- Mass <= 0, or an inertia tensor that is not positive semi-definite: `SchemaError`.
+- Two rigid selections that share nodes: an error.
 
 ### Validation
-- `tests/test_masses.py::test_point_mass_adds_to_the_bounce_and_its_inertia_to_the_yaw` (rigid and deformable): the bounce
-  frequency sqrt(k A / (m_body + m)) and the yaw frequency sqrt(k I_p / (J_body + J_z)) to 1e-4.
-- `test_gravity_on_a_point_mass_reaches_the_support` (both): reaction = weight to 1e-10.
-- `test_model_check_with_a_rigid_point_mass_and_springs`: mass and CG of the model check.
-- `test_lumped_mass_keeps_the_point_and_surface_masses`.
+`tests/test_masses.py`, rigid and deformable:
+
+| Case | Limit |
+|---|---|
+| Bounce sqrt(k A / (m_body + m)) and yaw sqrt(k I_p / (J_body + J_z)) of a body on springs | 1e-4 |
+| Gravity: reaction = weight | 1e-10 |
+| Mass and centre of gravity in `model_check`; lumped mass; a mass that joins a remote support at another point | |
 
 ### Sources
 1. MSC Nastran Quick Reference Guide, CONM2, RBE2, RBE3. (not verified)
@@ -264,26 +337,25 @@ centre of gravity at a point, carried by its mounting faces. The Nastran equival
 ## surface_mass
 
 ### Purpose
-Mass without stiffness spread over faces: paint, thermal blankets, harness, components smeared over a panel
-(non-structural mass, Nastran NSM).
+Mass without stiffness spread over faces: paint, thermal blankets, harness, components smeared over a panel (non-structural mass,
+Nastran NSM). Give either `per_area` [t/mm^2] (1 kg/m^2 = 1e-9 t/mm^2) or the total `mass` [t].
 
 ### Method
-Per tri6 face M_e = mu int N^T N dA (x I3) (`integrate.face_mass`), mu = the mass per area, or the total mass / the area
-of the faces. Consistent mass blocks on the face DOFs; a uniform acceleration or a rotation loads them with M_e a(x).
+Per face M_e = mu int N^T N dA in each direction, mu = the mass per area, or the total mass / the area of the faces. A uniform
+acceleration or a rotation loads the face with M_e a(x).
 
 ### Why this option
-- A consistent face mass keeps the mass distribution exact for the rigid motions and the first moments (CG).
-- Raising the density of the part would add the mass to the whole volume and move the CG.
+- A consistent face mass is exact for the rigid motions and the centre of gravity. A higher density of the part would move the
+  centre of gravity.
 
 ### Internal procedure
-- Lumped mass: HRZ per component (the diagonal of the block scaled to its translational mass).
+- Lumped mass (`explicit_dynamics`): HRZ per component, the diagonal scaled to the translational mass.
 
 ### Checks
-- Neither or both of the mass per area and the total mass; a mass <= 0: `SchemaError`.
+- Neither or both of `per_area` and `mass`, or a mass <= 0: `SchemaError`.
 
 ### Validation
-- `tests/test_masses.py::test_surface_mass_in_gravity_and_in_the_model_check`: the reaction under 1 g and the mass and CG
-  of the model check to 1e-10.
+- `tests/test_masses.py`: the reaction under 1 g, the mass and the centre of gravity in `model_check` to 1e-10.
 
 ### Sources
 1. MSC Nastran Quick Reference Guide, PSHELL NSM, NSM1. (not verified)
@@ -291,32 +363,48 @@ of the faces. Consistent mass blocks on the face DOFs; a uniform acceleration or
 ## rotation
 
 ### Purpose
-The load of a part turning about an axis: the centrifugal force and the inertia of an angular acceleration (rotors, disks,
-fans, wheels).
+The load of a part that turns about an axis (rotor, disk, fan, wheel): the centrifugal force and the inertia of an angular
+acceleration.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `speed` | | n [rpm] |
+| `axis_point`, `axis` | (0, 0, 0), z | c = a point of the axis, direction |
+| `angular_acceleration` | 0 | alpha [rad/s^2] |
+| `parts` | all | the parts that turn |
 
 ### Method
-The acceleration of the d'Alembert load at x: a(x) = omega^2 r_perp - alpha e x r, r = x - c, r_perp = r - (r . e) e,
-e = the unit axis, c = a point of the axis, omega = 2 pi n / 60. Nodal forces int N rho a(x) dV by the 64-point rule of the
-consistent mass (`integrate.body_force_field`; exact, the field is linear in x). Surface masses: M_b a(x_nodes); point
-masses: see `point_mass`.
+The load is rho a(x) with the acceleration (d'Alembert)
+
+```
+a(x) = omega^2 r_perp - alpha e x r
+r = x - c      r_perp = r - (r . e) e      omega = 2 pi n / 60      e = unit axis
+```
+
+The 64-point rule of the consistent mass integrates it exactly, because a(x) is linear in x. Surface masses give M_b a(x) at their
+nodes; for point masses see [point_mass](#point_mass).
 
 ### Why this option
-- Linear statics with the stiffness of the part at rest: no stress stiffening and no spin softening. For thin fast rotors
-  (blades) these change the frequencies and need a nonlinear (prestressed) analysis.
-- The 4-point rule of the stiffness integrates a linear field inexactly; the mass rule is exact.
+- The stiffness is that of the part at rest: no stress stiffening and no spin softening. **For thin fast rotors (blades) these
+  effects change the frequencies** and need a nonlinear (prestressed) analysis.
+- The 4-point rule of the stiffness integrates a linear field inexactly.
 
 ### Internal procedure
-- `parts` limits the turning parts; the masses outside the mesh are loaded only when all parts turn.
-- Bolt beam masses get no rotation load.
+- With `parts` given, point and surface masses get no rotation load.
+- The masses of bolt beams never get it.
 
 ### Checks
 - Zero speed and zero angular acceleration, or a zero axis: `SchemaError`.
+- `topology` refuses the load, because the design changes the mass.
 
 ### Validation
-- `tests/test_loads.py::test_rotation_resultant_is_m_omega2_r_cg_and_the_moment_is_minus_J_alpha`: resultant and moment to
-  1e-12.
-- `test_rotating_bar_reaction_and_tip_displacement`: reaction to 1e-12, tip displacement rho omega^2 L^3 / (3 E) to 1 %.
-- `test_rotation_loads_a_point_and_a_surface_mass`.
+`tests/test_loads.py`:
+
+| Case | Limit |
+|---|---|
+| Resultant m omega^2 r_cg, moment -J alpha | 1e-12 |
+| Rotating bar: reaction; tip displacement rho omega^2 L^3 / (3 E) | 1e-12; 1 % |
+| Load of a point mass and a surface mass | |
 
 ### Sources
 1. S. P. Timoshenko, J. N. Goodier: Theory of Elasticity, 3rd edition, 1970, rotating disks. (not verified)
@@ -324,25 +412,31 @@ masses: see `point_mass`.
 ## hydrostatic_pressure
 
 ### Purpose
-The pressure of a liquid at rest on wetted faces (tanks, dams, submerged parts).
+The pressure of a liquid at rest on wetted faces: tanks, dams, submerged parts.
 
 ### Method
-p(x) = p_s + rho_f |g| max(0, (x - x_s) . g / |g|), x_s = a point of the free surface, p_s = the pressure above it; nodal
-forces of the pressure field by the 6-point face rule (`integrate.pressure_field`), positive = into the body.
+```
+p(x) = p_s + rho_f |g| max(0, (x - x_s) . g / |g|)
+```
+
+- rho_f = `fluid_density` (water 1e-9 t/mm^3), x_s = `surface_point`, a point of the free surface;
+- p_s = `surface_pressure` (default 0), the pressure above the liquid; it acts on the dry part of the faces too;
+- g = `gravity`, default (0, 0, -9810) mm/s^2; its direction is "down".
+
+Positive p acts into the body. The 6-point face rule integrates it.
 
 ### Why this option
-- The pressure is linear in the depth, so the face rule is exact on flat faces that do not cross the free surface. A face
-  that crosses it carries the clipped field approximately (the error is in the faces at the surface only).
+- The rule is exact for the linear pressure on flat faces that do not cross the free surface. A face that crosses it carries the
+  clipped field approximately; the error stays in these faces.
 
 ### Internal procedure
-- The direction of gravity sets "down"; the default is -z.
+- The load is constant in time: it has no `curve`.
 
 ### Checks
 - Fluid density <= 0 or a zero gravity: `SchemaError`.
 
 ### Validation
-- `tests/test_loads.py::test_linear_and_hydrostatic_pressure_resultants`: the resultant on a half-filled wall to 1e-12 (the
-  surface on an element edge).
+- `tests/test_loads.py`: the resultant on a half-filled wall to 1e-12, with the free surface on an element edge.
 
 ### Sources
 1. Any text on hydrostatics: F = rho g h_c A.
@@ -350,13 +444,14 @@ forces of the pressure field by the 6-point face rule (`integrate.pressure_field
 ## pressure
 
 ### Purpose
-A pressure on faces, uniform or varying linearly in space (a gradient), positive = into the body.
+A pressure on faces, uniform or linear in space. Positive acts into the body.
 
 ### Method
-p(x) = value + gradient . (x - origin); nodal forces int N (-p n) dA by the 6-point face rule.
+p(x) = `value` + `gradient` . (x - `origin`), defaults of the gradient and the origin 0. Nodal forces int N (-p n) dA by the
+6-point face rule.
 
 ### Why this option
-- A linear field covers wedges of pressure (bending of a wall by a liquid without a free surface, a linearized flow load).
+- A linear field covers wedges of pressure: the bending of a wall by a liquid without a free surface, a linearized flow load.
 
 ### Internal procedure
 - A zero gradient uses the uniform formula.
@@ -365,7 +460,7 @@ p(x) = value + gradient . (x - origin); nodal forces int N (-p n) dA by the 6-po
 - None beyond the schema.
 
 ### Validation
-- `tests/test_loads.py::test_linear_and_hydrostatic_pressure_resultants`; `tests/test_remote.py` (Lame tube).
+- `tests/test_loads.py`: resultants of a uniform and a linear pressure; `tests/test_remote.py`: Lame tube.
 
 ### Sources
 1. K. J. Bathe: Finite Element Procedures, 2nd edition, 2014, consistent load vectors. (not verified)
@@ -373,28 +468,30 @@ p(x) = value + gradient . (x - origin); nodal forces int N (-p n) dA by the 6-po
 ## bearing_load
 
 ### Purpose
-A radial force on a cylindrical face: a hole loaded by a pin or a bolt, a shaft in a bearing seat.
+A radial force `F` on a cylindrical face: a hole loaded by a pin or a bolt, a shaft in a bearing seat.
 
 ### Method
-Pressure p0 max(0, s cos theta) on the faces, theta = the angle between the radial direction and the force (normal to the
-axis), s = +1 or -1 = the half whose pressure has its resultant along F (a hole: the side the force points to; a shaft:
-the other side). p0 = |F| / the component along F of the force of the unit shape. The axis is fitted to the faces or given
-by a cylindrical coordinate system.
+Pressure p0 max(0, s cos theta), theta = the angle between the radial direction and the force:
+- s = +1 or -1 selects the half whose pressure pushes along F. In a hole it is the side to which the force points, on a shaft the
+  other side;
+- p0 = |F| / (the force of the unit shape along F).
+
+The axis is fitted to the faces as in [cylindrical_support](#cylindrical_support), or given by a cylindrical `csys`.
 
 ### Why this option
-- The cosine distribution is the classical model of a pin in a hole with a small clearance; the true contact needs a
-  contact analysis.
-- The resultant is exactly F; there is no moment about the axis.
+- The cosine is the classical model of a pin in a hole with a small clearance. The true contact needs a contact analysis.
+- The resultant is exactly F, without a moment about the axis.
 
 ### Internal procedure
-- Faces that cross the edge of the loaded half carry part of the load on their nodes beyond it (consistent forces).
+- Faces across the edge of the loaded half carry a part of the load on their nodes beyond it (consistent forces).
 
 ### Checks
-- An axial component of the force (above 1e-6 of |F|): `DiscretizationError`.
-- Faces that carry no pressure along F, faces that are not a cylinder: `DiscretizationError`.
+`DiscretizationError`:
+- an axial component of the force above 1e-6 |F|;
+- faces that carry no pressure along F, or that are not a cylinder.
 
 ### Validation
-- `tests/test_loads.py::test_bearing_load_has_the_force_and_loads_one_half` (hole and shaft): the resultant F to 1e-12.
+- `tests/test_loads.py`: hole and shaft, the resultant F to 1e-12, one half loaded.
 
 ### Sources
 1. W. D. Pilkey, D. F. Pilkey: Peterson's Stress Concentration Factors, 3rd edition, 2008, pin-loaded lugs. (not verified)
@@ -402,37 +499,43 @@ by a cylindrical coordinate system.
 ## force
 
 ### Purpose
-A total force on faces, on geometry curves (edges) or on geometry points; supports (`fixed`, `displacement`) take the same
-selections. Curves and points come from the mesh: the line3 elements of every curve and the node of every point
-(`Mesh.edges`, `edge_id`, `vertex_node`, `vertex_id`; a selection names them with `edges` and `points`).
+A total force on faces, on geometry curves (edges) or on geometry points. The supports `fixed` and `displacement` take the same
+selections. A selection names curves in `edges` and points in `points`.
+
+**A force or a support on a point or a line of a solid is a singularity.** The displacement there grows with mesh refinement and
+the stress is not a result. The reactions and the field far away are.
 
 ### Method
-- Faces: the traction F / A, nodal forces int N t dA (6-point face rule).
-- Curves: the force per length F / l, nodal forces int N t dl with the 3-point Gauss rule on the line3 (`integrate.line_traction`;
-  exact for straight and parabolic edges).
-- Points: F / (number of points) on each point node.
+
+| Selection | Load | Nodal forces |
+|---|---|---|
+| Faces | F / area | int N t dA, 6-point face rule |
+| Curves | F / length | int N t dl, 3-point Gauss rule; exact for straight and parabolic edges |
+| Points | F / number of points | on the node of each point |
 
 ### Why this option
-- Distribution by area or length is what the user means by a total force on a set; a consistent nodal load keeps the
-  resultant exact on curved geometry.
-- Gmsh keeps the curves and points of the geometry as 1D and 0D elements of the second-order mesh; the mesh only stores them.
+- A total force on a set means a distribution by area or length. Consistent nodal forces keep the resultant exact on curved
+  geometry.
+- Gmsh gives the curves and points as 1D and 0D elements of the mesh, so FEAB only stores them.
 
 ### Internal procedure
-- A selection with `edges` or `points` takes faces only when `faces` are given too; `plane` and `box` filter the curves (all
-  3 nodes) and the points as well.
+- A selection with `edges` or `points` takes faces only when `faces` are given too. `plane` and `box` also filter curves (all
+  3 nodes of an element) and points.
 - A feature that needs faces (pressure, remote loads, springs) refuses a selection of curves or points.
-- The mesh cache key holds `MESH_FORMAT` = 2: meshes made before the curves were stored are made again.
-- A force on a point or a line of a solid is a singularity: the displacement there grows with mesh refinement and the
-  stress is not a result; the reactions and the far field are.
+- A stored mesh without curves (older than mesh format 2) is made again.
 
 ### Checks
 - A selection whose curves or points are not in the mesh: `DiscretizationError` and the setup check `selection_empty`.
 - A force on a selection with both curves and points: `DiscretizationError`.
 
 ### Validation
-- `tests/test_edge_point.py::test_box_curves_and_points_and_the_rules`: curve lengths to 1e-12, the box rule, the points.
-- `test_force_on_a_curve_and_on_points_has_the_resultant`, `test_a_beam_held_on_an_edge_and_two_points` (equilibrium 1e-10).
-- `test_gmsh_mesh_has_the_curves_and_points_of_a_box` (slow): 12 curves of the right lengths and 8 corners from Gmsh.
+`tests/test_edge_point.py`:
+
+| Case | Limit |
+|---|---|
+| Curve lengths of a box | 1e-12 |
+| Beam held on an edge and two points, equilibrium | 1e-10 |
+| Resultant on a curve and on points; the rule `box`; Gmsh mesh of a box: 12 curves, 8 corners | |
 
 ### Sources
 1. C. Geuzaine, J.-F. Remacle: Gmsh reference manual, element types 8 (3-node line) and 15 (point). https://gmsh.info/doc/texinfo/gmsh.html
@@ -440,36 +543,47 @@ selections. Curves and points come from the mesh: the line3 elements of every cu
 ## cyclic_symmetry
 
 ### Purpose
-A sector of a body that repeats N times about an axis (a disc, a flange with N bolts, a fan): the loads and the modes that
-repeat in every sector (nodal diameter 0) on 1/N of the model.
+One of N equal sectors of a body that repeats about an axis (a disc, a flange with N bolts, a fan). It covers the loads and the
+modes that are the same in every sector (nodal diameter 0).
+
+Fields: `low` and `high` = the two cut faces, `sectors` = N (at least 2), `axis_point`, `axis`. The high face is the low face
+turned by 2 pi / N about the axis.
+
+**The sector still turns freely about the axis: a static analysis needs a support against this turn.**
 
 ### Method
-The nodes of the high cut face, turned back by the sector angle 2 pi / N about the axis, are projected onto the low cut
-face: the nearest point of its tri6 faces by a Gauss-Newton iteration in the local coordinates (`kernel/surface.py`,
-8 nearest faces and every other one that can be nearer, each step to the minimum over the triangle). Each component of a high node follows the turned displacement of the
-low face there: u_h = R sum N_i u_i, R = the rotation by the sector angle (Rodrigues). The equations are eliminated like
-the rigid faces. A node on the axis lies on both faces: u = R u leaves only the axial motion, so its two components normal
-to the axis are held (`Context.fix_local`).
+Each node of the high face is turned back by the sector angle and projected on the nearest point of the low face. It follows the
+turned displacement of this point:
+
+```
+u_h = R sum N_i u_i      R = rotation by 2 pi / N (Rodrigues)
+```
+
+- The projection is a Gauss-Newton iteration on the curved faces: the 8 nearest faces and every other face that can be nearer.
+- A node on the axis lies on both faces. u = R u leaves only the axial motion, so its two components normal to the axis are held.
 
 ### Why this option
-- Projecting with the shape functions of the low face does not need matching meshes on the two cuts (Gmsh does not make
-  them without periodic meshing).
+- The projection does not need the same mesh on the two cuts. Gmsh does not make it without periodic meshing.
 - Elimination keeps the system symmetric positive definite.
 
 ### Internal procedure
-- The sector still turns freely about the axis: a static analysis needs a support against that turn.
-- Modal analyses give the modes of nodal diameter 0 only; other nodal diameters need complex constraints.
-- A component of a high node that a support holds stays held (a warning counts them).
+- `modal` gives the modes of nodal diameter 0 only. Other nodal diameters need complex constraints and are not in this version.
+- A component of a high node that a support holds stays held. The setup check counts them.
 
 ### Checks
-- A turned high node farther than 1e-3 x the model size from the low face (wrong axis or sector count): `DiscretizationError`.
-- Low and high faces that share nodes off the axis: `DiscretizationError`.
+`DiscretizationError`:
+- a turned high node farther than 1e-3 x the model size from the low face (wrong axis or number of sectors);
+- low and high faces that share nodes off the axis.
 
 ### Validation
-- `tests/test_cyclic.py::test_projection_onto_curved_faces_reproduces_the_points`.
-- `test_a_rotating_ring_sector_with_cyclic_symmetry_equals_the_symmetric_one`: a quarter of a rotating ring (plane strain)
-  equals the plane strain disc to 1 % and the model with rollers on the cuts; the high face equals R x the low face to 1e-12.
-- `test_a_wrong_sector_count_is_refused`.
+`tests/test_cyclic.py`:
+
+| Case | Limit |
+|---|---|
+| Quarter of a rotating ring in plane strain against the plane strain disc | 1 % |
+| The same against the model with rollers on the cuts | 2 % |
+| High face = R x low face | 1e-12 |
+| Projection on curved faces; a wrong number of sectors is refused | |
 
 ### Sources
 1. O. C. Zienkiewicz, F. C. Scott: On the principle of repeatability and its application in analysis of turbine and pump
