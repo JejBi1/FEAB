@@ -21,18 +21,20 @@ Teorie každé metody je v [docs/methods](../methods/README.md).
 
 Chapter 3 covers / Kapitola 3 obsahuje: thermal stress (heat → statics, temperature-dependent materials), modal analysis and
 the responses (harmonic, random vibration, shock), buckling, nonlinear statics (plasticity, contact, preloaded bolts),
-welds and bolts, fatigue, cracks, shells, frames, 2D / axisymmetry, hex20 meshes, topology optimization.
+welds and bolts, fatigue, cracks, shells, frames, 2D / axisymmetry, hex20 meshes, topology optimization, dynamics over time.
 
 ## Rules of this guide / Pravidla příručky
 
-- The names of menus, buttons and fields are those the window shows (`feab/ui/i18n.py` for Czech). Field names of the
-  forms (`selection`, `size`, `modes` ...) are written as in the program.
+- The names of menus, buttons and fields in **bold** are those the window shows (Czech in `feab/ui/i18n.py` and
+  `feab/ui/field_labels.py`). The names in `code` are those of the commands and of the project file; the tooltip of a field
+  shows them.
 - Both languages have the same files, the same sections and the same facts. A change in one language goes into the other.
-- Writing style: ASD-STE100 principles (short sentences, active voice, imperative mood for procedures, one instruction per step, consistent terminology).
+- Writing style: ASD-STE100 principles (short sentences, active voice, imperative mood for procedures, one instruction per
+  step, consistent terminology).
 - Units: mm, N, MPa, t, s; heat in °C, W, W/m², W/(m K), J/(kg K).
 
-- Názvy nabídek, tlačítek a polí jsou ty, které okno ukazuje (česky `feab/ui/i18n.py`). Názvy polí formulářů
-  (`selection`, `size`, `modes` ...) jsou psané jako v programu.
+- Názvy nabídek, tlačítek a polí psané **tučně** jsou ty, které okno ukazuje (česky `feab/ui/i18n.py`
+  a `feab/ui/field_labels.py`). Názvy v `kódu` jsou z příkazů a ze souboru projektu; bublina pole je ukazuje.
 - Obě jazykové verze mají stejné soubory, stejné oddíly a stejná fakta. Změnu v jednom jazyce udělejte i ve druhém.
 - Styl psaní: zásady ASD-STE100 (krátké jednoznačné věty, činný rod, rozkazovací způsob v postupech, jeden pokyn na krok,
   jednotná terminologie).

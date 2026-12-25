@@ -2,107 +2,110 @@
 
 [Obsah průvodce](../README.md) · Předchozí: [8. Nástroje: nápověda ke každému oknu](08_tools.md)
 
-Přehled všech částí hlavního okna, nabídek, ovládání 3D pohledu, řezu, porovnání výsledků a nápovědy.
+Co dělá která část hlavního okna.
 
-## Rozložení okna
+## Rozložení
 
 ![Hlavní okno ve fázi Model](../images/cs/window_model.png)
 
-Okno má šest částí:
+| Část | Kde | K čemu |
+|---|---|---|
+| Nabídka | nahoře | **Soubor**, **Úpravy**, **Přidat**, **Materiály**, **Zobrazení**, **Nástroje**, **Nápověda** |
+| Lišta fází | pod nabídkou | pět fází; vpravo **Kalkulačky** a **Řešit** |
+| Pás nástrojů | pod lištou fází | tlačítka fáze ve skupinách, například ANALÝZA nebo POSUDKY |
+| Lišta pohledu | nad 3D pohledem | výběr, barvy, sonda, řez, porovnání |
+| Panel **Model** | vpravo | strom projektu; pravé tlačítko na položce otevře její nabídku |
+| Panel **Vlastnosti** | vpravo | formulář vybrané položky |
+| Panel **Zobrazení výsledku** | vpravo, ve fázi Výsledky | pole, zatěžovací stav, deformace, barvy |
+| Panel **Výsledky** | dole | tabulky, **Grafy** a **JSON** |
+| Stavový řádek | dole | zprávy, průběh úlohy a **Zrušit** |
 
-1. **Lišta nabídek** nahoře: **Soubor**, **Úpravy**, **Přidat**, **Materiály**, **Zobrazení**, **Nástroje**, **Nápověda**.
-2. **Lišta fází**: přepíná pracovní kroky (**Schéma analýzy**, **Model**, **Sestava**, **Nastavení**, **Výsledky**). Vpravo jsou
-   tlačítka **Kalkulačky** a **Řešit**.
-3. **Pás nástrojů** pod lištou fází: mění se podle zvolené fáze a nabízí příslušné příkazy.
-4. **Hlavní plocha**: buď 3D pohled, schéma analýz, nebo úvodní stránka.
-5. **Postranní a spodní panely**: vpravo **Model** (strom projektu), **Vlastnosti** (formulář vybrané položky) a **Zobrazení
-   výsledku**; dole **Výsledky** (tabulky extrémů, reakcí, bezpečnosti, **Grafy**, **JSON**). Každý panel lze tlačítkem v záhlaví
-   odepnout do samostatného okna nebo zavřít a znovu zapnout v nabídce **Zobrazení**.
-6. **Stavový řádek** dole: hlášení, stav úlohy a při delším výpočtu nebo síťování tlačítko **Zrušit**.
+Každý panel odepnete nebo zavřete tlačítky v jeho záhlaví. Zpět ho vrátí nabídka **Zobrazení**.
 
-**Zadávání čísel:** desetinná čárka platí stejně jako tečka (`2,5` = `2.5`). V seznamu čísel oddělujte hodnoty s čárkou
-středníkem (`0,5; 1,5`); zápis se dvěma významy okno odmítne. Hodnotu mimo povolený rozsah okno nezmění, označí ji červeně.
+## Formuláře
 
-**Úpravy bez Použít:** když změníte formulář v panelu **Vlastnosti** a vyberete jinou položku, změny nepropadnou. Čekají
-u své položky a stavový řádek to řekne. Výpočet s nimi nepočítá, před spuštěním na ně upozorní.
-
-**Během výpočtu** jsou strom, schéma, nabídky měnící projekt a otevřená okna nástrojů zamčené. Dlouhé nástroje (konvergence,
-adaptivní zjemnění, parametrická studie, ověření, křížová kontrola) běží na pozadí; průběh a **Zrušit** jsou ve stavovém řádku.
-
-**Výchozí materiál** všech dílů se nastaví po kliknutí na skupinu **Díly** ve stromu. Prázdný materiál u dílu jeho vlastní
-přiřazení odebere. **Vazbu** mezi analýzami smažete ve stromu klávesou `Delete` nebo z kontextové nabídky.
+- **Názvy:** formulář ukazuje běžné názvy. Bublina nad názvem pole vysvětlí a uvede jeho název v příkazech a v souboru
+  projektu, například `size` pro **Velikost prvku**. Příručka píše tyto názvy `tímto písmem`.
+- **Povinná pole** mají `*`. Chybná hodnota zčervená a chyba je pod polem.
+- **Čísla:** desetinná čárka platí stejně jako tečka. V seznamu oddělujte hodnoty s čárkou středníkem: `0,5; 1,5`.
+- **Použít:** změna platí až po kliknutí na **Použít**. Když dřív vyberete jinou položku, změna čeká u té své a stavový
+  řádek to řekne. Výpočet s ní nepočítá a upozorní vás.
+- **Během úlohy** jsou strom, formuláře a příkazy, které mění projekt, zamčené. Úloha běží na pozadí.
 
 ## Schéma analýzy
 
 ![Schéma analýzy](../images/cs/window_schematic.png)
 
-Ve fázi **Schéma analýzy** vidíte přehled projektu jako karty:
+Vlevo je karta **Model** s geometrií, materiály a sítěmi. Vpravo má každá analýza svou kartu: zelená = vyřešená,
+oranžová = neaktuální, červená = chyba.
 
-- Vlevo karta **Model** (geometrie, materiály, sítě). Kliknutím otevřete příslušnou akci nebo nastavení.
-- Napravo karty jednotlivých analýz se stavem (zeleně vyřešeno, oranžově k přepočtu, červeně chyba).
-- **Propojení analýz**: přetáhněte zdrojovou kartu na cílovou (nebo pravé tlačítko na cílové kartě > **Propojit z**).
-- **Přiřazení sítě**: přetáhněte řádek sítě na kartu analýzy nebo použijte kontextovou nabídku karty.
+- **Propojení dvou analýz:** přetáhněte zdrojovou kartu na cílovou, nebo pravé tlačítko na cílové > **Propojit z**.
+- **Jiná síť analýzy:** přetáhněte řádek sítě na její kartu.
+- **Nastavení:** klikněte na řádek nebo na kartu.
+- **Smazání vazby:** vyberte ji ve stromu a stiskněte `Delete`.
 
-## 3D pohled, výběry a kamera
+## Lišta pohledu
 
-Nad 3D pohledem je lišta nástrojů pohledu:
+| Prvek | K čemu |
+|---|---|
+| **Plochy**, **Hrany**, **Body** | co vybere kliknutí; `Shift` + klik přidá další |
+| **Výběr z vybraných** | uloží vybrané jako pojmenovaný výběr |
+| **Díl**, **Plocha**, **Výsledek**, **Kvalita sítě** | co ukazují barvy |
+| **Hrany**, **Nastavení** | kreslí hrany sítě; kreslí podpory, zatížení a spoje |
+| **Celý model** | ukáže celý model |
+| **Sonda** | kliknutím na bod přečtete výsledek |
+| **Měřit** | kliknutím na dva body změříte vzdálenost |
+| **Řez** | rozřízne model rovinou: osa **X**, **Y** nebo **Z**, **Otočit**, posuvník |
+| **Porovnat** | ukáže vedle prvního výsledku druhý |
 
-- **Výběr** (**Plochy**, **Hrany**, **Body**): určuje, co vybere kliknutí v modelu (`Shift + klik` přidá další). Tlačítko
-  **Výběr z vybraných** uloží označené plochy/hrany/body jako pojmenovaný výběr do stromu.
-- **Obarvení** (**Díl**, **Plocha**, **Výsledek**, **Kvalita sítě**): přepíná zbarvení 3D scény.
-- **Hrany**: zapne nebo vypne hrany sítě/geometrie.
-- **Nastavení**: zobrazí nebo skryje ikony podpor, zatížení a spojů přímo na modelu.
-- **Celý model** (`F`): přiblíží model na celé okno.
-- **Sonda**: kliknutím na model odečte hodnotu výsledku v daném místě.
-- **Měřit**: kliknutím na dva body změří vzdálenost v mm.
-- **Řez**: zapne rovinu řezu 3D modelem.
-- **Porovnat**: otevře vedle sebe druhý synchronizovaný pohled.
+Pohledy ve směru os a jejich klávesy jsou v nabídce **Zobrazení > Kamera**.
 
-### Kamera
-
-Nabídka **Zobrazení > Kamera** (a klávesové zkratky):
-
-- **Celý model** (`F`)
-- **Izometrie** (`Ctrl+0`)
-- **Pohled ve směru X** (`Ctrl+1`), **Pohled ve směru Y** (`Ctrl+2`), **Pohled ve směru Z** (`Ctrl+3`)
-
-## Zobrazení výsledku, legenda a filtr hodnot
+## Výsledky: zobrazení
 
 ![Okno ve fázi Výsledky](../images/cs/window_results.png)
 
-Ve fázi **Výsledky** se otevře panel **Zobrazení výsledku** a spodní panel **Výsledky**:
+- **Výsledek:** **Pole** (napětí, posuv, teplota ...), **Stav** (zatěžovací stav, tvar, kombinace) a **Osy** (globální
+  nebo souřadný systém projektu).
+- **Deformace:** `deformace x` násobí automatické měřítko; 0 = nedeformovaný. **Nedeformovaný** přidá původní obrys.
+- **Barevná škála:**
+  - **Automatický rozsah**, nebo vlastní `min` a `max`. Totéž dělají posuvníky **Max** a **Min**: stažením **Max** dolů
+    uvidíte napětí pod špičkou.
+  - **Špičky** vynechají z rozsahu nejvyšší hodnoty, například **Oříznout 0,5 % špiček**. Ty pak zešednou
+    (**Mimo rozsah šedě**).
+  - **±0** udělá rozsah souměrný kolem nuly. **Jen povrch** bere rozsah z viditelných uzlů.
+  - Počet `pásma` (0 = plynule), barevná mapa, **Obrátit**, umístění **Legendy**, značky **Min/Max**.
+- **Filtr hodnot:** **Zobrazit jen od** ... **do** kreslí jen prvky v rozsahu. Hodí se pro hustotu z topologické optimalizace.
+- **Obnovit výchozí** vrátí výchozí zobrazení.
 
-- **Výsledek**: volba pole (**Pole**, např. `von Mises [MPa]`, `|U| [mm]`), zatěžovacího stavu (**Stav**) a souřadného systému (**Osy**).
-- **Deformace**: měřítko deformace a přepínač **Nedeformovaný** (přidá obrys původního tvaru).
-- **Barevná škála**: **Automatický rozsah**, **±0** (symetrický rozsah kolem nuly), **Jen povrch**, oříznutí **Špičky**, ruční meze **min / max** a posuvníky, počet pásem, barevná paleta (**Duha** ...), **Obrátit**, **Mimo rozsah šedě**, umístění **Legenda** a značky **Min/Max**.
-- **Filtr hodnot**: zaškrtnutím **Zobrazit jen od** ... **do** zobrazíte jen prvky v zadaném intervalu hodnot (vhodné zejména pro topologickou optimalizaci s hustotou od 0,5).
-- **Obnovit výchozí**: vrátí nastavení škály a filtru do výchozího stavu.
-- **Animace**: lišta pod 3D pohledem (**Přehrát**, opakování, rychlost) přehrává kroky času, vlastní tvary nebo nelineární dráhu.
+Lišta pod pohledem přehrává tvary, časové a zatěžovací kroky: **Přehrát**, opakování, rychlost.
 
-## Rovina řezu a porovnání dvou výsledků
+## Výsledky: tabulky
+
+- **Extrémy:** min a max každého pole a uzel maxima.
+- **Reakce:** součty pro každou podporu a nerovnováha. Viz [kontrola rovnováhy](05_checking_results.md#rovnováha).
+- **Bezpečnost:** největší napětí von Mises a bezpečnost k Re a Rm pro každý díl a stav.
+- **Tvary:** frekvence a efektivní hmotnosti, nebo násobky zatížení při vzpěru.
+- **Varování** řešiče.
+
+## Porovnání a sonda
 
 ![Rovina řezu a porovnání výsledků](../images/cs/window_section_compare.png)
 
-- **Řez**: pod lištou pohledu se zobrazí lišta **Rovina řezu** s volbou osy (**X**, **Y**, **Z**), přepínačem **Otočit** a posuvníkem polohy řezu.
-- **Porovnat**: rozdělí 3D plochu na dva pohledy vedle sebe. V druhém pohledu zvolíte jinou analýzu nebo jiný zatěžovací stav (**Porovnat s**); oba pohledy sdílejí kameru a barevnou škálu. U časových výsledků ukazuje druhý pohled nejbližší výstupní čas.
-- **Sonda** čte hodnoty v čase, který je na obrázku. Na styku dvou materiálů dává sonda napětí jednoho dílu, kdežto obrázek
-  průměr obou; popisek sondy to v takovém místě uvede.
+- **Porovnat:** druhou analýzu nebo stav zvolíte v **Porovnat s**. Oba pohledy sdílejí kameru a barvy. U časových výsledků
+  ukazuje druhý pohled nejbližší výstupní čas.
+- **Sonda:** čte hodnoty v čase, který je na obrázku. Na styku dvou materiálů dává napětí jednoho dílu, kdežto obrázek
+  průměr obou. Popisek to pak uvede.
 
-## Nabídky Soubor, Úpravy, Zobrazení a Nápověda
+## Nabídky
 
-- **Soubor**: **Nový** (`Ctrl+N`), **Otevřít...** (`Ctrl+O`), **Otevřít nedávný**, **Uložit** (`Ctrl+S`), **Uložit jako...** (`Ctrl+Shift+S`), **Importovat STEP...**, **Nahradit geometrii (STEP)...**, **Zabalit pro jiný počítač...**, **Uložit výsledky...**, **Načíst výsledky...**, **Úvodní stránka** a exporty (soubor projektu výsledky neobsahuje; na neuložené výsledky, které se počítaly déle než 30 s, se okno před zavřením zeptá):
-  - **Snímek obrazovky (PNG)...** – uloží 3D pohled včetně legendy a popisků,
-  - **Animace (GIF)...** – uloží animaci do GIF nebo sady PNG snímků,
-  - **Výsledky (CSV)...** – export tabulek výsledků do CSV,
-  - **Výsledky (VTU, ParaView)...** – export objemové sítě s poli pro ParaView.
-- **Úpravy**: **Zpět** (`Ctrl+Z`) a **Znovu** (`Ctrl+Y`).
-- **Zobrazení**: zapínání a vypínání panelů (**Model**, **Vlastnosti**, **Výsledky**), **Kamera**, **Motiv** (Světlý / Tmavý), **Velikost ikon** (Malé / Střední / Velké) a **Jazyk** (platí od příštího spuštění).
-- **Nápověda**:
-  - **Nástroje...** – okno s popisem, postupem a parametry všech nástrojů,
-  - **Uživatelská příručka** – otevře tuto příručku,
-  - **Knihovna materiálů (ČSN, EN ...)** – otevře kapitolu o materiálech a ocelích ČSN,
-  - **Metody a teorie** – otevře technickou dokumentaci řešičů a norem.
+- **Soubor:** nový projekt, otevření a uložení; **Importovat STEP...** a **Nahradit geometrii (STEP)...**;
+  **Zabalit pro jiný počítač...**; **Uložit výsledky...** a **Načíst výsledky...**. Exporty: **Snímek obrazovky (PNG)...**,
+  **Animace (GIF)...**, **Výsledky (CSV)...** a **Výsledky (VTU, ParaView)...**.
+- **Zobrazení:** panely, **Kamera**, **Motiv** (světlý, tmavý), **Velikost ikon** a **Jazyk** (od příštího spuštění).
+- **Nápověda:** nápověda k nástrojům, tato příručka, kapitola o materiálech a popis metod.
+
+Soubor projektu výsledky neobsahuje. Když zavíráte neuložené výsledky, které se počítaly déle než 30 s, okno se nejdřív zeptá.
+
+Materiál všech dílů je ve stromu ve skupině **Díly**. Použije ho každý díl, který nemá vlastní.
 
 ![Okno nápovědy k nástrojům](../images/cs/window_help_tools.png)
-
-![Knihovna materiálů s ocelí ČSN](../images/cs/window_material_csn.png)

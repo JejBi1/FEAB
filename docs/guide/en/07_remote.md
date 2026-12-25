@@ -30,10 +30,13 @@ factorization needs ... GB").
    python -I -m feab run project.feabpack.zip --save-results
    ```
 
-   The ZIP is unpacked into the folder `project/` beside it (another version of the project there stays, `project_2/` is used) and every analysis is solved (`--analysis Name` picks one).
-   It writes `project/project.feabres`, a ZIP with the meshes and the results. When one analysis fails, the others are
-   still solved and stored; the exit code is then 1 and the error is in the JSON output. `--memory-gb 40` caps the
-   memory of the solver (on a cluster: to the memory the job was given).
+   - The ZIP is unpacked into the folder `project/` beside it. When another version of the project is there, `project_2/`
+     is used.
+   - FEAB solves every analysis (`--analysis Name` picks one) and writes `project/project.feabres`: a ZIP with the meshes
+     and the results.
+   - When one analysis fails, the others are still solved and stored. The exit code is then 1 and the error is in the
+     JSON output.
+   - `--memory-gb 40` caps the memory of the solver. On a cluster give the memory of the job.
 3. **At home: open.** Put `project.feabres` beside `project.feab.json`. The window loads it when the project opens and
    switches to the **Results** phase. Another results file: **File > Load Results...**. From Python
    `s.run("load_results")`, an assistant `feab_load_results`.
@@ -42,11 +45,10 @@ factorization needs ... GB").
 
 ## Checks when loading
 
-- **Version.** The results file carries the FEAB version and a digest of the code that computes (the window, the
-  report, MCP and the command line do not count; Windows and Linux line ends neither). A file of another version is
-  refused: its results could have another layout. The window asks whether to load it anyway; the command has
-  `other_version=true`. Put the package ZIP of the same commit as at home on the server (`installer/Package FEAB.bat`).
-  `python -I -m feab version` prints the version and the digest.
+- **Version.** Both computers need the same version of the code that computes. `python -I -m feab version` prints the
+  version and the digest of that code. Differences only in the window, the report, MCP or the command line do not matter.
+  FEAB refuses a file of another version, because its results could have another layout. The window asks whether to load it
+  anyway; the command has `other_version=true`.
 - **Inputs.** A result is taken only when it belongs to the open project: the mesh (its settings and the content of the
   STEP file, not where it lies), the materials, the selections, the analysis and the analyses it takes inputs from.
   Results of a project changed since packing are not loaded; the window lists them as "not taken". The memory of the
@@ -56,17 +58,10 @@ factorization needs ... GB").
 
 ## Installing on Linux
 
-No administrator rights are needed. In the FEAB folder (the unpacked package ZIP):
-
-```
-bash installer/install_linux.sh            # .venv, launchers, check of Gmsh and CalculiX
-./feab-cli version
-```
-
-Details: [1. Install](01_install.md#installation-on-linux-from-the-zip). The script needs Python 3.11 or newer (`python3 --version`; on MetaCentrum `module add python/3.11...`, or Miniforge in
-the home folder). CalculiX is needed only for what CalculiX solves (nonlinear statics, hex20, shells with `solver` =
-`calculix`): `conda install -c conda-forge calculix`, the package `calculix-ccx` (Ubuntu, Debian), or the path in the
-variable `FEAB_CCX`.
+Install FEAB on the server by [chapter 1](01_install.md#linux-from-the-zip). No administrator rights are needed. The script
+needs Python 3.11 or newer; on MetaCentrum `module add python/3.11...`, or Miniforge in the home folder.
+[CalculiX](01_install.md#calculix) is needed only for nonlinear statics, nonlinear dynamics, hex20 meshes and shells with
+`solver` = `calculix`.
 
 Threads: FEAB takes the cores the job was given (the affinity mask of the process), not all cores of the node. The
 variables `NUMBA_NUM_THREADS` and `OMP_NUM_THREADS` take precedence.
@@ -78,12 +73,15 @@ Queue scripts are in `examples/remote/`:
 - `feab_pbs.sh` (PBS, MetaCentrum): `qsub -v PACK=/storage/.../project.feabpack.zip feab_pbs.sh`
 - `feab_slurm.sh` (SLURM): `sbatch --export=ALL,PACK=$HOME/feab/project.feabpack.zip feab_slurm.sh`
 
-The script copies the ZIP into a new private folder (`mktemp -d`, only you can open it) on the local scratch of the
-node, solves it with 85 % of the memory of the job and copies `project.feabres` (named after the ZIP) and the output
-`feab_run.json` beside the ZIP. Python runs isolated (`-I`), so files of other users on the node take no part. Copy the
-script out of `examples/remote` and set the resources (cores, memory, time) in the header of the copy: an update
-of FEAB replaces the files in `examples`. The variable `FEAB` is the FEAB folder (default `~/FEAB`;
-the ZIP installation with `.venv` or the folder of the Linux setup).
+1. Copy the script out of `examples/remote`: an update of FEAB replaces the files there.
+2. Set the cores, the memory and the time in the header of the copy.
+3. When FEAB is not in `~/FEAB`, set the variable `FEAB` to its folder (the ZIP installation with `.venv`, or the folder of
+   the Linux setup).
+4. Submit it with the command above. The results `project.feabres` (named after the ZIP) and the output `feab_run.json`
+   come beside the ZIP.
+
+The script solves in a new private folder (`mktemp -d`) on the local scratch of the node with 85 % of the memory of the job.
+Python runs isolated (`-I`), so files of other users on the node take no part.
 
 ## Typical mistakes
 

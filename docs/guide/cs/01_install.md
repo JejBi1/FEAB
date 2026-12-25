@@ -2,145 +2,129 @@
 
 [Obsah průvodce](../README.md) · Další: [2. První výpočet](02_first_analysis.md)
 
-## Co potřebujete
+## Kterou instalaci zvolit
 
-- Windows 10 nebo 11, nebo Linux (x86-64: počítač, školní server, cluster). Práva správce nejsou potřeba.
-- Python 3.11 nebo novější. Když chybí, instalátor nabídne Python 3.12 přes `winget`.
-- CalculiX (`ccx`) pro to, co počítá CalculiX: nelineární statika (`nonlinear_static`), síť hex20, křížová kontrola
-  a skořepiny nebo 2D řezy s nastavením `solver` = `calculix`. Lineární statika, teplo, modální analýza, odezvy, vzpěr,
-  pruty, skořepiny a 2D řezy (výchozí `solver` = `feab`) a topologie běží na vlastním jádře FEAB bez CalculiXu.
+| Počítač | Co spustíte | Internet |
+|---|---|---|
+| Windows 10 nebo 11 | [`FEAB-Setup-<verze>-<commit>.exe`](#windows-instalátor) | není potřeba |
+| Windows, ze ZIPu nebo z klonu gitu | [`Install FEAB.bat`](#windows-ze-zipu) | je potřeba |
+| Linux x86-64 s glibc 2.34 nebo novější | [`FEAB-Setup-<verze>-<commit>-linux-x86_64.run`](#linux-instalátor) | není potřeba |
+| Linux, ze ZIPu nebo z klonu gitu | [`install_linux.sh`](#linux-ze-zipu) | je potřeba |
 
-## Instalace z FEAB-Setup.exe (Windows, bez internetu)
+Žádná instalace nepotřebuje práva správce. Instalátory obsahují vlastní Python a všechny knihovny. Instalace ze ZIPu
+potřebuje Python 3.11 nebo novější.
 
-1. Spusťte `FEAB-Setup-<verze>.exe`. Instalátor obsahuje vlastní Python 3.11 a všechny knihovny (okno, server MCP,
-   přímý řešič rslab), takže Python ani internet nepotřebujete. Práva správce také ne: FEAB se instaluje do
-   `%LOCALAPPDATA%\Programs\FEAB`. Instalaci pro všechny uživatele nabídne úvodní dialog.
-2. FEAB spustíte zástupcem **FEAB** na ploše nebo v nabídce Start (zástupce na ploše lze v instalátoru odškrtnout). Ve složce instalace jsou spouštěče `FEAB.bat` (okno),
-   `FEAB MCP.bat` (server MCP), `FEAB CLI.bat` (příkazová řádka, například `"FEAB CLI.bat" run projekt.feab.json`)
-   a `FEAB shell.bat`.
-3. Odinstalace: **Nastavení > Aplikace > FEAB**. Odstraní složky `python`, `feab`, `feab_plugins` a `modules` (i vaše
-   pluginy v nich) a soubory, které nainstalovaly instalátory FEAB, i když jste je změnili; ostatní vaše soubory ve
-   složce a projekty mimo ni zůstanou.
-4. Aktualizace: nový instalátor se instaluje přes starý a nahradí složky `python`, `feab`, `feab_plugins` a `modules`:
-   kopii vlastních pluginů mějte jinde a po aktualizaci ji vraťte do `feab_plugins`, ostatní vlastní soubory mějte mimo
-   tyto složky (volitelný modul, který jste doinstalovali do `python`, nainstalujte znovu). Nahradí i ostatní soubory,
-   které nainstaloval (příklady, dokumentaci), také ty, které jste změnili: změněný soubor uložte pod jiným jménem.
-   Instalátor instaluje jen do nové složky, do složky bez souborů a složek FEAB (a bez odinstalátoru jiného programu)
-   nebo přes FEAB nainstalovaný instalátorem, ne přes FEAB ze ZIPu nebo z klonu gitu.
+Většina analýz běží bez dalšího programu. CalculiX potřebují jen nelineární analýzy, sítě hex20, křížová kontrola
+a skořepiny nebo 2D řezy s nastavením `solver` = `calculix`. Viz [CalculiX](#calculix).
 
-Instalátor sestaví `python installer\build_exe.py` (potřebuje Inno Setup 6) do `dist\FEAB-Setup-<verze>-<commit>.exe`.
-Obsahuje soubory FEAB, které sleduje git (`--include-untracked` přidá nové soubory). Knihovny mají stejné verze jako
-vývojové `.venv`. Z volitelných modulů (`modules/`) instalátor nainstaluje
-`feab-fracture` (trhliny), `feab-space` (družice: ohřev na dráze, GMAT, rezervy ECSS), `feab-fatigue` (únava) a `feab-machine`
-(kalkulátory strojních součástí); moduly pro křížovou kontrolu s Nastranem a Ansysem ne. Jiný výběr určí `--modules`.
-Modul vypnete v okně **Nástroje > Volitelné moduly** (platí od příštího spuštění).
+## Windows: instalátor
 
-## Instalace ze ZIPu
+1. Spusťte `FEAB-Setup-<verze>-<commit>.exe`. FEAB se uloží do `%LOCALAPPDATA%\Programs\FEAB`. Instalaci pro všechny
+   uživatele nabídne první dialog.
+2. FEAB spustíte zástupcem **FEAB** na ploše nebo v nabídce Start.
 
-1. Rozbalte FEAB do složky, kde má zůstat, ve vaší uživatelské složce (například `%LOCALAPPDATA%\Programs\FEAB`).
-   Instalace vše uloží do této složky. Nepoužívejte novou složku v kořeni disku: soubory v ní mohou měnit i ostatní
-   uživatelé počítače a jejich kód pak běží pod vaším účtem. Na složku mimo vaši uživatelskou složku instalátor
-   upozorní.
+Ve složce instalace je také `FEAB CLI.bat` (příkazová řádka, například `"FEAB CLI.bat" run projekt.feab.json`),
+`FEAB MCP.bat` (server MCP pro asistenta AI) a `FEAB shell.bat` (konzole v prostředí FEAB).
+
+## Windows: ze ZIPu
+
+1. Rozbalte FEAB do své uživatelské složky, například do `%LOCALAPPDATA%\Programs\FEAB`. V této složce FEAB zůstane.
+   Nepoužívejte novou složku v kořeni disku: soubory v ní mohou měnit i ostatní uživatelé počítače a jejich kód pak běží
+   pod vaším účtem.
 2. Dvakrát klikněte na `Install FEAB.bat`.
-3. Počkejte, až skript vypíše `FEAB is installed`. Skript:
-   - najde Python (spouštěč `py`, `python` na PATH nebo obvyklé uživatelské složky),
-   - vytvoří virtuální prostředí `.venv` ve složce FEAB,
-   - nainstaluje FEAB s oknem a serverem MCP, potom přímý řešič rslab (`--extras ui,mcp,direct`; když rslab nejde
-     nainstalovat, FEAB počítá se SciPy a instalátor to vypíše),
-   - nainstaluje vyzkoušené verze knihoven (`.github/constraints.txt`); Python, pro který taková verze balíček nemá
-     (novější Python), dostane nejnovější verze a instalátor na to upozorní,
-   - vytvoří spouštěče `FEAB.bat` (okno), `FEAB MCP.bat` (server MCP), `FEAB shell.bat` (konzole v prostředí)
-     a zástupce v nabídce Start a na ploše,
-   - ověří, že se spustí Gmsh, a vypíše řešič a který CalculiX a MYSTRAN našel.
-4. Nainstalují se i volitelné moduly `feab-fracture`, `feab-space`, `feab-fatigue` a `feab-machine`. Další (křížová kontrola
-   s Nastranem a Ansysem): `"Install FEAB.bat" --modules nastran,ansys`. Bez výchozích modulů: `--modules none`; jen jeden:
-   `--modules none,fatigue`.
+3. Počkejte na zprávu `FEAB is installed`.
+
+Skript najde Python, nebo nabídne Python 3.12 přes `winget`. Nainstaluje FEAB s vyzkoušenými verzemi knihoven do `.venv`
+ve složce FEAB a vytvoří spouštěče a zástupce. Na konci vypíše řešič a CalculiX, který našel. Přečtěte si jeho varování:
+
+- Bez přímého řešiče rslab počítá FEAB se SciPy, které je pomalejší.
+- Velmi nový Python nemusí mít balíček vyzkoušené verze. Pak dostane verzi nejnovější.
 
 Plán instalace bez změn vypíše `python installer\install.py --dry-run`.
-Odinstalace: `Uninstall FEAB.bat` odstraní `.venv`, spouštěče a zástupce. Soubory FEAB a vaše projekty zůstanou.
 
-## Instalace na Linuxu z jednoho souboru (bez internetu)
+## Linux: instalátor
 
-1. Spusťte `sh FEAB-Setup-<verze>-<commit>-linux-x86_64.run`. Soubor obsahuje vlastní Python 3.11, všechny knihovny a moduly
-   `feab-fracture`, `feab-space`, `feab-fatigue` a `feab-machine`; Python, internet ani práva správce nepotřebuje. FEAB se uloží do `~/.local/share/FEAB`, jinou složku
-   určí `--target SLOZKA`. Nové vydání nainstalujte stejně přes staré; nahradí složky `python`, `feab`,
-   `feab_plugins` a `modules` (kopii vlastních pluginů pak vraťte do `feab_plugins`) a ostatní soubory, které
-   nainstaloval, také ty, které jste změnili (změněný příklad nebo skript fronty uložte pod jiným jménem).
-2. FEAB spustíte z nabídky aplikací nebo `~/.local/share/FEAB/feab-ui`; příkazová řádka je `feab-cli`, server MCP `feab-mcp`.
-3. Když systému chybí knihovny pro okno nebo Gmsh, instalátor je vypíše i s příkazem `apt` (návratový kód 2).
-4. Odinstalace: stejný soubor s `--uninstall`. Odstraní složky `python`, `feab`, `feab_plugins` a `modules` (i vaše
-   pluginy v nich) a soubory, které nainstalovaly instalátory FEAB, i když jste je změnili; ostatní vaše soubory ve
-   složce zůstanou.
+1. Spusťte `sh FEAB-Setup-<verze>-<commit>-linux-x86_64.run`. FEAB se uloží do `~/.local/share/FEAB`; jinou složku určí
+   `--target SLOZKA`.
+2. FEAB spustíte z nabídky aplikací nebo příkazem `~/.local/share/FEAB/feab-ui`. Příkazová řádka je `feab-cli`, server MCP
+   `feab-mcp`.
 
-Instalátor sestaví `python installer/build_linux.py` (na Windows přes WSL) do `dist/`.
+Když systému chybí knihovna pro okno nebo Gmsh, instalátor vypíše příkaz `apt`, který ji nainstaluje (návratový kód 2).
 
-## Instalace na Linuxu ze ZIPu
+## Linux: ze ZIPu
 
-1. Rozbalte balíček ZIP (`unzip FEAB-<verze>.zip`), například v domovské složce.
-2. Spusťte `bash FEAB/installer/install_linux.sh`. Skript:
-   - najde Python 3.11 nebo novější (`python3.13` ... `python3`, nebo `FEAB_PYTHON=/cesta/python`),
-   - vytvoří `.venv` ve složce FEAB; Python bez `ensurepip` (Debian a Ubuntu bez `python3-venv`) dostane pip
-     z bootstrap.pypa.io (jedno vydání pipu, ověřené podle SHA-256), takže správce není potřeba,
-   - nainstaluje FEAB s oknem jen tam, kde je displej (server nebo cluster dostane `--extras mcp,direct`), ve
-     vyzkoušených verzích knihoven jako na Windows,
-   - vytvoří spouštěče `feab-cli` (příkazová řádka), `feab-ui` (okno), `feab-mcp` (server MCP) a s oknem i položku
-     v nabídce aplikací,
-   - ověří, že se spustí Gmsh. Gmsh potřebuje několik knihoven X a OpenGL (`libGLU`, `libXcursor`, `libXft`,
-     `libXinerama`); když chybí, skript to vypíše (návratový kód 2). Požádejte správce
-     (`apt install libglu1-mesa libxcursor1 libxft2 libxinerama1`) nebo použijte Python z condy s `gmsh` z conda-forge.
-3. Zkouška: `FEAB/feab-cli version`. Výpočet na serveru: [7. Výpočet na jiném počítači](07_remote.md).
+1. Rozbalte ZIP, například v domovské složce: `unzip FEAB-<verze>.zip`.
+2. Spusťte `bash FEAB/installer/install_linux.sh`.
+3. Vyzkoušejte: `FEAB/feab-cli version`.
 
-Odinstalace: `bash FEAB/installer/install_linux.sh --uninstall`. CalculiX na Linuxu: `conda install -c conda-forge
-calculix`, balík `calculix-ccx`, nebo `FEAB_CCX`.
+Skript vytvoří `.venv` ve složce FEAB a spouštěče `feab-cli`, `feab-ui` a `feab-mcp`. Co se hodí vědět:
 
-## Kde FEAB hledá CalculiX
+- Jiný Python určí `FEAB_PYTHON=/cesta/python`. Python bez `ensurepip` (Debian, Ubuntu) dostane pip z bootstrap.pypa.io,
+  ověřený podle SHA-256.
+- Počítač bez displeje (server, cluster) dostane FEAB bez okna.
+- Gmsh potřebuje `libGLU`, `libXcursor`, `libXft` a `libXinerama`. Když chybí (návratový kód 2), požádejte správce
+  o `apt install libglu1-mesa libxcursor1 libxft2 libxinerama1`, nebo použijte Python z condy s `gmsh` z conda-forge.
 
-Pořadí hledání (`feab/backends/calculix/run.py`):
+Chcete-li počítat na serveru, čtěte [7. Výpočet na jiném počítači](07_remote.md).
 
-1. proměnná prostředí `FEAB_CCX` = plná cesta k `ccx` (libovolné sestavení),
-2. `tools/calculix/**/ccx_spooles.exe` (také `ccx_pastix`, `ccx_2.23`) ve složce FEAB a v nainstalovaném
-   FEA Studiu (`%LOCALAPPDATA%\Programs\FEA Studio`),
-3. `ccx_2.23` nebo `ccx` na PATH: jen složky zadané plnou cestou, nikdy pracovní složka; na Windows jen `.exe` (a `.com`).
+## Volitelné moduly
 
-Balík FEAB CalculiX neobsahuje (licence GPL). Na Windows ho instalátor (`FEAB-Setup.exe` i `Install FEAB.bat` / `--calculix`) umí volitelně stáhnout z `dhondt.de` do `tools\calculix`; bez internetu nebo s jiným buildem nastavte `FEAB_CCX` nebo zkopírujte `ccx` do `tools\calculix`.
+Každá instalace přidá `feab-fracture` (trhliny), `feab-fatigue` (únava), `feab-machine` (kalkulačky strojních součástí)
+a `feab-space` (družice). Křížové kontroly s Nastranem a Ansysem se neinstalují.
+
+- Instalační skripty přijmou jiné moduly: `"Install FEAB.bat" --modules nastran,ansys`. Bez výchozích modulů:
+  `--modules none`; jen jeden: `--modules none,fatigue`.
+- **Nástroje > Volitelné moduly** modul vypne. Platí to od příštího spuštění.
+
+## Aktualizace a odinstalace
+
+**Aktualizace:** spusťte nový instalátor přes starou instalaci. Nahradí složky `python`, `feab`, `feab_plugins` a `modules`
+a všechny soubory, které nainstaloval, i ty, které jste změnili. Před aktualizací:
+
+- zkopírujte vlastní pluginy z `feab_plugins` jinam a potom je vraťte,
+- změněný příklad nebo skript fronty uložte pod jiným jménem.
+
+Po aktualizaci znovu nainstalujte modul, který jste sami přidali do `python`. Instalátor pro Windows neinstaluje přes FEAB
+ze ZIPu nebo z klonu gitu; zvolte jinou složku.
+
+**Odinstalace:**
+
+| Nainstalováno | Odinstalujete | Co zůstane |
+|---|---|---|
+| instalátorem pro Windows | **Nastavení > Aplikace > FEAB** | projekty a ostatní soubory, ale ne vlastní pluginy |
+| instalátorem pro Linux | stejným souborem s `--uninstall` | projekty a ostatní soubory, ale ne vlastní pluginy |
+| `Install FEAB.bat` | `Uninstall FEAB.bat` | soubory FEAB a projekty |
+| `install_linux.sh` | `bash FEAB/installer/install_linux.sh --uninstall` | soubory FEAB a projekty |
+
+## CalculiX
+
+FEAB CalculiX neobsahuje, protože má licenci GPL-2.0. Na Windows ho umí stáhnout z `dhondt.de` instalátor
+i `"Install FEAB.bat" --calculix`. Na Linuxu použijte `conda install -c conda-forge calculix` nebo balík `calculix-ccx`.
+
+FEAB hledá `ccx` v tomto pořadí:
+
+1. proměnná prostředí `FEAB_CCX` s plnou cestou k libovolnému sestavení,
+2. `tools/calculix` ve složce FEAB a v nainstalovaném FEA Studiu (`%LOCALAPPDATA%\Programs\FEA Studio`):
+   `ccx_spooles`, `ccx_pastix` nebo `ccx_2.23`,
+3. `ccx_2.23` nebo `ccx` na PATH, nikdy v pracovní složce.
 
 ## První spuštění
 
 ![Úvodní stránka po spuštění](../images/cs/window_start.png)
 
-1. Spusťte `FEAB.bat` nebo zástupce FEAB na ploše či v nabídce Start.
-2. Okno je anglicky. Čeština: **View > Language > Čeština** (v češtině **Zobrazení > Jazyk**). Jazyk platí od
-   příštího spuštění. Jednorázově: `FEAB.bat --lang cs` nebo proměnná `FEAB_LANG=cs`.
-3. Prázdné okno začíná **Úvodní stránkou**:
-   - **Nový projekt**, **Otevřít projekt...**, **Importovat STEP...**,
-   - **Naposledy otevřené** projekty,
-   - **Ukázky: otevřete jednu, hned se vyřeší**: konzola, ohřívaná deska, úhelník s vlastními tvary, rám s posudkem
-     EN 1993-1-1, mezní bod metodou délky oblouku, únava konzoly.
-4. Klikněte na kartu ukázky. FEAB otevře kopii ukázky a hned ji vyřeší. Okno přepne do fáze **Výsledky**.
-5. K úvodní stránce se vrátíte přes **Soubor > Úvodní stránka**.
+1. Spusťte FEAB. Otevře se **Úvodní stránka**.
+2. Pro češtinu zvolte **View > Language > Čeština** a FEAB spusťte znovu. Jen pro jedno spuštění: `FEAB.bat --lang cs`.
+3. Klikněte na ukázku: konzola, ohřívaná deska, úhelník, rám, mezní bod nebo únava. FEAB otevře kopii a vyřeší ji. Okno
+   přejde do fáze **Výsledky**.
+4. Zpět se dostanete přes **Soubor > Úvodní stránka**.
 
-## Okno ve zkratce
-
-| Část | Kde | K čemu |
-|---|---|---|
-| Lišta fází | nahoře | **Schéma analýzy**, **Model**, **Sestava**, **Nastavení**, **Výsledky**; vpravo **Kalkulačky** |
-| Pás nástrojů | pod lištou fází | tlačítka fáze ve skupinách (například SÍŤ, ANALÝZA, POSUDKY) |
-| Strom modelu | vpravo, panel **Model** | geometrie, díly, materiály, výběry, sítě, analýzy; pravé tlačítko = nabídka |
-| Vlastnosti | vpravo | formulář vybrané položky, tlačítko **Použít** |
-| Výsledky | dole | tabulky **Extrémy**, **Reakce**, **Bezpečnost**, **Tvary**, **Varování**; záložka **Grafy** |
-| Zobrazení výsledku | vedle pohledu, jen ve fázi Výsledky | pole, stav, deformace, barevná škála, legenda |
-| Hlavička pohledu | nad 3D pohledem | **Plochy / Hrany / Body**, **Výběr z vybraných**, obarvení, **Hrany**, **Nastavení**, **Celý model**, **Sonda**, **Měřit**, **Řez**, **Porovnat** |
-
-Síťování a řešení běží na pozadí. Průběh a tlačítko pro zrušení jsou ve stavovém řádku.
-Strom, vlastnosti a příkazy souborů jsou během úlohy zamčené.
+Části okna popisuje [kapitola 9](09_window.md). Teď spočítejte [první díl](02_first_analysis.md).
 
 ## Typické chyby
 
-- **Ukázka se po zavření okna ztratí.** Kopie ukázky leží v dočasné pracovní složce, kterou FEAB při zavření smaže.
-  Chcete-li ji ponechat, uložte ji přes **Soubor > Uložit jako...**.
-- **Změna jazyka „nefunguje“.** Jazyk platí až od dalšího spuštění.
-- **Instalátor nenajde Python.** Alias Microsoft Store (`WindowsApps\python.exe`) se nepočítá. Nainstalujte Python
-  z python.org se zaškrtnutým „Add python.exe to PATH“, nebo přijměte nabídku `winget`.
-- **Nelineární výpočet hlásí, že chybí ccx.** Viz [Kde FEAB hledá CalculiX](#kde-feab-hledá-calculix).
-- **Hlášení řešiče jsou anglicky.** To je záměr: zprávy jádra (chyby příkazů, položky kontroly nastavení) zůstávají
-  v angličtině i v českém okně.
+- **Ukázka se po zavření okna ztratí.** FEAB kopii smaže. Chcete-li ji ponechat, použijte **Soubor > Uložit jako...**.
+- **Jazyk se nezměnil.** Spusťte FEAB znovu.
+- **Instalátor nenajde Python.** Alias z Microsoft Store se nepočítá. Nainstalujte Python z python.org se zaškrtnutým
+  „Add python.exe to PATH“, nebo přijměte nabídku `winget`.
+- **Nelineární analýza hlásí, že chybí ccx.** Viz [CalculiX](#calculix).
+- **Některé zprávy jsou v českém okně anglicky.** Zprávy řešiče a kontroly nastavení jsou vždy anglicky.

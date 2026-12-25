@@ -45,25 +45,19 @@ python -I -m feab run project.feabpack.zip --save-results   # on the server: wri
 ## MCP server
 
 The MCP server gives every session command as a tool `feab_<command>` (for example `feab_solve`, `feab_check_setup`).
-An AI assistant (Claude, Codex ...) can so build a model, solve it and read the results.
+With it an AI assistant (Claude, Codex ...) builds a model, solves it and reads the results.
 
-1. Launcher: `FEAB MCP.bat` (stdio; Linux `feab-mcp`). Prefer it: it starts Python isolated (`-I`), so a `json.py` or
-   a `feab/` folder in the working folder of the client does not run.
-2. Client configuration (`mcpServers` format) with the Python of the FEAB folder (ZIP: `.venv\Scripts\python.exe`,
+1. The simplest way: let the client start `FEAB MCP.bat` (Linux `feab-mcp`). It starts Python isolated (`-I`), so a
+   `json.py` or a `feab/` folder in the working folder of the client does not run.
+2. Or the client configuration (`mcpServers` format) with the Python of the FEAB folder (ZIP: `.venv\Scripts\python.exe`,
    setup: `python\python.exe`). Keep `-I`:
 
    ```json
    {"mcpServers": {"feab": {"command": "C:\\Users\\<name>\\AppData\\Local\\Programs\\FEAB\\.venv\\Scripts\\python.exe", "args": ["-I", "-m", "feab.mcp"]}}}
    ```
 
-3. HTTP: `python -I -m feab.mcp --transport streamable-http --port 8767`. HTTP always needs a token (`FEAB_MCP_TOKEN` or
-   the token file). A host that is not loopback also needs TLS: `--ssl-certfile` and `--ssl-keyfile` (or
-   `--insecure-http` behind a reverse proxy that terminates TLS).
-4. The tools write files only into the folder of the project, the work folder, the folder the server was started in
-   (not when it is the root of a drive, the home folder or a folder of the system) and the folders of `--allow-dir <folder>` (or the variable `FEAB_MCP_ALLOW_DIRS`). Network paths (`\\server\share`)
-   are refused.
-
-Details, security and the recommended workflow: [docs/mcp/en.md](../../mcp/en.md).
+The tools write files only into the project folder, the work folder and folders you allow. The server also works over HTTP,
+always with a token. The rules, the commands and the recommended workflow: [docs/mcp/en.md](../../mcp/en.md).
 
 ## Typical mistakes
 

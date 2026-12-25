@@ -3,20 +3,47 @@
 [Guide contents](../README.md) · Previous: [2. First analysis](02_first_analysis.md) · Next: [4. Calculators and materials](04_calculators_materials.md)
 
 Every task starts like the [first analysis](02_first_analysis.md): geometry, material, selections. This chapter tells only
-what is different. The field `type` of the **Analysis** form chooses the analysis type. To change the settings of an
-analysis, click it in the tree (the **Inspector**, **Apply**). The theory of each type is in [docs/methods](../../methods/README.md).
+what is different. The words in `this type` are the names in the commands and in the project file; the window shows plain
+names and gives these in the tooltip ([Forms](09_window.md#forms)).
+
+## Which analysis
+
+Choose it in the field **Type** of the **Analysis** form. To change its settings, click the analysis in the tree.
+
+| I want to know | Type in the window | Key | Section |
+|---|---|---|---|
+| stress and deflection under a constant load | Statics | `static` | [chapter 2](02_first_analysis.md) |
+| temperatures, steady or over time | Steady heat conduction, Transient heat conduction | `heat`, `transient_heat` | [Thermal stress](#thermal-stress-heat--statics) |
+| natural frequencies and mode shapes | Natural frequencies | `modal` | [Modal analysis](#modal-analysis) |
+| whether the model is sound: mass, free motions, strain energy, 1 g | Model check | `model_check` | [theory](../../methods/en/analyses.md#model_check) |
+| response to a sine | Harmonic response | `harmonic` | [Responses](#responses-harmonic-random-vibration-shock) |
+| response to random vibration | Random vibration | `random_vibration` | [Responses](#responses-harmonic-random-vibration-shock) |
+| response to a shock spectrum | Response spectrum | `response_spectrum` | [Responses](#responses-harmonic-random-vibration-shock) |
+| motion over time: a pulse, an impact, a drop | Transient, Explicit or Nonlinear dynamics | `transient`, `explicit_dynamics`, `nonlinear_dynamic` | [Dynamics over time](#dynamics-over-time) |
+| the load at which the part buckles | Buckling | `buckling` | [Buckling](#buckling) |
+| plasticity, contact, preloaded bolts | Nonlinear statics | `nonlinear_static` | [Nonlinear statics](#nonlinear-statics-plasticity-contact-preloaded-bolts-calculix) |
+| an elastic limit point, snap-through | Arc length (large deformation) | `arc_length` | [Nonlinear statics](#nonlinear-statics-plasticity-contact-preloaded-bolts-calculix) |
+| life under a repeated load | Fatigue | `fatigue` | [Fatigue](#fatigue) |
+| thin sheet structures | Shell statics, Shell natural frequencies | `shell_static`, `shell_modal` | [Shells](#shells) |
+| frames and trusses without a mesh | Frame statics, natural frequencies, buckling | `frame_static`, `frame_modal`, `frame_buckling` | [Frames and trusses](#frames-and-trusses) |
+| a section or a rotational part | 2D statics, 2D natural frequencies | `twod_static`, `twod_modal` | [2D sections](#2d-sections-and-axisymmetry) |
+| where to leave material | Topology optimization | `topology` | [Topology optimization](#topology-optimization) |
+
+The assessments work on a solved analysis: [welds and bolts](#welds-and-bolts-assessments), [cracks](#cracks-crack_assessment).
+The theory of each type is in [docs/methods](../../methods/README.md).
 
 ## The model and the analyses in the schematic
 
 ![Model and analysis cards in the schematic](../images/en/window_schematic.png)
 
-In the **Analysis Schematic** phase the card **Model** is on the left: the geometry, the materials and one row per mesh.
-Prepare the model first: a click on **Geometry** shows the model without results and opens the geometry settings, on
-**Materials** opens the first material (the others are beside it in the tree), on a mesh its settings. When the geometry or
-the material is missing, the click offers the STEP import or a new material. The actions are also in the context menu of
-the card (**Add mesh...**, **Mesh all**). Then attach an analysis to a
-mesh: right-click the mesh row > **Add analysis on the mesh ...**. A dashed line runs from a mesh to every analysis that
-uses it; drag a mesh row onto an analysis card (or the context menu of the card > **Use the mesh**) to change its mesh.
+In the **Analysis Schematic** phase the card **Model** on the left has the geometry, the materials and one row per mesh.
+
+1. Prepare the model. Click **Geometry**, **Materials** or a mesh to open its settings. When the geometry or the material is
+   missing, the click offers the STEP import or a new material.
+2. Right-click the row of a mesh > **Add analysis on the mesh ...**. A dashed line joins each analysis with its mesh.
+3. To change the mesh of an analysis, drag the row of the mesh onto its card (or right-click the card > **Use the mesh**).
+
+The menu of the card also has **Add mesh...** and **Mesh all**.
 
 ## Linked analyses
 
@@ -25,10 +52,15 @@ Some analyses take the result of another analysis. Make the link in the **Analys
 1. Drag the card of the source analysis onto the card of the target analysis, or
 2. right-click the target card > **Link from** > the source (role).
 
-Roles: `base_state` (prestress from `static` for `modal`, `buckling`, the responses), `basis` (the modal basis of
-`harmonic`, `random_vibration`, `response_spectrum`, `model_check`), `source` (the source of `fatigue`), `imperfection`
-(`nonlinear_static`). The temperature of a `heat` analysis does not go through the schematic: it is the load
-`temperature_field` (see below). A solve of the target first solves the sources that are not up to date.
+| Role | Source | Target |
+|---|---|---|
+| `base_state` (prestress) | `static` | `modal`, `buckling`, the responses |
+| `basis` (modal basis) | `modal` or `shell_modal` | `harmonic`, `random_vibration`, `response_spectrum`; optional for `model_check` |
+| `source` | `static` or `random_vibration` | `fatigue` |
+| `imperfection` | `buckling` or `modal` | `nonlinear_static` |
+
+A solve of the target first solves the sources that are not up to date. The temperature of a `heat` analysis does not go
+through the schematic: it is the load `temperature_field` (see below).
 
 ## Thermal stress (heat → statics)
 
@@ -46,27 +78,35 @@ Roles: `base_state` (prestress from `static` for `modal`, `buckling`, the respon
 
 Uniform heating without a heat analysis: the load `uniform_temperature` (`T`, `T_ref`, `parts`).
 
-**Sunlight and infrared (two bands)**: the load `solar_load` gives the absorbed sunlight (`selections`, `absorptivity`,
-`direction` in which the light travels, `flux`), with shadows and optional `reflections`. The supports `radiation` or
-`cavity_radiation` give the infrared band with their own `emissivity`. Hot case and cold case: two load cases or two
-analyses.
+**Sunlight and infrared (two bands)**
 
-**A spacecraft on an orbit**: the load `orbit_load` gives the Sun with the eclipse, the albedo and the infrared of the planet on
-the outer faces (`selections`, `absorptivity`, `emissivity`, the table `points` in the axes of the model, `period`).
-`transient_heat` follows the orbit, `heat` takes the mean of a revolution. Add the support `radiation` with an ambient of
--270 degC. The load and the import of the table from a report of GMAT (menu Tools > Model Setup > Import GMAT Orbit) come with the
-optional module `feab-space`.
+- Sunlight: the load `solar_load` (`selections`, `absorptivity`, `direction` in which the light travels, `flux`), with
+  shadows and optional `reflections`.
+- Infrared: the supports `radiation` or `cavity_radiation` with their own `emissivity`.
+- Hot case and cold case: two load cases or two analyses.
 
-**Temperature-dependent material**: in the material dialog the group **Temperature dependence** > **Temperature table**:
-rows of T and any of E, nu, alpha, k, cp, Re, Rm. Linear between the rows, constant beyond the ends. Where an analysis type
-does not evaluate the table, the setup check and the result warn (`temperature_table`). Coverage per type:
-[kernel.md#temperature_dependent_material](../../methods/en/kernel.md#temperature_dependent_material).
+**A spacecraft on an orbit** (optional module `feab-space`)
+
+- The load `orbit_load` gives the Sun with the eclipse, the albedo and the infrared of the planet on the outer faces
+  (`selections`, `absorptivity`, `emissivity`, the table `points` in the axes of the model, `period`).
+- `transient_heat` follows the orbit, `heat` takes the mean of a revolution.
+- Add the support `radiation` with an ambient of -270 °C.
+- The table can come from a report of GMAT: **Tools > Model Setup > Import GMAT Orbit**.
+
+**Temperature-dependent material**
+
+- In the material dialog fill in **Temperature dependence** > **Temperature table**: rows of T and any of E, nu, alpha, k,
+  cp, Re, Rm. The values are linear between the rows and constant beyond the ends.
+- Where an analysis type does not use the table, the setup check and the result warn (`temperature_table`). Coverage per
+  type: [kernel.md](../../methods/en/kernel.md#temperature_dependent_material).
 
 Example: **Heated plate** on the start page.
 
-Typical mistakes: no `alpha` (error `material_property`); no way for the heat to leave (error `no_support`: without a
-temperature, convection or radiation the thermal problem is singular); statics held more than needed for free expansion
-(support it statically determinate, else you get stresses from a needless restraint).
+Typical mistakes:
+
+- No `alpha` in the material → error `material_property`.
+- No way for the heat to leave → error `no_support`. A thermal problem needs a temperature, convection or radiation.
+- Statics held more than needed: the restraint causes stresses that are not there. Support the part statically determinate.
 
 ## Modal analysis
 
@@ -112,7 +152,7 @@ Analysis `nonlinear_static` (needs CalculiX).
 - **Plasticity**: a material with `Re` and `plastic_Et` (bilinear) or a `plastic_curve` table; setting `plasticity` = 1.
   Results U, S, PEEQ (plastic strain).
 - **Large deformation**: `nlgeom` = 1.
-- **Step sequence**: `sequence` = `Case*factor, ...` (for example load, unload, reload).
+- **Sequence of steps**: `sequence` = `Case*factor, ...` (for example load, unload, reload).
 - **Contact**: **Assembly** phase > **Connection** > `contact`: `slave` and `master` (face selections; slave = the finer
   mesh) or `parts`, friction `mu`, `interference` (> 0 press fit, < 0 clearance). Results: contact pressure, opening, slip.
 - **Compression-only support**: `compression_only_support` (a base that does not pull).
@@ -123,10 +163,15 @@ Analysis `nonlinear_static` (needs CalculiX).
 Results: the **Load path** table (load factor, largest |u|, convergence), playing the states, equilibrium of RF against
 the loads.
 
-Typical mistakes: a material without `Re` stays elastic (warning `material_property`); a first increment that is too large
-does not converge (lower `initial_increment`); contact without a support in the tangential direction is a mechanism until
-the contact closes (add a little friction or an `elastic_support`). CalculiX has no arc-length method; the elastic limit
-point is solved by `arc_length` (example **Limit point**).
+Typical mistakes:
+
+- A material without `Re` stays elastic (warning `material_property`).
+- A first increment that is too large does not converge. Lower `initial_increment`.
+- Contact without a support in the tangential direction is a mechanism until the contact closes. Add a little friction or an
+  `elastic_support`.
+
+CalculiX has no arc-length method. An elastic limit point is solved by the type `arc_length` (example **Limit point** on the
+start page).
 
 ## Welds and bolts (assessments)
 
@@ -244,12 +289,14 @@ stresses than tet10.
 
 1. Tree **Meshes** > the mesh > `element` = `hex20`. Every volume must be a block of 6 faces (hexahedra) or 5 faces
    (wedges). Otherwise meshing names the volume and stops with an error.
-2. Analysis `static`, `modal` (both are then solved in CalculiX) or `nonlinear_static`.
+2. Analysis `static`, `modal`, `nonlinear_static` or `nonlinear_dynamic`. CalculiX solves all of them.
 
-**Limits**: no connections (bolts, welds, contacts, tied faces), no refinement spheres, face sizes or imprints, never mixed
-with tet10. On a hex20 mesh these do not work: the own kernel (heat, responses, buckling, topology ...), the error estimate,
-refinement, convergence, paths, section forces, the crack, bolt and weld assessments and the cross-check. These tools say
-to use a tet10 mesh. The mesh quality check (Jacobian ratio) is for tet10 only.
+**Limits**
+
+- No connections (bolts, welds, contacts, tied faces), refinement spheres, face sizes or imprints. Never mixed with tet10.
+- These need a tet10 mesh and say so: heat, responses, buckling, topology and the other types of the own kernel; the error
+  estimate, refinement, convergence, paths, section forces; the crack, bolt and weld assessments; the cross-check.
+- The mesh quality check (Jacobian ratio) is for tet10 only.
 
 ## Topology optimization
 
@@ -261,17 +308,26 @@ to use a tet10 mesh. The mesh quality check (Jacobian ratio) is for tet10 only.
 The result is a proposed material layout, not a finished part. Model the new shape in CAD and check it with statics.
 Typical mistake: a coarse mesh gives a checkerboard; use a finer mesh or a larger `filter_radius`.
 
-## Explicit and nonlinear dynamics (`explicit_dynamics`, `nonlinear_dynamic`)
+## Dynamics over time
 
-- **`explicit_dynamics`**: explicit time integration for fast events (impact, drop, short pulse). Needs density `rho`,
-  `end_time` and time step `dt` (or automatic critical step). Loads: `load_history`, `base_acceleration_history` or
-  `initial_velocity`.
-- **`nonlinear_dynamic`**: nonlinear transient analysis in CalculiX (large deformations `nlgeom`, plasticity, contact).
-  Supports `initial_velocity` (`v` on `parts` or `selection`) and time-history loads.
+| Type | Key | Use it for | Solver |
+|---|---|---|---|
+| Transient dynamics | `transient` | slow events, a load that changes over time | own, implicit, linear |
+| Explicit dynamics | `explicit_dynamics` | short events: a pulse, a shock, wave travel | own, explicit, linear |
+| Nonlinear dynamics | `nonlinear_dynamic` | a drop or an impact with plasticity, large deformation or contact | CalculiX |
+
+1. The material needs a density.
+2. Set the end of the time `end_time` and the step: `dt`, or `time_step` in `nonlinear_dynamic`. Explicit dynamics splits
+   `dt` by itself below its stable limit.
+3. Add the loads. Without a time curve a load acts at full value from t = 0. With **Time curve** (`curve`: table, ramp, sine,
+   half sine) it follows the curve.
+4. Excite the base with `base_acceleration_history` (`transient`, `explicit_dynamics`), or give a part a velocity at t = 0
+   with `initial_velocity` (`nonlinear_dynamic`).
+5. Play the result with the bar below the view. A **Probe** draws the history of a point in **Plots**.
+
+The load `load_history` does not belong here: it is a channel of a [fatigue](#fatigue) analysis.
 
 ## Other supports, loads and connections
-
-Overview of the remaining boundary conditions in **Supports**, **Loads** and **Connections**:
 
 | Window label | Key | When to use |
 |---|---|---|
@@ -281,12 +337,15 @@ Overview of the remaining boundary conditions in **Supports**, **Loads** and **C
 | Remote displacement in a load case | `remote_displacement` | The value of held components of a `remote_support` (same selection and point) in the steps of one `nonlinear_static` case: a lift 0 → 5.5 mm. |
 | Prescribed displacement in a load case | `case_displacement` | The value of components held by a `displacement` support in the steps of one `nonlinear_static` case. |
 | Shell prescribed displacement | `shell_displacement` | Imposed translations and rotations `ux..rz` on shells. |
+| Elastic support (surface springs) | `elastic_support` | Springs under a face (`k_normal`, `k_tangential` in N/mm³): a foundation, a rubber pad, a neighbouring structure. |
+| Remote force and moment | `remote_force` | A force `F` and a moment `M` at a remote `point`, carried to a face selection. |
+| Rotation (centrifugal) | `rotation` | Centrifugal load of parts turning about an axis (`speed` in rpm, `axis`, `axis_point`). |
 | Hydrostatic pressure | `hydrostatic_pressure` | Fluid pressure increasing with depth (`fluid_density`, `surface_point`, `gravity`). |
 | Bearing load | `bearing_load` | Radial force `F` distributed as a cosine over the loaded half of a cylindrical bore. |
 | Surface (non-structural) mass | `surface_mass` | Added mass on a face (`per_area` or total `mass`) for modal and dynamic analyses. |
 | Point mass | `point_mass` | Concentrated mass `m` and inertia at a point coupled to a face selection. |
-| Base acceleration history | `base_acceleration_history` | Time-history base excitation (`direction`, `table` [s, g]) for dynamics. |
-| Initial velocity | `initial_velocity` | Initial velocity `v` on parts or selection for `nonlinear_dynamic` and `explicit_dynamics`. |
+| Base acceleration history | `base_acceleration_history` | Time-history base excitation (`direction`, `table` [s, g]) for `transient` and `explicit_dynamics`. |
+| Initial velocity | `initial_velocity` | Velocity `v` of parts or of a selection at t = 0, only for `nonlinear_dynamic`. |
 | Temperature as a function of position | `temperature_expression` | Spatially varying temperature given by a formula `expression` (e.g. `20 + 0.5*z`). |
 | Thermal contact conductance | `contact_conductance` | Heat transfer across a contact pair `slave`–`master` with conductance `h`. |
 | Radiation between faces (cavity) | `cavity_radiation` | View-factor radiation inside a closed or open cavity (`selections`, `emissivity`). |

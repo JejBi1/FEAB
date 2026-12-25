@@ -28,10 +28,11 @@ Kolik paměti výpočet potřebuje, ukáže plán paměti ve výpisu řešení (
    python -I -m feab run projekt.feabpack.zip --save-results
    ```
 
-   ZIP se rozbalí do složky `projekt/` vedle něj (když tam je jiná verze projektu, zůstane a použije se `projekt_2/`) a spočítají se všechny analýzy (jednu vybere `--analysis Název`).
-   Vznikne `projekt/projekt.feabres`, ZIP se sítěmi a výsledky. Když jedna analýza selže, ostatní se spočítají
-   a uloží; návratový kód je pak 1 a chyba je ve výpisu JSON. `--memory-gb 40` omezí paměť řešiče (na clusteru
-   na paměť, kterou úloha dostala).
+   - ZIP se rozbalí do složky `projekt/` vedle něj. Když tam je jiná verze projektu, použije se `projekt_2/`.
+   - FEAB vyřeší všechny analýzy (jednu vybere `--analysis Název`) a zapíše `projekt/projekt.feabres`: ZIP se sítěmi
+     a výsledky.
+   - Když jedna analýza selže, ostatní se spočítají a uloží. Návratový kód je pak 1 a chyba je ve výpisu JSON.
+   - `--memory-gb 40` omezí paměť řešiče. Na clusteru zadejte paměť úlohy.
 3. **Doma: otevřít.** `projekt.feabres` dejte vedle `projekt.feab.json`. Okno ho načte samo při otevření projektu
    a přepne do fáze **Výsledky**. Jiný soubor výsledků: **Soubor > Načíst výsledky...**. Z Pythonu
    `s.run("load_results")`, asistent `feab_load_results`.
@@ -40,10 +41,9 @@ Výsledky otevřené relace uloží **Soubor > Uložit výsledky...** (příkaz 
 
 ## Kontroly při načtení
 
-- **Verze.** Soubor výsledků nese verzi FEAB a otisk kódu, který počítá (okno, report, MCP a příkazová řádka se
-  nepočítají; konce řádků Windows a Linux také ne). Soubor jiné verze se odmítne: výsledky by mohly být v jiném tvaru.
-  Okno se zeptá, zda ho přesto načíst; příkaz má `other_version=true`. Na server proto dávejte balíček ZIP ze stejného
-  commitu jako doma (`installer/Package FEAB.bat`). Verzi a otisk vypíše `python -I -m feab version`.
+- **Verze.** Oba počítače potřebují stejnou verzi kódu, který počítá. Verzi a otisk toho kódu vypíše
+  `python -I -m feab version`. Rozdíly jen v okně, zprávě, MCP nebo příkazové řádce nevadí. Soubor jiné verze FEAB odmítne,
+  protože výsledky by mohly být v jiném tvaru. Okno se zeptá, zda ho přesto načíst; příkaz má `other_version=true`.
 - **Vstupy.** Výsledek se převezme jen tehdy, když patří k otevřenému projektu: síť (nastavení a obsah souboru STEP,
   ne jeho umístění), materiály, výběry, analýza a analýzy, ze kterých bere vstupy. Výsledky projektu, který se od
   zabalení změnil, se nenačtou; okno je vypíše jako „nepřevzato“. Paměť řešiče (`--memory-gb`) výsledky nemění.
@@ -52,17 +52,10 @@ Výsledky otevřené relace uloží **Soubor > Uložit výsledky...** (příkaz 
 
 ## Instalace na Linux
 
-Práva správce nejsou potřeba. Ve složce FEAB (rozbalený balíček ZIP):
-
-```
-bash installer/install_linux.sh            # .venv, spouštěče, kontrola Gmshe a CalculiXu
-./feab-cli version
-```
-
-Podrobně: [1. Instalace](01_install.md#instalace-na-linuxu-ze-zipu). Skript potřebuje Python 3.11 nebo novější (`python3 --version`; na MetaCentru `module add python/3.11...`, nebo
-Miniforge v domovské složce). CalculiX je potřeba jen pro to, co počítá CalculiX (nelineární statika, hex20, skořepiny
-s `solver` = `calculix`): `conda install -c conda-forge calculix`, balík `calculix-ccx` (Ubuntu, Debian), nebo cesta
-v proměnné `FEAB_CCX`.
+FEAB na server nainstalujte podle [kapitoly 1](01_install.md#linux-ze-zipu). Práva správce nejsou potřeba. Skript potřebuje
+Python 3.11 nebo novější; na MetaCentru `module add python/3.11...`, nebo Miniforge v domovské složce.
+[CalculiX](01_install.md#calculix) je potřeba jen pro nelineární statiku, nelineární dynamiku, sítě hex20 a skořepiny
+s `solver` = `calculix`.
 
 Počet vláken: FEAB bere jádra, která úloha dostala (maska afinity procesu), ne všechna jádra uzlu. Proměnné
 `NUMBA_NUM_THREADS` a `OMP_NUM_THREADS` mají přednost.
@@ -74,12 +67,15 @@ Skripty pro frontu jsou v `examples/remote/`:
 - `feab_pbs.sh` (PBS, MetaCentrum): `qsub -v PACK=/storage/.../projekt.feabpack.zip feab_pbs.sh`
 - `feab_slurm.sh` (SLURM): `sbatch --export=ALL,PACK=$HOME/feab/projekt.feabpack.zip feab_slurm.sh`
 
-Skript zkopíruje ZIP do nové soukromé složky (`mktemp -d`, otevřít ji můžete jen vy) v lokálním scratch uzlu, spočítá
-ho s 85 % paměti úlohy a zkopíruje `projekt.feabres` (pojmenovaný podle ZIPu) a výpis `feab_run.json` vedle ZIPu.
-Python běží izolovaně (`-I`), takže soubory jiných uživatelů na uzlu se výpočtu neúčastní. Skript zkopírujte
-z `examples/remote` jinam a prostředky (jádra, paměť, čas) upravte v hlavičce kopie: aktualizace FEAB
-soubory v `examples` nahradí. Proměnná `FEAB` určuje složku FEAB (výchozí `~/FEAB`; instalace ze ZIPu s `.venv`
-nebo složka linuxového instalátoru).
+1. Zkopírujte skript z `examples/remote` jinam: aktualizace FEAB soubory v té složce nahradí.
+2. V hlavičce kopie nastavte jádra, paměť a čas.
+3. Když FEAB není v `~/FEAB`, nastavte proměnnou `FEAB` na jeho složku (instalace ze ZIPu s `.venv`, nebo složka
+   linuxového instalátoru).
+4. Odešlete ho příkazem výše. Výsledky `projekt.feabres` (pojmenované podle ZIPu) a výpis `feab_run.json` se objeví vedle
+   ZIPu.
+
+Skript počítá v nové soukromé složce (`mktemp -d`) v lokálním scratch uzlu s 85 % paměti úlohy. Python běží izolovaně
+(`-I`), takže soubory jiných uživatelů na uzlu se výpočtu neúčastní.
 
 ## Typické chyby
 

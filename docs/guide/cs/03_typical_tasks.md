@@ -3,19 +3,47 @@
 [Obsah průvodce](../README.md) · Předchozí: [2. První výpočet](02_first_analysis.md) · Další: [4. Kalkulačky a materiály](04_calculators_materials.md)
 
 Každá úloha začíná jako [první výpočet](02_first_analysis.md): geometrie, materiál, výběry. Tady je jen to, co je jiné.
-Typ analýzy volíte polem `type` ve formuláři **Analýza**. Nastavení analýzy změníte kliknutím na analýzu ve stromu
-(panel **Vlastnosti**, **Použít**). Teorie každého typu je v [docs/methods](../../methods/README.md).
+Slova psaná `takto` jsou názvy v příkazech a v souboru projektu. Okno ukazuje běžné názvy a tyto uvádí v bublině
+([Formuláře](09_window.md#formuláře)).
+
+## Kterou analýzu zvolit
+
+Vyberete ji v poli **Typ** ve formuláři **Analýza**. Nastavení změníte po kliknutí na analýzu ve stromu.
+
+| Chci zjistit | Typ v okně | Kód | Oddíl |
+|---|---|---|---|
+| napětí a průhyb při stálém zatížení | Statika | `static` | [kapitola 2](02_first_analysis.md) |
+| teploty, ustálené nebo v čase | Vedení tepla, Přechodné vedení tepla | `heat`, `transient_heat` | [Teplotní napětí](#teplotní-napětí-teplo--statika) |
+| vlastní frekvence a tvary | Vlastní kmitání | `modal` | [Modální analýza](#modální-analýza) |
+| zda je model v pořádku: hmotnost, volné pohyby, energie, 1 g | Kontrola modelu | `model_check` | [teorie](../../methods/cs/analyses.md#model_check) |
+| odezvu na sinus | Harmonická odezva | `harmonic` | [Odezvy](#odezvy-harmonická-náhodné-kmitání-ráz) |
+| odezvu na náhodné kmitání | Náhodné kmitání | `random_vibration` | [Odezvy](#odezvy-harmonická-náhodné-kmitání-ráz) |
+| odezvu na rázové spektrum | Spektrum odezvy | `response_spectrum` | [Odezvy](#odezvy-harmonická-náhodné-kmitání-ráz) |
+| pohyb v čase: impuls, náraz, pád | Přechodová, Explicitní nebo Nelineární dynamika | `transient`, `explicit_dynamics`, `nonlinear_dynamic` | [Dynamika v čase](#dynamika-v-čase) |
+| zatížení, při kterém díl vybočí | Vzpěr | `buckling` | [Vzpěr](#vzpěr-ztráta-stability) |
+| plasticitu, kontakt, šrouby s předpětím | Nelineární statika | `nonlinear_static` | [Nelineární statika](#nelineární-statika-plasticita-kontakt-šrouby-s-předpětím-calculix) |
+| pružný mezní bod, prolomení | Délka oblouku (velké deformace) | `arc_length` | [Nelineární statika](#nelineární-statika-plasticita-kontakt-šrouby-s-předpětím-calculix) |
+| životnost při opakovaném zatížení | Únava | `fatigue` | [Únava](#únava) |
+| tenké plechové konstrukce | Statika skořepin, Vlastní kmitání skořepin | `shell_static`, `shell_modal` | [Skořepiny](#skořepiny) |
+| rámy a příhradové konstrukce bez sítě | Statika, Vlastní kmitání a Vzpěr rámu | `frame_static`, `frame_modal`, `frame_buckling` | [Pruty a rámy](#pruty-a-rámy) |
+| řez nebo rotační díl | 2D statika, 2D vlastní kmitání | `twod_static`, `twod_modal` | [2D řezy](#2d-řezy-a-osová-symetrie) |
+| kde nechat materiál | Topologická optimalizace | `topology` | [Topologická optimalizace](#topologická-optimalizace) |
+
+Posudky pracují s vyřešenou analýzou: [svary a šrouby](#svary-a-šrouby-posudky), [trhliny](#trhliny-crack_assessment).
+Teorie každého typu je v [docs/methods](../../methods/README.md).
 
 ## Model a analýzy ve schématu
 
 ![Karty modelu a analýz ve schématu](../images/cs/window_schematic.png)
 
-Ve fázi **Schéma analýzy** je vlevo karta **Model**: geometrie, materiály a jeden řádek pro každou síť. Připravte nejdřív
-model: klik na **Geometrie** ukáže model bez výsledků a otevře nastavení geometrie, na **Materiály** otevře první materiál
-(ostatní jsou vedle ve stromu), na síť její nastavení. Když geometrie nebo materiál chybí, klik nabídne import STEP nebo
-přidání materiálu. Akce jsou i v kontextové nabídce karty (**Přidat síť...**, **Síťovat vše**). Analýzu pak připojíte
-k síti: pravé tlačítko na řádku sítě > **Přidat analýzu na síť ...**. Čárkovaná čára vede od sítě ke každé analýze, která
-ji používá; přetažením řádku sítě na kartu analýzy (nebo kontextovou nabídkou karty > **Použít síť**) analýze síť změníte.
+Ve fázi **Schéma analýzy** má karta **Model** vlevo geometrii, materiály a jeden řádek pro každou síť.
+
+1. Připravte model. Klik na **Geometrie**, **Materiály** nebo na síť otevře její nastavení. Když geometrie nebo materiál
+   chybí, klik nabídne import STEP nebo nový materiál.
+2. Pravé tlačítko na řádku sítě > **Přidat analýzu na síť ...**. Čárkovaná čára spojuje každou analýzu s její sítí.
+3. Síť analýzy změníte přetažením řádku sítě na kartu analýzy (nebo pravým tlačítkem na kartě > **Použít síť**).
+
+V nabídce karty jsou i **Přidat síť...** a **Síťovat vše**.
 
 ## Propojení analýz
 
@@ -24,10 +52,15 @@ Některé analýzy berou výsledek jiné analýzy. Propojení uděláte ve fázi
 1. Přetáhněte kartu zdrojové analýzy na kartu cílové analýzy, nebo
 2. pravé tlačítko na cílové kartě > **Propojit z** > zdroj (role).
 
-Role: `base_state` (předpětí z `static` pro `modal`, `buckling`, odezvy), `basis` (modální báze pro `harmonic`,
-`random_vibration`, `response_spectrum`, `model_check`), `source` (zdroj únavy), `imperfection` (`nonlinear_static`).
-Teplota ze `heat` do `static` se nepropojuje ve schématu: je to zatížení `temperature_field` (viz níže).
-Řešení cílové analýzy vyřeší nejdřív zdroje, které nejsou aktuální.
+| Role | Zdroj | Cíl |
+|---|---|---|
+| `base_state` (předpětí) | `static` | `modal`, `buckling`, odezvy |
+| `basis` (modální báze) | `modal` nebo `shell_modal` | `harmonic`, `random_vibration`, `response_spectrum`; nepovinně `model_check` |
+| `source` (zdroj) | `static` nebo `random_vibration` | `fatigue` |
+| `imperfection` (imperfekce) | `buckling` nebo `modal` | `nonlinear_static` |
+
+Řešení cílové analýzy vyřeší nejdřív zdroje, které nejsou aktuální. Teplota z analýzy `heat` se ve schématu
+nepropojuje: je to zatížení `temperature_field` (viz níže).
 
 ## Teplotní napětí (teplo → statika)
 
@@ -45,24 +78,35 @@ Teplota ze `heat` do `static` se nepropojuje ve schématu: je to zatížení `te
 
 Rovnoměrný ohřev bez tepelné analýzy: zatížení `uniform_temperature` (`T`, `T_ref`, `parts`).
 
-**Slunce a infračervené sálání (dvě pásma)**: zatížení `solar_load` dá pohlcené sluneční světlo (`selections`, `absorptivity`,
-`direction` = směr letu světla, `flux`), se stíny a volitelnými odrazy `reflections`. Infračervené pásmo dají podpory
-`radiation` nebo `cavity_radiation` s vlastní `emissivity`. Horký a studený případ: dva zatěžovací stavy nebo dvě analýzy.
+**Slunce a infračervené sálání (dvě pásma)**
 
-**Družice na oběžné dráze**: zatížení `orbit_load` dá slunce se zatměním, albedo a infračervené záření planety na vnější plochy
-(`selections`, `absorptivity`, `emissivity`, tabulka `points` v osách modelu, `period`). `transient_heat` dráhu sleduje, `heat`
-bere průměr za oběh. Přidejte podporu `radiation` s okolím -270 °C. Zatížení i import tabulky z reportu GMATu
-(nabídka Tools > Model Setup > Importovat dráhu z GMATu) přináší volitelný modul `feab-space`.
+- Sluneční světlo: zatížení `solar_load` (`selections`, `absorptivity`, `direction` = směr letu světla, `flux`), se stíny
+  a volitelnými odrazy `reflections`.
+- Infračervené pásmo: podpory `radiation` nebo `cavity_radiation` s vlastní `emissivity`.
+- Horký a studený případ: dva zatěžovací stavy nebo dvě analýzy.
 
-**Teplotně závislý materiál**: v dialogu materiálu skupina **Teplotní závislost** > **Teplotní tabulka**: řádky T a libovolné
-z E, nu, alpha, k, cp, Re, Rm. Mezi řádky lineárně, za koncem konstantně. Tam, kde typ analýzy tabulku nevyhodnocuje,
-kontrola nastavení a výsledek varují (`temperature_table`). Pokrytí po typech: [kernel.md#temperature_dependent_material](../../methods/cs/kernel.md#temperature_dependent_material).
+**Družice na oběžné dráze** (volitelný modul `feab-space`)
+
+- Zatížení `orbit_load` dá slunce se zatměním, albedo a infračervené záření planety na vnější plochy (`selections`,
+  `absorptivity`, `emissivity`, tabulka `points` v osách modelu, `period`).
+- `transient_heat` dráhu sleduje, `heat` bere průměr za oběh.
+- Přidejte podporu `radiation` s okolím -270 °C.
+- Tabulku lze načíst z reportu GMATu: **Nástroje > Nastavení modelu > Importovat dráhu z GMATu**.
+
+**Teplotně závislý materiál**
+
+- V dialogu materiálu vyplňte **Teplotní závislost** > **Teplotní tabulka**: řádky T a libovolné z E, nu, alpha, k, cp, Re,
+  Rm. Mezi řádky jsou hodnoty lineární, za koncem konstantní.
+- Kde typ analýzy tabulku nepoužívá, kontrola nastavení a výsledek varují (`temperature_table`). Pokrytí po typech:
+  [kernel.md](../../methods/cs/kernel.md#temperature_dependent_material).
 
 Ukázka: **Ohřívaná deska** na úvodní stránce.
 
-Typické chyby: chybí `alpha` (chyba `material_property`), chybí odvod tepla (chyba `no_support`: bez teploty, konvekce
-nebo sálání je tepelná úloha singulární), statika bez podpor pro volnou roztažnost (podepřete staticky určitě, jinak
-dostanete napětí od zbytečného vetknutí).
+Typické chyby:
+
+- V materiálu chybí `alpha` → chyba `material_property`.
+- Teplo nemá kudy odejít → chyba `no_support`. Tepelná úloha potřebuje teplotu, konvekci nebo sálání.
+- Statika je podepřená víc, než je potřeba: vazba vyvolá napětí, která tam nejsou. Podepřete díl staticky určitě.
 
 ## Modální analýza
 
@@ -107,7 +151,7 @@ Analýza `nonlinear_static` (potřebuje CalculiX).
 - **Plasticita**: materiál s `Re` a `plastic_Et` (bilineární) nebo tabulkou `plastic_curve`; nastavení `plasticity` = 1.
   Výsledky U, S, PEEQ (plastická deformace).
 - **Velké deformace**: `nlgeom` = 1.
-- **Pořadí kroků**: `sequence` = `Stav*součinitel, ...` (například zatížení, odlehčení, znovu zatížení).
+- **Posloupnost kroků**: `sequence` = `Stav*součinitel, ...` (například zatížení, odlehčení, znovu zatížení).
 - **Kontakt**: fáze **Sestava** > **Spoj** > `contact`: `slave` a `master` (výběry ploch; slave = jemnější síť) nebo
   `parts`, tření `mu`, přesah `interference` (> 0 nalisování, < 0 vůle). Výsledky: kontaktní tlak, otevření, skluz.
 - **Podpora jen v tlaku**: `compression_only_support` (podložka, která netáhne).
@@ -118,10 +162,14 @@ Analýza `nonlinear_static` (potřebuje CalculiX).
 Výsledky: tabulka **Zatěžovací dráha** (součinitel zatížení, největší |u|, konvergence), přehrání stavů, rovnováha RF
 proti zatížení.
 
-Typické chyby: materiál bez `Re` zůstane pružný (varování `material_property`); příliš velký první přírůstek nekonverguje
-(zmenšete `initial_increment`); kontakt bez podpory v tečném směru = mechanismus, dokud kontakt nesedne (přidejte malé
-tření nebo pružnou podporu `elastic_support`). Metoda délky oblouku v CalculiXu není; pružný mezní bod počítá `arc_length`
-(ukázka **Mezní bod**).
+Typické chyby:
+
+- Materiál bez `Re` zůstane pružný (varování `material_property`).
+- Příliš velký první přírůstek nekonverguje. Zmenšete `initial_increment`.
+- Kontakt bez podpory v tečném směru je mechanismus, dokud nedosedne. Přidejte malé tření nebo pružnou podporu
+  `elastic_support`.
+
+CalculiX nemá metodu délky oblouku. Pružný mezní bod počítá typ `arc_length` (ukázka **Mezní bod** na úvodní stránce).
 
 ## Svary a šrouby (posudky)
 
@@ -234,12 +282,15 @@ Typické chyby: geometrie mimo rovinu x-y; osově souměrný model se zápornou 
 
 1. Strom **Sítě** > síť > `element` = `hex20`. Každý objem musí být blok se 6 stěnami (šestistěny) nebo 5 stěnami (klíny).
    Jinak síťování objem pojmenuje a skončí chybou.
-2. Analýza `static`, `modal` (obě se pak řeší v CalculiXu) nebo `nonlinear_static`.
+2. Analýza `static`, `modal`, `nonlinear_static` nebo `nonlinear_dynamic`. Všechny řeší CalculiX.
 
-**Omezení**: bez spojů (šrouby, svary, kontakty), bez zjemňovacích koulí, velikostí na plochách a otisků, nikdy smíšeně
-s tet10. Na síti hex20 nefungují: vlastní jádro (teplo, odezvy, vzpěr, topologie ...), odhad chyby, zjemnění, konvergence,
-cesty, síly v řezu, posudky trhlin, šroubů a svarů a křížová kontrola. Tyto nástroje hlásí, ať použijete síť tet10.
-Kontrola kvality sítě (poměr Jacobiánů) je jen pro tet10.
+**Omezení**
+
+- Bez spojů (šrouby, svary, kontakty, pevná spojení), zjemňovacích koulí, velikostí na plochách a otisků. Nikdy smíšeně
+  s tet10.
+- Síť tet10 potřebují, a samy to hlásí: teplo, odezvy, vzpěr, topologie a ostatní typy vlastního jádra; odhad chyby,
+  zjemnění, konvergence, dráhy, řezové síly; posudky trhlin, šroubů a svarů; křížová kontrola.
+- Kontrola kvality sítě (poměr Jacobiánů) je jen pro tet10.
 
 ## Topologická optimalizace
 
@@ -251,32 +302,44 @@ Kontrola kvality sítě (poměr Jacobiánů) je jen pro tet10.
 Výsledek je návrh rozložení materiálu, ne hotový díl. Nový tvar namodelujte v CAD a ověřte statikou.
 Typická chyba: hrubá síť dá šachovnici; jemnější síť nebo větší `filter_radius`.
 
-## Přechodová a nelineární dynamika (`explicit_dynamics`, `nonlinear_dynamic`)
+## Dynamika v čase
 
-- **`explicit_dynamics`**: explicitní časová integrace pro rychlé děje (ráz, pád, krátký impuls). Vyžaduje hustotu `rho`,
-  nastavení `end_time` a časový krok `dt` (nebo automatický kritický krok). Zatížení: `load_history`,
-  `base_acceleration_history` nebo `initial_velocity`.
-- **`nonlinear_dynamic`**: nelineární dynamická analýza v čase v CalculiXu (velké deformace `nlgeom`, plasticita, kontakt).
-  Podporuje počáteční rychlost `initial_velocity` (`v` na `parts` nebo `selection`) a časové průběhy zatížení.
+| Typ | Kód | K čemu | Řešič |
+|---|---|---|---|
+| Přechodová dynamika | `transient` | pomalé děje, zatížení proměnné v čase | vlastní, implicitní, lineární |
+| Explicitní dynamika | `explicit_dynamics` | krátké děje: impuls, ráz, šíření vlny | vlastní, explicitní, lineární |
+| Nelineární dynamika | `nonlinear_dynamic` | pád nebo náraz s plasticitou, velkou deformací nebo kontaktem | CalculiX |
+
+1. Materiál musí mít hustotu.
+2. Nastavte konec času `end_time` a krok: `dt`, v `nonlinear_dynamic` `time_step`. Explicitní dynamika si `dt` sama
+   rozdělí pod svou mez stability.
+3. Přidejte zatížení. Bez časové křivky působí zatížení plnou hodnotou od t = 0. S polem **Časová křivka** (`curve`: tabulka,
+   náběh, sinus, půlsinus) sleduje křivku.
+4. Základnu rozkmitá `base_acceleration_history` (`transient`, `explicit_dynamics`). Rychlost dílu v čase t = 0 zadá
+   `initial_velocity` (`nonlinear_dynamic`).
+5. Výsledek přehrajete lištou pod pohledem. **Sonda** nakreslí průběh v bodě do **Grafy**.
+
+Zatížení `load_history` sem nepatří: je to kanál analýzy [únavy](#únava).
 
 ## Další podpory, zatížení a spoje
 
-Přehled pokročilých okrajových podmínek ze skupin **Podpory**, **Zatížení** a **Spoje**:
-
 | Položka v okně | Kód | Kdy použít |
 |---|---|---|
-| Předepsaný posun | `displacement` | Zadaný nenulový nebo směrový posuv `ux`, `uy`, `uz` (volitelně v lokálním `csys`). |
+| Předepsaný posuv | `displacement` | Zadaný posuv `ux`, `uy`, `uz` (volitelně v lokálním `csys`). |
 | Válcová podpora | `cylindrical_support` | Válcové plochy: drží `radial`, `tangential` nebo `axial` směr podle `csys`. |
 | Vzdálená podpora (tuhá) | `remote_support` | Tuhé spojení výběru ploch se vzdáleným bodem `point` a drženými složkami `ux..rz`. |
 | Vzdálený posuv ve stavu | `remote_displacement` | Hodnota držených složek `remote_support` (stejný výběr a bod) v krocích jednoho stavu `nonlinear_static`: zdvih 0 → 5,5 mm. |
-| Předepsaný posun ve stavu | `case_displacement` | Hodnota složek držených podporou `displacement` v krocích jednoho stavu `nonlinear_static`. |
-| Předepsaný posun skořepiny | `shell_displacement` | Předepsané posuvy a natočení `ux..rz` na skořepinách. |
+| Předepsaný posuv ve stavu | `case_displacement` | Hodnota složek držených podporou `displacement` v krocích jednoho stavu `nonlinear_static`. |
+| Předepsaný posuv skořepiny | `shell_displacement` | Předepsané posuvy a natočení `ux..rz` na skořepinách. |
+| Pružná podpora (plošné pružiny) | `elastic_support` | Pružiny pod plochou (`k_normal`, `k_tangential` v N/mm³): základ, pryžová podložka, sousední konstrukce. |
+| Vzdálená síla a moment | `remote_force` | Síla `F` a moment `M` ve vzdáleném bodě `point`, přenesené na výběr ploch. |
+| Rotace (odstředivá síla) | `rotation` | Odstředivé zatížení dílů, které se otáčejí kolem osy (`speed` v ot/min, `axis`, `axis_point`). |
 | Hydrostatický tlak | `hydrostatic_pressure` | Tlak kapaliny rostoucí s hloubkou (`fluid_density`, `surface_point`, `gravity`). |
 | Zatížení ložiska | `bearing_load` | Radiální síla `F` rozložená kosinově po polovině válcové plochy díry. |
 | Plošná (nekonstrukční) hmota | `surface_mass` | Přídavná hmotnost na ploše (`per_area` nebo `mass`) pro modální a dynamické úlohy. |
 | Bodová hmota | `point_mass` | Soustředěná hmotnost `m` a moment setrvačnosti v bodě spojeném s výběrem ploch. |
-| Časový průběh zrychlení základny | `base_acceleration_history` | Buzení základny v čase (`direction`, `table` [s, g]) pro dynamiku. |
-| Počáteční rychlost | `initial_velocity` | Počáteční rychlost `v` těles nebo výběru pro `nonlinear_dynamic` a `explicit_dynamics`. |
+| Časový průběh zrychlení základny | `base_acceleration_history` | Buzení základny v čase (`direction`, `table` [s, g]) pro `transient` a `explicit_dynamics`. |
+| Počáteční rychlost | `initial_velocity` | Rychlost `v` dílů nebo výběru v čase t = 0, jen pro `nonlinear_dynamic`. |
 | Teplota jako funkce polohy | `temperature_expression` | Prostorově proměnná teplota zadaná vzorcem `expression` (např. `20 + 0.5*z`). |
 | Tepelná vodivost kontaktu | `contact_conductance` | Přenos tepla přes styčnou plochu `slave`–`master` se součinitelem `h`. |
 | Sálání mezi plochami (dutina) | `cavity_radiation` | Vzájemné sálání ploch v uzavřené nebo otevřené dutině (`selections`, `emissivity`). |
@@ -284,4 +347,4 @@ Přehled pokročilých okrajových podmínek ze skupin **Podpory**, **Zatížen�
 | Ohřev na oběžné dráze | `orbit_load` | Slunce se zatměním, albedo a infračervené záření planety (`selections`, `absorptivity`, `emissivity`, `points`, `period`). |
 | Pevné spojení nenavazujících sítí | `tied` | Pevné svázání ploch dvou dílů s rozdílnou sítí (`slave`, `master`, `tolerance`). |
 | Cyklická symetrie | `cyclic_symmetry` | Výpočet jen jedné výseče rotačně periodického modelu (`low`, `high`, `sectors`). |
-| Okraj submodelu | `submodel_boundary` | Přenos posunů z globální analýzy (`source`, `case`) na řezné plochy detailního submodelu. |
+| Okraj submodelu | `submodel_boundary` | Přenos posuvů z globální analýzy (`source`, `case`) na řezné plochy detailního submodelu. |
