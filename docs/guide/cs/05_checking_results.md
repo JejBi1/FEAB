@@ -84,7 +84,7 @@ Hlášení jsou anglicky (zprávy jádra se nepřekládají). Kód je ve výstup
 | `mechanism` | varování | podpory drží jen některé směry: tuhý pohyb | doplňte podporu ve volném směru |
 | `free_free` | poznámka | modální analýza bez podpor: 6 tuhých tvarů 0 Hz | v pořádku, když to chcete |
 | `no_load`, `empty_case` | varování | bez zatížení / prázdný stav: výsledek je nula | přidejte zatížení |
-| `no_excitation` | chyba | odezva bez buzení (`sine_base`, `random_base`, `shock_base`) | přidejte buzení |
+| `no_excitation` | chyba | odezva bez buzení (`sine_base`, `random_base`, `shock_base`; u `harmonic` stačí i síly) | přidejte buzení |
 | `selection_empty` | chyba / varování | výběr nemá plochu na síti nebo geometrii | opravte výběr; po změně STEP síťujte znovu |
 | `selection_faces` | varování | výběr obsahuje čísla ploch, která geometrie nemá | vyberte plochy znovu |
 | `geometry_changed` | varování | soubor geometrie se po výběru ploch přepsal; čísla mohou patřit jiným plochám | nahraďte geometrii tímtéž souborem (`replace_geometry`) |

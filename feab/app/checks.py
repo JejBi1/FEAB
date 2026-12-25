@@ -11,7 +11,8 @@ from feab.model import SchemaError, Selection, dump, selection_names
 
 # analyses that need no load (what they compute does not come from the loads)
 NO_LOAD_TYPES = frozenset({"modal", "buckling", "model_check", "shell_modal", "twod_modal", "frame_modal"})
-EXCITATION_ONLY = frozenset({"harmonic", "random_vibration", "response_spectrum"})      # driven by a base excitation feature only
+EXCITATION_ONLY = frozenset({"random_vibration", "response_spectrum"})      # driven by a base excitation feature only
+EXCITATION_OR_LOAD = frozenset({"harmonic"})                    # driven by loads (their amplitudes) or by a base excitation
 FREE_BODY_OK = frozenset({"frame_modal"})                      # solved without supports (REQUIRES_SUPPORT is not set there)
 NEEDS_DENSITY = frozenset({"modal", "harmonic", "random_vibration", "response_spectrum", "transient", "explicit_dynamics",
                            "model_check", "shell_modal", "twod_modal", "transient_heat", "nonlinear_dynamic"})
@@ -435,6 +436,9 @@ class _SetupCheck:
         exc = getattr(self.mod, "EXCITATIONS", frozenset())
         if a.type in EXCITATION_ONLY and not any(ld.KIND in exc for c in a.cases for ld in c.loads):
             out.error("no_excitation", where, f"no excitation: {a.type} needs a {' / '.join(sorted(exc))} load in a load case")
+        elif a.type in EXCITATION_OR_LOAD and not any(c.loads for c in a.cases):
+            out.error("no_excitation", where, f"no excitation: {a.type} needs a load (force, pressure ...) or a "
+                                              f"{' / '.join(sorted(exc))} in a load case")
         elif a.type not in NO_LOAD_TYPES and not getattr(self.mod, "NO_LOADS", False):
             if not any(c.loads for c in a.cases):
                 out.warn("no_load", where, "no loads: the result of this analysis is zero" if self.physics != "thermal" else

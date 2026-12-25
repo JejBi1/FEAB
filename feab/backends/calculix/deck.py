@@ -154,9 +154,10 @@ def check_model(dm: DiscreteModel, constraints: bool = False) -> None:
     if dm.ncomp != 3:
         raise DeckError("the CalculiX backend writes structural models only (3 DOFs per node)")
     if not constraints and any(k.startswith("con_") for k in dm.arrays):
-        raise DeckError("constraint equations between nodes (FE bolts, rigid faces, supports in local axes) are not written to the CalculiX deck yet")
+        raise DeckError("constraint equations between nodes (FE bolts, rigid faces, supports in local axes) are written to the "
+                        "CalculiX deck of the nonlinear analyses only")
     if any(k.startswith("blk_") for k in dm.arrays):
-        raise DeckError("surface springs (elastic support) and point or surface masses are not written yet")
+        raise DeckError("surface springs (elastic support) and point or surface masses are not written to the CalculiX deck")
     if dm.tets.ndim != 2 or dm.tets.shape[1] != 10:
         raise DeckError("only tet10 (C3D10) meshes are written to the CalculiX deck")
 

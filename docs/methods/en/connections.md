@@ -465,8 +465,8 @@ Fields of the bolt for these checks:
 | `clamp_min` | 0 | required clamp force in N, for example for sealing |
 | `slip_F_Q`, `mu_T` | none | transverse force to carry by friction, and the friction coefficient |
 | `q_F` | 1 | number of friction interfaces |
-| `k_peak` | 1 | factor of the amplitude in `harmonic` and of the peak in `response_spectrum` |
-| `k_random` | 3 | factor of the RMS (1 sigma) in `random_vibration` |
+| `k_peak` | 1 | factor of the amplitude in `harmonic` and of the peak in `response_spectrum`; 0 = the static clamp force alone |
+| `k_random` | 3 | factor of the RMS (1 sigma) in `random_vibration`; 0 as above |
 | `clamp_phi` | none | a given load factor, for example Phi_n of [bolt_joint](analytic_joints.md#bolt_joint) |
 
 ### Method
@@ -912,7 +912,7 @@ of 60 kN gives 150 MPa (both with the limit 5 %).
 - The Nastran export writes each copy as its own GRID. The comparison must match by GRID id, because the coordinates coincide.
 - A linked `fatigue` analysis gets the same split mesh. A butt weld without `width` copies no node.
 
-`tests/test_fe_weld_root_contact.py`, root contact in `nonlinear_static`: flange 60 x 20 x 10, web 20 x 20 x 30, element 5 x 10 x
+`tests/test_fe_weld_root_contact.py`, root contact, table for `nonlinear_static`: flange 60 x 20 x 10, web 20 x 20 x 30, element 5 x 10 x
 5 mm. One fillet weld a = 3 is at x = 20 (bonded x 20 ... 25, open x 25 ... 40). The web top is pushed and pulled by 20 kN.
 
 | Case | Without root contact | With root contact |
@@ -924,7 +924,8 @@ of 60 kN gives 150 MPa (both with the limit 5 %).
 - Push: 13 847 N at the copies + 6153 N through the strip = 20 kN to 1e-5. The pair force CF = 14 082 N is 1.7 % above the force
   at the copies (the shared root line). The tangential force is 0.09 N.
 - The pair has 12 slave and 12 master faces. A `static` analysis gets no pair.
-- `nonlinear_dynamic` writes the same pair; this has no test. (not verified)
+- `nonlinear_dynamic` writes the same pair. The push as a ramp over 0.4 ms, held for 0.1 ms, ends at the static pair force
+  (2 %) with the penalty overclosure only.
 
 `tests/test_weld_hot_spot.py`:
 

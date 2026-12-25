@@ -72,8 +72,9 @@ def required(meta: dict) -> dict:
     cmin = float(meta.get("clamp_min") or 0.0)
     fq, mu, q = meta.get("slip_F_Q"), meta.get("mu_T"), float(meta.get("q_F") or 1.0)
     slip = slip_clamp(float(fq), q, float(mu)) if fq and mu else 0.0
+    k_peak, k_random = meta.get("k_peak"), meta.get("k_random")            # 0 is a value: the static clamp force alone
     return {"F_K_req": max(cmin, slip), "clamp_min": cmin, "F_K_slip": slip,
-            "k_peak": float(meta.get("k_peak", 1.0) or 1.0), "k_random": float(meta.get("k_random", 3.0) or 3.0)}
+            "k_peak": 1.0 if k_peak is None else float(k_peak), "k_random": 3.0 if k_random is None else float(k_random)}
 
 
 # ------------------------------------------------------------------------------------------------ discretization

@@ -121,14 +121,15 @@ def assess(vm: np.ndarray, part: np.ndarray, materials: list, peaks, strain_limi
            zone_limit: float = 0.05, T: np.ndarray | None = None) -> tuple[list[dict], dict[int, float]]:
     """Rows of the peak nodes `peaks(values) -> nodes` of the elastic von Mises stresses vm (n,) above the yield of their
     part (`part` (n,) index into `materials`, -1 = none), and {part: share of its nodes above the yield} for the parts above
-    `zone_limit`. The yield of a part = Re, or the first stress of its plastic_curve; with nodal temperatures T (n,) and a
+    `zone_limit`. The yield of a part = the start of its curve (Re, or the first stress of its plastic_curve, which
+    replaces Re as in `nonlinear_static`); with nodal temperatures T (n,) and a
     temperature table: Re(T) of every node and the curve at the temperature of the peak (`at_temperature`)."""
     curves, ys = [], []
     for m in materials:
         try:
             S, P = curve(m)
             curves.append((S, P))
-            ys.append(float(m.Re or S[0]))
+            ys.append(float(S[0]))
         except PlasticityError as e:
             curves.append(str(e))
             ys.append(np.inf)

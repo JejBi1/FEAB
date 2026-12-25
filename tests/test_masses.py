@@ -180,6 +180,21 @@ def test_an_analysis_without_constraints_capability_refuses_the_blocks():
         build(p, m, p.analyses[0], "structural", None, None, True, frozenset())
 
 
+@pytest.mark.parametrize("kind", ["nonlinear_static", "nonlinear_dynamic"])
+def test_the_nonlinear_analyses_refuse_springs_and_masses_when_the_model_is_built(kind):
+    """Not first when the CalculiX deck is written, after the mesh and the other features."""
+    m = box_mesh((10.0, 10.0, 20.0), (1, 1, 1))
+    fixed = {"kind": "fixed", "selection": "F5"}
+    for supports, connections in (([{"kind": "elastic_support", "selection": "F5", "k_normal": 1.0}], []),
+                                  ([fixed], [{"kind": "point_mass", "selection": "F6", "mass": 1e-3}]),
+                                  ([fixed], [{"kind": "surface_mass", "selection": "F6", "mass": 1e-3}])):
+        p = project(supports, {"L": []})
+        with_connections(p, connections)
+        p.analyses[0].type = kind
+        with pytest.raises(DiscretizationError, match="cannot take surface springs"):
+            build(p, m, p.analyses[0], "structural")
+
+
 def test_springs_and_a_support_on_one_selection_add_their_reactions():
     """A roller (uz = 0) and tangential springs on the same faces: the reported reaction of the selection is their sum."""
     a, L = 10.0, 20.0

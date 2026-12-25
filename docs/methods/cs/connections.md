@@ -460,8 +460,8 @@ Pole šroubu pro tyto kontroly:
 | `clamp_min` | 0 | potřebná svěrná síla v N, například pro těsnost |
 | `slip_F_Q`, `mu_T` | žádné | příčná síla, kterou má přenést tření, a součinitel tření |
 | `q_F` | 1 | počet třecích ploch |
-| `k_peak` | 1 | násobek amplitudy v `harmonic` a špičky v `response_spectrum` |
-| `k_random` | 3 | násobek RMS (1 sigma) v `random_vibration` |
+| `k_peak` | 1 | násobek amplitudy v `harmonic` a špičky v `response_spectrum`; 0 = jen statická svěrná síla |
+| `k_random` | 3 | násobek RMS (1 sigma) v `random_vibration`; 0 stejně |
 | `clamp_phi` | žádné | zadaný součinitel zatížení, například Phi_n z [bolt_joint](analytic_joints.md#bolt_joint) |
 
 ### Metoda
@@ -911,7 +911,8 @@ silou 20 kN.
 - Tlak: 13 847 N v kopiích + 6153 N přes pruh = 20 kN na 1e-5. Síla páru CF = 14 082 N je o 1.7 % větší než síla v kopiích
   (společná čára kořene). Tečná síla je 0.09 N.
 - Pár má 12 stěn slave a 12 stěn master. Analýza `static` žádný pár nedostane.
-- `nonlinear_dynamic` zapisuje stejný pár; test na to není. (neověřeno)
+- `nonlinear_dynamic` zapisuje stejný pár. Tlak jako náběh za 0.4 ms s výdrží 0.1 ms skončí na statické síle páru (2 %),
+  zůstane jen penaltový přesah.
 
 `tests/test_weld_hot_spot.py`:
 

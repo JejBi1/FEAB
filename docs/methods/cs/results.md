@@ -289,7 +289,8 @@ Křivka materiálu, eps_p po částech lineární:
 eps(s) = s / E + eps_p(s)
 ```
 - bilineární z `Re` a `plastic_Et`, H = E Et / (E - Et);
-- nebo tabulka `plastic_curve`, poslední sklon pokračuje.
+- nebo tabulka `plastic_curve`, poslední sklon pokračuje. Nahrazuje `Re`: mez kluzu je její první napětí, stejně jako v
+  `nonlinear_static`.
 
 Lokální napětí s z pružného napětí von Mises e:
 ```
@@ -321,7 +322,7 @@ Parametry:
 
 ### Ověření
 `tests/test_plasticity_assessment.py`: bilineární uzavřené tvary obou pravidel do 1e-9; přetvoření ideálně plastického
-materiálu. Tabulka se rovná bilineární křivce; příkaz běží na konzole za mezí kluzu.
+materiálu. Tabulka se rovná bilineární křivce a nahrazuje Re; příkaz běží na konzole za mezí kluzu.
 
 ### Zdroje
 1. H. Neuber: Theory of stress concentration for shear-strained prismatical bodies with arbitrary nonlinear stress-strain

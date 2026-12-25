@@ -123,6 +123,14 @@ def test_harmonic_quasi_static_clamp_is_the_static_one(model, basis):
     assert r.bolt_curves("M10")["components"][KC] == "F_clamp"
 
 
+def test_the_factors_of_the_separation_check_may_be_zero():
+    """k 0 = the static clamp force alone; without the entry 1 and 3."""
+    from feab.post.bolt_clamp import required
+    assert (required({})["k_peak"], required({})["k_random"]) == (1.0, 3.0)
+    r = required({"k_peak": 0.0, "k_random": 0.0, "clamp_min": 5.0})
+    assert (r["k_peak"], r["k_random"], r["F_K_req"]) == (0.0, 0.0, 5.0)
+
+
 def test_random_clamp_rms_is_the_integral_of_its_psd(model, basis):
     W = 0.02
     rr = response(model, random_vibration, basis,

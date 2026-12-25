@@ -138,6 +138,13 @@ def test_missing_links_and_sources(tmp_path):
     s.run("link_analysis", analysis="Harm", role="basis", source="Modes")
     r = rows(s, "Harm")
     assert "link_missing" not in r and r["source_unsolved"][0]["item"] == "analysis 'Modes'"
+    # a harmonic analysis takes forces with their amplitude: no base excitation is needed
+    s.run("add_load", analysis="Harm", case="Shaker", kind="force", selection="Tip", F=[0, -1, 0])
+    assert "no_excitation" not in rows(s, "Harm")
+    # a random vibration has the base excitation only
+    s.run("add_analysis", name="Random", type="random_vibration", f_min=10.0, f_max=100.0)
+    s.run("add_load", analysis="Random", case="R", kind="force", selection="Tip", F=[0, -1, 0])
+    assert "random_base" in rows(s, "Random")["no_excitation"][0]["message"]
     # a temperature field of an analysis that is not in the project
     s.run("add_load", analysis="Static", case="Tip force", kind="temperature_field", source="Heat")
     r = rows(s)

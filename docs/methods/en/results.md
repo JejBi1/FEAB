@@ -292,7 +292,8 @@ Curve of the material, eps_p piecewise linear:
 eps(s) = s / E + eps_p(s)
 ```
 - bilinear from `Re` and `plastic_Et`, H = E Et / (E - Et);
-- or the table `plastic_curve`, the last slope continued.
+- or the table `plastic_curve`, the last slope continued. It replaces `Re`: its first stress is the yield, as in
+  `nonlinear_static`.
 
 Local stress s from the elastic von Mises stress e:
 ```
@@ -324,7 +325,7 @@ Parameters:
 
 ### Validation
 `tests/test_plasticity_assessment.py`: the bilinear closed forms of both rules to 1e-9; the perfectly plastic strains. A table
-equals the bilinear curve; the command runs on a yielding cantilever.
+equals the bilinear curve and replaces Re; the command runs on a yielding cantilever.
 
 ### Sources
 1. H. Neuber: Theory of stress concentration for shear-strained prismatical bodies with arbitrary nonlinear stress-strain

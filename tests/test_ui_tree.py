@@ -60,7 +60,7 @@ def test_the_tree_shows_every_kind_with_kind_and_state_columns():
     assert t.item_texts("support", ("Static", 0)) == ["Fixed support → Root", "support", "ok"]
     assert t.item_texts("case", ("Static", "Side"))[:2] == ["Side", "2 load(s)"]
     assert t.item_texts("load", ("Static", "Side", 1)) == ["Pressure → Tip", "load", "ok"]
-    assert t.item_texts("connection", ("Static", 0))[0] == "Contact pair (nonlinear statics) → Root"
+    assert t.item_texts("connection", ("Static", 0))[0] == "Contact pair (nonlinear analyses) → Root"
     assert t.item_texts("probe", ("Harm", 0))[0] == "Probe → P1"
     assert t.item_texts("materials", "")[1] == "1" and t.item_texts("analyses", "")[1] == "2"
     assert t.item_texts("supports", "Static")[1] == "1" and t.item_texts("loads", "Static")[1] == "2"

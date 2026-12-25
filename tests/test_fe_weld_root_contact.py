@@ -1,4 +1,5 @@
-"""Contact on the open weld root in the CalculiX nonlinear_static analysis (Weld.root_contact, feab_plugins/weld.py).
+"""Contact on the open weld root in the CalculiX analyses nonlinear_static and nonlinear_dynamic (Weld.root_contact,
+feab_plugins/weld.py).
 
 No Gmsh: a small structured tet10 T-joint, flange 60 x 20 x 10 (z 0 ... 10), web 20 x 20 x 30 (x 20 ... 40), elements
 5 x 10 x 5 mm, ONE fillet weld a = 3 along y at x = 20: the contact is bonded in the column x 20 ... 25, the web footprint
@@ -12,6 +13,7 @@ import numpy as np
 import pytest
 pytestmark = pytest.mark.slow
 
+from feab.analyses import nonlinear_dynamic as nld
 from feab.analyses import nonlinear_static as nls
 from feab.backends import calculix
 from feab.discrete import build
@@ -33,19 +35,20 @@ def t_joint():
     return carve(m, keep, lambda cc: cc[:, 2] > 10.0, ["Flange", "Web"], "weld_root_contact")
 
 
-def model(mesh, root_contact: bool):
-    p = Project.from_json('{"materials": [{"name": "S235", "E": 210000.0, "nu": 0.3}]}')
+def model(mesh, root_contact: bool, kind="nonlinear_static", cases=(("Push", -1.0), ("Pull", 1.0)), curve=None, **settings):
+    p = Project.from_json('{"materials": [{"name": "S235", "E": 210000.0, "nu": 0.3, "rho": 7.85e-9}]}')
     p.selections = [Selection("Base", plane=Plane((0, 0, 0), (0, 0, 1))),
                     Selection("Top", parts=["Web"], plane=Plane((0, 0, 40), (0, 0, 1)))]
     weld = {"kind": "weld", "name": "W1", "parts": ["Web", "Flange"], "a": 3.0, "lines": [[[X0, 0, 10], [X0, 20, 10]]],
             "root_contact": root_contact}
-    a = Analysis("N", type="nonlinear_static", supports=[load_feature({"kind": "fixed", "selection": "Base"})],
+    load = {"kind": "force", "selection": "Top", **({"curve": curve} if curve else {})}
+    a = Analysis("N", type=kind, supports=[load_feature({"kind": "fixed", "selection": "Base"})],
                  connections=[load_feature(weld, "N", "connection")],
-                 cases=[LoadCase(k, [load_feature({"kind": "force", "selection": "Top", "F": [0, 0, s * F]})])
-                        for k, s in (("Push", -1.0), ("Pull", 1.0))])
-    a.settings = {"initial_increment": 0.5, "max_increment": 1.0}
+                 cases=[LoadCase(k, [load_feature({**load, "F": [0, 0, s * F]})]) for k, s in cases])
+    a.settings = settings or {"initial_increment": 0.5, "max_increment": 1.0}
     p.analyses = [a]
-    dm = build(p, mesh, a, "structural", None, {**nls.SETTINGS, **a.settings})
+    mod = nls if kind == "nonlinear_static" else nld
+    dm = build(p, mesh, a, "structural", None, {**mod.SETTINGS, **a.settings})
     dm.info["material_data"] = {m.name: dump(m) for m in p.materials}
     return dm
 
@@ -68,7 +71,7 @@ def runs():
     return mesh, out
 
 
-def test_the_root_pair_is_written_only_in_nonlinear_static_and_only_with_root_contact():
+def test_the_root_pair_is_written_only_with_root_contact():
     mesh = t_joint()
     dm = model(mesh, True)
     (c,) = dm.info["contacts"]
@@ -116,3 +119,22 @@ def test_pull_the_root_opens_no_pressure_and_the_same_results(runs):
     assert r1.info["contacts"][0]["forces"][r1.case_names[1]]["normal_N"] < 1e-6 * F
     u0, u1 = r0.U[:, :, 1], r1.U[:, :, 1]
     assert np.abs(u1 - u0).max() < 1e-4 * np.abs(u0).max()
+
+
+@needs_ccx
+def test_the_root_contact_in_nonlinear_dynamic_ends_at_the_static_state(runs):
+    """The push as a slow ramp (0.4 ms, about 20 periods of the web) held for 0.1 ms: the root pair carries at the end what
+    it carries in nonlinear_static, and the root nodes stay out of the flange; without the pair they pass through it."""
+    mesh, out = runs
+    r0 = out[True][1]
+    static = r0.info["contacts"][0]["forces"][r0.case_names[0]]["normal_N"]
+    gap = {}
+    for rc in (False, True):
+        dm = model(mesh, rc, "nonlinear_dynamic", (("Push", -1.0),), {"shape": "ramp", "duration": 4e-4},
+                   end_time=5e-4, time_step=1e-5)
+        r = nld.solve(dm)
+        copies, orig = root_nodes(mesh, dm)
+        gap[rc] = (r.U[copies, 2, -1, 0] - r.U[orig, 2, -1, 0]).min()
+    pair = r.info["contacts"][0]
+    assert pair["forces"]["Push"]["normal_N"][-1] == pytest.approx(static, rel=0.02)
+    assert gap[False] < -1e-3 and 0 < -gap[True] < 2 * r.contact["contact_pressure"][:, -1].max() / pair["K"]

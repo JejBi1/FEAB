@@ -535,8 +535,7 @@ def _add_constraints(ctx: Context, analysis: Analysis, caps: frozenset[str], nam
     if "constraints" not in caps:
         raise DiscretizationError(f"analysis {analysis.name!r} ({analysis.type}) cannot take constraint equations between "
                                   "nodes (FE bolts, rigid faces of remote loads and supports, supports in local axes); static, modal, buckling, "
-                                  "model_check, the response analyses and the "
-                                  "time integrations can")
+                                  "model_check, the response analyses, the time integrations and the nonlinear analyses can")
     b = ctx.constraints
     try:
         con = b.finish(ctx.fixed)
@@ -606,11 +605,12 @@ def _add_case_values(ctx: Context, analysis: Analysis, caps: frozenset[str], nc:
 
 def _add_blocks(ctx: Context, analysis: Analysis, caps: frozenset[str], arrays: dict, info: dict) -> None:
     """Stiffness and mass blocks outside the mesh (`feab.kernel.blocks`) -> `arrays` (prefix blk_) and `info["blocks"]`; the
-    analysis types that eliminate constraint equations (`_space.Space`) take them."""
-    if "constraints" not in caps:
+    analysis types that eliminate constraint equations (`_space.Space`) take them. The nonlinear types (capability
+    "contacts") write their equations into the CalculiX deck, which has no such blocks."""
+    if "constraints" not in caps or "contacts" in caps:
         raise DiscretizationError(f"analysis {analysis.name!r} ({analysis.type}) cannot take surface springs or point / "
                                   f"surface masses ({', '.join(ctx.blocks.labels)}); static, modal, buckling, model_check, the "
-                                  "response analyses and the time integrations can")
+                                  "response analyses and the linear time integrations can")
     for kind in ("K", "M"):
         blk = ctx.blocks.finish(kind)
         if blk is not None:

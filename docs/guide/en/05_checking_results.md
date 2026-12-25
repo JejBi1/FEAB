@@ -86,7 +86,7 @@ The code is in the output of the command `check_setup`; the window shows the ite
 | `mechanism` | warning | the supports hold some directions only: rigid motion | add a support in the free direction |
 | `free_free` | info | modal analysis without supports: 6 rigid modes at 0 Hz | fine when intended |
 | `no_load`, `empty_case` | warning | no load / an empty case: the result is zero | add a load |
-| `no_excitation` | error | a response without excitation (`sine_base`, `random_base`, `shock_base`) | add the excitation |
+| `no_excitation` | error | a response without excitation (`sine_base`, `random_base`, `shock_base`; `harmonic` also takes forces) | add the excitation |
 | `selection_empty` | error / warning | the selection has no face on the mesh or the geometry | fix the selection; mesh again after a STEP change |
 | `selection_faces` | warning | the selection lists face numbers that the geometry does not have | choose the faces again |
 | `geometry_changed` | warning | the geometry file was written over after the faces were chosen; the numbers may belong to other faces | replace the geometry with the same file (`replace_geometry`) |

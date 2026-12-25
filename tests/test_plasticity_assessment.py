@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from feab.model import Material
-from feab.post.plasticity import PlasticityError, curve, local
+from feab.post.plasticity import PlasticityError, assess, curve, local
 from tests.test_section import bar_session
 
 E, Re = 200000.0, 300.0
@@ -39,6 +39,19 @@ def test_perfectly_plastic_and_a_table_equal_to_the_bilinear_curve():
     assert a["strain"][0] == pytest.approx(b["strain"][0], rel=1e-9)
     with pytest.raises(PlasticityError):
         curve(Material("X", E=E))
+
+
+def test_a_plastic_curve_replaces_Re():
+    """The yield is the start of the curve that the local stress uses, as in nonlinear_static: Re of the same material is
+    not used, above or below that start."""
+    P = [(200.0, 0.0), (400.0, 0.05)]
+    vm = np.array([190.0, 250.0])
+    peaks = lambda v: [int(np.argmax(v))]
+    for re_ in (0.0, 150.0, 300.0):
+        rows, zone = assess(vm, np.zeros(2, int), [Material("M", E=E, Re=re_, plastic_curve=P)], peaks)
+        (row,) = rows
+        assert row["node"] == 1 and row["yield_MPa"] == 200.0 and row["neuber"]["plastic_strain"] > 0
+        assert zone == {0: 0.5}
 
 
 def test_command_reports_the_peaks_above_the_yield(tmp_path):
