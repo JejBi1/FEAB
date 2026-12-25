@@ -417,6 +417,25 @@ def test_group_shear_s3_and_torsion():
 
 
 # ------------------------------------------------------------------------------------------------ calculators
+def test_en1993_rows_of_a_stainless_bolt():
+    """EN 1993-1-4:2006: f_ub of table 2.2, alpha_v 0.5 through the thread and 0.6 through the shank (6.2); no slip
+    resistance without tests (2.2.2): that row is informative."""
+    layers = [{"t": 10, "E": 210000}, {"t": 10, "E": 210000}]
+    base = {"d": 10, "layers": layers, "F_A": 1000.0, "F_Q": 500.0, "n": 0.5}
+    out = {}
+    for cls in ("A2-70", "8.8", "12.9"):
+        o = registry.calculate("bolt_joint", {**base, "bolt_class": cls, "en1993": {"fu": 360, "category": "B"}})
+        out[cls] = ({c["key"]: c for c in o["checks"] if c["key"].startswith("en_")}, o["warnings"])
+    rows, warns = out["A2-70"]
+    assert rows["en_shear"]["limit"] == pytest.approx(0.5 * 700 * fs.thread(10).As / 1.25)
+    assert rows["en_shear"]["counts"] and not rows["en_slip"]["counts"] and "EN 1993-1-4" in rows["en_shear"]["note"]
+    assert any("slip" in w and "1993-1-4" in w for w in warns)
+    assert out["8.8"][0]["en_slip"]["counts"] and not any("1993-1-4" in w for w in out["8.8"][1])
+    assert not out["12.9"][0]["en_shear"]["counts"]                          # in neither table
+    o = registry.calculate("bolt_joint", {**base, "bolt_class": "A4-80", "en1993": {"fu": 360, "thread_in_shear": False}})
+    assert next(c for c in o["checks"] if c["key"] == "en_shear")["limit"] == pytest.approx(0.6 * 800 * fs.thread(10).AN / 1.25)
+
+
 def test_bolt_joint_calculator_with_en1993():
     out = registry.calculate("bolt_joint", {"d": 10, "layers": [{"t": 10, "E": 210000}, {"t": 10, "E": 210000}], "D_A": 40,
                                             "n": 0.5, "F_A": 3000, "F_Q": 2000, "p_G": 600,

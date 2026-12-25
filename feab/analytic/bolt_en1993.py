@@ -1,6 +1,8 @@
 """Bolt resistances of EN 1993-1-8:2005 (table 3.4, 3.9) and the elastic distribution of forces in a bolt group.
 
-Pure functions, numbers only. Units mm, N, MPa. Steel bolts of EN 1993-1-8 table 3.1 (classes 4.6 ... 10.9); no prying.
+Pure functions, numbers only. Units mm, N, MPa. Steel bolts of EN 1993-1-8 table 3.1 (classes 4.6 ... 10.9)
+and stainless bolts A2 / A4 of EN 1993-1-4:2006 (table 2.2; 6.2: the same alpha_v 0.5 / 0.6 in shear, the rest by EN
+1993-1-8; no slip resistance without tests, 2.2.2); no prying.
 """
 from __future__ import annotations
 
@@ -9,6 +11,7 @@ import math
 import numpy as np
 
 EDITION = "EN 1993-1-8:2005"
+EDITION_STAINLESS = "EN 1993-1-4:2006"
 GAMMA_M2, GAMMA_M3 = 1.25, 1.25
 ALPHA_V_06 = ("4.6", "5.6", "8.8")          # alpha_v = 0.6 with the shear plane through the thread; the others 0.5
 

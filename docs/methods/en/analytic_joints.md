@@ -212,6 +212,8 @@ Assumptions and choices of the program:
 - R_m,max: ISO 898-1 gives only R_m,min [5]. The factor 1.2 is the convention of VDI 2230 as HEXAGON computes it [4, 10].
 - tau_B / Rm of the bolt is an approximate table value; the internal thread has `tau_ratio_M` 0.65.
 - EN rows of classes outside EN 1993-1-8 table 3.1 (9.8, 12.9, custom) are informative, with f_ub = Rm.
+- Stainless bolts A2 / A4: f_ub and alpha_v 0.5 (thread) / 0.6 (shank) of EN 1993-1-4 [3]. The slip row is informative with a
+  warning: preloaded stainless bolts need tests for a slip resistance.
 
 Nut:
 
@@ -282,7 +284,7 @@ The test holds 7.71 mm as a regression value. Fatigue with M_b, bearing of an in
 ### Sources
 1. VDI 2230 Blatt 1:2015-11 Systematic calculation of highly stressed bolted joints - Joints with one cylindrical bolt. VDI / Beuth (DIN Media), 2015.
 2. E. M. Alexander: Analysis and design of threaded assemblies. SAE Technical Paper 770420, 1977, doi:10.4271/770420. (content not verified: only the abstract was read)
-3. EN 1993-1-8:2005 Eurocode 3: Design of steel structures - Part 1-8: Design of joints, table 3.4 and clause 3.9. (not verified)
+3. EN 1993-1-8:2005 Eurocode 3: Design of steel structures - Part 1-8: Design of joints, table 3.4 and clause 3.9. (not verified) Stainless bolts: EN 1993-1-4:2006, 2.2.2, 6.2 and table 2.2 (text read).
 4. HEXAGON Industriesoftware: VDI 2230 examples, screenshots with HEXAGON SR1+ V19.8 (example B1). https://hexagon.de/rs/vdibspe.htm (screen image878.gif read for n, Rm,max, R_S and m_eff,min)
 5. ISO 898-1:2013 Mechanical properties of fasteners made of carbon steel and alloy steel - Part 1: Bolts, screws and studs. (gives R_m,min only)
 6. FVA Workbench 9.2 help, attribute "Krafteinleitungsfaktor" (load introduction factor), PMID_19113. https://adoc.fva-service.de/help/9.2/de/attr/PMID_19113.htm
@@ -359,7 +361,7 @@ A_s = pi/4 ((d2 + d3) / 2)^2      stress area
 | nut (m) | M2 ... M42 | ISO 4032 (s and d_w as the hexagon head) |
 | washer (d1, d2, h) | M2 ... M36 | ISO 7089 |
 | clearance (fine, medium, coarse) | M2 ... M42 | ISO 273 |
-| classes (Rm, Rp0.2, f_ub, f_yb, E, alpha, tau_B / Rm) | 4.6 ... 12.9, A2 / A4 -50 / -70 / -80 | ISO 898-1, ISO 3506-1, f_ub and f_yb of EN 1993-1-8 table 3.1 |
+| classes (Rm, Rp0.2, f_ub, f_yb, E, alpha, tau_B / Rm) | 4.6 ... 12.9, A2 / A4 -50 / -70 / -80 | ISO 898-1, ISO 3506-1; f_ub and f_yb of EN 1993-1-8 table 3.1, stainless of EN 1993-1-4 table 2.2 [7] |
 | fillers (Re, Rm) | 9 filler metals | ISO 14341-A, ISO 2560-A, ISO 14343-A, AWS A5.18 |
 
 - Class 8.8 has the higher minimum (Rm 830, Rp0.2 660) above d = 16 mm.
@@ -402,7 +404,7 @@ Also refused: an unknown class; a custom material without 0 < Rp0.2 <= Rm, E > 0
 4. ISO 4762:2004 Hexagon socket head cap screws (the table is labelled ISO 4762:1997).
 5. ISO 4014 / ISO 4017 Hexagon head bolts / screws, product grades A and B. (edition not verified)
 6. ISO 4032:2012 Hexagon regular nuts (style 1). ISO 7089:2000 Plain washers - Normal series - Product grade A. ISO 273:1979 Fasteners - Clearance holes for bolts and screws.
-7. EN 1993-1-8:2005, table 3.1 (nominal f_yb, f_ub). (not verified)
+7. EN 1993-1-8:2005, table 3.1 (nominal f_yb, f_ub). (not verified) EN 1993-1-4:2006, table 2.2 (stainless bolts, table read).
 8. ISO 14341, ISO 2560, ISO 14343 and AWS A5.18 (filler metals; values as listed in the file). (not verified)
 9. Leinveber J., Vávra P.: Strojnické tabulky, 6th edition, Albra, Úvaly 2017, ISBN 978-80-7361-111-8 (standards valid on
    1 January 2017): pages 401 (ČSN EN 20273), 412 (ČSN EN ISO 4014/4017), 420 (ČSN EN ISO 4762), 432 (ČSN EN ISO 4032),

@@ -64,11 +64,12 @@ def _en_rows(e: EN1993Input, d: float, d0: float, mat: fs.BoltMaterial, head: st
     if not counts:
         warns.append(f"{mat.name}: not a class of EN 1993-1-8 table 3.1, the EN 1993-1-8 rows are informative (f_ub = Rm)")
     note = "" if counts else "not an EN 1993-1-8 bolt class"
+    own = f"f_ub and alpha_v of a stainless bolt: {en.EDITION_STAINLESS} (table 2.2, 6.2)" if mat.stainless else note
     Fv_Rd, av = en.shear_resistance(fub, th.As if e.thread_in_shear else th.AN, mat.name, e.thread_in_shear, e.gamma_M2)
     Ft_Rd = en.tension_resistance(fub, th.As, e.countersunk, e.gamma_M2)
     Fv, Ft = F_Q / e.n_shear, max(F_A, 0.0)
-    rows = [Row("en_shear", f"F_v,Ed <= F_v,Rd ({en.EDITION} table 3.4)", Fv, Fv_Rd, "N", counts, note),
-            Row("en_tension", "F_t,Ed <= F_t,Rd (table 3.4)", Ft, Ft_Rd, "N", counts, note),
+    rows = [Row("en_shear", f"F_v,Ed <= F_v,Rd ({en.EDITION} table 3.4)", Fv, Fv_Rd, "N", counts, own),
+            Row("en_tension", "F_t,Ed <= F_t,Rd (table 3.4)", Ft, Ft_Rd, "N", counts, own),
             Row("en_combined", "F_v,Ed / F_v,Rd + F_t,Ed / (1.4 F_t,Rd) <= 1 (table 3.4)", en.combined(Fv, Fv_Rd, Ft, Ft_Rd), 1.0,
                 "-", counts, note)]
     hd = _fs_call(fs.head, d, head)
@@ -83,8 +84,11 @@ def _en_rows(e: EN1993Input, d: float, d0: float, mat: fs.BoltMaterial, head: st
     out = {"F_v_Rd": Fv_Rd, "alpha_v": av, "F_t_Rd": Ft_Rd, "B_p_Rd": Bp, "d_m": d_m, **b}
     if e.category in ("B", "C"):
         s = en.slip_resistance(fub, th.As, e.slip_mu, e.n_shear, Ft, e.k_s, e.gamma_M3)
-        rows.append(Row("en_slip", f"F_v,Ed <= F_s,Rd (category {e.category}, 3.9)", F_Q, s["F_s_Rd"], "N", counts,
-                        "F_p,C = 0.7 f_ub A_s (EN), not the VDI preload"))
+        rows.append(Row("en_slip", f"F_v,Ed <= F_s,Rd (category {e.category}, 3.9)", F_Q, s["F_s_Rd"], "N",
+                        counts and not mat.stainless, "F_p,C = 0.7 f_ub A_s (EN), not the VDI preload"))
+        if mat.stainless:
+            warns.append("stainless bolts are not used as preloaded bolts for a slip resistance unless tests show it (EN "
+                         "1993-1-4, 2.2.2): the slip row is informative")
         out.update(s)
     return rows, out
 

@@ -121,8 +121,8 @@ def clearance(d: float, fit: str = "medium") -> float:
 
 @dataclass(frozen=True)
 class BoltMaterial:
-    """Bolt material: minimum Rm and Rp0.2 [MPa], E [MPa], alpha [1/K], tau_B / Rm; fub, fyb of EN 1993-1-8 (None =
-    not a class of EN 1993-1-8 table 3.1)."""
+    """Bolt material: minimum Rm and Rp0.2 [MPa], E [MPa], alpha [1/K], tau_B / Rm; fub, fyb of EN 1993-1-8 table 3.1,
+    of stainless bolts EN 1993-1-4 table 2.2 (None = in neither table)."""
     name: str
     Rm: float
     Rp02: float

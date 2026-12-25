@@ -23,7 +23,7 @@
   "39": 4.0,
   "42": 4.5
  }},
- "hex_head": {"standard": "ISO 4014 / ISO 4017 (product grade A)", "columns": ["s", "k", "dw"], "note": "M2, M2.5: s and k from ISO 4017 tables; dw min not sourced (null)", "rows": {
+ "hex_head": {"standard": "ISO 4014 / ISO 4017 (product grade A)", "columns": ["s", "k", "dw"], "note": "M2, M2.5: s and k from ISO 4017 tables; dw min from the handbook in the note of the file", "rows": {
   "2": [4.0, 1.4, 3.07],
   "2.5": [5.0, 1.7, 4.07],
   "3": [5.5, 2.0, 4.57],
@@ -90,7 +90,7 @@
   "39": [33.4],
   "42": [34.0]
  }},
- "washer": {"standard": "ISO 7089", "columns": ["d1", "d2", "h"], "note": "M2.5 not sourced (null)", "rows": {
+ "washer": {"standard": "ISO 7089", "columns": ["d1", "d2", "h"], "note": "M2.5 from the handbook in the note of the file", "rows": {
   "2": [2.2, 5.0, 0.3],
   "2.5": [2.7, 6.0, 0.5],
   "3": [3.2, 7.0, 0.5],
@@ -134,7 +134,7 @@
   "39": [40.0, 42.0, 45.0],
   "42": [43.0, 45.0, 48.0]
  }},
- "classes": {"note": "Rm, Rp0.2 minimum values (ISO 898-1, ISO 3506-1); fub, fyb nominal of EN 1993-1-8:2005 table 3.1 (null = not in the table); alpha typical (steel 11.5e-6, austenitic 16e-6); tau_ratio = tau_B / Rm from the VDI 2230 literature (approximate)", "columns": ["Rm", "Rp02", "fub", "fyb", "E", "alpha", "tau_ratio", "standard"], "rows": {
+ "classes": {"note": "Rm, Rp0.2 minimum values (ISO 898-1, ISO 3506-1); fub, fyb nominal of EN 1993-1-8:2005 table 3.1, of the stainless classes EN 1993-1-4:2006 table 2.2 (null = in neither table); alpha typical (steel 11.5e-6, austenitic 16e-6); tau_ratio = tau_B / Rm from the VDI 2230 literature (approximate)", "columns": ["Rm", "Rp02", "fub", "fyb", "E", "alpha", "tau_ratio", "standard"], "rows": {
   "4.6": [400, 240, 400, 240, 210000, 1.15e-05, 0.7, "ISO 898-1"],
   "4.8": [420, 340, 400, 320, 210000, 1.15e-05, 0.7, "ISO 898-1"],
   "5.6": [500, 300, 500, 300, 210000, 1.15e-05, 0.7, "ISO 898-1"],

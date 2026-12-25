@@ -209,6 +209,8 @@ Předpoklady a volby programu:
 - R_m,max: ISO 898-1 uvádí jen R_m,min [5]. Součinitel 1.2 je konvence VDI 2230, jak ji počítá HEXAGON [4, 10].
 - tau_B / Rm šroubu je přibližná tabulková hodnota; vnitřní závit má `tau_ratio_M` 0.65.
 - Řádky EN pro třídy mimo tabulku 3.1 EN 1993-1-8 (9.8, 12.9, vlastní materiál) jsou informativní, s f_ub = Rm.
+- Nerezové šrouby A2 / A4: f_ub a alpha_v 0.5 (závit) / 0.6 (dřík) podle EN 1993-1-4 [3]. Řádek prokluzu je informativní,
+  s varováním: předepjaté nerezové šrouby potřebují pro únosnost v prokluzu zkoušky.
 
 Matice:
 
@@ -278,7 +280,7 @@ Test drží 7.71 mm jako regresní hodnotu. Únava s M_b, otlačení vnitřní d
 ### Zdroje
 1. VDI 2230 Blatt 1:2015-11 Systematic calculation of highly stressed bolted joints - Joints with one cylindrical bolt. VDI / Beuth (DIN Media), 2015.
 2. E. M. Alexander: Analysis and design of threaded assemblies. SAE Technical Paper 770420, 1977, doi:10.4271/770420. (obsah neověřen: přečten jen abstrakt)
-3. EN 1993-1-8:2005 Eurokód 3: Navrhování ocelových konstrukcí - Část 1-8: Navrhování styčníků, tabulka 3.4 a článek 3.9. (neověřeno)
+3. EN 1993-1-8:2005 Eurokód 3: Navrhování ocelových konstrukcí - Část 1-8: Navrhování styčníků, tabulka 3.4 a článek 3.9. (neověřeno) Nerezové šrouby: EN 1993-1-4:2006, 2.2.2, 6.2 a tabulka 2.2 (text přečten).
 4. HEXAGON Industriesoftware: příklady VDI 2230, snímky obrazovky z HEXAGON SR1+ V19.8 (příklad B1). https://hexagon.de/rs/vdibspe.htm (snímek image878.gif přečten pro n, Rm,max, R_S a m_eff,min)
 5. ISO 898-1:2013 Mechanické vlastnosti spojovacích součástí z uhlíkové a legované oceli - Část 1: Šrouby a svorníky. (uvádí jen R_m,min)
 6. Nápověda FVA Workbench 9.2, atribut „Krafteinleitungsfaktor“ (součinitel zavedení síly), PMID_19113. https://adoc.fva-service.de/help/9.2/de/attr/PMID_19113.htm
@@ -354,7 +356,7 @@ A_s = pi/4 ((d2 + d3) / 2)^2      výpočtový průřez
 | nut (m) | M2 ... M42 | ISO 4032 (s a d_w jako u šestihranné hlavy) |
 | washer (d1, d2, h) | M2 ... M36 | ISO 7089 |
 | clearance (jemná, střední, hrubá) | M2 ... M42 | ISO 273 |
-| classes (Rm, Rp0.2, f_ub, f_yb, E, alpha, tau_B / Rm) | 4.6 ... 12.9, A2 / A4 -50 / -70 / -80 | ISO 898-1, ISO 3506-1, f_ub a f_yb z tabulky 3.1 EN 1993-1-8 |
+| classes (Rm, Rp0.2, f_ub, f_yb, E, alpha, tau_B / Rm) | 4.6 ... 12.9, A2 / A4 -50 / -70 / -80 | ISO 898-1, ISO 3506-1; f_ub a f_yb z tabulky 3.1 EN 1993-1-8, u nerezu z tabulky 2.2 EN 1993-1-4 [7] |
 | fillers (Re, Rm) | 9 přídavných materiálů | ISO 14341-A, ISO 2560-A, ISO 14343-A, AWS A5.18 |
 
 - Třída 8.8 má nad d = 16 mm vyšší minimum (Rm 830, Rp0.2 660).
@@ -397,7 +399,7 @@ Odmítne se také neznámá třída a vlastní materiál bez 0 < Rp0.2 <= Rm, E 
 4. ISO 4762:2004 Šrouby s válcovou hlavou s vnitřním šestihranem (tabulka je označena ISO 4762:1997).
 5. ISO 4014 / ISO 4017 Šrouby se šestihrannou hlavou, třídy výrobku A a B. (vydání neověřeno)
 6. ISO 4032:2012 Šestihranné matice (typ 1). ISO 7089:2000 Ploché podložky - Normální řada - Třída výrobku A. ISO 273:1979 Spojovací součásti - Průchozí díry pro šrouby.
-7. EN 1993-1-8:2005, tabulka 3.1 (jmenovité f_yb, f_ub). (neověřeno)
+7. EN 1993-1-8:2005, tabulka 3.1 (jmenovité f_yb, f_ub). (neověřeno) EN 1993-1-4:2006, tabulka 2.2 (nerezové šrouby, tabulka přečtena).
 8. ISO 14341, ISO 2560, ISO 14343 a AWS A5.18 (přídavné materiály; hodnoty jak je uvádí soubor). (neověřeno)
 9. Leinveber J., Vávra P.: Strojnické tabulky, 6. vydání, Albra, Úvaly 2017, ISBN 978-80-7361-111-8 (normy platné k 1. 1.
    2017): strany 401 (ČSN EN 20273), 412 (ČSN EN ISO 4014/4017), 420 (ČSN EN ISO 4762), 432 (ČSN EN ISO 4032),
