@@ -12,7 +12,7 @@ overlap share it (`Host._stdout_to_stderr`).
 Every error (CommandError, SchemaError, solver errors) comes back as a tool error with its message text.
 
 The agent of a client reads text from files (names in a STEP or project file of someone else), and such text can ask it to
-do things. So every command runs `confined` (`feab.app.session.confined`): files are written only into the folder of the
+do things. So every command runs `confined` (`feab.app.paths.confined`): files are written only into the folder of the
 open project, the work folder of the session, the folder the server was started in and the folders allowed by --allow-dir
 or FEAB_MCP_ALLOW_DIRS, each command only with its own file types (`Session.output_path`). The folder of the project and
 the start folder are left out when they are too wide (`too_wide`: the root of a drive, the home folder, a folder of the
@@ -77,7 +77,7 @@ def allowed_dirs(extra=()) -> list[Path]:
     """The folders the tools write into besides the folder of the project and the work folder of the session: the folder
     the server was started in (not when it is `too_wide`: then a note on stderr), the folders given (--allow-dir) and those
     of FEAB_MCP_ALLOW_DIRS."""
-    from feab.app.session import plain_path, too_wide
+    from feab.app.paths import plain_path, too_wide
     env = [x for x in os.environ.get(ALLOW_DIRS_ENV, "").split(os.pathsep) if x.strip()]
     start = plain_path(Path.cwd())                      # \\?\C:\... as C:\...
     why = too_wide(start)
@@ -130,7 +130,8 @@ class Host:
         with self._make:                       # a read-only call and a changing call can arrive at the same time
             if self._session is None:
                 from feab.app import Session
-                self._session = Session(workdir=self.workdir)
+                from feab.mesh.store import Store
+                self._session = Session(workdir=self.workdir, store=Store.of_user())
             if getattr(self._session, "job_info", False) is None:      # a Session (not a stand-in of a test)
                 self._session.job_info = self.job_status
         return self._session
@@ -260,7 +261,7 @@ class Host:
         if not self.lock.acquire(blocking=False):            # a new command runs already: it may save itself
             return
         try:
-            from feab.app.session import confined
+            from feab.app.paths import confined
             with self._stdout_to_stderr(), confined(self.roots):     # as every tool: not into a folder that is too wide
                 job["saved_results"] = s.run("save_results", path=str(self._autosave_path(s))).get("path")
         except Exception as e:
@@ -295,7 +296,7 @@ class Host:
                     sys.stdout = self._io_saved
 
     def _run(self, spec: ToolSpec, args: dict) -> str:
-        from feab.app.session import confined
+        from feab.app.paths import confined
         try:
             bad = remote_argument(args)
             if bad:

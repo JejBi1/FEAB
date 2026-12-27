@@ -110,3 +110,17 @@ CALCULATORS = {
         governing=(("D", "D"),)),
 }
 CATALOGS = {"cs": _data("window_cs.json")}
+
+# the fields that wait under "Advanced settings" (`feab.ui.form_layout`)
+ADVANCED = {
+    "settings.fatigue": (
+        ("Counting of the cycles", ("closed_blocks", "refine", "spectral_method", "worst")),
+        ("Critical plane", ("cp_criterion", "cp_ratio", "cp_planes", "cp_directions", "cp_candidates"),
+         "Only for the equivalent stress Critical plane."),
+        ("Strain-life", ("en_mean_stress", "notch", "en_estimate", "sequence_memory"), "Only for the life model Strain-life.")),
+    "load_history": ("phase_deg", "scale"),
+    "calc.fatigue_life": (
+        ("S-N curve of the material", ("sigma_W", "f_W", "N_D", "k", "miner", "k2")),
+        ("Reduction factors", ("C_surface", "C_size", "reliability", "K_total")),
+        ("Assessment", ("Re", "closed_block", "D_limit", "j_required"))),
+}

@@ -26,8 +26,11 @@ _CODE_UNITS = {"mm2Hz": "mm^2/Hz", "g2Hz": "g^2/Hz", "MPa2Hz": "MPa^2/Hz"}
 _UNITS = {"contact_pressure": "MPa", "contact_shear": "MPa", "contact_opening": "mm", "contact_slip": "mm"}
 _COMPONENTS = (("U", "Displacement {name}"), ("V", "Velocity {name}"), ("S", "Stress {name}"))
 _SYMBOL_RE = re.compile(r"von Mises|Tresca|\|?(?:[A-Z][A-Za-z0-9]{0,3}|[aqu]|dT)\|?")      # |U|, Sxx, dT, PEEQ: in every language
-_CASES = {"Mode {n} ({value})": re.compile(r"Mode (?P<n>\d+) \((?P<value>.*)\)"),
-          "step {n} (load factor {value})": re.compile(r"step (?P<n>\d+) \(load factor (?P<value>.*)\)")}      # the cases FEAB names itself
+_CASES = {"(no load)": re.compile(r"\(no load\)"),
+          "Mode {n}": re.compile(r"Mode (?P<n>\d+)"),
+          "Mode {n} ({value})": re.compile(r"Mode (?P<n>\d+) \((?P<value>.*)\)"),
+          "step {n} (load factor {value})": re.compile(r"step (?P<n>\d+) \(load factor (?P<value>.*)\)"),
+          "Step {n}: {name} x{factor}": re.compile(r"Step (?P<n>\d+): (?P<name>.*) x(?P<factor>[-+.\de]+)", re.DOTALL)}      # the cases FEAB names itself
 
 
 def _parts(code: str) -> tuple[str, str, str]:

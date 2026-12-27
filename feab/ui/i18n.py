@@ -12,7 +12,8 @@ template is the key, the values are put in after the translation. The help texts
 of the schemas: features, analysis types, settings, materials, calculators) are in `feab/ui/data/cs.json` (`help_catalog`);
 `schema(s)` gives a schema with them translated. The names of the fields without a title and of the values of the combo boxes are
 in `feab.ui.field_labels`, in both languages (`field_title`, `enum_title`, `columns`). Messages of the engine
-(errors of a command) stay in English.
+(errors of a command) go through `problem(text)`: they are in `feab/ui/data/cs_errors.json`; one that is not there stays whole
+in English.
 """
 from __future__ import annotations
 
@@ -65,8 +66,42 @@ CS = {
     "Selection from the picked": "Výběr z vybraných", "Selection (from the picked faces)": "Výběr (z vybraných ploch)",
     "Faces": "Plochy", "Points": "Body", "Click an edge to pick (Shift adds)": "Klikněte na hranu pro výběr (Shift přidá)",
     "Click a point to pick (Shift adds)": "Klikněte na bod pro výběr (Shift přidá)",
-    "What a click in the view picks: faces, geometry edges (curves) or geometry points":
-        "Co vybere klik v pohledu: plochy, hrany geometrie (křivky) nebo body geometrie",
+    "What a click in the view picks: faces, geometry edges (curves) or geometry points. Elements: shows one element of the mesh.":
+        "Co vybere kliknutí v pohledu: plochy, hrany (křivky) nebo body geometrie. Prvky: ukáže jeden prvek sítě.",
+    # single elements of the mesh
+    "Element": "Prvek", "Elements": "Prvky", "Node {n}": "Uzel {n}", "Element {n}": "Prvek {n}",
+    "Click an element (Shift: the nearest node)": "Klikněte na prvek (Shift: nejbližší uzel)",
+    "Show single elements of the mesh: click one in the model, or write the number of a node or an element":
+        "Ukáže jednotlivé prvky sítě: klikněte na prvek v modelu, nebo napište číslo uzlu nebo prvku",
+    "Find a &node or element...": "Najít &uzel nebo prvek...",
+    "The number from a table of results or from the check of the setup": "Číslo z tabulky výsledků nebo z kontroly nastavení",
+    "All elements that hold the node, or one of them": "Všechny prvky, které mají tento uzel, nebo jeden z nich",
+    "all elements ({n})": "všechny prvky ({n})", "See-through model": "Průhledný model", "Zoom in": "Přiblížit",
+    "Zoom to the shown elements; when they are on the far side, the model turns":
+        "Přiblíží ukázané prvky; když jsou na odvrácené straně, model se natočí",
+    "Its nodes: {items}": "Jeho uzly: {items}",
+    "There is no mesh yet: mesh the model first.": "Síť ještě není: nejdřív vysíťujte model.",
+    "The mesh has no node {n}.": "Síť nemá uzel {n}.", "The mesh has no element {n}.": "Síť nemá prvek {n}.",
+    "Click an element in the model (Shift + click: the nearest node), or write a number here.":
+        "Klikněte na prvek v modelu (Shift + klik: nejbližší uzel), nebo sem napište číslo.",
+    "Node {n} at {xyz} mm": "Uzel {n} v bodě {xyz} mm", "part {name}": "díl {name}", "mean edge {size} mm": "průměrná hrana {size} mm",
+    "shape {shape}, Jacobian ratio {jacobian} (1 = perfect, below 0.1 poor)":
+        "tvar {shape}, poměr Jacobiánů {jacobian} (1 = ideální, pod 0,1 špatný)",
+    "Worst element": "Nejhorší prvek",
+    "The element with the worst shape in the mesh; the next click shows the next worst one":
+        "Prvek s nejhorším tvarem v síti; další kliknutí ukáže další nejhorší",
+    "elements {items}": "prvky {items}", "no element holds this node": "tento uzel nemá žádný prvek",
+    "{title} at its nodes: {lo} to {hi}": "{title} v jeho uzlech: {lo} až {hi}",
+    "Places in the model": "Místa v modelu", "Show it in the model": "Ukázat v modelu",
+    "Click a row to show its node or element in the model; a double-click zooms to it.":
+        "Kliknutí na řádek ukáže jeho uzel nebo prvek v modelu, dvojklik ho přiblíží.",
+    "The tab {tab} lists the nodes or elements; a click on a row shows it in the model.":
+        "Uzly nebo prvky jsou v záložce {tab}; kliknutí na řádek je ukáže v modelu.",
+    "The model shows another mesh than the one of this table: run the tool again.":
+        "V modelu je jiná síť než ta, ke které patří tato tabulka: spusťte nástroj znovu.",
+    "Show the worst element in the model": "Ukázat nejhorší prvek v modelu",
+    "Close this window and zoom to the element: the one of the chosen row, else the first one":
+        "Zavře toto okno a přiblíží prvek: ten z vybraného řádku, jinak první",
     "faces {items}": "plochy {items}", "edges {items}": "hrany {items}", "points {items}": "body {items}",
     "Picked: {what}": "Vybráno: {what}",
     "Mesh every named mesh of the project, one after the other": "Síťovat všechny pojmenované sítě projektu postupně",
@@ -102,6 +137,8 @@ CS = {
     "Open FEAB Project": "Otevřít projekt FEAB", "Save FEAB Project": "Uložit projekt FEAB",
     "the new project": "nového projektu", "Save the changes of {name}?": "Uložit změny projektu {name}?", "Untitled": "Bez názvu",
     "Opened {path}": "Otevřeno: {path}", "New project": "Nový projekt", "Saved": "Uloženo", "Saved {path}": "Uloženo: {path}",
+    "Element size {size:g} mm by the shape of the model; it can be changed on the page Mesh":
+        "Velikost prvků {size:g} mm podle tvaru modelu; změníte ji na stránce Síť",
     "Geometry: {name}": "Geometrie: {name}", "Added material {name!r}": "Přidán materiál {name!r}",
     "Add or select an analysis first": "Nejdřív přidejte nebo vyberte analýzu", "Add an analysis first": "Nejdřív přidejte analýzu",
     "{n} note(s) on the setup of {name!r} (button Check)": "Poznámky k nastavení {name!r}: {n} (tlačítko Kontrola)",
@@ -265,13 +302,18 @@ CS = {
     # background jobs
     "Meshing all {n} meshes": "Síťování všech sítí ({n})", "Meshing {name!r}": "Síťování {name!r}",
     "Solving {name!r}": "Řešení {name!r}", "Cancelling: {job}...": "Ruším: {job}...", "meshing": "síťování",
-    "building the model": "sestavení modelu",
+    "building the model": "sestavení modelu", "reading the geometry": "načítání geometrie", "edges": "hrany",
+    "reading the file": "čtení souboru", "joining the parts that touch": "spojování dílů, které se dotýkají",
+    "drawing the faces": "kreslení ploch", "table of the faces": "tabulka ploch",
+    "surfaces": "plochy", "volume": "objem", "improving the elements": "zlepšování prvků", "mid-side nodes": "středové uzly prvků",
+    "check of the elements": "kontrola prvků", "saving the mesh": "uložení sítě", "No analysis yet.": "Zatím žádná analýza.",
     # inspector
     "Fix the marked fields first.": "Nejdřív opravte označená pole.", "Added.": "Přidáno.", "Applied.": "Použito.",
     "Right-click it in the tree: {action}": "Klikněte na skupinu ve stromu pravým tlačítkem: {action}",
     "material": "materiál", "selection": "výběr", "csys": "souřadný systém", "coordinate system": "souřadný systém", "mesh": "síť",
     "analysis": "analýza", "support": "podpora", "load": "zatížení", "connection": "spoj", "probe": "sonda",
     "load case": "zatěžovací stav", "part": "díl", "Loads": "Zatížení",
+    "warning": "varování", "note": "poznámka", "setting": "nastavení", "link": "propojení", "materials": "materiály", "geometry": "geometrie", "frame": "rám",
     "A STEP file must exist (a relative path is read from the folder of the project).":
         "Soubor STEP musí existovat (relativní cesta se čte ze složky projektu).",
     "Part {name}": "Díl {name}", "Material and, for a surface part, the shell thickness.": "Materiál a u plošného dílu tloušťka skořepiny.",
@@ -290,6 +332,41 @@ CS = {
     "New coordinate system": "Nový souřadný systém", "Coordinate system {name}": "Souřadný systém {name}",
     "Origin, z axis and x axis (made normal to z). Cylindrical: r, θ, z about the z axis.":
         "Počátek, osa z a osa x (kolmá k z). Válcový: r, θ, z kolem osy z.",
+    "Attach to the picked ({n})": "Přichytit k označenému ({n})",
+    "Reading the geometry": "Načítání geometrie",
+    "Quality (fineness)": "Kvalita (jemnost)", "own values": "vlastní hodnoty", "Roughly {n} elements.": "Zhruba {n} prvků.",
+    "Fills the element size and the values that go with it by the walls and the round shapes of the model. You can change them below.":
+        "Vyplní velikost prvku a hodnoty, které k ní patří, podle stěn a oblých tvarů modelu. Níže je můžete změnit.",
+    "The view shows the mesh now: its smoothness follows the mesh settings": "Pohled teď ukazuje síť: její hladkost určuje nastavení sítě",
+    "Takes the origin and the axes from the faces, edges and points picked in the model":
+        "Převezme počátek a osy z ploch, hran a bodů označených v modelu",
+    "Click a flat face, a hole, an edge or a point in the model (Shift adds more), then the button. The first face or edge gives the z axis, the next one the x axis, a point the origin.":
+        "Klikněte v modelu na rovnou plochu, díru, hranu nebo bod (Shift přidá další) a pak na tlačítko. První plocha nebo hrana určí osu z, další osu x, bod určí počátek.",
+    "Origin: {origin}. Axis z: {z}. Axis x: {x}.": "Počátek: {origin}. Osa z: {z}. Osa x: {x}.",
+    "the picked point": "označený bod",
+    "where the axis meets the flat face": "průsečík osy s rovnou plochou",
+    "the corner of the three faces": "roh tří ploch",
+    "centre of the circle": "střed kružnice",
+    "middle of the axis": "střed délky osy",
+    "centre of the sphere": "střed koule",
+    "centre of the face": "těžiště plochy",
+    "middle of the edge": "střed hrany",
+    "normal to the face": "kolmo k ploše",
+    "axis of the round face": "osa válcové plochy",
+    "axis of the circle": "osa kružnice",
+    "along the edge": "podél hrany",
+    "normal to the plane of the three points": "kolmo k rovině tří bodů",
+    "unchanged": "beze změny",
+    "normal to the other face": "kolmo k druhé ploše",
+    "axis of the other round face": "osa druhé válcové plochy",
+    "axis of the other circle": "osa druhé kružnice",
+    "towards the other point": "směrem k druhému bodu",
+    "towards the other centre": "směrem k druhému středu",
+    "along an edge of the face": "podél hrany plochy",
+    "nearest to the global x axis": "nejblíž globální ose x",
+    "nearest to the global y axis": "nejblíž globální ose y",
+    "nearest to the global z axis": "nejblíž globální ose z",
+    "nothing is picked in the model": "v modelu není nic označeno",
     "New mesh": "Nová síť", "Mesh {name}": "Síť {name}", "Only the analyses on this mesh become out of date.": "Neaktuální budou jen analýzy na této síti.",
     "Named mesh of the analysis": "Pojmenovaná síť analýzy", "required before the solve": "povinné před řešením",
     "Analysis {name} ({type})": "Analýza {name} ({type})", "\nLinks: {links}": "\nVazby: {links}",
@@ -297,13 +374,17 @@ CS = {
     "Analysis {name}": "Analýza {name}", ", load case {case}": ", zatěžovací stav {case}",
     "New support": "Nová podpora", "New load": "Nové zatížení", "New connection": "Nový spoj", "New probe": "Nová sonda",
     "The analysis type {type} takes none of: {what}.": "Typ analýzy {type} nepřijímá: {what}.",
+    "Probes record a quantity over time or frequency; the analysis type {type} has no such results. A value at a point of its results "
+    "shows the button Probe over the model.":
+        "Sondy zaznamenávají veličinu v čase nebo podle frekvence; analýza typu {type} takové výsledky nemá. Hodnotu v bodě jejích "
+        "výsledků ukáže tlačítko Sonda nad modelem.",
     "The name under which the other pages and the results show it.": "Název, pod kterým ji ukazují ostatní stránky a výsledky.",
     "The material of this part; empty = the default material (page Parts)":
         "Materiál tohoto dílu; prázdné = výchozí materiál (stránka Díly)",
-    "The mesh whose settings fill the fields that are not given.": "Síť, z jejíhož nastavení se doplní nezadaná pole.",
+    "The mesh whose settings the form takes over.": "Síť, jejíž nastavení formulář převezme.",
     "What is calculated. The type of an analysis cannot be changed later.": "Co se počítá. Typ analýzy už později nejde změnit.",
     "Load case: an existing one or a new name": "Zatěžovací stav: existující nebo nový název",
-    "Parameters": "Parametry", "Options": "Volby", "Other": "Ostatní", "Identification": "Identifikace", "Elastic": "Pružnost",
+    "Parameters": "Parametry", "Other": "Ostatní", "Elastic": "Pružnost",
     "Peaks": "Špičky", "No cut": "Neořezávat", "Cut 0.1 % peaks": "Oříznout 0,1 % špiček", "Cut 0.5 % peaks": "Oříznout 0,5 % špiček",
     "Cut 1 % peaks": "Oříznout 1 % špiček", "Cut 2 % peaks": "Oříznout 2 % špiček", "Cut 5 % peaks": "Oříznout 5 % špiček",
     "Reverse": "Obrátit", "Grey outside": "Mimo rozsah šedě",
@@ -324,7 +405,7 @@ CS = {
     "Re / Rm by the standard of the grade": "Re / Rm podle normy dané jakosti", "Standard": "Norma", "Source": "Zdroj",
     "Typical values for a first design; the equivalent grades are approximate: check the standard.":
         "Typické hodnoty pro první návrh; ekvivalentní jakosti jsou přibližné: ověřte je v normě.",
-    "Density": "Hustota", "Thermal": "Tepelné vlastnosti", "Strength": "Pevnost", "Fatigue S-N curve": "Únava – Wöhlerova křivka",
+    "Density": "Hustota", "Thermal": "Tepelné vlastnosti", "Fatigue S-N curve": "Únava – Wöhlerova křivka",
     "Fatigue strain-life": "Únava – deformační přístup", "Hyperelasticity": "Hyperelasticita", "Creep": "Tečení",
     "Orthotropic": "Ortotropie", "Ply strength": "Pevnost vrstvy", "(choose a material)": "(vyberte materiál)",
     "Temperature dependence": "Teplotní závislost", "Temperature table": "Teplotní tabulka",
@@ -403,12 +484,61 @@ CS = {
     "Right": "Vpravo", "Left": "Vlevo", "Hidden": "Skrytá", "Where the legend stands in the view": "Kde je legenda v pohledu",
     "Show only from": "Zobrazit jen od", "Draw only the surface that reaches into the value range":
         "Kreslit jen povrch, který zasahuje do rozsahu hodnot", "to ": "do ", "Reset": "Obnovit výchozí", "&Camera": "&Kamera", "View along X": "Pohled ve směru X",
-    "View along Y": "Pohled ve směru Y", "View along Z": "Pohled ve směru Z",
+    "View along Y": "Pohled ve směru Y", "View along Z": "Pohled ve směru Z", "Isometric view": "Izometrický pohled",
+    "Look straight at the plane {plane}; click again to see the other side": "Pohled kolmo na rovinu {plane}; dalším kliknutím z druhé strany",
+    "Look along the axis {axis}; click again to see the other side": "Pohled ve směru osy {axis}; dalším kliknutím z druhé strany",
     "Compare": "Porovnat", "Compare with": "Porovnat s",
     "A second view beside this one: another analysis or case, the same camera and colours":
         "Druhý pohled vedle tohoto: jiná analýza nebo stav, stejná kamera a barvy",
     "The solved analysis shown beside the main view": "Vyřešená analýza zobrazená vedle hlavního pohledu",
     "&Icon size": "&Velikost ikon", "Small": "Malé", "Medium": "Střední", "Large": "Velké",
+    "curve: a table needs at least one (time, factor) point": "Časová křivka: tabulka potřebuje aspoň jeden bod (čas, součinitel)",
+    "curve: the times of the table must increase": "Časová křivka: časy v tabulce musí růst",
+    "curve: the times of a repeated table lie between 0 and the period":
+        "Časová křivka: časy opakované tabulky musí ležet mezi 0 a periodou",
+    "curve: a ramp needs a positive duration": "Časová křivka: náběh potřebuje kladné trvání",
+    "curve: a half_sine needs a positive duration": "Časová křivka: půlsinus potřebuje kladné trvání",
+    "curve: a sine needs a positive frequency": "Časová křivka: sinus potřebuje kladnou frekvenci",
+    "0 = no limit": "0 = bez omezení", "0 = off": "0 = vypnuto",
+    "Advanced settings": "Rozšířené nastavení", "Advanced settings (changed: {n})": "Rozšířené nastavení (změněno: {n})",
+    "Load steps": "Kroky zatížení", "Limit load and imperfection": "Mezní zatížení a imperfekce",
+    "Accuracy and speed": "Přesnost a rychlost", "Preload case": "Stav předpětí",
+    "Smaller increments help a calculation that does not converge.": "Menší přírůstky pomohou výpočtu, který nekonverguje.",
+    "Shape and mass of the bolt": "Tvar a hmotnost šroubu", "Checks of the joint": "Kontroly spoje",
+    "Limits that the bolt assessment checks after the calculation.": "Meze, které po výpočtu kontroluje posouzení šroubů.",
+    "Root and contact of the weld": "Kořen a kontakt svaru", "Strength and factors": "Pevnost a součinitele",
+    "Empty strengths come from the materials of the two parts.": "Prázdné pevnosti se berou z materiálů obou dílů.",
+    "Buckling mode and partial factor": "Tvar vybočení a dílčí součinitel", "Shear deformation": "Smyková deformace",
+    "Tetmajer": "Tetmajer", "Dimensions of the joint": "Rozměry spoje", "Materials and thread": "Materiály a závit",
+    "Friction and tightening": "Tření a utahování", "More loads": "Další zatížení",
+    "Safety factors and Eurocode": "Bezpečnosti a Eurokód", "Position of the load": "Poloha zatížení",
+    "Material and list of points": "Materiál a seznam bodů",
+    "Finer mesh in places": "Jemnější síť jen někde",
+    "Shape of the elements": "Tvar prvků", "Part of the model and cracks": "Část modelu a trhliny",
+    "Mesher (for experts)": "Síťovací program (pro odborníky)",
+    "Smaller elements give a more accurate result and a longer calculation. For a first run take 1/3 to 1/2 of the thinnest wall.":
+        "Menší prvky dají přesnější výsledek, ale delší výpočet. Pro první výpočet stačí 1/3 až 1/2 nejtenčí stěny.",
+    "Smaller elements only where the stress concentrates: holes, fillets, notches. The rest keeps the element size above.":
+        "Menší prvky jen tam, kde se soustřeďuje napětí: díry, zaoblení, vruby. Jinde platí velikost prvku nastavená nahoře.",
+    "The default (tet10) fits every solid.": "Výchozí typ (tet10) se hodí pro každé těleso.",
+    "Only for special tasks: a mesh of a detail, a load on a part of a face, fracture mechanics.":
+        "Jen pro zvláštní úlohy: síť detailu, zatížení na části plochy, lomová mechanika.",
+    "Leave these settings as they are. Change them only when the meshing fails or takes too long.":
+        "Tato nastavení nechte, jak jsou. Měňte je, jen když síťování selže nebo trvá moc dlouho.",
+    "Use the picked ({n})": "Použít označené ({n})", "Click to add a row": "Klikněte pro přidání řádku",
+    "Makes a selection of the faces, edges and points picked in the model and uses it here":
+        "Vytvoří výběr z ploch, hran a bodů označených v modelu a použije ho tady",
+    "No selection yet. Click a face in the model (Shift adds more), then the button.":
+        "Zatím žádný výběr. Klikněte na plochu v modelu (Shift přidá další) a pak na tlačítko.",
+    "Added selection {name!r}": "Přidán výběr {name!r}", "Set": "Zadat",
+    "Face {ids}": "Plocha {ids}", "Faces {ids}": "Plochy {ids}", "Edge {ids}": "Hrana {ids}", "Edges {ids}": "Hrany {ids}",
+    "Point {ids}": "Bod {ids}", "Points {ids}": "Body {ids}",
+    "Set (only for calculations over time)": "Zadat (jen pro výpočty v čase)",
+    "Custom sizes...": "Vlastní rozměry...", "Sizes of icons and buttons": "Rozměry ikon a tlačítek",
+    "Icons of the ribbon": "Ikony pásu nástrojů", "Icons of the other buttons": "Ikony ostatních tlačítek",
+    "Height of buttons and fields": "Výška tlačítek a polí", "Space beside the text of a button": "Okraj tlačítka po stranách",
+    "Least width of a ribbon button": "Nejmenší šířka tlačítka v pásu",
+    "Low ribbon: labels beside the icons": "Nízký pás: popisky vedle ikon",
     # the calculator window: ribbon groups and labels, the result for people
     "Sections and beams": "Průřezy a nosníky", "Stability": "Stabilita", "Joints": "Spoje", "Plates": "Desky",
     "Dynamics": "Dynamika", "Beam": "Nosník", "Continuous beam": "Spojitý nosník",
@@ -493,10 +623,13 @@ CS = {
     "#static": "#statika", "#heat": "#teplo", "#modal": "#kmitání", "#frame": "#rám", "#steel": "#ocel", "#nonlinear": "#nelineární",
     "#fatigue": "#únava",
     # the Properties panel
-    "Nothing selected.": "Nic není vybráno.",
+    "Nothing is selected. Click an item in the model tree (a part, a material, the mesh, a support, a load...): its values open "
+    "here, change them and press Apply. A new item is added by a right click in the tree or from the ribbon.":
+        "Nic není vybráno. Klikněte na položku ve stromu modelu (díl, materiál, síť, podpora, zatížení...): tady se otevřou její "
+        "hodnoty, změňte je a stiskněte Použít. Novou položku přidáte pravým tlačítkem ve stromu nebo z pásu karet nahoře.",
     # the texts in the 3D view
     "Displacement {name}": "Posuv {name}", "Velocity {name}": "Rychlost {name}", "Stress {name}": "Napětí {name}",
-    "Mode {n} ({value})": "Vlastní tvar {n} ({value})", "load factor {value}": "součinitel zatížení {value}",
+    "Mode {n}": "Vlastní tvar {n}", "Mode {n} ({value})": "Vlastní tvar {n} ({value})", "load factor {value}": "součinitel zatížení {value}",
     "Deformation scale: x {scale}": "Měřítko deformace: x {scale}", "{key} {value} (node {node})": "{key} {value} (uzel {node})",
     "OUT OF DATE": "NEAKTUÁLNÍ", "Acceleration": "Zrychlení", "Base excitation": "Buzení základny", "Bolt": "Šroub",
     "Cavity radiation": "Sálání v dutině", "Compression-only support": "Podpora jen v tlaku", "Contact": "Kontakt",
@@ -506,7 +639,7 @@ CS = {
     "peak": "špička", "frequency": "frekvence", "time": "čas", "phase [°]": "fáze [°]",
     "Probe {name}: {quantity}": "Sonda {name}: {quantity}",
     "Bolt {name}": "Šroub {name}", "{quantity} at {point}": "{quantity} v bodě {point}", "Point history": "Průběh v bodě",
-    "(click a point)": "(klikněte na bod)",
+    "(click a point)": "(klikněte na bod)", "(no load)": "(bez zatížení)",
     # the plots
     "(all cases)": "(všechny stavy)",
     # the result tables
@@ -519,7 +652,20 @@ ROLES = {"base_state": ("base state", "výchozí stav"), "basis": ("modal basis"
          "imperfection": ("shape of the imperfection", "tvar imperfekce")}
 CATALOGS = {"cs": CS}
 _PLACE_RE = re.compile(r"\{([a-z]+)\}")
+_VALUES = {"number": r"-?\d[\d.,eE+-]*", "code": r"[A-Z0-9][\w.]*", "fields": r"\w+(?:, \w+)*"}     # a {place} of these names takes only such a value: for templates
 _BREAK_RE = re.compile(r"(\s*[()]\s*|[,;:]\s+)")
+# what the engine puts in front of an error: a command ("add_load: "), a feature ("force on 'Top': "), a named thing
+# ("analysis 'A' (static): ") or only a name ("'Bolt1': ")
+_NAME = r"(?:'[^'\n]*'|\"[^\"\n]*\")"
+_LEAD_RE = re.compile(rf"(?:(?P<head>[a-z][a-z0-9_ -]*?)(?: on| from)?)?(?P<name> ?{_NAME}(?: - {_NAME})?)?(?P<kind> \(\w+\))?: "
+                      r"(?P<rest>.+)", re.DOTALL)
+_CALCULATOR_RE = re.compile(r"calculate (\w+): (?:\1: )?")
+_THINGS = {"cs": {"analysis": "analýza", "case": "zatěžovací stav", "material": "materiál", "part": "díl", "member": "prut",
+                  "section": "průřez", "rectangular plate": "obdélníková deska", "circular plate": "kruhová deska",
+                  "selection": "výběr", "coordinate system": "souřadný systém", "probe": "sonda", "node": "uzel",
+                  "combination": "kombinace", "contact": "kontakt", "compression-only support": "jednostranná podpora",
+                  "contact conductance": "tepelný kontakt", "radiation": "záření", "cavity radiation": "záření v dutině",
+                  "temperature": "teplota", "curve": "časová křivka", "rotation": "rotace", "history": "historie"}}
 _lang = "en"
 
 
@@ -540,6 +686,13 @@ def help_catalog(lang: str) -> dict[str, str]:
     if lang == "en" or not path.is_file():
         return {}
     return {**modules.catalog(lang), **json.loads(path.read_text(encoding="utf-8"))}
+
+
+@functools.lru_cache(maxsize=None)
+def error_catalog(lang: str) -> dict[str, str]:
+    """The translated errors of the engine which a user meets in the window (templates of `problem`; {} for English)."""
+    path = Path(__file__).parent / "data" / f"{lang}_errors.json"
+    return json.loads(path.read_text(encoding="utf-8")) if lang != "en" and path.is_file() else {}
 
 
 def _named(own: dict[str, tuple[str, str]], added: Callable[[str], dict[str, str]], name: str, parent: str,
@@ -591,28 +744,63 @@ def tr(text: str, /, **values) -> str:
 
 
 @functools.lru_cache(maxsize=None)
-def _templates(lang: str) -> list[tuple[re.Pattern, str]]:
+def _templates(lang: str) -> list[tuple[str, str, str]]:
     """The texts of the help catalog with {placeholders} as patterns, the one with the most fixed letters first."""
+    return _patterns(help_catalog(lang))
+
+
+@functools.lru_cache(maxsize=None)
+def _error_templates(lang: str) -> list[tuple[str, str, str]]:
+    """The same of the errors (`error_catalog`)."""
+    return _patterns(error_catalog(lang))
+
+
+HEAD = 3                # letters at the start of a text that choose the templates worth trying
+
+
+def _patterns(catalog: dict[str, str]) -> list[tuple[str, str, str]]:
+    """(fixed start, pattern, translation) of the keys with {placeholders}; a value at the end can be empty (a hint that is not
+    always there)."""
     found = []
-    for text, translated in help_catalog(lang).items():
+    for text, translated in catalog.items():
         parts = _PLACE_RE.split(text)                       # text, name, text, name, ...
         fixed = "".join(parts[::2])
         if len(parts) > 1 and sum(c.isalpha() for c in fixed) >= 4:
-            pattern = "".join(re.escape(p) if i % 2 == 0 else f"(?P<{p}>.+?)" for i, p in enumerate(parts))
-            found.append((len(fixed), re.compile(pattern, re.DOTALL), translated))
-    return [(pattern, translated) for _n, pattern, translated in sorted(found, key=lambda f: -f[0])]
+            pattern = "".join(re.escape(p) if i % 2 == 0 else f"(?P<{p}>{_VALUES.get(p, '.+?')})" for i, p in enumerate(parts))
+            if not parts[-1] and pattern.endswith(".+?)"):
+                pattern = pattern.removesuffix(".+?)") + ".*)"
+            found.append((len(fixed), parts[0][:HEAD], pattern, translated))
+    return [row for _n, *row in sorted(found, key=lambda f: -f[0])]
 
 
-def sentence(text: str) -> str:
+@functools.lru_cache(maxsize=4096)
+def _starting(source: Callable[[str], list], lang: str, head: str) -> list[tuple[re.Pattern, str]]:
+    """The templates of a source that can fit a text with these first letters (a long list would be searched for every text)."""
+    return [(re.compile(pattern, re.DOTALL), translated) for start, pattern, translated in source(lang) if head.startswith(start)]
+
+
+def _by_template(text: str, source: Callable[[str], list], value: Callable[[str], str]) -> str | None:
+    """The translation of a text by the first template it fits, None without one."""
+    for pattern, translated in _starting(source, _lang, text[:HEAD]):
+        if m := pattern.fullmatch(text):
+            return _filled(translated, m, value)
+    return None
+
+
+def _filled(translated: str, found: re.Match, value: Callable[[str], str]) -> str:
+    """The translation with the found values in it (other braces of the text, "layers=[{t, E}, ...]", stay)."""
+    values = found.groupdict()
+    return _PLACE_RE.sub(lambda m: value(values[m[1]]) if m[1] in values else m[0], translated)
+
+
+def sentence(text: str, value: Callable[[str], str] | None = None) -> str:
     """A finished text of the engine (a warning, a note) in the language of the window. The catalog has it as it is, or as a
-    template: "L0 = {a} mm is too short" is the text of every number (a word put into it is translated too)."""
+    template: "L0 = {a} mm is too short" is the text of every number (a word put into it is translated too, by `value` or by
+    `phrase`)."""
     out = lookup(text, _lang)
     if _lang == "en" or out != text:
         return out
-    for pattern, translated in _templates(_lang):
-        if m := pattern.fullmatch(text):
-            return translated.format(**{name: phrase(value) for name, value in m.groupdict().items()})
-    return text
+    return text if (out := _by_template(text, _templates, value or phrase)) is None else out
 
 
 def phrase(text: str) -> str:
@@ -622,6 +810,47 @@ def phrase(text: str) -> str:
     if _lang == "en" or out != text:
         return out
     return "".join(p if i % 2 else sentence(p) for i, p in enumerate(_BREAK_RE.split(text)))
+
+
+def problem(text) -> str:
+    """An error of the engine (an exception or its text) in the language of the window. The command in front of it goes away
+    ("add_load: ...", "calculate beam: beam: ..."), a feature gets its readable name. An error without a translation stays as it
+    is, whole."""
+    text = str(text)
+    if _lang == "en":
+        return text
+    if (m := _CALCULATOR_RE.match(text)) and (out := _problem(text[m.end():])) is not None:
+        return out
+    if (out := _problem(text)) is not None:
+        return out
+    lines = text.split("\n")                                          # a first line with details under it
+    return "\n".join(_problem(ln) or ln for ln in lines) if len(lines) > 1 else text
+
+
+def _problem(text: str) -> str | None:
+    """`problem` of one message, None without a translation."""
+    if (out := lookup(text, _lang)) != text or (out := error_catalog(_lang).get(text, text)) != text:
+        return out
+    for source in (_error_templates, _templates):
+        if (out := _by_template(text, source, phrase)) is not None:
+            return out
+    m = _LEAD_RE.fullmatch(text)
+    if m is None:                                                     # a name of the user or a file in front ("M10: ...")
+        name, _colon, rest = text.partition(": ")
+        return f"{name}: {out}" if rest and (out := _problem(rest)) is not None else None
+    if (rest := _problem(m["rest"])) is None:
+        return None
+    from feab.app.session import command_functions
+    from feab.ui.tips import kind_title
+    head, name = m["head"] or "", (m["name"] or "").strip()
+    if head in command_functions() or head in ("open", "save"):
+        head = ""
+    elif head:
+        things = _THINGS.get(_lang, {})
+        title = kind_title(head) if kind_title(head) != head else field_title(head)
+        head = things.get(head) or f"{title}{', ' + things['selection'] if name else ''}"
+    lead = " ".join(filter(None, (head, name))) + (m["kind"] or "")
+    return f"{lead}: {rest}" if lead else rest
 
 
 def schema(s):

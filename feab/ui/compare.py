@@ -27,6 +27,7 @@ class CompareView(QWidget):
     """The second view and its choice of result; `changed` when the user picks another analysis or case."""
 
     changed = Signal()
+    turned = Signal()                                           # the user turned the model in this view: the main view follows
 
     def __init__(self, session, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -35,6 +36,7 @@ class CompareView(QWidget):
         self.cmb_analysis.setToolTip(tr("The solved analysis shown beside the main view"))
         self._viewer: VtkViewer | None = None                   # made when first needed: a VTK view costs seconds to start
         self._view, self._mesh_key, self._observer = None, None, None
+        self._theme = "light"
         self._drawn: tuple | None = None                        # (field, scale, legend) of the picture
         self._src: tuple | None = None                          # (result object, nodes) the view describes
         head = QWidget()
@@ -57,10 +59,17 @@ class CompareView(QWidget):
         """The 3D view, made on the first use (the window starts without it: most sessions never compare)."""
         if self._viewer is None:
             self._viewer = VtkViewer(self)
+            self._viewer.set_theme(self._theme)
+            self._viewer.viewTurned.connect(self.turned)
             stretch = self._lay.takeAt(1)
             del stretch
             self._lay.addWidget(self._viewer, 1)
         return self._viewer
+
+    def set_theme(self, name: str) -> None:
+        self._theme = name
+        if self._viewer is not None:
+            self._viewer.set_theme(name)
 
     def close_viewer(self) -> None:
         """Close the 3D view when it was made (the window closes)."""
@@ -88,6 +97,9 @@ class CompareView(QWidget):
     def forget(self) -> None:
         """Drop the drawn surface and result view: a mesh of the same key may have been replaced (a loaded results file)."""
         self._view, self._src, self._mesh_key = None, None, None
+        if self._viewer is not None:
+            self._viewer.scene.clear()
+            self._viewer.render()
 
     def _on_analysis(self, name: str, emit: bool = True) -> None:
         view, cases = None, []
@@ -101,8 +113,8 @@ class CompareView(QWidget):
                     self._view = describe(res, mesh.n_nodes)
                 view, self._src = self._view, src
                 cases = list(view.cases)
-                if self._mesh_key != (mesh.key, mesh.n_nodes):
-                    self._mesh_key = (mesh.key, mesh.n_nodes)
+                if self._mesh_key != (key := (mesh.key, mesh.n_nodes, tuple(p.hidden_parts))):
+                    self._mesh_key = key
                     self.viewer.scene.set_surface(surface_triangles(mesh, tuple(p.hidden_parts)))
         self._view = view
         if view is None:
@@ -128,10 +140,11 @@ class CompareView(QWidget):
             return None
         return self.viewer.scene.auto_range(v.field(field, max(self.cmb_case.currentIndex(), 0)), legend)
 
-    def show_time(self, time: float) -> None:
-        """The same picture at the output time nearest to `time` (the main view shows another one)."""
+    def show_time(self, time: float, legend: dict) -> None:
+        """The same picture at the output time nearest to `time` (the main view shows another one, with this `legend`: the range
+        is fixed while it plays)."""
         if self._drawn is not None and self._view is not None and self._view.times is not None:
-            self.show(*self._drawn, time)
+            self.show(*self._drawn[:2], legend, time)
 
     def show(self, field: str, scale_mult: float, legend: dict, time: float | None = None) -> bool:
         """Draw the chosen result coloured by `field` (when it has it, else its own default) with the legend options of the

@@ -61,7 +61,8 @@ Vyřešenou aktuální analýzu s uzlovými výsledky.
 5. **Spustit**.
 
 ### Výsledek
-Tabulka: pořadí, souřadnice x, y, z [mm], hodnota, podíl z extrému a díl.
+Tabulka: pořadí, číslo uzlu, souřadnice x, y, z [mm], hodnota, podíl z extrému a díl. Kliknutí na řádek ukáže uzel
+a prvky kolem něj v modelu, dvojklik je přiblíží.
 
 ### Pozor
 Maxima napětí u podpor, ostrých rohů a bodových sil jsou **singularity**: se zjemněním sítě rostou nade všechny meze.
@@ -85,7 +86,8 @@ A solved analysis that is up to date, with nodal results.
 5. **Run**.
 
 ### Result
-Table: rank, coordinates x, y, z [mm], value, share of the extreme and part.
+Table: rank, node number, coordinates x, y, z [mm], value, share of the extreme and part. A click on a row shows the node
+and the elements around it in the model, a double-click zooms to them.
 
 ### Caution
 Stress maxima at supports, sharp corners and point loads are **singularities**: they increase with each mesh refinement.
@@ -188,7 +190,8 @@ Vyřešenou statickou analýzu.
 
 ### Výsledek
 - **eta** = globální relativní chyba v energetické normě (do 5 % dobré, nad 10 % zjemnit),
-- seznam prvků s největším indikátorem **eta_e** (1 = průměrný podíl chyby; zjemněte, kde eta_e >> 1), těžiště a díl.
+- v záložce **Místa v modelu** seznam prvků s největším indikátorem **eta_e** (1 = průměrný podíl chyby; zjemněte, kde
+  eta_e >> 1), těžiště a díl. Kliknutí na řádek ukáže prvek v modelu, dvojklik ho přiblíží.
 
 ### Pozor
 Lokální špička v singularitě (vnitřní ostrý roh, bodová síla, okraj podpory) zjemněním nezmizí. Pro automatické zjemnění
@@ -202,8 +205,8 @@ A solved static analysis.
 
 ### Result
 - **eta** = global relative error in the energy norm (below 5 % good, above 10 % refine),
-- the elements with the largest indicator **eta_e** (1 = an average share of the error; refine where eta_e >> 1),
-  their centroid and part.
+- in the tab **Places in the model** the elements with the largest indicator **eta_e** (1 = an average share of the error;
+  refine where eta_e >> 1), their centroid and part. A click on a row shows the element in the model, a double-click zooms to it.
 
 ### Caution
 A local peak at a singularity (re-entrant corner, point load, support edge) does not go away with refinement. For an

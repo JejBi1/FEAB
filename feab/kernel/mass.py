@@ -84,7 +84,7 @@ def consistent(nodes, tets, coef, ncomp, free, indptr, indices) -> np.ndarray:
     shared between the analyses of one compute worker (`feab.kernel.cache`)."""
     def make():
         data = np.zeros(len(indices))
-        tets64, cf = tets.astype(np.int64), np.asarray(coef, float)
+        tets64, cf = tets.astype(np.int64, order="C"), np.asarray(coef, float)
         size, parts = chunks(len(tets64))
         me, (own, nt) = np.empty((size, 10, 10)), owners(len(nodes))
         for s, c in parts:
@@ -128,7 +128,7 @@ def _lumped_scatter(tets, start, count, share, out):
 def lumped(nodes, tets, coef) -> np.ndarray:
     """HRZ lumped nodal mass (n,) [coef * volume]; the same value for every component of a node."""
     out = np.zeros(len(nodes))
-    tets64, cf = tets.astype(np.int64), np.asarray(coef, float)
+    tets64, cf = tets.astype(np.int64, order="C"), np.asarray(coef, float)
     size, parts = chunks(len(tets64))
     share = np.empty((size, 10))
     for s, c in parts:

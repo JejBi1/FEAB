@@ -68,7 +68,7 @@ through the schematic: it is the load `temperature_field` (see below).
 
 1. Analysis `heat` (steady) or `transient_heat` (over time; `end_time` and `dt` are required, also `theta`, `frames`,
    `initial_temperature`).
-2. Thermal boundary conditions (in the Supports group): `temperature`, `convection` (`h` in W/m², `ambient`), `radiation`.
+2. Thermal boundary conditions (in the Supports group): `temperature`, `convection` (`h` in W/(m² K), `ambient`), `radiation`.
    Loads: `heat_flux`, `heat_flow`, `heat_generation`.
 3. The material needs `k` (and for `transient_heat` also `rho` and `cp`).
 4. Analysis `static` of the same parts. Load `temperature_field`: `source` = the heat analysis, `time` (transient; empty =
@@ -130,7 +130,8 @@ All three need a modal basis: link a `modal` as `basis`. They use the supports o
 
 The tables are interpolated log-log. A **Probe** (Setup phase > **Probe**) gives the response at a point or the mean over
 a selection: transmissibility (harmonic), response PSDs with RMS and 3-sigma (random), peaks (shock). The curves are in
-**Plots**. Sine assessment (resonances, Q, margin to a limit): Results phase > **Sine**.
+**Plots**. Only the analyses that record probes have them (harmonic, random vibration, response spectrum and the ones in time); in a static analysis read
+the values with the **Probe** button over the view. Sine assessment (resonances, Q, margin to a limit): Results phase > **Sine**.
 
 Typical mistake: a basis with too few modes. The analysis warns when the basis carries less than 90 % of the mass in an
 excited direction.

@@ -28,6 +28,8 @@ from typing import Iterator
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDialog, QMessageBox, QWidget
 
+from feab.ui import i18n
+
 Button = QMessageBox.StandardButton
 
 
@@ -44,7 +46,7 @@ def message(icon: QMessageBox.Icon, parent: QWidget | None, title: str, text: st
             default=Button.NoButton) -> QMessageBox.StandardButton:
     """A modal message box with `text` as plain text and no link. The buttons, the default button and the answer are those
     of the static `QMessageBox.warning` & co. (the standard button clicked; Escape gives the escape button)."""
-    box = QMessageBox(icon, str(title), str(text), Button.NoButton, parent)
+    box = QMessageBox(icon, str(title), i18n.problem(text), Button.NoButton, parent)
     box.setTextFormat(Qt.TextFormat.PlainText)
     box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)          # the text can be copied
     bits, want = int(getattr(buttons, "value", buttons)), int(getattr(default, "value", default))

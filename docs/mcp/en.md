@@ -65,7 +65,7 @@ Each tool describes its parameters. The table shows what exists.
 | Geometry and parts | `set_geometry`, `replace_geometry`, `geometry_preview`, `set_part_state`, `add_coordinate_system`, `remove_coordinate_system` |
 | Selections | `add_selection`, `remove_selection` |
 | Materials | `list_materials`, `compare_materials`, `add_library_material`, `add_material`, `assign_material`, `remove_material` |
-| Mesh | `set_mesh`, `add_mesh`, `list_meshes`, `remove_mesh`, `set_analysis_mesh`, `mesh`, `mesh_quality`, `refine_hot_spots`, `adapt_mesh`, `convergence` |
+| Mesh | `set_mesh`, `add_mesh`, `list_meshes`, `remove_mesh`, `set_analysis_mesh`, `mesh`, `mesh_presets`, `mesh_quality`, `refine_hot_spots`, `adapt_mesh`, `convergence` |
 | Shells and frames | `set_shell_thickness`, `set_shell_layup`, `set_frame` |
 | Analyses | `analysis_types`, `add_analysis`, `duplicate_analysis`, `remove_analysis`, `set_settings`, `link_analysis`, `check_setup`, `solve`, `cancel`, `set_memory_budget` |
 | Supports, loads, connections | `feature_kinds`, `add_support`, `add_load`, `add_connection`, `add_probe`, `update_feature`, `remove_feature`, `rename` |
@@ -96,6 +96,9 @@ Each tool describes its parameters. The table shows what exists.
 - **Mesh:** the settings `spheres` and `face_sizes` refine one place, `cracks` makes a seam with quarter points.
   `element` = `hex20` makes a structured mesh for `static`, `modal`, `nonlinear_static` and `nonlinear_dynamic` only; every
   volume must be a block of 6 or 5 faces.
+- **Mesh settings for a quality:** `feab_mesh_presets` returns `size`, `min_size` and `curvature_elements` for the qualities
+  `coarse`, `medium`, `fine` and `very_fine` by the walls and the round shapes of the model, and the rough number of
+  elements. It changes nothing; pass the values to `feab_set_mesh`.
 - **Mesh quality:** `feab_mesh_quality` counts the elements below the limits (Jacobian ratio, radius ratio, dihedral
   angles) per part and lists the worst ones. `feab_check_setup` reports inverted and flat elements as an error, distorted
   ones as a warning.
@@ -187,6 +190,9 @@ The tools write files only into these folders:
 
 Folders 1 and 3 do not count when they are too wide: the root of a drive, the home folder or a folder above it, a folder of
 the system or of the program (its Python, an installed FEAB). The server then says so on stderr.
+
+The server itself also keeps the pictures of the models and the meshes in the cache folder of the user, as the window does:
+[Opening again](../guide/en/09_window.md#opening-again). A client chooses neither the folder nor the names there.
 
 A path outside these folders is refused with an error that names them. This holds for the default names too
 (`<project>.feabres`, `<project>.feabpack.zip`, the automatic save after a long job). Only `feab_save` without a path writes

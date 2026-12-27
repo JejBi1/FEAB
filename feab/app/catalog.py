@@ -85,7 +85,7 @@ def _analysis_types_now() -> dict:
                  "inputs": dict(getattr(m, "INPUTS", {})),
                  **dict(zip(("settings_help", "settings_units"), settings_texts(k))),
                  "needs_mesh": not getattr(m, "SOLVES_PROJECT", False), "excitations": sorted(getattr(m, "EXCITATIONS", ())),
-                 "extra_features": list(getattr(m, "EXTRA_FEATURES", ())),
+                 "extra_features": list(getattr(m, "EXTRA_FEATURES", ())), "probes": bool(getattr(m, "PROBES", False)),
                  **({"shell_basis": m.SHELL_BASIS} if getattr(m, "SHELL_BASIS", "") else {}),
                  "help": _first_sentence(m.__doc__)}
              for k, m in TYPES.items()}

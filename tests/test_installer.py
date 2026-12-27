@@ -250,6 +250,7 @@ def test_setup_exe_trim_launchers_and_versions(tmp_path):
     assert "unchecked" not in task                            # the desktop shortcut is made unless the user unticks it
     ccx_task = next(ln for ln in iss.splitlines() if ln.startswith('Name: "calculix"'))
     assert "unchecked" in ccx_task and "--calculix-only" in iss
+    assert r'Type: files; Name: "{localappdata}\FEAB\models\*.npz"' in iss       # the store of the window (feab.mesh.store)
     # the shortcuts that start the window carry the AppUserModelID of the window (feab.ui.theme.APP_ID): the taskbar shows
     # the FEAB icon of the shortcut, not the generic icon of pythonw.exe
     import re

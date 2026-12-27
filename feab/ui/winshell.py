@@ -1,4 +1,5 @@
-"""Windows taskbar identity of a FEAB window (no effect on other systems).
+"""What the FEAB window asks of Windows itself (no effect on other systems): its identity on the taskbar, and the graphics driver
+loaded early (`hold_opengl`).
 
 FEAB often runs on the Python of the Microsoft Store. That Python is a packaged app: the taskbar takes the icon of its
 package (the Python logo) and ignores `SetCurrentProcessExplicitAppUserModelID`. The properties of the window itself
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import threading
 import uuid
 from pathlib import Path
 
@@ -98,3 +100,46 @@ def follow_windows(app, app_id: str, icon_file: str | Path) -> None:
             set_window_identity(hwnd, app_id, icon_file)
     app.focusWindowChanged.connect(on_focus)
     app._feab_winshell = on_focus                                 # keep a reference
+
+
+class _PIXELFORMAT(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_ushort), ("version", ctypes.c_ushort), ("flags", ctypes.c_ulong), ("type", ctypes.c_ubyte),
+                ("color_bits", ctypes.c_ubyte), ("rest", ctypes.c_ubyte * 30)]             # 40 bytes
+
+
+def hold_opengl(until: threading.Event) -> bool:
+    """Load the OpenGL driver and hold it `until` the event: a context of a hidden window of its own. Loading the driver takes most
+    of a second, and it is unloaded with the last context; in a thread it goes on beside the imports of the start. False = there
+    is no such driver (nothing is held)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        user, gdi, gl = (ctypes.WinDLL(n) for n in ("user32", "gdi32", "opengl32"))
+        handle, number = ctypes.c_void_p, ctypes.c_int
+        for f, result, args in ((user.CreateWindowExW, handle, [ctypes.c_ulong, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_ulong,
+                                                                *[number] * 4, *[handle] * 4]),
+                                (user.GetDC, handle, [handle]), (user.ReleaseDC, number, [handle] * 2), (user.DestroyWindow, number, [handle]),
+                                (gdi.ChoosePixelFormat, number, [handle] * 2), (gdi.SetPixelFormat, number, [handle, number, handle]),
+                                (gl.wglCreateContext, handle, [handle]), (gl.wglDeleteContext, number, [handle]),
+                                (gl.wglMakeCurrent, number, [handle] * 2)):
+            f.restype, f.argtypes = result, args
+        window = user.CreateWindowExW(0, "STATIC", "", 0, 0, 0, 1, 1, None, None, None, None)
+        if not window:
+            return False
+        dc, context = user.GetDC(window), None
+        try:
+            wanted = _PIXELFORMAT(ctypes.sizeof(_PIXELFORMAT), 1, 0x4 | 0x20 | 0x1, 0, 32)      # window, OpenGL, two buffers
+            kind = gdi.ChoosePixelFormat(dc, ctypes.byref(wanted))
+            if kind and gdi.SetPixelFormat(dc, kind, ctypes.byref(wanted)):
+                context = gl.wglCreateContext(dc)
+            if context and gl.wglMakeCurrent(dc, context):      # the driver starts the graphics card here
+                until.wait()
+                gl.wglMakeCurrent(None, None)
+        finally:                                               # in the thread that made them
+            if context:
+                gl.wglDeleteContext(context)
+            user.ReleaseDC(window, dc)
+            user.DestroyWindow(window)
+        return bool(context)
+    except (AttributeError, OSError):
+        return False

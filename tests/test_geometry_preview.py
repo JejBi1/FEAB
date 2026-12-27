@@ -1,6 +1,7 @@
 """Geometry preview: the faces of a STEP file without a volume mesh; the face ids are those of the later mesh."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -9,7 +10,7 @@ import pytest
 from feab.app import CommandError, Session
 from feab.mesh import MeshError
 from feab.mesh import preview as pv_mod
-from feab.model import Geometry
+from feab.model import Geometry, describe
 
 
 def _step(path: Path, build) -> Path:
@@ -173,3 +174,115 @@ def test_solids_with_shells_have_the_numbers_and_names_of_the_mesh(session, tmp_
     assert sorted(set(m.tri_face.tolist())) == sorted(f["id"] for f in out["faces"])
     sheet = [f for f in out["faces"] if f["parts"] == [out["parts"][1]]]
     assert len(sheet) == 1 and sheet[0]["area"] == pytest.approx(200)
+
+
+def test_the_two_numberings_of_touching_parts_give_the_same_model(session, tmp_path):
+    """Numbering 2 leaves the untouched faces their numbers of the file; 1 is that of the projects made before."""
+    from feab.mesh.preview import make_preview
+    step = _step(tmp_path / "three.step", _three_boxes)
+    old, new = (make_preview({"kind": "step", "path": str(step), "numbering": n}, tmp_path, tmp_path / "work") for n in (1, 2))
+    place = lambda f: (*(round(x, 6) + 0.0 for x in f["centroid"]), round(f["area"], 6), f["outer"], tuple(f["parts"]))
+    assert {place(f) for f in old.faces} == {place(f) for f in new.faces} and len(old.faces) == len(new.faces) == 17
+    assert old.key != new.key and old.part_names == new.part_names
+    alone = _step(tmp_path / "one.step", lambda occ: occ.addBox(0, 0, 0, 10, 10, 10))
+    one = [make_preview({"kind": "step", "path": str(alone), "numbering": n}, tmp_path, tmp_path / "work").faces for n in (1, 2)]
+    assert one[0] == one[1]                                                      # a single part: nothing is joined
+
+
+def test_a_project_keeps_the_numbering_its_selections_were_chosen_in(session, tmp_path):
+    _step(tmp_path / "three.step", _three_boxes)
+    f = tmp_path / "old.feab.json"
+    f.write_text(json.dumps({"version": 1, "geometry": {"kind": "step", "path": "three.step"},
+                             "selections": [{"name": "Top", "faces": [6]}]}), encoding="utf-8")
+    session.run("open", path=str(f))
+    g = lambda: session.project.geometry
+    before = session.run("geometry_preview")["faces"]
+    assert g().numbering == 1
+    session.run("set_geometry", path="three.step", display_quality="fine")       # the same file: the numbers of Top stay valid
+    assert g().numbering == 1 and [x["id"] for x in session.run("geometry_preview")["faces"]] == [x["id"] for x in before]
+    session.run("add_mesh", name="detail", geometry={"kind": "step", "path": "three.step"})
+    assert session.project.meshes["detail"].geometry.numbering == 1              # one selection means the same faces in both meshes
+    session.run("save")
+    assert "numbering" not in json.loads(f.read_text(encoding="utf-8"))["geometry"]
+    session.run("remove_selection", name="Top")
+    session.run("add_selection", name="Edge", edges=[3])                         # numbers of edges and the order of the parts as well
+    session.run("set_geometry", path="three.step", display_quality="coarse")
+    assert g().numbering == 1
+    _step(tmp_path / "other.step", _three_boxes)
+    session.run("set_geometry", path="other.step")                               # another file: nothing of it has a number yet
+    assert g().numbering == 2
+    session.run("save")
+    assert json.loads(f.read_text(encoding="utf-8"))["geometry"]["numbering"] == 2
+    assert "numbering" not in describe(Geometry)["properties"]                    # no form and no tool offers it
+
+
+def test_a_replaced_file_keeps_the_numbering(session, tmp_path):
+    step = _step(tmp_path / "three.step", _three_boxes)
+    (tmp_path / "again.step").write_bytes(step.read_bytes())
+    session.project.geometry = Geometry(kind="step", path=str(step))             # as an older project has it
+    faces = {f["id"]: f for f in session.run("geometry_preview")["faces"]}
+    top = max((i for i, f in faces.items() if f["outer"]), key=lambda i: faces[i]["centroid"])
+    session.run("add_selection", name="Far", faces=[top])
+    session.run("replace_geometry", path=str(tmp_path / "again.step"))
+    now = {f["id"]: f for f in session.run("geometry_preview")["faces"]}
+    assert session.project.geometry.numbering == 1                                # its edges, points and parts are in the same order
+    assert now[session.project.selection("Far").faces[0]]["centroid"] == pytest.approx(faces[top]["centroid"])
+
+
+def test_a_sheet_of_faces_with_many_edges_is_drawn(session, tmp_path):
+    def sheet(occ):
+        occ.cut([(2, occ.addRectangle(0, 0, 0, 120, 80))], [(2, occ.addDisk(6 * i + 3, 6 * j + 3, 0, 1, 1)) for i in range(20) for j in range(13)])
+    session.run("set_geometry", path=str(_step(tmp_path / "sheet.step", sheet)))
+    out = session.run("geometry_preview")
+    assert len(out["faces"]) == 1 and out["faces"][0]["area"] == pytest.approx(120 * 80 - 260 * np.pi)
+
+
+def test_a_picture_that_is_just_being_written_is_no_picture(session, monkeypatch):
+    from feab.app.preview import cached_preview_of
+    session.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 20, 30]])
+    seen = []
+
+    def half(_module, job, folder, *_a):
+        out = Path(json.loads(job.read_text(encoding="utf-8"))["out"])
+        out.write_bytes(b"PK half of it")
+        seen.append(cached_preview_of(session))                                       # the window asks at every redraw
+        return 1
+    with monkeypatch.context() as m, pytest.raises(CommandError):
+        m.setattr(pv_mod, "run_child", half)
+        session.run("geometry_preview")
+    assert seen == [None]
+    (made := next(session.workdir.glob("preview_*")) / "preview.npz").write_bytes(b"PK cut off")
+    assert cached_preview_of(session) is None and len(session.run("geometry_preview")["faces"]) == 6 and made.stat().st_size > 1000
+
+
+def test_the_solid_of_a_mesh_file_has_a_volume(session, tmp_path):
+    import gmsh
+    gmsh.initialize(["-noenv"], readConfigFiles=False)
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
+        gmsh.model.occ.addBox(5, 5, 5, 20, 30, 40)
+        gmsh.model.occ.synchronize()
+        gmsh.model.mesh.generate(2)
+        gmsh.write(str(tmp_path / "box.stl"))
+    finally:
+        gmsh.finalize()
+    from feab.app.preview import preview_of
+    session.run("set_geometry", kind="mesh", path=str(tmp_path / "box.stl"))
+    assert preview_of(session).volumes == pytest.approx([24000])                      # the presets take the size from it
+
+
+def test_every_part_beside_a_shell_keeps_its_name(session, tmp_path):
+    import gmsh
+
+    def build(occ):
+        parts = [(3, occ.addBox(0, 0, 0, 40, 40, 10)), (3, occ.addBox(100, 0, 0, 30, 30, 20)), (2, occ.addRectangle(0, 0, 10, 40, 20))]
+        occ.rotate(parts[2:], 0, 0, 10, 1, 0, 0, np.pi / 2)
+        occ.synchronize()
+        for e, name in zip(parts, ("Base", "Block", "Rib")):
+            gmsh.model.setEntityName(*e, name)
+    f = _step(tmp_path / "mixed.step", build)
+    session.run("set_geometry", path=str(f))
+    names = session.run("geometry_preview")["parts"]
+    assert len({*names}) == 3 and "Part2" not in names
+    session.project.geometry.numbering = 1                                            # a project of an older FEAB has the old name
+    assert session.run("geometry_preview")["parts"][1] == "Part2"

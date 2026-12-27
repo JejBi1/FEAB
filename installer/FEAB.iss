@@ -114,6 +114,9 @@ Type: filesandordirs; Name: "{app}\modules"
 Type: files; Name: "{app}\tools\calculix\ccx_2.23.exe"
 ; the mark of an update that was cancelled or failed (see CurStepChanged)
 Type: files; Name: "{app}\{#Mark}"
+; the pictures and meshes of the models that the window keeps (feab.mesh.store), up to 2 GB; nothing else of that folder
+Type: files; Name: "{localappdata}\FEAB\models\*.npz"
+Type: dirifempty; Name: "{localappdata}\FEAB\models"
 Type: dirifempty; Name: "{app}\tools\calculix"
 Type: dirifempty; Name: "{app}\tools"
 Type: dirifempty; Name: "{app}"

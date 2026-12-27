@@ -68,7 +68,7 @@ nepropojuje: je to zatížení `temperature_field` (viz níže).
 
 1. Analýza `heat` (ustálené) nebo `transient_heat` (v čase; povinné `end_time` a `dt`, dále `theta`, `frames`,
    `initial_temperature`).
-2. Okrajové podmínky tepla (ve skupině Podpory): `temperature`, `convection` (`h` ve W/m², `ambient`), `radiation`.
+2. Okrajové podmínky tepla (ve skupině Podpory): `temperature`, `convection` (`h` ve W/(m² K), `ambient`), `radiation`.
    Zatížení: `heat_flux`, `heat_flow`, `heat_generation`.
 3. Materiál potřebuje `k` (a pro `transient_heat` `rho` a `cp`).
 4. Analýza `static` se stejnými díly. Zatížení `temperature_field`: `source` = tepelná analýza, `time` (u přechodové;
@@ -130,6 +130,7 @@ Všechny tři potřebují modální bázi: propojte `modal` jako `basis`. Podpor
 
 Tabulky se interpolují log-log. **Sonda** (fáze Nastavení > **Sonda**) dá odezvu v bodě nebo průměr přes výběr:
 přenos (harmonická), PSD odezvy s RMS a 3-sigma (náhodné), špičky (ráz). Křivky jsou v **Grafy**.
+Sondu mají jen analýzy, které ji zapisují (harmonická odezva, náhodné kmitání, rázové spektrum a děje v čase); ve statice čtěte hodnoty tlačítkem **Sonda** nad pohledem.
 Vyhodnocení sinusu (rezonance, Q, rezerva k limitu): fáze Výsledky > **Sinus**.
 
 Typická chyba: báze s málo tvary. Analýza varuje, když báze nese méně než 90 % hmoty v buzeném směru.

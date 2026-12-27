@@ -170,7 +170,7 @@ def test_long_results_are_not_lost_without_a_question(win, asked, tmp_path):
     assert win.unsaved_results() == ["Static"] and not win.maybe_save() and "Static" in asked[-1]
     asked.answer = B.Discard
     assert win.maybe_save()
-    win._results_kept()                                                          # saved to a results file
+    win._results_kept(["Static"])                                                          # saved to a results file
     assert win.unsaved_results() == []
 
 
@@ -237,7 +237,8 @@ def test_a_cut_takes_every_part_of_the_picture(win):
     maps = {id(m) for m in vars(v).values() if isinstance(m, vtkMapper)}
     clipped = {id(m) for m in v._clipped_maps}
     left = [n for n, m in vars(v).items() if isinstance(m, vtkMapper) and id(m) in maps - clipped]
-    assert left == [], left
+    # the axes of the open coordinate system and the single elements stay whole, also in the part cut away
+    assert left == ["_axes_map", "_el_map", "_eledge_map", "_elnode_map"], left
 
 
 def test_a_missing_command_is_not_offered(win):

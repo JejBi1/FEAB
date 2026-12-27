@@ -20,13 +20,13 @@ from vtkmodules.util.numpy_support import numpy_to_vtk, numpy_to_vtkIdTypeArray,
 from vtkmodules.vtkCommonCore import vtkDoubleArray, vtkLookupTable, vtkPoints
 from vtkmodules.vtkCommonDataModel import vtkCellArray, vtkPlane, vtkPolyData
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
-from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget
-from vtkmodules.vtkRenderingAnnotation import vtkAxesActor, vtkLegendBoxActor, vtkScalarBarActor
+from vtkmodules.vtkRenderingAnnotation import vtkLegendBoxActor, vtkScalarBarActor
 from vtkmodules.vtkRenderingCore import (
     vtkActor,
     vtkActor2D,
     vtkBillboardTextActor3D,
     vtkCellPicker,
+    vtkCoordinate,
     vtkPolyDataMapper,
     vtkPolyDataMapper2D,
     vtkRenderer,
@@ -37,13 +37,16 @@ from vtkmodules.vtkRenderingCore import (
 )
 
 from feab.ui.colormaps import COLORMAPS, DEFAULT as DEFAULT_COLORMAP, DEFAULT_BANDS, colormap_rgb
-from feab.ui.i18n import language, lookup
+from feab.ui.i18n import language, lookup, tr
 from feab.ui.result_names import legend_text
-from feab.ui.scene import arrow_mesh, auto_scale, legend_entries, legend_range, legend_ticks, on_surface, surface_nodes, value_filter, reference_point, value_extrema
+from feab.ui.scene import (arrow_mesh, auto_scale, axes_arrows, legend_entries, legend_range, legend_ticks, on_surface,
+                           reference_point, sub_triangles, surface_nodes, value_extrema, value_filter)
+from feab.ui.triad import AXES_RGB, PLANES, ViewTriad
 from feab.ui.vtkwidget import OffscreenVTKWidget, offscreen_window
 
 _KEEP = object()          # "leave this legend option as it is" (None means automatic for the range)
 PICK_PX = 8.0             # edge and point picking: the largest distance of the click from the curve / point [device pixels]
+GHOST = 0.16              # opacity of the model while it is see-through
 PICK_BEHIND = 0.02        # ... a curve or point behind the hit surface by more than this share of the model size is hidden
 
 
@@ -104,6 +107,7 @@ def _direct_colors(pd: vtkPolyData, mapper: vtkPolyDataMapper, rgb: np.ndarray, 
     mapper.ScalarVisibilityOn()
 
 
+LABEL_GAP = 5                                          # px between two labels of the legend one over another
 LEGEND_PLACES = {"right": (0.88, 0.22), "left": (0.02, 0.22)}      # lower left corner of the legend card in the view
 _SPAN = lambda r: None if r is None else (float(min(r)), float(max(r)))
 _LEGEND_CHECK = {                                       # a legend option as given -> as kept (wrong values fall back)
@@ -113,6 +117,9 @@ _LEGEND_CHECK = {                                       # a legend option as giv
     "clip": lambda v: float(v) if 50.0 < float(v) < 100.0 else 0.0}
 
 
+# view -> (from where, up). An axis points at the viewer, a plane has its first axis to the right and the second one up
+VIEWS = {"iso": ((1, 1, 1), (0, 0, 1)), "x": ((1, 0, 0), (0, 0, 1)), "y": ((0, 1, 0), (0, 0, 1)), "z": ((0, 0, 1), (0, 1, 0)),
+         "xy": ((0, 0, 1), (0, 1, 0)), "yz": ((1, 0, 0), (0, 0, 1)), "xz": ((0, -1, 0), (0, 0, 1))}
 OUTSIDE_RGB = ((0.62, 0.64, 0.68), (0.40, 0.42, 0.46))   # below / above the colour range (clipped peaks): greys
 
 
@@ -203,6 +210,7 @@ class VtkScene:
         self._lut_key = self._ticks_key = self._filter_key = None   # inputs of the colours, labels, filter mask drawn
         self._shown_key = None                                  # (view, case, field, step, scale) of the result drawn
         self._legend_texts: tuple[str, ...] = ()
+        self._ticks_room = 13                                   # the most labels the last height of the view had room for
         self._legend_fit = None                                 # (view width, texts, place) of the last fit
         # held weakly: in a reference cycle the garbage collector would free the scene in any thread, and VTK frees what was
         # drawn in a window with the window's OpenGL context made current there (Mesa / GLX: X error BadAccess, the end)
@@ -264,6 +272,38 @@ class VtkScene:
         self._legend_symbol.SetPoints(_vtk_points(np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]])))
         self._legend_symbol.SetPolys(_cells(np.array([[0, 1, 2, 3]])))
         self.setup: list[dict] = []
+
+        # the coordinate system of the open form: three arrows with their names, in front of the model and never cut
+        self._axes_pd, self._axes_map, self.axes_actor = self._layer()
+        self._axes_map.SetResolveCoincidentTopologyToPolygonOffset()
+        self._axes_map.SetRelativeCoincidentTopologyPolygonOffsetParameters(0.0, -1e7)
+        self.axes_actor.VisibilityOff()
+        self._axes_labels = [self._text(0.0, 0.0, 17, color, centered=True, bold=True) for color in AXES_RGB]
+        for label in self._axes_labels:                         # drawn over the picture at a point of the model
+            label.GetPositionCoordinate().SetCoordinateSystemToWorld()
+            label.GetTextProperty().SetVerticalJustificationToCentered()
+        self._axes: dict | None = None
+
+        # single elements: their faces and edges over the model, never cut, and a dot with a label at a node. Their depth is
+        # squeezed to the front of the picture, so they hide each other correctly and nothing hides them. The faces lie behind
+        # their edges by the depth of about a pixel (a fixed step let the edges of the far side show through near the corners)
+        self._el_pd, self._el_map, self.el_actor = self._layer(shared=True, color=(1.0, 0.72, 0.15))
+        self._eledge_pd, self._eledge_map, self.eledge_actor = self._layer(shared=True, color=(0.05, 0.06, 0.09), line_width=2.0)
+        self._elnode_pd, self._elnode_map, self.elnode_actor = self._layer(shared=True, point_size=15.0, color=(0.93, 0.10, 0.45))
+        for actor, depth in ((self.el_actor, "0.01 * (gl_FragCoord.z + length(vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z)))) + 1.2e-6"),
+                             (self.eledge_actor, "0.01 * gl_FragCoord.z + 1e-6"),
+                             (self.elnode_actor, "0.0")):
+            actor.GetShaderProperty().AddFragmentShaderReplacement("//VTK::Depth::Impl", True, f"gl_FragDepth = {depth};\n", False)
+            actor.VisibilityOff()
+        self.el_label = self._text(0.0, 0.0, 15, (1.0, 1.0, 1.0), centered=True, bold=True, bg=(0.10, 0.11, 0.14))
+        self.el_label.GetTextProperty().SetVerticalJustificationToBottom()
+        self._el_place = vtkCoordinate()                        # a point of the model; the label stands a little above it
+        self._el_place.SetCoordinateSystemToWorld()
+        self.el_label.GetPositionCoordinate().SetCoordinateSystemToViewport()
+        self.el_label.GetPositionCoordinate().SetReferenceCoordinate(self._el_place)
+        self.el_label.GetPositionCoordinate().SetValue(0.0, 14.0)
+        self._el_at: np.ndarray | None = None                   # the nodes whose middle carries the label
+        self.ghost = False
 
         # probe marker and text overlays
         self._probe_pd, self._probe_map, self.probe_actor = self._layer(point_size=14.0, color=(1.0, 1.0, 1.0))
@@ -339,7 +379,8 @@ class VtkScene:
     def _layer(self, *, shared: bool = False, offset: float | None = None, point_size: float | None = None,
                **style) -> tuple[vtkPolyData, vtkPolyDataMapper, vtkActor]:
         """A poly data, its mapper and actor (`_add_actor` with `style`): on the surface points when `shared`, drawn in
-        front of coincident surface triangles by `offset`, points as spheres of `point_size` px."""
+        front of coincident surface triangles by `offset`, points as dots of `point_size` px. (Not as the spheres of VTK: they
+        need gl_PointCoord, which is always 0 on some graphics, and then nothing at all is drawn.)"""
         pd, mp = vtkPolyData(), vtkPolyDataMapper()
         if shared:
             pd.SetPoints(self._pts)
@@ -350,7 +391,6 @@ class VtkScene:
         actor = self._add_actor(mp, **style)
         if point_size is not None:
             actor.GetProperty().SetPointSize(point_size)
-            actor.GetProperty().RenderPointsAsSpheresOn()
         return pd, mp, actor
 
     def _text(self, x: float, y: float, size: int, color, *, centered: bool = False, bold: bool = False, bg=None) -> vtkTextActor:
@@ -412,6 +452,7 @@ class VtkScene:
         self._surf_nodes = None
         self.clear_setup()                                  # faces of the markers refer to the nodes of the old surface
         self.clear_probe()
+        self.show_elements(None)
         self._set_extrema(None)
         self.update_geometry(surf["nodes"])
         self._surf_pd.SetPolys(_cells(surf["triangles"]))
@@ -436,7 +477,8 @@ class VtkScene:
         arr = numpy_to_vtk(np.ascontiguousarray(coords if len(coords) else np.zeros((0, 3), np.float64)), deep=True)
         self._pts.SetData(arr)
         self._pts.Modified()
-        for pd in (self._surf_pd, self._edge_pd, self._hl_pd, self._setup_pd, self._chl_pd, self._vhl_pd):
+        for pd in (self._surf_pd, self._edge_pd, self._hl_pd, self._setup_pd, self._chl_pd, self._vhl_pd, self._el_pd,
+                   self._eledge_pd, self._elnode_pd):
             pd.Modified()
         self._ref_nodes = ref
         if self.undef_actor.GetVisibility():
@@ -445,6 +487,7 @@ class VtkScene:
         self._shown_key = None
         self._update_scale_text(self.deform_scale if label_scale is None else float(label_scale))
         self._place_extrema()
+        self._place_element_label()
 
     def _refresh_undeformed(self) -> None:
         if self._undef_src is self._ref_nodes:              # the same nodes (every frame of an animation): already there
@@ -497,6 +540,7 @@ class VtkScene:
         self._set_extrema(None)
         self._show_cells(None)
         self._surf_pd.GetPointData().SetScalars(None)
+        self._color_elements()
         self._uploaded.pop(id(self._surf_pd), None)         # the values are gone: the same array again is uploaded again
         if not len(self._surf["triangles"]):
             self._surf_pd.GetCellData().SetScalars(None)
@@ -555,7 +599,10 @@ class VtkScene:
         given = {k: v for k, v in dict(range=range, bands=bands, minmax=minmax, colormap=colormap, symmetric=symmetric,
                                        surface=surface, filter=filter, place=place, clip=clip, reverse=reverse,
                                        outside=outside).items() if v is not _KEEP}
+        before = dict(self.legend_opts)
         self.legend_opts.update({k: _LEGEND_CHECK[k](v) for k, v in given.items()})
+        if not redraw and self.legend_opts != before:
+            self._shown_key = None                              # the picture on screen has the old options: `show_result` draws anew
         if self.legend_opts["place"] in LEGEND_PLACES and "place" in given:
             self.scalar_bar.SetPosition(*LEGEND_PLACES[self.legend_opts["place"]])
         if redraw and self._surf_values is not None:
@@ -592,22 +639,49 @@ class VtkScene:
         mapper.SetInterpolateScalarsBeforeMapping(1 if bands >= 2 else 0)        # sharp bands need the colour map per pixel
         mapper.ScalarVisibilityOn()
         if (lo, hi, bands, title) != self._ticks_key:
-            ticks, fmt = legend_ticks(lo, hi, bands)
-            self._ticks.SetNumberOfValues(len(ticks))
-            for i, t in enumerate(ticks):
-                self._ticks.SetValue(i, t)
-            self._ticks.Modified()
-            self.scalar_bar.SetLabelFormat(fmt)
-            self.scalar_bar.SetTitle(title)
-            self._legend_texts = (title, *(fmt % t for t in ticks))
             self._ticks_key = (lo, hi, bands, title)
+            self._set_ticks()
         self.scalar_bar.SetVisibility(o["place"] != "hidden")
         if surface:
+            self._color_elements()
             self._set_extrema(value_extrema(seen) if o["minmax"] else None)
             flt = o["filter"]
             if self._filter_key is None or self._filter_key[0] is not values or self._filter_key[1] != flt:
                 self._show_cells(None if flt is None else value_filter(vals, self._surf["triangles"], *flt))
                 self._filter_key = (values, flt)
+
+    def _set_ticks(self) -> None:
+        """The title and the labels of the legend: at the band edges, no more of them than the height of the view has room for
+        (`_fit_legend` asks again when the view gets lower or higher)."""
+        lo, hi, bands, title = self._ticks_key
+        ticks, fmt = legend_ticks(lo, hi, bands, self._labels_room())
+        self._ticks.SetNumberOfValues(len(ticks))
+        for i, t in enumerate(ticks):
+            self._ticks.SetValue(i, t)
+        self._ticks.Modified()
+        self.scalar_bar.SetLabelFormat(fmt)
+        self.scalar_bar.SetTitle(title)
+        self._legend_texts = (title, *(fmt % t for t in ticks))
+        self._ticks_room = self._labels_room()
+
+    def _text_size(self, text: str, tp) -> tuple[int, int]:
+        """Width and height of a text of the legend in pixels of the view."""
+        rw = self.renderer.GetRenderWindow()
+        box = [0, 0, 0, 0]
+        if vtkTextRenderer.GetInstance().GetBoundingBox(tp, text, box, rw.GetDPI() if rw is not None else 72):
+            return box[1] - box[0], box[3] - box[2]
+        return 8 * len(text), 12
+
+    def _labels_room(self) -> int:
+        """How many labels stand one over another beside the bar without touching: 2 to 13."""
+        h = self.renderer.GetSize()[1]
+        if not h:
+            return 13
+        bar = self.scalar_bar
+        label = self._text_size("0", bar.GetLabelTextProperty())[1] + LABEL_GAP
+        title = self._text_size("Mg", bar.GetTitleTextProperty())[1] + bar.GetVerticalTitleSeparation() + 2 * bar.GetTextPad()
+        swatches = (bool(bar.GetDrawAboveRangeSwatch()) + bool(bar.GetDrawBelowRangeSwatch())) * 2 * label
+        return int(min(max((bar.GetHeight() * h - title - swatches) // label, 2), 13))
 
     def _fit_legend(self) -> None:
         """Size the legend card to its texts in pixels: as wide as the title or the bar with the longest label (the title
@@ -618,19 +692,13 @@ class VtkScene:
         shown = bool(self.scalar_bar.GetVisibility())
         for a in self.legend_card:
             a.SetVisibility(shown)
-        key = (w, h, self._legend_texts, place)
-        if not w or not self._legend_texts or key == self._legend_fit:
+        if not w or not self._legend_texts or (w, h, self._legend_texts, place) == self._legend_fit:
             return
-        self._legend_fit = key
-        rw = self.renderer.GetRenderWindow()
-        dpi = rw.GetDPI() if rw is not None else 72
-        tr = vtkTextRenderer.GetInstance()
-
-        def width(text: str, tp) -> int:
-            box = [0, 0, 0, 0]
-            return box[1] - box[0] if tr.GetBoundingBox(tp, text, box, dpi) else 8 * len(text)
-        title = width(self._legend_texts[0], self.scalar_bar.GetTitleTextProperty())
-        labels = max(width(t, self.scalar_bar.GetLabelTextProperty()) for t in self._legend_texts[1:])
+        if self._ticks_key is not None and self._labels_room() != self._ticks_room:
+            self._set_ticks()
+        self._legend_fit = (w, h, self._legend_texts, place)
+        title = self._text_size(self._legend_texts[0], self.scalar_bar.GetTitleTextProperty())[0]
+        labels = max(self._text_size(t, self.scalar_bar.GetLabelTextProperty())[0] for t in self._legend_texts[1:])
         bar, pad = 16, 10
         px = max(title, bar + 6 + labels) + 2 * pad
         frac = min(px / w, 0.45)
@@ -765,6 +833,108 @@ class VtkScene:
         for a in (self.setup_actor, self.arrow_actor, self.extra_actor, self.setup_legend):
             a.VisibilityOff()
 
+    def show_axes(self, values: dict | None) -> bool:
+        """Draw the axes of a coordinate system (`scene.axes_arrows`), None = none. False when they are drawn like this already."""
+        n = self._surf["nodes"]
+        size = float(np.linalg.norm(np.ptp(n, axis=0))) if len(n) else 0.0
+        length = 0.16 * (size or 1.0)
+        key = None if values is None else {**{k: values.get(k) for k in ("kind", "origin", "z", "x")}, "length": length}
+        if key == self._axes:
+            return False
+        self._axes = key
+        axes = axes_arrows(values, length)
+        if axes is not None:
+            tails, tips, names = axes
+            pts, tri = arrow_mesh(tails, tips, sides=16)
+            self._axes_pd.SetPoints(_vtk_points(pts))
+            self._axes_pd.SetPolys(_cells(tri))
+            colors = np.round(np.array(AXES_RGB) * 255).astype(np.uint8)
+            _direct_colors(self._axes_pd, self._axes_map, np.repeat(colors, len(pts) // 3, axis=0), cells=False)
+            self._axes_pd.Modified()
+            for label, tail, tip, name in zip(self._axes_labels, tails, tips, names):
+                label.SetInput(name)
+                label.GetPositionCoordinate().SetValue(*(tail + 1.15 * (tip - tail)))
+        for a in (self.axes_actor, *self._axes_labels):
+            a.SetVisibility(axes is not None)
+        return True
+
+    def show_elements(self, faces: np.ndarray | None, node: int = -1, text: str = "") -> None:
+        """Draw single elements over the model: their `faces` (`feab.mesh.elements.element_faces`, nodes of this surface) with their
+        edges in the colours of the shown result, a dot at `node` (-1 = none) and `text` at it, without a node in the middle of
+        the elements. None = nothing."""
+        n = self._pts.GetNumberOfPoints()
+        some = faces is not None and len(faces) > 0 and int(np.max(faces)) < n
+        dot = 0 <= node < n and faces is not None
+        if some:
+            tri, loops, _ = sub_triangles(np.asarray(faces, np.int64))
+            self._el_pd.SetPolys(_cells(tri))
+            self._eledge_pd.SetLines(_cells(loops))
+        if dot:
+            self._elnode_pd.SetVerts(_cells(np.array([[node]])))
+        used = np.unique(faces) if some else np.zeros(0, np.int64)
+        self._el_at = np.array([node]) if dot else used[used >= 0] if some else None
+        self.el_actor.SetVisibility(some)
+        self.eledge_actor.SetVisibility(some)
+        self.elnode_actor.SetVisibility(dot)
+        self.el_label.SetInput(text)
+        self.el_label.SetVisibility(bool(text) and self._el_at is not None)
+        self._color_elements()
+        self._place_element_label()
+
+    def _place_element_label(self) -> None:
+        if self._el_at is not None:
+            p = vtk_to_numpy(self._pts.GetData())[self._el_at]
+            self._el_place.SetValue(*(0.5 * (p.min(axis=0) + p.max(axis=0))))
+
+    def _color_elements(self) -> None:
+        """The single elements have the colours of the model when it shows a result, else one colour of their own."""
+        on = self._surf_values is not None
+        self._el_pd.GetPointData().SetScalars(self._surf_pd.GetPointData().GetScalars() if on else None)
+        self._el_map.SetScalarVisibility(on)
+        if on:
+            self._el_map.SetLookupTable(self.lut)
+            self._el_map.SetScalarModeToUsePointData()
+            self._el_map.SetColorModeToMapScalars()
+            self._el_map.SetScalarRange(*self.shown_range)
+            self._el_map.SetInterpolateScalarsBeforeMapping(self._surf_map.GetInterpolateScalarsBeforeMapping())
+
+    def values_at(self, nodes) -> tuple[str, np.ndarray] | None:
+        """(title of the shown field, its values at these nodes); None when the colours show no field."""
+        v = self._surf_values
+        ids = np.asarray(nodes, np.int64)
+        return None if v is None or not len(ids) or ids.max() >= len(v) else (self._surf_title, v[ids])
+
+    def set_ghost(self, on: bool) -> None:
+        """Draw the model see-through, so that single elements inside it stand out."""
+        self.ghost = bool(on)
+        self.surf_actor.GetProperty().SetOpacity(GHOST if on else 1.0)
+        self.edge_actor.GetProperty().SetOpacity(0.10 if on else 0.35)
+
+    def look_at(self, nodes, normal: np.ndarray | None = None, margin: float = 1.5) -> None:
+        """Zoom to these nodes with `margin` x their size around them. `normal` = the direction out of the body there: a place on
+        the side turned away is turned to the viewer first."""
+        p = vtk_to_numpy(self._pts.GetData())
+        ids = np.asarray(nodes, np.int64)
+        if not len(ids) or ids.max() >= len(p):
+            return
+        c = 0.5 * (p[ids].min(axis=0) + p[ids].max(axis=0))
+        r = margin * 0.5 * float(np.ptp(p[ids], axis=0).max())
+        size = float(np.ptp(p, axis=0).max())
+        r = min(r, 0.5 * size) if r > 0 else 0.03 * size
+        cam = self.renderer.GetActiveCamera()
+        d, up = np.array(cam.GetDirectionOfProjection()), np.array(cam.GetViewUp())
+        if normal is not None and float(d @ normal) > -0.35:
+            n = np.asarray(normal, float)
+            up = max(np.eye(3)[[2, 1]], key=lambda a: 1.0 - abs(float(a @ n)) + 0.1 * a[2])        # z upwards, on a horizontal face y
+            side = np.cross(up, n)
+            d = -(n + 0.45 * side / np.linalg.norm(side) + 0.35 * up)
+            d /= np.linalg.norm(d)
+        cam.SetFocalPoint(*c)
+        cam.SetPosition(*(c - d * cam.GetDistance()))
+        cam.SetViewUp(*up)
+        self.renderer.ResetCamera(c[0] - r, c[0] + r, c[1] - r, c[1] + r, c[2] - r, c[2] + r)
+        self.renderer.ResetCameraClippingRange()
+
     def set_probe_marker(self, xyz, text: str = "") -> None:
         """A marker at a point (world coordinates as shown) and a text line with its values."""
         self._probe_pd.SetPoints(_vtk_points(np.asarray(xyz, float).reshape(1, 3)))
@@ -820,28 +990,53 @@ class VtkScene:
         self.edge_actor.SetVisibility(bool(show))
 
     def set_view(self, orient: str) -> None:
+        """Show the whole model from a side (`VIEWS`, '-xy' = the same from behind), 'fit' = without turning."""
         cam = self.renderer.GetActiveCamera()
-        dirs = {"iso": ((1, 1, 1), (0, 0, 1)), "x": ((1, 0, 0), (0, 0, 1)),
-                "y": ((0, 1, 0), (0, 0, 1)), "z": ((0, 0, 1), (0, 1, 0))}
-        if orient in dirs:
-            pos, up = dirs[orient]
+        if orient.lstrip("-") in VIEWS:
+            pos, up = VIEWS[orient.lstrip("-")]
+            side = -1.0 if orient.startswith("-") else 1.0
             cam.SetFocalPoint(0.0, 0.0, 0.0)
-            cam.SetPosition(*pos)
+            cam.SetPosition(*(side * c for c in pos))
             cam.SetViewUp(*up)
         self.renderer.ResetCamera()
         self.renderer.ResetCameraClippingRange()
 
+    def turn_to(self, part: str) -> str:
+        """The view of a part of the axes in the corner (`ViewTriad`): when the model is seen like this already, from the other side.
+        Gives the view."""
+        cam = self.renderer.GetActiveCamera()
+        pos, up = (np.asarray(v, float) for v in VIEWS[part])
+        seen = -np.asarray(cam.GetDirectionOfProjection()) @ pos / np.linalg.norm(pos) > 0.9999 and np.asarray(cam.GetViewUp()) @ up > 0.9999
+        orient = f"-{part}" if seen and part != "iso" else part
+        self.set_view(orient)
+        return orient
+
     # ------------------------------------------------------------------------------------------------ picking, export
-    def pick(self, x: float, y: float) -> tuple[int, str] | None:
+    def _hit(self, x: float, y: float) -> int:
+        """The surface triangle under the display position (x, y); -1 when the surface is not hit."""
         if not len(self._surf["triangles"]):
-            return None
+            return -1
         self.picker.Pick(float(x), float(y), 0.0, self.renderer)
-        cid = self._triangle(self.picker.GetCellId())
+        return self._triangle(self.picker.GetCellId())
+
+    def pick(self, x: float, y: float) -> tuple[int, str] | None:
+        cid = self._hit(x, y)
         if cid < 0:
             return None
         pid = int(self._surf["part_id"][cid])
         pnames = self._surf["part_names"]
         return int(self._surf["face_id"][cid]), (pnames[pid] if 0 <= pid < len(pnames) else "")
+
+    def pick_element(self, x: float, y: float) -> dict | None:
+        """The face of an element under the display position: {'corners': three of its corner nodes, 'part': the number of its part,
+        'node': its node nearest to the click}; None when the surface is not hit."""
+        hit = self.pick_point(x, y)
+        if hit is None:
+            return None
+        loop = self._surf["edges"][hit["cell"] * len(self._surf["edges"]) // len(self._surf["triangles"])]
+        pts = vtk_to_numpy(self._pts.GetData())[loop]
+        near = int(np.argmin(np.linalg.norm(pts - np.array(hit["shown"]), axis=1)))
+        return {"corners": [int(i) for i in loop[[0, 2, 4]]], "part": int(self._surf["part_id"][hit["cell"]]), "node": int(loop[near])}
 
     def _display(self, X: np.ndarray) -> np.ndarray | None:
         """Display coordinates (n, 2) [device pixels] of the world points X (n, 3); None without a sized render window."""
@@ -914,10 +1109,7 @@ class VtkScene:
     def pick_point(self, x: float, y: float) -> dict | None:
         """The surface point under the display position (x, y): {'xyz': the same place on the undeformed model (what a probe
         command needs), 'shown': the position as displayed, 'cell', 'face'}; None when the surface is not hit."""
-        if not len(self._surf["triangles"]):
-            return None
-        self.picker.Pick(float(x), float(y), 0.0, self.renderer)
-        cid = self._triangle(self.picker.GetCellId())
+        cid = self._hit(x, y)
         if cid < 0:
             return None
         shown = np.array(self.picker.GetPickPosition(), float)
@@ -968,7 +1160,8 @@ class VtkViewer(QWidget):
     """Qt widget wrapping the VTK widget (`vtkwidget.OffscreenVTKWidget`), orientation axes, face picking and the result overlays.
 
     Signals: `facePicked(face_id, part, shift)`, `edgePicked(curve, shift)`, `vertexPicked(point, shift)` (probe mode off,
-    by the pick mode `set_pick_mode`: face | edge | point), `pointProbed(xyz)` (probe mode on: a list [x, y, z] of
+    by the pick mode `set_pick_mode`: face | edge | point), `elementPicked(hit, shift)` (pick mode element: a dict of
+    `VtkScene.pick_element`), `pointProbed(xyz)` (probe mode on: a list [x, y, z] of
     the clicked surface point on the undeformed model, mm). The scene methods used by the application are mirrored here
     with a render call: `set_stale`, `show_setup` / `clear_setup`, `set_legend`, `set_undeformed`, `show_result`,
     `show_probe_label`, `save_screenshot`."""
@@ -976,9 +1169,11 @@ class VtkViewer(QWidget):
     facePicked = Signal(int, str, bool)
     edgePicked = Signal(int, bool)
     vertexPicked = Signal(int, bool)
+    elementPicked = Signal(object, bool)
     pointProbed = Signal(object)
     distanceMeasured = Signal(object, object, float)
-    PICK_MODES = ("face", "edge", "point")
+    viewTurned = Signal()                       # the user turned, moved or zoomed the model in this view
+    PICK_MODES = ("face", "edge", "point", "element")
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -986,14 +1181,18 @@ class VtkViewer(QWidget):
         self.iren = OffscreenVTKWidget(self)
         rw = self.iren.GetRenderWindow()
         rw.AddRenderer(self.scene.renderer)
-        self.iren.SetInteractorStyle(vtkInteractorStyleTrackballCamera())
+        style = vtkInteractorStyleTrackballCamera()
+        self.iren.SetInteractorStyle(style)
+        turned = weakref.WeakMethod(self._on_turned)
+        for event in ("InteractionEvent", "EndInteractionEvent"):       # dragging; the wheel has only the second one
+            style.AddObserver(event, lambda *_: (f := turned()) and f())
         self.iren.installEventFilter(self)
 
-        axes = vtkAxesActor()
-        self._marker = vtkOrientationMarkerWidget()
-        self._marker.SetOrientationMarker(axes)
-        self._marker.SetInteractor(self.iren)
-        self._marker.SetViewport(0.0, 0.0, 0.18, 0.18)
+        self.triad = ViewTriad()
+        rw.SetNumberOfLayers(2)
+        rw.AddRenderer(self.triad.renderer)
+        place = weakref.WeakMethod(self._place_triad)            # weakly, as the legend of the scene
+        self.scene.renderer.AddObserver("StartEvent", lambda *_: (f := place()) and f())
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -1003,6 +1202,7 @@ class VtkViewer(QWidget):
         self._probe_mode = False
         self._measure_mode = False
         self._measure_pts: list[list[float]] = []
+        self._measure_on: np.ndarray | None = None              # the nodes of the surface the first point lies on
         self._pick_mode = "face"
         self.last_probe: dict | None = None       # the last click of the probe mode: {'xyz', 'shown', 'cell', 'face'}
 
@@ -1011,8 +1211,31 @@ class VtkViewer(QWidget):
             return
         self._initialized = True
         self.iren.Initialize()
-        self._marker.SetEnabled(1)
-        self._marker.InteractiveOff()
+
+    def _on_turned(self) -> None:
+        self.viewTurned.emit()
+
+    def _place_triad(self) -> None:
+        """The axes in the corner follow the camera and the size of the view."""
+        self.triad.place(self.iren.GetRenderWindow().GetSize(), self.iren.devicePixelRatioF(), self.scene.renderer.GetActiveCamera())
+
+    def _hover_triad(self, part: str) -> None:
+        """The part of the corner axes under the mouse: lit up, with the hand and what a click does."""
+        if not self.triad.hover(part):
+            return
+        text = ""
+        if part == "iso":
+            text = tr("Isometric view")
+        elif part in PLANES:
+            text = tr("Look straight at the plane {plane}; click again to see the other side", plane=part.upper())
+        elif part:
+            text = tr("Look along the axis {axis}; click again to see the other side", axis=part.upper())
+        self.iren.setToolTip(text)
+        if part:
+            self.iren.setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            self._mode_cursor()
+        self.render()
 
     def prestart(self) -> None:
         """Start OpenGL now, while the view is still hidden (the start splash of the window): creating the context and the
@@ -1054,6 +1277,22 @@ class VtkViewer(QWidget):
         self.scene.clear_setup()
         self.render()
 
+    def show_axes(self, values: dict | None) -> None:
+        if self.scene.show_axes(values):
+            self.render()
+
+    def show_elements(self, faces: np.ndarray | None, node: int = -1, text: str = "") -> None:
+        self.scene.show_elements(faces, node, text)
+        self.render()
+
+    def set_ghost(self, on: bool) -> None:
+        self.scene.set_ghost(on)
+        self.render()
+
+    def look_at(self, nodes, normal: np.ndarray | None = None) -> None:
+        self.scene.look_at(nodes, normal)
+        self.render()
+
     def set_legend(self, **opts) -> None:
         """range=(lo, hi) | None, bands=int, minmax=bool; see `VtkScene.set_legend`."""
         self.scene.set_legend(**opts)
@@ -1081,12 +1320,15 @@ class VtkViewer(QWidget):
             self.scene.set_probe_marker(at, text)
         self.render()
 
+    def _mode_cursor(self) -> None:
+        self.iren.setCursor(Qt.CursorShape.CrossCursor if self._probe_mode or self._measure_mode else Qt.CursorShape.ArrowCursor)
+
     def set_probe_mode(self, on: bool) -> None:
         """Probe mode: a click on the surface emits `pointProbed` (no face picking). The cursor is a cross."""
         if on and self._measure_mode:
             self.set_measure_mode(False)
         self._probe_mode = bool(on)
-        self.iren.setCursor(Qt.CursorShape.CrossCursor if (on or self._measure_mode) else Qt.CursorShape.ArrowCursor)
+        self._mode_cursor()
         if not on:
             self.last_probe = None
             self.scene.clear_probe()
@@ -1098,7 +1340,7 @@ class VtkViewer(QWidget):
             self.set_probe_mode(False)
         self._measure_mode = bool(on)
         self._measure_pts.clear()
-        self.iren.setCursor(Qt.CursorShape.CrossCursor if (on or self._probe_mode) else Qt.CursorShape.ArrowCursor)
+        self._mode_cursor()
         if not on:
             self.scene.clear_probe()
             self.render()
@@ -1108,9 +1350,10 @@ class VtkViewer(QWidget):
         return self._probe_mode
 
     def set_pick_mode(self, mode: str) -> None:
-        """What a click picks outside the probe mode: 'face', 'edge' (a geometry curve) or 'point' (a geometry point)."""
+        """What a click picks outside the probe mode: 'face', 'edge' (a geometry curve), 'point' (a geometry point) or 'element'
+        (an element of the mesh)."""
         if mode not in self.PICK_MODES:
-            raise ValueError(f"pick mode {mode!r} (face, edge, point)")
+            raise ValueError(f"pick mode {mode!r} ({', '.join(self.PICK_MODES)})")
         self._pick_mode = mode
 
     def set_clip_plane(self, axis: str | None, fraction: float = 0.5, flip: bool = False) -> None:
@@ -1144,21 +1387,38 @@ class VtkViewer(QWidget):
         return img
 
     # ------------------------------------------------------------------------------------------------ events
+    def _render_xy(self, event) -> tuple[float, float]:
+        """The place of a mouse event in render pixels from the bottom left."""
+        p, dpr = event.position(), self.iren.devicePixelRatioF()
+        return p.x() * dpr, (self.iren.height() - p.y() - 1) * dpr
+
     def eventFilter(self, obj, event) -> bool:
         if obj is self.iren:
-            if event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
+            if event.type() == QEvent.Type.MouseMove and event.buttons() == Qt.MouseButton.NoButton:
+                self._place_triad()
+                self._hover_triad(self.triad.part_at(*self._render_xy(event)))
+            elif event.type() == QEvent.Type.Leave:
+                self._hover_triad("")
+            elif event.type() == QEvent.Type.MouseButtonPress and event.button() == Qt.MouseButton.LeftButton:
                 self._press_pos = event.position().toPoint()
             elif event.type() == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
                 if self._press_pos is not None and (event.position().toPoint() - self._press_pos).manhattanLength() <= 4:
-                    p = event.position()
                     dpr = self.iren.devicePixelRatioF()
-                    x, y = p.x() * dpr, (self.iren.height() - p.y() - 1) * dpr
-                    if self._measure_mode:
+                    x, y = self._render_xy(event)
+                    self._place_triad()
+                    if part := self.triad.part_at(x, y):          # a click on the axes in the corner turns the view, nothing else
+                        self.scene.turn_to(part)
+                        self.render()
+                        self.viewTurned.emit()
+                    elif self._measure_mode:
                         hit = self.scene.pick_point(x, y)
                         if hit is not None:
                             pt = [float(v) for v in hit["xyz"]]
+                            if self._measure_on is not self.scene.nodes:      # another model: its first point is gone
+                                self._measure_pts.clear()
                             if not self._measure_pts:
                                 self._measure_pts.append(pt)
+                                self._measure_on = self.scene.nodes
                                 self.scene.set_probe_marker(hit["shown"], "A")
                                 self.render()
                             else:
@@ -1182,6 +1442,10 @@ class VtkViewer(QWidget):
                             v = self.scene.pick_vertex(x, y, PICK_PX * dpr)
                             if v is not None:
                                 self.vertexPicked.emit(v, shift)
+                        elif self._pick_mode == "element":
+                            el = self.scene.pick_element(x, y)
+                            if el is not None:
+                                self.elementPicked.emit(el, shift)
                         else:
                             face = self.scene.pick(x, y)
                             if face is not None:
@@ -1191,6 +1455,5 @@ class VtkViewer(QWidget):
 
     def closeEvent(self, event) -> None:
         if self._initialized:
-            self._marker.SetEnabled(0)
             self.iren.Finalize()
         super().closeEvent(event)

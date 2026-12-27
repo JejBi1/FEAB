@@ -143,7 +143,7 @@ def tangent(nodes, tets, mat_of, Ctab, U: np.ndarray, free, indptr, indices) -> 
     data = np.zeros(len(indices))
     fint = np.zeros(3 * len(nodes))
     Sel = np.zeros((len(tets), 6))
-    tets64, mat64, U = tets.astype(np.int64), mat_of.astype(np.int64), np.ascontiguousarray(U, float)
+    tets64, mat64, U = tets.astype(np.int64, order="C"), mat_of.astype(np.int64), np.ascontiguousarray(U, float)
     size, parts = chunks(len(tets64))
     Ke, fe, dm = np.empty((size, 30, 30)), np.empty((size, 30)), np.empty(size)
     dmin, g0, (own, nt) = 1e300, np.zeros(3 * len(nodes)), owners(len(nodes))

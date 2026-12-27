@@ -191,7 +191,7 @@ class Factorization:
             return rs(rslab.analyze, A, path="ldlt", **({"threads": nth} if nth else {}))
         sym = memo("analysis", (indptr, indices, nth), analyze)
         self.times["analysis"] = time.perf_counter() - t0
-        plan = {p: sym.memory_plan(p, nrhs=max(nrhs, 1))["peak_bytes"] / GB for p in ("float64", "float32")}
+        plan = {p: rs(sym.memory_plan, p, nrhs=max(nrhs, 1))["peak_bytes"] / GB for p in ("float64", "float32")}
         budget_gb = _budget_after_release(budget_gb, own_budget, plan["float64"] if precision in ("auto", "float64") else plan[precision])
         if precision == "auto":
             large = mixed_above_gb is not None and plan["float64"] >= mixed_above_gb
@@ -432,7 +432,7 @@ class SymmetricSweep:
             A.has_canonical_format = True
             nth = threads if threads > 0 else (min(usable_cpus(), 8) if n >= 20_000 else 0)
             self._sym = rs(rslab.analyze, A, path="ldlt", **({"threads": nth} if nth else {}))
-            need = self._sym.memory_plan(self.dtype.name, nrhs=max(nrhs, 1))["peak_bytes"] / GB
+            need = rs(self._sym.memory_plan, self.dtype.name, nrhs=max(nrhs, 1))["peak_bytes"] / GB
             budget_gb = _budget_after_release(budget_gb, own_budget, need)
             if budget_gb is not None and need > budget_gb:
                 raise MemoryPlanError(f"each factorization of the sweep needs {need:.2f} GB, the budget is {budget_gb:.2f} GB"

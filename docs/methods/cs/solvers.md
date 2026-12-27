@@ -314,16 +314,25 @@ Také otiskuje křivky do ploch a dělá šev trhliny.
 
 ### Metoda
 - Geometrie vstupuje do jádra OpenCASCADE v Gmsh [1]. Více objemů se společně fragmentuje, takže dotýkající se díly sdílejí uzly.
-- Prostorový algoritmus je HXT [2]. Když selže, následuje Delaunay.
+- Matice na šroubu stejného průměru: OpenCASCADE může jednomu z nich přidat druhé, falešné těleso s plochou nulové velikosti. FEAB ho
+  vynechá, když ostatní kusy dají celý objem dílu (poměrný rozdíl nejvýš 1e-6).
+- Prostorový algoritmus je HXT [2]. Když selže, následuje Delaunay. Když se povrchová síť kříží, dostanou označené plochy prvky poloviční
+  velikosti, nejmíň 1/32 `size`, i pod `min_size`. Na ostatních plochách `min_size` platí.
+- Prolínající se tělesa: společný objem se stane dílem. Když po spojení zůstane plocha s nulovou velikostí, chyba uvede plochu a díl.
 - Uzly uprostřed hran leží na zakřivené geometrii.
 
 ### Proč tato volba
 - Gmsh je otevřený (GPL), má rozhraní pro Python a vlastní OpenCASCADE.
-- HXT je rychlý. FEAB ho spouští v jednom vlákně, takže stejný vstup dá stejnou síť.
+- HXT je rychlý. FEAB ho spouští v jednom vlákně, takže stejný vstup dá stejnou síť. Jen hrany se dělí až na 8 jádrech: každá hrana se
+  dělí samostatně, takže síť na počtu jader nezávisí (`tests/test_loading.py`).
 - Netgen (LGPL) je alternativa; FEAB ho nepoužívá.
 
 ### Vnitřní postup
 Gmsh běží v podřízeném procesu, nikdy v relaci. Klíč sítě je otisk SHA-256 geometrie, nastavení a souboru STEP.
+
+Čísla ploch sestavy závisejí na tom, jak se její tělesa spojí (`numbering` geometrie, nastavuje FEAB). 1 je způsob starších projektů: čas
+roste s druhou mocninou počtu ploch. 2 je způsob nové geometrie: 7 500 ploch se spojí za několik sekund. Plochy i díly jsou stejné, liší
+se jen čísla, proto si projekt, jehož výběry čísla ploch používají, nechá 1.
 
 | Nastavení sítě | Výchozí | Význam |
 |---|---|---|
@@ -354,7 +363,8 @@ Jiná geometrie (`replace_geometry`): plochy starého a nového modelu se spáru
 - Plochy bez páru se odeberou a ohlásí. Výběr, kterému nezbyla žádná plocha, nevybírá nic.
 - Čísla křivek a bodů se neupravují.
 - Soubor změněný na místě: kontrola nastavení hlásí `geometry_changed`, dokud neproběhne `replace_geometry` se stejným souborem. Porovnání
-  potřebuje náhled původního obsahu v pracovní složce. Bez něj odpověď říká, že čísla nelze ověřit.
+  potřebuje náhled původního obsahu v pracovní složce nebo v [úložišti okna](../../guide/cs/09_window.md#opakované-otevření). Bez něj
+  odpověď říká, že čísla nelze ověřit.
 
 ### Kontroly
 - Jiný typ prvku než požadovaný, žádné těleso, nebo povrchový trojúhelník bez čtyřstěnu: chyba.

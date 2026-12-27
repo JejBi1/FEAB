@@ -150,7 +150,8 @@ A solved analysis that is up to date, with nodal results.
 5. **Run**.
 
 #### Result
-Table: rank, coordinates x, y, z [mm], value, share of the extreme and part.
+Table: rank, node number, coordinates x, y, z [mm], value, share of the extreme and part. A click on a row shows the node
+and the elements around it in the model, a double-click zooms to them.
 
 #### Caution
 Stress maxima at supports, sharp corners and point loads are **singularities**: they increase with each mesh refinement.
@@ -256,8 +257,8 @@ A solved static analysis.
 
 #### Result
 - **eta** = global relative error in the energy norm (below 5 % good, above 10 % refine),
-- the elements with the largest indicator **eta_e** (1 = an average share of the error; refine where eta_e >> 1),
-  their centroid and part.
+- in the tab **Places in the model** the elements with the largest indicator **eta_e** (1 = an average share of the error;
+  refine where eta_e >> 1), their centroid and part. A click on a row shows the element in the model, a double-click zooms to it.
 
 #### Caution
 A local peak at a singularity (re-entrant corner, point load, support edge) does not go away with refinement. For an

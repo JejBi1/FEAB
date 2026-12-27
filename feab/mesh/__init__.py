@@ -153,8 +153,22 @@ class Mesh:
         elif not len(self.tets):                           # surface parts: the tri6 faces are the shell elements
             out["shell_elements"] = int(len(self.tris))
         ref = self.info.get("refinement") or {}
-        if ref.get("spheres") or ref.get("face_sizes"):
+        if ref.get("spheres") or ref.get("face_sizes") or ref.get("finer_faces"):
             out["refinement"] = ref
+        if self.notes:
+            out["warnings"] = self.notes
+        return out
+
+    @property
+    def notes(self) -> list[str]:
+        """What the mesher changed by itself to get a usable mesh: smaller elements than asked for on the faces where the
+        surface mesh crossed itself (there was no volume mesh with the given size), and straight edges of the elements that
+        their curved edges would fold (`feab.mesh.quality.straighten`)."""
+        finer = (self.info.get("refinement") or {}).get("finer_faces") or {}
+        faces = ", ".join(f"{f} ({h:g} mm)" for f, h in finer.items())
+        out = [f"the elements were too large for some faces, the mesher made them smaller there: {faces}"] if faces else []
+        if n := int(self.info.get("straightened") or 0):
+            out.append(f"the edges of {n} elements on small roundings were made straight, curved they would fold")
         return out
 
     def interface_faces(self, ia: int, ib: int) -> np.ndarray:
@@ -208,10 +222,18 @@ def _step_digest(path: Path) -> bytes:
 
 
 def _placeless(geometry: dict) -> dict:
-    """A geometry without the place of its file (its content goes into the key separately); the file type stays."""
-    if geometry.get("kind") in ("step", "mesh"):
-        return {**geometry, "path": Path(geometry["path"]).suffix.lower()}
-    return geometry
+    """A geometry without the place of its file (its content goes into the key separately); the file type stays. Without what does
+    not change the shape: how smooth it is drawn, and the settings of the reading that are off (as before they existed)."""
+    plain = {"min_feature": 0, "numbering": 1}
+    g = {k: v for k, v in geometry.items() if k != "display_quality" and (k not in plain or v != plain[k])}
+    if g.get("kind") in ("step", "mesh"):
+        g["path"] = Path(g["path"]).suffix.lower()
+    return g
+
+
+def same_shape(a: dict, b: dict) -> bool:
+    """Two geometries that differ at most in how they are drawn: the same mesh, the same results."""
+    return {**_placeless(a), "path": a.get("path")} == {**_placeless(b), "path": b.get("path")}
 
 
 def mesh_key(geometry: dict, settings: dict, base: Path) -> str:
@@ -233,6 +255,8 @@ def mesh_key(geometry: dict, settings: dict, base: Path) -> str:
 # "-skip_petscrc" after it: it reads no option file (./petscrc, ./.petscrc, ~/.petscrc), which could name any file
 # (-options_file) or write files (-info). Gmsh logs one warning for the option it does not know (SKIP_LOG).
 GMSH_ARGV = ["-noenv", "-skip_petscrc"]
+KILLED = -9             # exit code on Linux: ended by the system, which does it when the memory is full (or by `cancel_meshing`)
+CRASHED = 70            # exit code of the mesher: Gmsh read outside its memory (nothing can be done in that process any more)
 SKIP_LOG = "unknown option '-skip_petscrc'"
 
 _RUNNING: dict[subprocess.Popen, Path] = {}             # mesher children now running -> their work folder
@@ -260,7 +284,8 @@ def child_env(**extra: str) -> dict[str, str]:
     the folder of the package first on its path, then only the absolute entries of PYTHONPATH (an empty or relative entry
     such as '.' means the current folder, where a file of a project could lie and be imported in place of a module). A
     parent that ignores the PYTHON* variables (-E, -I) gives none of them to the child, and one without the user
-    site-packages (-s, -I) starts the child without them as well (PYTHONNOUSERSITE)."""
+    site-packages (-s, -I) starts the child without them as well (PYTHONNOUSERSITE). Its output is UTF-8 (the names of the
+    parts in a message), not the code page of Windows."""
     root = str(Path(__file__).resolve().parents[2])
     env = dict(os.environ)
     inherited = env.get("PYTHONPATH", "")
@@ -273,7 +298,7 @@ def child_env(**extra: str) -> dict[str, str]:
     for k in PATH_VARIABLES:                            # the child works in another folder: relative paths as meant here
         if env.get(k, "").strip() and not os.path.isabs(env[k].strip()):
             env[k] = os.path.abspath(env[k].strip())
-    env.update(extra)
+    env.update({"PYTHONIOENCODING": "utf-8", **extra})
     return env
 
 
@@ -363,11 +388,30 @@ def resolved_geometry(geometry: dict, base: Path) -> dict:
     return g
 
 
+def crashed(rc: int) -> bool:
+    """The exit code of a child that Gmsh brought down: a signal (Linux), an exception code of Windows (0xC0000005) or the
+    code of the mesher after an access violation."""
+    return rc < 0 or rc > 255 or rc == CRASHED
+
+
 def child_failed(log: Path, rc: int, what: str) -> MeshError:
-    """The error of a failed child: the last lines of its log."""
+    """The error of a failed child: the reason it gives for the user ("reason: ..."), else the message of its Python exception
+    without the traceback, else the last lines of its log."""
     lines = log.read_text(encoding="utf-8", errors="replace").strip().splitlines() if log.is_file() else []
-    tail = [x for x in lines if SKIP_LOG not in x][-5:]
-    return MeshError(f"{what} failed: " + (" | ".join(tail) or f"exit code {rc}"))
+    lines = [x for x in lines if SKIP_LOG not in x and not x.startswith("stage: ")]
+    reasons = [x.removeprefix("reason: ") for x in lines if x.startswith("reason: ")]
+    trace = max((i for i, x in enumerate(lines) if x.startswith("Traceback ")), default=-1)
+    if reasons:
+        text = reasons[-1]
+    elif rc == KILLED:
+        text = "the computer ran out of memory and the system ended Gmsh; set a larger element size"
+    elif crashed(rc):
+        text = f"Gmsh crashed (exit code {rc if rc < 256 else hex(rc)}); set another element size or repair the geometry in the CAD program"
+    elif trace >= 0:                                        # Gmsh may write its own lines after the exception
+        text = next((x for x in lines[trace + 1:] if x.strip() and not x.startswith(" ")), f"exit code {rc}")
+    else:
+        text = " | ".join(lines[-5:]) or f"exit code {rc}"
+    return MeshError(f"{what} failed: {text}")
 
 
 def generate(geometry: dict, settings: dict, base: Path, workdir: Path) -> Mesh:
@@ -380,8 +424,13 @@ def generate(geometry: dict, settings: dict, base: Path, workdir: Path) -> Mesh:
     out = workdir / "mesh.npz"
     log = workdir / "mesh.log"
     out.unlink(missing_ok=True)
-    job.write_text(json.dumps({"geometry": g, "settings": settings, "out": str(out)}), encoding="utf-8")
+    todo = {"geometry": g, "settings": settings, "out": str(out)}
+    job.write_text(json.dumps(todo), encoding="utf-8")
     rc = run_child("feab.mesh.worker", job, workdir, log)
+    if crashed(rc) and rc != KILLED and settings.get("algorithm", 10) != 1 and settings.get("element", "tet10") != "hex20":
+        out.unlink(missing_ok=True)                         # HXT can bring the process down: Delaunay in a new one
+        job.write_text(json.dumps({**todo, "settings": {**settings, "algorithm": 1}}), encoding="utf-8")
+        rc = run_child("feab.mesh.worker", job, workdir, log)
     if rc != 0 or not out.is_file():
         raise child_failed(log, rc, "meshing")
     m = Mesh.load(out)

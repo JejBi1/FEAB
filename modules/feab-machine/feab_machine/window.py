@@ -55,6 +55,34 @@ CALCULATORS = {
 }
 CATALOGS = {"cs": _data("window_cs.json")}
 
+# the fields that wait under "Advanced settings" (`feab.ui.form_layout`)
+ADVANCED = {
+    "calc.rolling_bearing": (
+        ("Load factors", ("X", "Y1", "Y2", "X0", "Y0", "series")),
+        ("Lubrication and modified life", ("a_ISO", "C_u", "e_C", "kappa", "nu", "dm")),
+        ("Static safety", ("s0_min",))),
+    "calc.bonded_lap": ("nu", "Ea", "points"),
+    "calc.critical_speed": ("overhang", "I", "shaft_mass", "k_bearing", "margin"),
+    "calc.snap_fit": ("taper",),
+    "calc.friction": ("thread_angle", "groove_angle"),
+    "calc.flange": ("S_na", "S_no", "m", "y", "b0", "bolt_area", "E_a", "E_o"),
+    "calc.key_spline": (
+        ("Dimensions other than in the standard", ("form", "b", "h", "t1", "t2", "L_hub", "g", "d_m", "h_eff")),
+        ("Allowable pressure", ("Re_key", "f_S", "p_allow", "K_lambda", "phi"))),
+    "calc.pin": ("fit", "Rm_part", "tau_allow", "sigma_b_allow", "p_allow"),
+    "calc.rivet": ("F_t", "rivet", "F_v_rivet", "F_t_rivet", "gamma_M0", "gamma_M2"),
+    "calc.shaft": (
+        ("Own notch factors", ("alpha_sigma", "alpha_zd", "alpha_tau", "beta_sigma", "beta_tau")),
+        ("Material and surface layer", ("d_eff", "sigma_zdW", "K_V")),
+        ("More loads", ("Mb_m", "F_m", "F_a", "load_case")),
+        ("Required safety", ("S_min",))),
+    "calc.helical_spring": ("n_total", "seating", "F0", "E", "rho", "mu"),
+    "calc.press_fit": (
+        ("Surfaces and assembly", ("Rz_shaft", "Rz_hub", "joining_clearance", "mu_press")),
+        ("Temperature and speed", ("T_ref", "T_shaft", "T_hub", "speed_rpm"))),
+}
+
+
 # names of the values of the combo boxes: (English, Czech), keys as in feab.ui.field_labels
 VALUES: dict[str, tuple[str, str]] = {
     "load_case.1": ("1: constant mean stress", "1: stálé střední napětí"),

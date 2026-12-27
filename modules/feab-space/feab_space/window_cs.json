@@ -70,5 +70,21 @@
  "Time from the start of the analysis": "Čas od začátku analýzy",
  "Uniform infrared emission of the surface (237 = mean of the Earth)": "Rovnoměrné infračervené vyzařování povrchu (237 = střední hodnota Země)",
  "Velocity axis": "Osa letu",
- "Visible part of the Sun (0 = eclipse)": "Viditelná část Slunce (0 = zatmění)"
+ "Visible part of the Sun (0 = eclipse)": "Viditelná část Slunce (0 = zatmění)",
+ "scatter must be in 0 ... 1 (given {a})": "rozptyl musí být 0 až 1 (zadáno {a})",
+ "the factor {a} must be at least 1 (given {b})": "součinitel {a} musí být aspoň 1 (zadáno {b})",
+ "the smallest preload F_V,min = {a} N is not positive (scatter and losses exceed F_V)": "nejmenší předpětí F_V,min = {a} N není kladné (rozptyl a ztráty převyšují F_V)",
+ "start and duration must be >= 0 s": "začátek a délka musí být >= 0 s",
+ "the report ends at {a} s": "záznam končí v {a} s",
+ "propagate longer, or give the duration": "počítejte dráhu delší dobu, nebo zadejte délku",
+ "{a} is a {b} analysis ({c} is required)": "{a} je analýza {b} (je potřeba {c})",
+ "samples must be 4 to 360": "počet vzorků musí být 4 až 360",
+ "the case {a} has an orbit load already; replace = true takes the new one": "zatěžovací stav {a} už zatížení z dráhy má; replace = true vezme nové",
+ "exclude {a}: {b}": "vynechat {a}: {b}",
+ "unit_cases must name the 1 g cases of x, y and z": "unit_cases musí uvést stavy s 1 g ve směru x, y a z",
+ "give axial_g and / or lateral_g with unit_cases": "k unit_cases zadejte axial_g a / nebo lateral_g",
+ "axis must be x, y or z (given {a})": "osa musí být x, y nebo z (zadáno {a})",
+ "directions must be at least 1": "směrů musí být aspoň 1",
+ "part {a}: material {b} has no {c}": "díl {a}: materiál {b} nemá {c}",
+ "the attitude after one revolution differs by {a} deg from the start, but the table repeats: give the duration of the whole run instead": "orientace po jednom oběhu se liší od začátku o {a} deg, ale tabulka se opakuje: zadejte místo toho dobu celého běhu"
 }

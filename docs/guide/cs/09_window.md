@@ -27,6 +27,16 @@ Každý panel odepnete nebo zavřete tlačítky v jeho záhlaví. Zpět ho vrát
 - **Názvy:** formulář ukazuje běžné názvy. Bublina nad názvem pole vysvětlí a uvede jeho název v příkazech a v souboru
   projektu, například `size` pro **Velikost prvku**. Příručka píše tyto názvy `tímto písmem`.
 - **Povinná pole** mají `*`. Chybná hodnota zčervená a chyba je pod polem.
+- **Rozšířené nastavení:** formulář nejdřív ukazuje jen základní pole. Ostatní jsou v sekci **Rozšířené nastavení**, mají
+  výchozí hodnoty a pro běžnou úlohu je nemusíte měnit. Nadpis sekce říká, kolik hodnot v ní se liší od výchozích. Sekci,
+  kterou otevřete, okno u stejného druhu formuláře otevře i příště, až do zavření programu.
+- **Souřadný systém** (**Přidat > Souřadný systém**) přichytíte k dílu. Klikněte v modelu na plochu, hranu nebo bod, `Shift` +
+  klik přidá další, a pak na **Přichytit k označenému**.
+  - Osu z určí první plocha: u rovné plochy směr ven z dílu, u díry a hřídele jejich osa. Osu x určí další plocha nebo hrana.
+  - Počátek určí bod. Bez bodu je to u rovné plochy a díry střed díry na té ploše, u tří ploch jejich roh, u kružnice její
+    střed a u jedné rovné plochy její těžiště.
+  - Osy hned vidíte v modelu: x červená, y zelená, z modrá. Válcový systém má r, t (po obvodu) a z.
+  - Uloží se čísla. Když geometrii změníte, přichyťte systém znovu.
 - **Čísla:** desetinná čárka platí stejně jako tečka. V seznamu oddělujte hodnoty s čárkou středníkem: `0,5; 1,5`.
 - **Použít:** změna platí až po kliknutí na **Použít**. Když dřív vyberete jinou položku, změna čeká u té své a stavový
   řádek to řekne. Výpočet s ní nepočítá a upozorní vás.
@@ -49,16 +59,45 @@ oranžová = neaktuální, červená = chyba.
 | Prvek | K čemu |
 |---|---|
 | **Plochy**, **Hrany**, **Body** | co vybere kliknutí; `Shift` + klik přidá další |
+| **Prvky** (ve stejném seznamu) | kliknutí ukáže jeden prvek sítě |
 | **Výběr z vybraných** | uloží vybrané jako pojmenovaný výběr |
 | **Díl**, **Plocha**, **Výsledek**, **Kvalita sítě** | co ukazují barvy |
 | **Hrany**, **Nastavení** | kreslí hrany sítě; kreslí podpory, zatížení a spoje |
 | **Celý model** | ukáže celý model |
 | **Sonda** | kliknutím na bod přečtete výsledek |
+| **Prvky** | ukáže jednotlivé prvky sítě, viz [Jednotlivé prvky](#jednotlivé-prvky) |
 | **Měřit** | kliknutím na dva body změříte vzdálenost |
 | **Řez** | rozřízne model rovinou: osa **X**, **Y** nebo **Z**, **Otočit**, posuvník |
 | **Porovnat** | ukáže vedle prvního výsledku druhý |
 
-Pohledy ve směru os a jejich klávesy jsou v nabídce **Zobrazení > Kamera**.
+Když je okno úzké, zůstanou z tlačítek vpravo jen ikony; název řekne bublina.
+
+**Osy v levém dolním rohu pohledu** natočí model. Část pod myší se rozsvítí a bublina řekne, co kliknutí udělá:
+
+- písmeno nebo šipka osy: pohled ve směru té osy;
+- barevná ploška mezi osami: pohled kolmo na rovinu XY, XZ nebo YZ;
+- další kliknutí na totéž: pohled z druhé strany;
+- kulička uprostřed: izometrický pohled.
+
+Pohledy ve směru os a jejich klávesy jsou i v nabídce **Zobrazení > Kamera**.
+
+## Jednotlivé prvky
+
+Lišta **Prvky** ukáže uzel nebo prvek sítě přímo v modelu, i když leží uvnitř tělesa. Ukázané prvky mají černé hrany a barvy
+výsledku, uzel má růžovou tečku. Zobrazíte je takto:
+
+- **Z tabulky výsledků:** klikněte na řádek v nástrojích **Horká místa**, **Chyba** a dalších, nebo na podtržené číslo uzlu
+  v záložce **Extrémy**. Dvojklik místo rovnou přiblíží. Zobrazí se i zatěžovací stav, pole a čas, ke kterým řádek patří.
+- **Kliknutím v modelu:** zapněte tlačítko **Prvky** nad modelem a klikněte na prvek. `Shift` + klik vybere nejbližší uzel.
+- **Číslem:** zvolte **Uzel** nebo **Prvek** a napište číslo. Lištu otevře i **Zobrazení > Najít uzel nebo prvek...**
+- **Nejhorší prvek:** ukáže prvek s nejhorším tvarem, další kliknutí další v pořadí. Stejný prvek nabídne i **Kontrola**
+  tlačítkem **Ukázat nejhorší prvek v modelu**.
+
+U uzlu vidíte všechny prvky kolem něj, v seznamu vedle čísla vyberete jen jeden. Text pod čísly říká polohu, díl, velikost a tvar
+prvku a hodnoty zobrazeného pole. **Průhledný model** zesvětlí zbytek tělesa, **Přiblížit** natočí a přiblíží model k ukázaným
+prvkům. Tlačítko **Prvky** lištu zase zavře.
+
+Čísla patří k jedné síti: po novém síťování spusťte nástroj znovu.
 
 ## Výsledky: zobrazení
 
@@ -96,13 +135,30 @@ Lišta pod pohledem přehrává tvary, časové a zatěžovací kroky: **Přehr�
 - **Sonda:** čte hodnoty v čase, který je na obrázku. Na styku dvou materiálů dává napětí jednoho dílu, kdežto obrázek
   průměr obou. Popisek to pak uvede.
 
+## Opakované otevření
+
+FEAB načte soubor CAD a vytvoří jeho síť jen jednou. Když později otevřete stejný projekt nebo importujete stejný soubor, model
+i síť jsou v okně hned, i po novém spuštění programu.
+
+- Obrazy modelů a sítě si FEAB ukládá do `%LOCALAPPDATA%\FEAB\models` (Linux: `~/.cache/FEAB/models`). Složka nezabere víc než 2 GB
+  ani víc než čtvrtinu volného místa na disku; nejdřív se maže to, co jste nejdéle nepoužili.
+- Změněný soubor CAD, jiné nastavení sítě nebo nová verze síťovače znamená nový model a síť. Starý se nikdy nepoužije.
+- Složku můžete kdykoli smazat. Obsahuje tvary vašich modelů: smažte ji, když je nesmí vidět nikdo jiný. Instalátor pro
+  Windows ji při odinstalaci FEAB odstraní.
+- Proměnná `FEAB_MODEL_CACHE` určí jinou složku; `off` ukládání vypne.
+- Výsledky tam nejsou: použijte **Uložit výsledky...**.
+
 ## Nabídky
 
 - **Soubor:** nový projekt, otevření a uložení; **Importovat STEP...** a **Nahradit geometrii (STEP)...**;
   **Zabalit pro jiný počítač...**; **Uložit výsledky...** a **Načíst výsledky...**. Exporty: **Snímek obrazovky (PNG)...**,
   **Animace (GIF)...**, **Výsledky (CSV)...** a **Výsledky (VTU, ParaView)...**.
 - **Zobrazení:** panely, **Kamera**, **Motiv** (světlý, tmavý), **Velikost ikon** a **Jazyk** (od příštího spuštění).
+- **Zobrazení > Velikost ikon > Vlastní rozměry...** mění velikost ikon, výšku a šířku tlačítek v pixelech a zapíná nízký pás nástrojů.
+  Změnu vidíte v okně hned. **Zrušit** vrátí původní rozměry.
 - **Nápověda:** nápověda k nástrojům, tato příručka, kapitola o materiálech a popis metod.
+
+Šířku a výšku panelů změníte tažením linky mezi nimi. Okno si velikost panelů i svou velikost pamatuje do příštího spuštění.
 
 Soubor projektu výsledky neobsahuje. Když zavíráte neuložené výsledky, které se počítaly déle než 30 s, okno se nejdřív zeptá.
 

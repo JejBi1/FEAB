@@ -12,7 +12,15 @@ from __future__ import annotations
 
 from feab.modules import Module
 
+KERNELS = """
+rainflow.proportional_nodes f1 f2 i1 i i f1 f1 f1 f1 f1 f b f1 f1 f1
+rainflow.history_nodes f2 f3 i1 i i f1 f1 f1 f1 f1 f b f1 f1 f1
+critical_plane.critical_plane_nodes f2 f3 i1 f2 i f i f f i f1 f1 f1 f1 f1 f b i f1 f1 f1 f2
+strain_critical_plane.strain_plane_nodes f2 f3 i1 f2 i f i i f1 f1 f1 f1 i f1 f1 f1 f1 f1 f1 f1 f1 f1 f1 f1 b f b f1 f1 f1 f2
+strain_life.strain_life_nodes f2 f3 i1 i i i f1 f1 f1 f1 f1 f1 f1 f b b f1 f1 f1
+rainflow.range_loss f2 f3 i f1 f1
+"""
 MODULE = Module(name="feab-fatigue", title="Fatigue: S-N, strain-life, critical plane, spectral fatigue, the calculator Fatigue life",
                 titles={"cs": "Únava: Wöhlerova křivka, deformační křivka, kritická rovina, spektrální únava, kalkulátor únavové životnosti"},
                 features=("feab_fatigue.load_history",), analyses={"fatigue": "feab_fatigue.analysis"},
-                calculators=("feab_fatigue.fatigue_life",), window="feab_fatigue.window")
+                calculators=("feab_fatigue.fatigue_life",), window="feab_fatigue.window", kernels=KERNELS)

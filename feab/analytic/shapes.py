@@ -377,6 +377,9 @@ def parametric(shape: str, **dims) -> SectionProps:
     bad = sorted(set(dims) - set(params))
     if bad:
         raise SectionError(f"shape {shape}: unknown dimension(s) {', '.join(bad)} (known: {', '.join(params)})")
+    miss = [k for k, p in params.items() if p.default is p.empty and k not in dims]
+    if miss:
+        raise SectionError(f"shape {shape}: give {', '.join(miss)}")
     try:
         return fn(**{k: (float(v) if isinstance(v, (int, float)) else v) for k, v in dims.items()})
     except TypeError as e:

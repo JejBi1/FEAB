@@ -8,8 +8,15 @@ All values are in mm, N, MPa, t and s ([units](00_how_to_use.md#units)).
 ## Step 1: Import the geometry
 
 1. **File > Import STEP...** (or **Import STEP...** on the start page, or **STEP** in the ribbon of the **Model** phase).
-2. Choose the file. FEAB shows its faces at once, before meshing.
+2. Choose the file. FEAB shows its faces before meshing (a part in a few seconds, an assembly of thousands of faces in about half a
+   minute). A model of boxes is drawn at once too.
 3. Check in the tree under **Geometry** and **Parts** that every part of the assembly is there.
+4. The **Inspector** opens the page **Geometry** (later click **Geometry** in the tree). Settings of the import:
+   - **Quality of the picture** (**Coarse** to **Very fine**): how smooth the model is drawn before meshing. It does not change the
+     mesh and the results. FEAB remembers it for the next import.
+   - **Remove shapes smaller than**: FEAB removes edges and faces below this size in mm when it reads the file. Use it when tiny
+     shapes stop the meshing or make the mesh needlessly fine. 0 = the shape stays as it is in the file. FEAB refuses a repair
+     that changes the number of parts, or the volume by more than 0.5 %.
 
 To leave a part out, right-click it > **Ignore (do not mesh or solve)**. **Hide** only stops drawing it; it is still solved.
 
@@ -46,6 +53,8 @@ Supports and loads refer to named selections.
 5. **Apply**.
 6. Repeat for the loaded face (for example `Load`).
 
+You can also make the selection in the form of a support or load: click a face in the model, then click **Use the picked**.
+
 Instead of faces, a selection can use the rules **Parts**, **Plane** (with a tolerance) and **Box**. Every given rule must
 hold.
 
@@ -54,7 +63,7 @@ hold.
 **File > Save** (Ctrl+S). A project is a file `*.feab.json`. A `*` in the window title = unsaved changes.
 Keep the STEP file in the folder of the project.
 
-**Edit > Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) undo and redo changes of the model.
+**Edit > Undo** (Ctrl+Z) and **Redo** (Ctrl+Y) undo and redo changes of the model, also an import and a new geometry.
 
 ## Step 5: Analysis, support, load
 
@@ -77,22 +86,38 @@ The tooltip of a field name explains the field ([Forms](09_window.md#forms)).
 
 ## Step 6: Mesh
 
+After an import FEAB fills the values of the quality **Medium** by itself, as long as you have not changed the settings of the mesh.
+
 1. In the tree **Meshes** click `default`.
-2. In the **Inspector** set **Element size** = the largest element size in mm (default 5). For a first run, 1/3 to 1/2 of
-   the thinnest wall is enough.
+2. In the **Inspector** choose **Quality (fineness)**: **Coarse**, **Medium**, **Fine** or **Very fine**. FEAB fills the element size,
+   the smallest element and the elements per circle by the walls and the round shapes of the model, and says the rough number of
+   elements. It is right within about a factor of two; a part full of tiny shapes can have more. **Coarse** or **Medium** is
+   enough for a first run.
+
+   You can change the values: **Element size** = the largest element size in mm (default 5), 1/3 to 1/2 of the thinnest wall is
+   a good one.
 3. Refine where you need it (optional), then **Apply**:
-   - **Smallest element** and **Elements per full circle** for the curved faces,
-   - **Sizes per part**, **Sizes on faces**, **Refinement spheres** for one place.
+   - curved faces: **Elements per full circle**,
+   - one place: open **Advanced settings** and in it **Finer mesh in places**. It has the tables **Sizes on faces**,
+     **Refinement spheres** and **Sizes per part** and the field **Smallest element**. Pick the faces in the model and click
+     **Use the picked**.
+
+   The other groups of the advanced settings are for special tasks.
 4. **Model** phase > **Mesh**. The mesh `default` is a tet10 mesh (quadratic tetrahedra).
 5. Check the quality: switch the colouring in the view header to **Mesh quality**. The colour is the smallest Jacobian
    ratio of the elements at each surface node (1 = ideal, below 0.1 = distorted, 0 or less = inverted).
 
 You do not have to mesh by hand: **Solve** meshes first when the mesh is missing.
 
+When the elements are too large for a thin wall or a small rounding, FEAB meshes again and makes the elements on those faces
+smaller by itself. The status bar and the tooltip of the mesh in the tree say which faces. When there is still no mesh, the
+message names the part, the face and the place, for example a gap in the surface of the part. Elements on small roundings
+that would fold with curved edges get straight edges.
+
 ## Step 7: Check the setup
 
 1. **Setup** phase > **Check**.
-2. The window **Check of the setup** lists rows with **Level** (error / warning / info), **Item**, **Message**.
+2. The window **Check of the setup** lists rows with **Level** (error / warning / note), **Item**, **Message**.
 3. Fix every error and read the warnings.
 
 The same check runs before every solve. An error stops the solve. At a warning the window asks: **Solve anyway**.
@@ -106,7 +131,7 @@ The meaning of frequent items is in [chapter 5](05_checking_results.md#warnings-
 4. When it ends, the window shows the result. The state of the analysis in the tree: `solved`, `stale`, `error`.
 
 After a change of the model the old result stays on screen with an **OUT OF DATE** badge. Probe and export are off until
-you solve the analysis again.
+you solve the analysis again. A new selection or material that nothing uses yet leaves the result up to date.
 
 ## Step 9: Results
 

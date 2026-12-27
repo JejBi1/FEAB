@@ -4,12 +4,16 @@
 from __future__ import annotations
 
 from feab.app.session import CommandError, Session, _check_name, command, command_errors
-from feab.model import DEFAULT_MESH, MeshSettings, Project, SchemaError, dump, load
+from feab.model import DEFAULT_MESH, MeshSettings, SchemaError, dump, load
 
 
-def _changed_mesh(project: Project, base: str, name: str, settings: dict, cmd: str) -> MeshSettings:
+def _changed_mesh(self: Session, base: str, name: str, settings: dict, cmd: str) -> MeshSettings:
     with command_errors(cmd):
-        return load(MeshSettings, {**dump(project.mesh_settings(base)), **settings}, f"mesh {name}")
+        old = self.project.mesh_settings(base)
+        ms = load(MeshSettings, {**dump(old), **settings}, f"mesh {name}")
+    if ms.geometry is not None and "geometry" in settings:
+        self._number_faces(ms.geometry, self.project.geometry, old.geometry)
+    return ms
 
 
 @command
@@ -17,7 +21,7 @@ def set_mesh(self: Session, mesh: str = DEFAULT_MESH, **settings) -> dict:
     """Change the settings of a named mesh (size, min_size, part_sizes, algorithm; local refinement spheres
     [{center, radius, size, transition}] and face_sizes [{selection, size, transition}]; parts = mesh only these parts,
     geometry = its own geometry {kind, path | boxes} for a submodel). Only the analyses on that mesh become out of date."""
-    ms = _changed_mesh(self.project, mesh, mesh, settings, "set_mesh")
+    ms = _changed_mesh(self, mesh, mesh, settings, "set_mesh")
     self._put_mesh(mesh, ms)
     return dump(ms)
 
@@ -29,7 +33,7 @@ def add_mesh(self: Session, name: str, copy_from: str = DEFAULT_MESH, **settings
     if not name or name in self.project.mesh_names():
         raise CommandError(f"add_mesh: the mesh name {name!r} is empty or used")
     _check_name(name, "add_mesh")
-    ms = _changed_mesh(self.project, copy_from, name, settings, "add_mesh")
+    ms = _changed_mesh(self, copy_from, name, settings, "add_mesh")
     self.project.meshes[name] = ms
     return dump(ms)
 
@@ -58,10 +62,9 @@ def list_meshes(self: Session) -> dict:
         ms = self.project.mesh_settings(name)
         row = {"settings": dump(ms), "analyses": [a.name for a in self.project.analyses if a.mesh == name]}
         try:
-            key = self._mesh_key(name)
-            m = self._meshes.get(name)
-            row["state"] = "up_to_date" if m is not None and m.key == key else "needs_update"
-            if m is not None and row["state"] == "up_to_date":
+            m = self._held_mesh(name)
+            row["state"] = "up_to_date" if m is not None else "needs_update"
+            if m is not None:
                 row["summary"] = m.summary()
         except (OSError, SchemaError):
             row["state"] = "input_missing"

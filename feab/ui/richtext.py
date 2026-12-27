@@ -50,9 +50,10 @@ def symbol_tip(text: str) -> str:
 def literal(text: str) -> str:
     """`text` for a widget that takes HTML when the text looks like HTML (`Qt.mightBeRichText`: a tool tip, the label of
     QInputDialog), shown as it is: such a text comes escaped, with its line breaks; any other text stays as it is. A name
-    '<img src="file://host/share/x.png">' would otherwise make Qt read that network path."""
+    '<img src="file://host/share/x.png">' would otherwise make Qt read that network path. Every line is looked at: Qt itself
+    goes by the first one, and a text put before the name must not switch the escaping off."""
     text = str(text)
-    if not Qt.mightBeRichText(text):
+    if not any(Qt.mightBeRichText(line) for line in text.split("\n")):
         return text
     return '<p style="white-space:pre-wrap">' + html.escape(text, quote=False) + "</p>"
 

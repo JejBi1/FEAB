@@ -12,7 +12,7 @@ from feab import modules
 from feab.ui.calc_labels import result_title
 from feab.ui.calc_result import symbol
 from feab.ui.field_labels import words
-from feab.ui.i18n import enum_title, language, phrase, tr
+from feab.ui.i18n import enum_title, language, phrase, problem, tr
 from feab.ui.numbers import unit_text
 from feab.ui.result_names import case_text, quantity_text
 
@@ -23,6 +23,8 @@ NAMES: dict[str, tuple[str, str]] = {
     "passed": ("Passed", "Vyhověl"), "status": ("Status", "Stav"), "error": ("Error", "Chyba"), "location": ("Location", "Místo"),
     # ---- where
     "rank": ("Rank", "Pořadí"), "node": ("Node", "Uzel"), "nodes": ("Nodes", "Uzly"), "elements": ("Elements", "Prvky"),
+    "element": ("Element", "Prvek"), "centroid": ("Centre x, y, z [mm]", "Střed x, y, z [mm]"),
+    "eta_e": ("Share of the error η_e", "Podíl na chybě η_e"), "extreme": ("Extreme", "Extrém"),
     "part": ("Part", "Díl"), "material": ("Material", "Materiál"), "section": ("Section", "Průřez"), "point": ("Point", "Bod"),
     "xyz": ("x, y, z [mm]", "x, y, z [mm]"), "center": ("Centre x, y, z [mm]", "Střed x, y, z [mm]"),
     "radius": ("Radius [mm]", "Poloměr [mm]"),
@@ -56,7 +58,7 @@ NAMES: dict[str, tuple[str, str]] = {
     "solution_norm_sq": ("Solution norm squared", "Kvadrát normy řešení"),
     "elements_above_2": ("Elements over 2 × the average error", "Prvky nad 2 × průměrnou chybu"),
     "cycle": ("Cycle", "Cyklus"), "level": ("Level", "Úroveň"), "h": ("Mean element size h [mm]", "Střední velikost prvku h [mm]"),
-    "seconds": ("Time [s]", "Čas [s]"), "moved": ("Shift of the location", "Posun místa"), "at_support": ("At the support", "U podpory"),
+    "end_time": ("End time", "Konec v čase"), "strip_width": ("Strip width", "Šířka pásu"), "seconds": ("Time [s]", "Čas [s]"), "moved": ("Shift of the location", "Posun místa"), "at_support": ("At the support", "U podpory"),
     # ---- response to a sine
     "probe": ("Probe", "Sonda"), "key": ("Quantity", "Veličina"), "component": ("Component", "Složka"),
     "per_unit_input": ("Per unit input", "Na jednotkový vstup"), "peak_response": ("Peak response", "Špičková odezva"),
@@ -75,6 +77,7 @@ UNITS = {"N_mm": "N/mm", "MPa": "MPa", "mm2": "mm^2", "mm": "mm", "Nmm": "N mm",
 _UNIT_RE = re.compile(rf"(.+?)_({'|'.join(UNITS)})")
 CASES = ("case", "governing_case")
 ENUMS = ("kind", "status", "category", "unit")
+TEXTS = ("title", "note", "notes", "source", "root", "quantity", "origin", "reading", "method", "reason")
 JOINED = 6                          # a dict or a list with at most this many plain values is one text
 
 
@@ -91,6 +94,29 @@ def column_title(key: str) -> str:
     name, unit = (m[1], f" [{unit_text(UNITS[m[2]])}]") if m else (key, "")
     title = result_title("", name)
     return (tr(title) if title else symbol(name) if len(name) <= 4 or any(c.isupper() for c in name) else words(name)) + unit
+
+
+def place_of(row: dict) -> dict | None:
+    """Where a row of a result is in the model: {'node': n} or {'element': n} (numbers of the mesh, see `feab.mesh.elements`),
+    with its load case and field when it has them; None for a row without a number (the nodes of a frame have names)."""
+    for key in ("node", "element"):
+        n = row.get(key)
+        if isinstance(n, int) and not isinstance(n, bool) and n >= 0:
+            return {key: n, **{k: row[k] for k in ("case", "field") if isinstance(row.get(k), str)}}
+    return None
+
+
+def place_rows(out: Any, path: tuple[str, ...] = ()) -> list[dict]:
+    """The rows with a node or an element number anywhere in a command output: the worst elements of each case of
+    `error_estimate`, the node of `envelope`. The column `item` says which load case or list a row belongs to."""
+    if isinstance(out, dict):
+        if place_of(out) is not None:
+            item = {"item": " / ".join(path)} if path else {}
+            return [{**item, **{k: v for k, v in out.items() if _plain(v) or k in ("xyz", "centroid", "point")}}]
+        return [r for k, v in out.items() for r in place_rows(v, path if k in ("cases", "worst", "located") else (*path, str(k)))]
+    if isinstance(out, list) and out and all(isinstance(x, dict) for x in out):
+        return [r for x in out for r in place_rows(x, path)]
+    return []
 
 
 def item_title(key: str) -> str:
@@ -120,7 +146,7 @@ def cell_text(key: str, v: Any) -> str:
         return ", ".join(cell_text(key, x) for x in v)
     if isinstance(v, dict):
         named = str if key == "factors" else item_title                  # the factors are listed by the names of the load cases
-        return ", ".join(f"{named(k)}: {cell_text('', x)}" for k, x in v.items())
+        return ", ".join(f"{named(k)}: {cell_text('origin' if key == 'origin' else '', x)}" for k, x in v.items())
     if isinstance(v, str):
         if key in CASES:
             return case_text(v)
@@ -128,7 +154,9 @@ def cell_text(key: str, v: Any) -> str:
             return quantity_text(v)
         if key == "governing":
             return _name(v) or v
-        if key in ("title", "note"):
+        if key == "warnings":
+            return problem(v)
+        if key in TEXTS or key == "name" and v.startswith("Step "):         # a step of a deck
             return phrase(v).replace("<=", "≤").replace(">=", "≥")
         if key in ENUMS:
             return unit_text(enum_title(v, key))

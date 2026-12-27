@@ -28,7 +28,7 @@ def run_mystran(bdf: str | Path, exe: str | Path | None = None, timeout: float |
     bdf = Path(bdf).resolve()
     exe = Path(exe) if exe else find_mystran()
     if exe is None:
-        raise MystranError("MYSTRAN not found: set FEAB_MYSTRAN or save it as tools/mystran/mystran" + EXE)
+        raise MystranError(f"MYSTRAN not found: set FEAB_MYSTRAN or save it as tools/mystran/mystran{EXE} in the FEAB folder")
     t0 = time.perf_counter()
     log = bdf.with_suffix(".mystran.log")
     with open(log, "w", encoding="utf-8", errors="replace") as fl:

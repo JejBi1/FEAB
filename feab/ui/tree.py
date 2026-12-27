@@ -29,15 +29,18 @@ from PySide6.QtWidgets import (
 )
 
 from feab import modules
+from feab.app.preview import cached_preview_of
 from feab.app.session import CommandError, Session
 from feab.model import DEFAULT_MESH, SchemaError, dump, field_role
 from feab.model.schema import InactiveFeature
 from feab.ui.dialogs import QMessageBox                    # plain text: names come from project files
-from feab.ui.i18n import enum_title, role_title, tr
+from feab.ui.i18n import enum_title, problem, role_title, sentence, tr
+from feab.ui.result_names import case_text
 from feab.ui.richtext import literal
 from feab.ui.tips import kind_title
 
 ROLE = Qt.ItemDataRole.UserRole
+NAME_SHARE = 0.6                     # of the width of the columns Name and Kind
 STATE_TEXT = {"up_to_date": "solved", "needs_update": "stale", "failed": "error", "input_missing": "incomplete"}
 STATE_COLOR = {"solved": "#4caf50", "meshed": "#4caf50", "ok": "", "stale": "#e0a030", "not meshed": "#e0a030", "incomplete": "#e0a030",
                "error": "#e05555"}
@@ -59,6 +62,21 @@ def add_text(group: str) -> str:
 
 class _View(QTreeWidget):
     keyPressed = Signal(int)
+    clickedAgain = Signal(object)               # a left click on the item that was the current one before
+    resized = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._before: QTreeWidgetItem | None = None
+        self.itemClicked.connect(lambda it, _c: self.clickedAgain.emit(it) if it is self._before else None)
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self.resized.emit()
+
+    def mousePressEvent(self, e) -> None:
+        self._before = self.currentItem()
+        super().mousePressEvent(e)
 
     def keyPressEvent(self, e) -> None:
         self.keyPressed.emit(e.key())
@@ -111,20 +129,32 @@ class ModelTree(QWidget):
         hdr = self.view.header()
         hdr.setStretchLastSection(False)
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)           # long names are elided in the middle, not cut
-        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)             # `_fit_columns`
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         hdr.setMinimumSectionSize(40)
+        self.view.resized.connect(self._fit_columns)
+        self.view.itemExpanded.connect(lambda _it: self._fit_columns())
+        self.view.itemCollapsed.connect(lambda _it: self._fit_columns())
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(self.view)
         self.setMinimumWidth(240)
         self.view.currentItemChanged.connect(self._on_current)
+        self.view.clickedAgain.connect(lambda it: self._on_current(it, None))        # its form comes back after another one
         self.view.itemDoubleClicked.connect(lambda it, _c: self._edit(it))
         self.view.customContextMenuRequested.connect(self._menu)
         self.view.keyPressed.connect(self._key)
         self.refresh()
 
     # ---------------------------------------------------------------- building
+    def _fit_columns(self) -> None:
+        """The column Kind takes what its texts need, but the names keep `NAME_SHARE` of the width: in a narrow panel a long kind is
+        elided, not the names."""
+        v = self.view
+        room = v.viewport().width() - v.header().sectionSize(2)
+        need = max(v.sizeHintForColumn(1), v.header().sectionSizeHint(1))
+        v.header().resizeSection(1, max(min(need, int(room * (1 - NAME_SHARE))), v.header().minimumSectionSize()))
+
     def refresh(self) -> None:
         """Rebuild the tree from the session (what is open stays open, the current item stays current)."""
         expanded = {self._tag(it) for it in self._items() if it.isExpanded()}
@@ -142,6 +172,8 @@ class ModelTree(QWidget):
                   detail=tr("{n} box(es)", n=len(g["boxes"])) if g["kind"] == "boxes" else g["path"])
 
         names = next((m.part_names for m in (self.session.cached_mesh(n) for n in p.mesh_names()) if m is not None), [])
+        if not names and (seen := cached_preview_of(self.session)) is not None:       # not meshed yet: the parts of the picture
+            names = seen.part_names
         names = [*names, *(x for x in p.ignored_parts if x not in names)]       # an ignored part is not in the mesh
         parts = self._group(v, "parts", "Parts", count=len(names))
         for pn in names:
@@ -171,6 +203,7 @@ class ModelTree(QWidget):
             self._add(meshes, "mesh", mn, mn, tr("size {h}", h=f"{p.mesh_settings(mn).size:g}"),
                       "meshed" if cm is not None else "not meshed",
                       detail=(tr("{n} nodes", n=cm.n_nodes) + "; " if cm is not None else "")
+                      + "".join(sentence(x) + "; " for x in (cm.notes if cm is not None else []))
                       + (tr("used by {names}", names=", ".join(users)) if users else tr("not used by any analysis")))
 
         anas = self._group(v, "analyses", "Analyses", count=len(p.analyses))
@@ -178,7 +211,7 @@ class ModelTree(QWidget):
             state = STATE_TEXT.get(states.get(a.name, ""), states.get(a.name, ""))
             ait = self._add(anas, "analysis", a.name, a.name, enum_title(a.type), state,
                             detail=tr("{type} on the mesh {mesh}", type=enum_title(a.type), mesh=a.mesh)
-                            + (f"; {tr('error')}: {self.session.failure(a.name)}" if state == "error" else ""))
+                            + (f"; {tr('error')}: {problem(self.session.failure(a.name))}" if state == "error" else ""))
             self._analysis(ait, a, sel_names, state)
 
         for it in self._items():
@@ -191,6 +224,7 @@ class ModelTree(QWidget):
         if current is not None:
             self.select(*current)
         v.blockSignals(False)
+        self._fit_columns()
 
     def _analysis(self, ait: QTreeWidgetItem, a, sel_names: set[str], state: str) -> None:
         name = a.name
@@ -240,7 +274,7 @@ class ModelTree(QWidget):
             cases = list(getattr(res, "case_names", None) or [])
             grp = self._group(ait, "results", "Results", name, len(cases) or 1)
             for c in cases or [""]:
-                self._add(grp, "result", (name, c), c or tr("Results"), tr("result"), "solved")
+                self._add(grp, "result", (name, c), case_text(c) or tr("Results"), tr("result"), "solved")
 
     def _group(self, parent, kind: str, title: str, key: Any = "", count: int = 0) -> QTreeWidgetItem:
         """A group row (bold) with the number of its items in the column Kind."""
@@ -255,7 +289,7 @@ class ModelTree(QWidget):
         it.setData(0, ROLE, (kind, key))
         tip = literal(f"{text}" + (f"\n{detail}" if detail else ""))        # a name that looks like HTML is not HTML
         for c in range(3):
-            it.setToolTip(c, tip)
+            it.setToolTip(c, tip if c != 1 or not kindtext else literal(f"{kindtext}\n{text}" + (f"\n{detail}" if detail else "")))
         col = STATE_COLOR.get(state, "")
         if col:
             it.setForeground(2, QBrush(QColor(col)))
@@ -402,8 +436,8 @@ class ModelTree(QWidget):
             except CommandError as e:
                 if "force=true" not in str(e):
                     raise
-                if not self.ask_yes(tr("Delete"), str(e).split(': ', 1)[-1].split(' (force')[0]
-                                    + "\n\n" + tr("Delete it with those anyway?")):
+                why = problem(e).removeprefix(f"{cmd}: ").split(" (force")[0]
+                if not self.ask_yes(tr("Delete"), why + "\n\n" + tr("Delete it with those anyway?")):
                     return False
                 self.session.run(cmd, **args, force=True)
         except (CommandError, SchemaError, KeyError, IndexError) as e:
@@ -488,7 +522,7 @@ class ModelTree(QWidget):
 
     # ---------------------------------------------------------------- dialogs (replaceable)
     def _fail(self, msg: str) -> None:
-        self.error.emit(msg)
+        self.error.emit(problem(msg))
         self.report(msg)
 
     def _report(self, msg: str) -> None:

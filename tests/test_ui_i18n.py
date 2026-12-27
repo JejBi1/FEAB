@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication
 
 from feab.app import Session
 from feab.ui import i18n
+from tests.code_texts import texts, warned
 
 app = QApplication.instance() or QApplication([])
 
@@ -120,3 +121,58 @@ def test_schema_and_form_in_czech():
     finally:
         i18n.install(app, "en")
     assert i18n.schema(sch) is sch and i18n.tr("Mesh all ({n})", n=3) == "Mesh all (3)"
+
+
+def test_every_reason_of_a_failed_mesh_is_in_czech(monkeypatch, tmp_path):
+    """The sentences of the mesher (`feab.mesh.worker.NotMeshed`, `feab.mesh.child_failed`) fit the templates of the catalog."""
+    from feab.mesh import child_failed
+    from feab.mesh.worker import NotMeshed
+    monkeypatch.setattr(i18n, "_lang", "cs")
+    log = tmp_path / "mesh.log"
+    for e in (NotMeshed("P1", "PLC Error", [3, 4], "0, 1, -2.5", "gap"), NotMeshed("P1", "no loop", [7, 9], "0, 1, 2", "broken"),
+              NotMeshed("P1", "PLC Error", [121], "0, 1, 2"),
+              NotMeshed("P1", "Gmsh gives no reason")):
+        log.write_text("reason: " + e.reason(2.5), encoding="utf-8")
+        text = i18n.sentence(str(child_failed(log, 2, "meshing")))
+        assert text.startswith("Síť se nepodařilo vytvořit: ") and "P1" in text and "part" not in text
+    assert "síťovací program Gmsh spadl (kód 0xc0000005)" in i18n.sentence(str(child_failed(log.with_name("none"), 0xC0000005, "meshing")))
+
+
+def _check_messages() -> list[str]:
+    """The messages of the setup check (`feab/app/checks.py`) with the number 7 for every value that is put into them."""
+    import ast
+    from pathlib import Path
+
+    from feab.app import checks
+    tree = ast.parse(Path(checks.__file__).read_text(encoding="utf-8"))
+    named = {n.targets[0].id: n.value for n in ast.walk(tree) if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)
+             and n.targets[0].id in ("text", "_FIX")}
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+             and n.func.attr in ("error", "warn", "info") and len(n.args) == 3]
+    return [t for n in calls for t in texts(n.args[2], named, "7") if sum(c.isalpha() for c in t) >= 10]
+
+
+def test_every_warning_of_a_result_is_in_czech(monkeypatch):
+    """A new warning of the engine needs its Czech text (a template with {placeholders}) in feab/ui/data/cs.json or in the
+    window_cs.json of its module."""
+    monkeypatch.setattr(i18n, "_lang", "cs")
+    found = list(warned())
+    assert len(found) > 80                                                             # those of FEAB alone
+    missing = [f"{place}: {t}" for place, t in found if i18n.problem(t) == t]
+    assert not missing, f"{len(missing)} warning(s) without a Czech text, e.g. {missing[:3]}"
+
+
+def test_every_message_of_the_setup_check_is_in_czech(monkeypatch):
+    """A new message of `check_setup` needs its Czech text (a template with {placeholders}) in feab/ui/data/cs.json."""
+    from feab.ui.checks_dialog import item_text, message_text
+    monkeypatch.setattr(i18n, "_lang", "cs")
+    messages = _check_messages()
+    assert len(messages) > 55
+    missing = [t for t in messages if message_text(t) == t]
+    assert not missing, f"{len(missing)} message(s) without a Czech text, e.g. {missing[:3]}"
+    assert message_text("static needs surface parts but the geometry is made of solids").startswith("analýza Statika potřebuje")
+    assert message_text("the selection 'A' has no face on the mesh (used by load pressure 'P' (case 'LC1'))") \
+        == "výběr 'A' nemá žádnou plochu (síť; používá ho zatížení Tlak 'P' (zatěžovací stav 'LC1'))"
+    assert item_text("mesh 'default'") == "síť 'default'" and item_text("materials") == "materiály"
+    monkeypatch.setattr(i18n, "_lang", "en")
+    assert all(message_text(t) == t for t in messages) and item_text("mesh 'default'") == "mesh 'default'"

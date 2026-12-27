@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -298,6 +299,26 @@ def test_write_atomic_replaces_the_file(tmp_path):
     assert p.read_text(encoding="utf-8") == "2" and [x.name for x in tmp_path.iterdir()] == ["a.json"]
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to replace an open file")
+def test_a_file_that_another_program_holds_for_a_moment_is_replaced(tmp_path):
+    """The synchronisation of a folder and virus scanners open every new file: saving must not fail for that."""
+    p = tmp_path / "a.json"
+    modules.write_atomic(p, "1")
+    held = open(p, encoding="utf-8")
+    threading.Timer(0.3, held.close).start()
+    modules.write_atomic(p, "2")
+    assert p.read_text(encoding="utf-8") == "2"
+    with open(p, encoding="utf-8"), pytest.raises(PermissionError):         # held all the time: the error, not an endless wait
+        modules.replace_file(_new(tmp_path), p, patience=0.1)
+    assert p.read_text(encoding="utf-8") == "2"
+
+
+def _new(folder):
+    f = folder / "new"
+    f.write_text("3", encoding="utf-8")
+    return f
+
+
 def test_without_a_private_folder_there_is_no_catalog_cache_and_no_settings(monkeypatch):
     from feab.app import catalog
     monkeypatch.setattr(modules, "cache_root", lambda: None)
@@ -336,9 +357,12 @@ def test_pip_commands_name_this_python_and_this_folder():
         assert f'"{ROOT}[mcp]"' in hint
 
 
-def test_the_pynastran_hint_names_no_missing_extra():
+def test_the_pynastran_hint_names_no_missing_extra(monkeypatch):
     op2 = pytest.importorskip("feab_nastran.op2")
-    assert "feab[nastran]" not in op2.INSTALL_HINT and "-m pip install pyNastran" in op2.INSTALL_HINT
+    monkeypatch.setitem(sys.modules, "pyNastran", None)           # as if it were not installed
+    with pytest.raises(op2.PyNastranMissing, match="-m pip install pyNastran") as e:
+        op2.pynastran()
+    assert "feab[nastran]" not in str(e.value)
 
 
 # ------------------------------------------------------------------------------------------------ MCP HTTP (S5, N14)

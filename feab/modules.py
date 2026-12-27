@@ -17,10 +17,13 @@ plugins, analyses with `feab.analyses`, the window texts with the window), in ev
 - `analyses`: {analysis type: Python module} with the interface of `feab.analyses` (its docstring). The module also gives
   GROUP = (key, title) of the picker, and NO_LOADS = True when the type needs no load;
 - `calculators`: Python modules whose `@calculator` classes become calculators;
+- `kernels`: the functions of the module that Numba compiles, one on a line with the types of its arguments, as in
+  `feab.kernel.precompile` ("rainflow.history_nodes f2 f3 i1 ..."); FEAB compiles them before the first analysis needs them;
 - `window`: a Python module without Qt that describes the tools for the window: TOOLS (a tuple of `Tool`), STYLES {feature
   kind: (label, colour)}, CATALOGS {language: {English text: translation}}, ENUMS {language: {value: name}} (analysis
   types and the values of the combo boxes), FIELDS {language: {field: label}} (with the keys of `feab.ui.field_labels`:
-  "name", "parent.name", "settings.name"; English "en" and "cs"), CALCULATORS {kind: `Calculator`}; each of them optional. The
+  "name", "parent.name", "settings.name"; English "en" and "cs"), CALCULATORS {kind: `Calculator`}, ADVANCED {form: its fields
+  under "Advanced settings"} (keys of `feab.ui.form_layout`); each of them optional. The
   names of the fields and the worked example of a calculator are no part of the window: `feab.analytic.registry.add_texts`.
 
 A module that cannot be imported, or was made for another version of this interface, is left out with a warning. The user
@@ -40,6 +43,7 @@ import re
 import stat
 import sys
 import tempfile
+import time
 import warnings
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -67,6 +71,7 @@ class Module:
     analyses: Mapping[str, str] = field(default_factory=dict)
     calculators: tuple[str, ...] = ()
     window: str = ""
+    kernels: str = ""
     titles: Mapping[str, str] = field(default_factory=dict)               # the title in other languages
 
     @property
@@ -254,14 +259,28 @@ def private_temp() -> Path | None:
         return None
 
 
+def replace_file(new: Path | str, path: Path | str, patience: float = 2.0) -> None:
+    """`os.replace` of a finished file. On Windows a program that looks into every new file (the synchronisation of a folder, a virus
+    scanner) can hold the old or the new one for a moment, and the call is refused: it is tried again for `patience` seconds."""
+    end, pause = time.monotonic() + patience, 0.01
+    while True:
+        try:
+            return os.replace(new, path)
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() >= end:
+                raise
+        time.sleep(pause)
+        pause = min(2 * pause, 0.2)
+
+
 def write_atomic(path: Path, text: str) -> None:
     """Replace a text file at once: a new file with a random name beside it (made exclusively and not through a link,
-    `tempfile.mkstemp`), then `os.replace`. A planted `<name>.tmp` link cannot redirect the write."""
+    `tempfile.mkstemp`), then `replace_file`. A planted `<name>.tmp` link cannot redirect the write."""
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -395,6 +414,12 @@ def enums(lang: str) -> dict[str, str]:
 def fields(lang: str) -> dict[str, str]:
     """Labels of the fields (settings, features) of the active modules that have no title of their own."""
     return {k: v for w in _windows() for k, v in getattr(w, "FIELDS", {}).get(lang, {}).items()}
+
+
+@functools.cache
+def advanced() -> dict[str, tuple]:
+    """The fields under "Advanced settings" in the forms of the active modules (`feab.ui.form_layout`)."""
+    return {k: v for w in _windows() for k, v in getattr(w, "ADVANCED", {}).items()}
 
 
 @functools.cache

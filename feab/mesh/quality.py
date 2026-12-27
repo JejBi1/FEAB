@@ -60,6 +60,7 @@ _A, _B = 0.5854101966249685, 0.1381966011250105               # 4-point Gauss ru
 _SAMPLES = np.array([[_B, _B, _B], [_A, _B, _B], [_B, _A, _B], [_B, _B, _A],   # (r, s, t): the Gauss points ...
                      [0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=np.float64)   # ... and the corners
 _D = np.ascontiguousarray(np.transpose(dshape(_SAMPLES), (2, 0, 1)).reshape(10, -1))    # (10, 8 * 3): dN_n / d(r, s, t)
+MID_SIDE = np.array([[0, 1], [1, 2], [0, 2], [0, 3], [1, 3], [2, 3]])   # the corners at the ends of the mid-side nodes 4 to 9 (C3D10)
 _PAIRS = np.array([(i, j) for i in range(4) for j in range(i + 1, 4)])   # the 6 face pairs = the 6 edges
 
 
@@ -157,6 +158,27 @@ def tet10_quality(nodes: np.ndarray, tets: np.ndarray, quarter_points: bool = Fa
         for dst, src in zip(out, part):
             dst[s:s + CHUNK] = src
     return Quality(*out)
+
+
+def straighten(nodes: np.ndarray, tets: np.ndarray) -> tuple[np.ndarray, int]:
+    """(nodes, number of elements changed): the mid-side nodes of the tet10 elements that their curved edges fold or badly
+    distort (Jacobian ratio < JACOBIAN_POOR) are moved to the middle of the straight edges. The mid-side nodes on a small
+    rounding lie on the CAD surface, and with elements larger than the rounding the edge reaches through the element. The
+    other elements keep their curved edges; a neighbour that gets worse by a moved node is treated in the next pass."""
+    x, tets = np.array(nodes, dtype=np.float64), np.asarray(tets)
+    changed, look = np.zeros(len(tets), bool), np.arange(len(tets))
+    while len(look):                                          # a node moves once at most: this ends
+        bad = look[tet10_quality(x, tets[look]).jacobian_ratio < JACOBIAN_POOR]
+        ends, mid = tets[bad][:, MID_SIDE], tets[bad][:, 4:]
+        middle = 0.5 * (x[ends[..., 0]] + x[ends[..., 1]])
+        length = np.linalg.norm(x[ends[..., 0]] - x[ends[..., 1]], axis=2)
+        off = np.linalg.norm(x[mid] - middle, axis=2) > 1e-9 * length
+        x[mid[off]] = middle[off]
+        changed[bad[off.any(axis=1)]] = True
+        moved = np.zeros(len(x), bool)
+        moved[mid[off]] = True
+        look = np.flatnonzero(moved[tets[:, 4:]].any(axis=1)) if off.any() else look[:0]
+    return x, int(changed.sum())
 
 
 def mesh_quality_of(mesh) -> Quality:

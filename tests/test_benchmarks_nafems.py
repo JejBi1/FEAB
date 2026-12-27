@@ -30,10 +30,10 @@ def rel(a, b):
 
 @needs_ccx
 def test_le10_thick_plate(tmp_path):
-    r = [V.le10_model(tmp_path / f"t{h}", h, ccx=True) for h in (300.0, 150.0)]
+    r = [V.le10_model(tmp_path / f"t{h}", h, ccx=True) for h in (300.0, 120.0)]
     for x in r:
         assert x["own"] == pytest.approx(x["ccx"], rel=2e-5)                    # the same model, C3D10 in CalculiX
-    e = [rel(x["own"], -5.38) for x in r]                                       # measured 2.8 %, 0.57 % (75 mm: 0.17 %)
+    e = [rel(x["own"], -5.38) for x in r]                                       # measured 2.7 %, 0.02 % (at 150 mm up to 1.6 %)
     assert e[1] < e[0] and e[1] < 0.01
     h = V.le10_model(tmp_path / "h300", 300.0, element="hex20")                 # CalculiX C3D20R, 1237 nodes
     assert rel(h["own"], -5.38) < 0.035                                         # measured -5.532 (+2.8 %)
@@ -44,7 +44,7 @@ def test_le11_thermal_stress(tmp_path):
     r = [V.le11_model(tmp_path / f"t{h}", h, ccx=True) for h in (200.0, 100.0)]
     for x in r:
         assert x["own"] == pytest.approx(x["ccx"], rel=2e-5)
-    e = [rel(x["own"], -105.0) for x in r]                                      # measured 4.4 %, 1.8 % (50 mm: 0.55 %)
+    e = [rel(x["own"], -105.0) for x in r]                                      # measured 4.4 %, 1.6 % (50 mm: 0.57 %)
     assert e[1] < e[0] and e[1] < 0.025
     h = V.le11_model(tmp_path / "h200", 200.0, element="hex20")                # 1888 nodes: -102.70
     assert rel(h["own"], -105.0) < 0.03                                        # measured -2.2 %

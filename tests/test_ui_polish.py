@@ -10,7 +10,7 @@ from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from feab.app import Session
-from feab.ui import theme
+from feab.ui import i18n, theme
 from feab.ui.window import CalculatorDialog, MainWindow
 
 app = QApplication.instance() or QApplication([])
@@ -70,6 +70,10 @@ def test_mainwindow_phases_docks_and_theme_persistence(tmp_path):
     assert opts & QMainWindow.DockOption.AllowNestedDocks
     assert opts & QMainWindow.DockOption.AllowTabbedDocks
     assert w.dock_tree.width() >= 280
+    w.set_phase("model")                                     # freed to be made narrow, but only the user makes it so
+    for _ in range(3):
+        app.processEvents()
+    assert w.tree.minimumWidth() < 280 <= w.dock_tree.width()
 
     # Every phase fills the ribbon with icon buttons; without a result the result tools are greyed with the reason
     for phase in ("schematic", "model", "assembly", "setup", "results"):
@@ -151,3 +155,20 @@ def test_frame_and_layup_table_editors():
     assert again.tbl.rowCount() == len(s.project_data().shell_layups["Panel"].plies)
     again.close()
     s.close()
+
+
+def test_the_empty_properties_panel_says_what_it_is_for_and_has_no_scroll_bar(tmp_path):
+    """After a long form is closed its scroll bar does not stay over the empty page."""
+    from feab.ui.inspector import NOTHING_SELECTED, Inspector
+    app = QApplication.instance() or QApplication([])
+    ins = Inspector(Session(workdir=tmp_path, in_process=True))
+    ins.resize(400, 220)
+    ins.show()
+    ins.show_new("material")
+    app.processEvents()
+    assert ins.scroll.verticalScrollBar().isVisible() and ins.form is not None
+    ins.forget()
+    app.processEvents()
+    assert not ins.scroll.verticalScrollBar().isVisible() and ins.form is None and ins.editor is None
+    assert ins.lbl_info.text() == i18n.tr(NOTHING_SELECTED) and not ins.btn_apply.isVisible()
+    ins.close()

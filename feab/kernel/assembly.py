@@ -411,7 +411,7 @@ def element_energies(nodes, tets, mat_of, Ctab, U: np.ndarray) -> np.ndarray:
     """u_e^T K_e u_e (twice the strain energy) of every element and column of U (3n, nc) -> (m, nc)."""
     U = np.ascontiguousarray(U, float).reshape(3 * len(nodes), -1)
     out = np.zeros((len(tets), U.shape[1]))
-    _element_energies(nodes, tets.astype(np.int64), np.asarray(mat_of, np.int64), Ctab, U, TET_DN4, TET_W4, out)
+    _element_energies(nodes, tets.astype(np.int64, order="C"), np.asarray(mat_of, np.int64), Ctab, U, TET_DN4, TET_W4, out)
     return out
 
 
@@ -502,7 +502,7 @@ def assemble_values(nodes, tets, mat_of, Ctab, free, g, indptr, indices) -> tupl
     nn = len(nodes)
     data = np.zeros(len(indices))
     rhs_g = np.zeros(int((free >= 0).sum()))
-    tets64 = tets.astype(np.int64)
+    tets64 = tets.astype(np.int64, order="C")
     mat64 = mat_of.astype(np.int64)
     if len(tets64) >= 1024:
         size, parts = chunks(len(tets64))
@@ -584,7 +584,7 @@ def thermal_forces(nodes, tets, mat_of, Ctab, alpha, dT: np.ndarray) -> np.ndarr
     """Equivalent nodal forces of the thermal strain alpha dT (dT (n, nc) nodal, at the same 4 points as K) -> (3n, nc)."""
     nc = dT.shape[1]
     F = np.zeros((3 * len(nodes), nc))
-    tets64, mat64, a, dT = tets.astype(np.int64), mat_of.astype(np.int64), np.asarray(alpha, float), np.ascontiguousarray(dT, float)
+    tets64, mat64, a, dT = tets.astype(np.int64, order="C"), mat_of.astype(np.int64), np.asarray(alpha, float), np.ascontiguousarray(dT, float)
     size, parts = chunks(len(tets64), 8 * 121 * nc)
     fq, on = np.empty((size, 4, 30, nc)), np.empty((size, 4, nc), np.bool_)
     own, nt = owners(len(nodes))

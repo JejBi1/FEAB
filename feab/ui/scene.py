@@ -176,13 +176,14 @@ def legend_range(values: np.ndarray, manual: tuple[float, float] | None = None, 
     return (lo, hi if hi > lo else lo + max(abs(lo) * 1e-9, 1e-12))
 
 
-def legend_ticks(lo: float, hi: float, bands: int) -> tuple[np.ndarray, str]:
-    """The labels of the legend: values at band edges (every k-th edge so that at most 13 labels stand; 6 for a smooth
+def legend_ticks(lo: float, hi: float, bands: int, most: int = 13) -> tuple[np.ndarray, str]:
+    """The labels of the legend: values at band edges (every k-th edge so that at most `most` labels stand; 6 for a smooth
     scale) and one printf format for all of them - fixed decimals enough for 4 significant digits of the largest magnitude
     and to tell neighbours apart, the exponent form for magnitudes from 1e5 or below 1e-3."""
-    n = 5
+    most = max(most, 2)
+    n = min(5, most - 1)
     if bands >= 2:
-        n = next(bands // k for k in range(1, bands + 1) if bands % k == 0 and bands // k <= 12)
+        n = next(bands // k for k in range(1, bands + 1) if bands % k == 0 and bands // k < most)
     vals = np.linspace(lo, hi, n + 1)
     big, step = max(abs(lo), abs(hi)), (hi - lo) / n
     if big >= 1e5 or 0 < big < 1e-3:
@@ -300,6 +301,21 @@ def arrow_mesh(tails: np.ndarray, tips: np.ndarray, sides: int = 8) -> tuple[np.
                         np.stack([s2 + k, s2 + k1, np.full(sides, 3 * sides)], 1)])                                  # cone
     allt = (t[None, :, :] + (np.arange(na) * (3 * sides + 1))[:, None, None]).reshape(-1, 3)
     return pts, allt.astype(np.int64)
+
+
+def axes_arrows(values: dict | None, length: float) -> tuple[np.ndarray, np.ndarray, tuple[str, str, str]] | None:
+    """(tails (3, 3), tips (3, 3), names) of the axes x, y, z of a coordinate system given by its values (kind, origin, z, x); None
+    when the values give no axes (being typed). The font of the view has no theta: t = the tangential direction."""
+    try:
+        o, z, x = (np.asarray(values[k], float) for k in ("origin", "z", "x"))
+    except (KeyError, TypeError, ValueError):
+        return None
+    y = np.cross(z, x)
+    if not np.linalg.norm(y) > 1e-9 * np.linalg.norm(z) * np.linalg.norm(x) or not np.isfinite([o, z, x]).all():
+        return None
+    d = np.array([np.cross(y, z), y, z])
+    tips = o + length * d / np.linalg.norm(d, axis=1, keepdims=True)
+    return np.tile(o, (3, 1)), tips, (("r", "t", "z") if values.get("kind") == "cylindrical" else ("x", "y", "z"))
 
 
 class _Marks:

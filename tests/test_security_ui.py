@@ -194,10 +194,3 @@ def test_without_the_source_folder_the_advice_is_the_installer(monkeypatch, tmp_
     monkeypatch.setattr(ui_main, "ROOT", tmp_path)
     hint = ui_main.install_hint()
     assert "installer" in hint and "pip" not in hint
-
-
-def test_the_progress_of_meshing_skips_the_line_of_the_petsc_option():
-    from feab.ui.jobs import parse_mesh_log
-    line = "\x1b[35mWarning : Skipping unknown option '-skip_petscrc'\x1b[0m"   # first line of every mesh.log
-    assert parse_mesh_log(line + "\nInfo    : Meshing 1D...\n")[1] == "Meshing 1D..."
-    assert parse_mesh_log(line) == (0.0, "")

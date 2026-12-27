@@ -27,11 +27,13 @@ class SchemaError(ValueError):
 
 
 def field(default: Any = dc.MISSING, *, unit: str = "", help: str = "", min: float | None = None, max: float | None = None,
-          choices: tuple | None = None, labels: dict[str, str] | None = None, unique: bool = False, default_factory: Any = dc.MISSING):
+          choices: tuple | None = None, labels: dict[str, str] | None = None, unique: bool = False, internal: bool = False,
+          default_factory: Any = dc.MISSING):
     """A dataclass field with the metadata of the schema (unit, help text, range, allowed values). The `choices` of a list are
     those of its items, of a dict those of its keys (the class checks them itself, in `validate`); `unique` = each at most once.
-    `labels` = names of values for the window, where the name of the same value of another field does not fit."""
-    md = {"unit": unit, "help": help, "min": min, "max": max, "choices": choices, "labels": labels, "unique": unique}
+    `labels` = names of values for the window, where the name of the same value of another field does not fit. `internal` = the
+    program sets it by itself: it is saved, but no form and no tool offers it."""
+    md = {"unit": unit, "help": help, "min": min, "max": max, "choices": choices, "labels": labels, "unique": unique, "internal": internal}
     if default_factory is not dc.MISSING:
         return dc.field(default_factory=default_factory, metadata=md)
     return dc.field(default=default, metadata=md)
@@ -311,8 +313,10 @@ def describe(cls) -> dict:
     hints = _hints(cls)
     props, required = {}, []
     for f in dc.fields(cls):
-        s = _type_schema(hints[f.name])
         md = f.metadata or {}
+        if md.get("internal"):
+            continue
+        s = _type_schema(hints[f.name])
         if md.get("unit"):
             s["unit"] = md["unit"]
         if md.get("help"):

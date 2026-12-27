@@ -96,6 +96,9 @@ ze ZIPu nebo z klonu gitu; zvolte jinou složku.
 | `Install FEAB.bat` | `Uninstall FEAB.bat` | soubory FEAB a projekty |
 | `install_linux.sh` | `bash FEAB/installer/install_linux.sh --uninstall` | soubory FEAB a projekty |
 
+Uložené obrazy a sítě vašich modelů smaže jen instalátor pro Windows. Jinak tuto složku smažte sami: na Linuxu
+`~/.cache/FEAB/models`, ve Windows `%LOCALAPPDATA%\FEAB\models` ([kapitola 9](09_window.md)).
+
 ## CalculiX
 
 FEAB CalculiX neobsahuje, protože má licenci GPL-2.0. Na Windows ho umí stáhnout z `dhondt.de` instalátor
@@ -127,4 +130,4 @@ FEAB hledá `ccx` v tomto pořadí:
 - **Instalátor nenajde Python.** Alias z Microsoft Store se nepočítá. Nainstalujte Python z python.org se zaškrtnutým
   „Add python.exe to PATH“, nebo přijměte nabídku `winget`.
 - **Nelineární analýza hlásí, že chybí ccx.** Viz [CalculiX](#calculix).
-- **Některé zprávy jsou v českém okně anglicky.** Zprávy řešiče a kontroly nastavení jsou vždy anglicky.
+- **Některé zprávy jsou v českém okně anglicky.** Hlášení jiných programů (Gmsh, CalculiX) a názvy příkazů se nepřekládají.

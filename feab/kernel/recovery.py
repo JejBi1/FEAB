@@ -110,7 +110,7 @@ def recover(nodes, tets, mat_of, Ctab, U: np.ndarray, alpha=None, dT=None):
     has_T = dT is not None
     a = np.asarray(alpha if alpha is not None else np.zeros(len(Ctab)), float)
     t = np.ascontiguousarray(dT, float) if has_T else np.zeros((1, nc))
-    tets64, mat64, U = tets.astype(np.int64), mat_of.astype(np.int64), np.ascontiguousarray(U)
+    tets64, mat64, U = tets.astype(np.int64, order="C"), mat_of.astype(np.int64), np.ascontiguousarray(U)
     size, parts = chunks(len(tets64), 8 * 144 * nc)
     sc, fq = np.empty((size, 4, 6, nc)), np.empty((size, 4, 30, nc))
     own, nt = owners(nn)

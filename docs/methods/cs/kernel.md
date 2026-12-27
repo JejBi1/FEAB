@@ -11,8 +11,8 @@ k řešiči. Vlastní řešič rovnic ani vlastních čísel nemá ([řešiče](
 | Teplo | [heat_conduction](#heat_conduction), [convection_film](#convection_film), [contact_conductance](#contact_conductance), [radiation_film](#radiation_film), [cavity_radiation](#cavity_radiation), [solar_load](#solar_load) |
 | Důvěra ve výsledek | [memory_plan_precision](#memory_plan_precision), [equilibrium_checks](#equilibrium_checks), [mesh_convergence](#mesh_convergence), [mesh_quality](#mesh_quality) |
 
-- Numba přeloží funkce jádra do strojového kódu při jejich prvním použití a uloží je do mezipaměti na disku. První výpočet po
-  instalaci nebo aktualizaci proto trvá déle.
+- Numba přeloží funkce jádra do strojového kódu při jejich prvním použití a uloží je do mezipaměti na disku. Po instalaci nebo
+  aktualizaci je okno přeloží při vaší práci, asi za minutu. Čeká na to jen výpočet spuštěný dřív nebo bez okna.
 - Mnoho funkcí běží ve více vláknech. Každý řádek matice tvoří jedno vlákno, vždy v pořadí prvků. Výsledek proto nezávisí na
   počtu vláken, bit po bitu.
 
@@ -1343,6 +1343,9 @@ Co hlásí `check_setup`, vždy s počtem, nejhorším prvkem, jeho místem a zp
 | `mesh_distorted` | poměr jakobiánů < 0.1 | varování |
 | `mesh_poor_shape` | špatný tvar v 1 % prvků nebo více | varování, pod 1 % poznámka |
 
+- Prvky s poměrem jakobiánů < 0.1 opraví už síťovač (`feab.mesh.quality.straighten`): jejich středové uzly posune doprostřed
+  přímých hran. Středové uzly na malém zaoblení leží na ploše z CADu a u prvků větších než zaoblení hrana prochází prvkem.
+  Ostatní prvky zůstanou zakřivené. Souhrn sítě uvádí počet narovnaných prvků.
 - Plochý prvek obvykle vznikne z hrany jednoho tělesa, která leží v ploše dotýkajícího se tělesa.
 - Náprava: jemnější síť nebo místní zjemnění, `curvature_elements`, `high_order_optimize` nebo `second_order_linear`, odstranění
   drobných prvků geometrie.

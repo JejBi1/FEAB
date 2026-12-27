@@ -60,7 +60,9 @@ Out of scope:
 
 - **Writing files.** An MCP client can write only into the project folder, the work folder, the start folder and the folders
   the user allows; never into a whole drive or home folder by default. Each command writes only its own file types, so none
-  writes a script. Temporary files go to the work folder, the temporary folder or the cache of the user. A new file is
+  writes a script. Temporary files go to the work folder, the temporary folder or the cache of the user; the cache also keeps
+  the pictures and meshes of the models (`FEAB/models`: number arrays, the names of the parts and the table of the faces;
+  `FEAB_MODEL_CACHE=off` turns it off). A new file is
   first written beside its target as `.part` or `.tmp` and then renamed.
 - **Reading files.** The MCP server refuses network and device paths in every argument; a geometry on such a path is refused
   everywhere. FEAB gives Gmsh no script: CAD files go to the OpenCASCADE reader, a mesh file only as a copy alone in a private folder. FEAB reads INP files itself.

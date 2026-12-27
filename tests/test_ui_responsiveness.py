@@ -76,6 +76,8 @@ def _window(tmp_path: Path, project: Path | None = None) -> MainWindow:
     if project is not None:
         win.open_project(str(project))
     win.show()
+    for th in warmup.in_background(win.session):              # the second or two before the first click of a user
+        th.join()
     _settle()
     return win
 

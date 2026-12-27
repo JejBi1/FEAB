@@ -8,21 +8,23 @@ and Warnings (the solver warnings). Tabs without content are hidden. The data co
 such dict.
 
 Selecting a row emits `caseSelected(case index)` (also `modeSelected(mode index)` in the modes table and `fieldSelected(name)`
-in the extremes table) so the viewer can show that case / mode / field."""
+in the extremes table) so the viewer can show that case / mode / field. A click on the node of a maximum emits `placeChosen`:
+the node and its elements are shown in the model."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush, QColor, QGuiApplication
 from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QLabel, QPlainTextEdit, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
-from feab.ui.i18n import enum_title, tr
+from feab.ui.i18n import enum_title, problem, tr
 from feab.ui.result_names import case_text, quantity_text
 from feab.ui.richtext import RichHeader
 
 _RED, _AMBER, _GREEN = QColor(200, 60, 50), QColor(205, 150, 30), QColor(60, 150, 80)
 PATH_HEADERS = {"arc": ["State", "Load factor", "Max |u| [mm]", "Negative pivots", "Limit point"],
                 "steps": ["Step", "Load case", "Load factor", "Max |u| [mm]", "Increments", "Iterations", "Cutbacks"]}
+NODE_COLUMN = 4              # of the table of the extremes
 SAFETY_WARN = 1.5            # a safety factor below this is amber, below 1 red
 SINGULARITY_NOTE = ("Peak stresses at supports, sharp inner corners and point loads are singularities: they grow with the mesh "
                     "refinement. Judge the safety on the stress away from them (hot spots / refined mesh).")
@@ -65,6 +67,16 @@ def _item(text: str, *, right: bool = False, color: QColor | None = None, tip: s
     return it
 
 
+def as_link(item: QTableWidgetItem, tip: str) -> QTableWidgetItem:
+    """A number of a node or an element that a click shows in the model."""
+    font = item.font()
+    font.setUnderline(True)
+    item.setFont(font)
+    item.setForeground(QGuiApplication.palette().link())
+    item.setToolTip(tip)
+    return item
+
+
 def _fill(table: QTableWidget, rows: list[list]) -> None:
     """rows of cells: str, (str, QColor) for a coloured cell, or a ready item; numeric-looking cells are right aligned."""
     table.setRowCount(len(rows))
@@ -92,6 +104,7 @@ class ResultsPanel(QWidget):
     caseSelected = Signal(int)
     modeSelected = Signal(int)
     fieldSelected = Signal(str)
+    placeChosen = Signal(object, bool)          # the node of a maximum: {'node', 'time_s'}, zoom to it
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -104,6 +117,8 @@ class ResultsPanel(QWidget):
 
         self.tbl_extremes = _table(["Case", "Field", "Min", "Max", "Max at node", "Max at time [s]"])
         self.tbl_extremes.itemSelectionChanged.connect(self._on_extremes)
+        self.tbl_extremes.cellClicked.connect(lambda row, col: self._on_node(row) if col == NODE_COLUMN else None)
+        self.tbl_extremes.cellDoubleClicked.connect(lambda row, _col: self._on_node(row, True))
         self.tbl_reactions = _table(["Case", "Support", "Fx / Q", "Fy", "Fz", "Mx", "My", "Mz"])
         self.tbl_reactions.itemSelectionChanged.connect(lambda: self._emit_case(self.tbl_reactions))
         self.tbl_balance = _table(["Case", "Sum Fx / Q", "Sum Fy", "Sum Fz", "Imbalance", "Check"])
@@ -176,7 +191,8 @@ class ResultsPanel(QWidget):
         self._cases = list(ov.get("cases", []))
         has_t = bool(ov.get("times"))
         _fill(self.tbl_extremes, [[_coded(r["case"], case_text), _coded(r["field"], quantity_text), fmt(r["min"]), fmt(r["max"]),
-                                   str(r["max_node"]), fmt(r.get("max_time_s")) if has_t else "-"] for r in ov.get("extremes", [])])
+                                   as_link(_item(str(r["max_node"]), right=True), tr("Show it in the model")),
+                                   fmt(r.get("max_time_s")) if has_t else "-"] for r in ov.get("extremes", [])])
         self.tabs.setTabVisible(self._tabs["extremes"], bool(ov.get("extremes")))
 
         rx = ov.get("reactions", [])
@@ -225,7 +241,7 @@ class ResultsPanel(QWidget):
         self.tabs.setTabVisible(self._tabs["path"], bool(prows))
 
         warns = ov.get("warnings", [])
-        self.txt_warnings.setPlainText("\n".join(warns))
+        self.txt_warnings.setPlainText("\n".join(map(problem, warns)))
         self.tabs.setTabVisible(self._tabs["warnings"], bool(warns))
         self.tabs.setTabText(self._tabs["warnings"], tr("Warnings ({n})", n=len(warns)) if warns else tr("Warnings"))
         self._set_status(ov, warns)
@@ -274,6 +290,13 @@ class ResultsPanel(QWidget):
             return
         self._emit_case(self.tbl_extremes)
         self.fieldSelected.emit(_code(self.tbl_extremes.item(rows[0].row(), 1)))
+
+    def _on_node(self, row: int, zoom: bool = False) -> None:
+        """A click on the node of a maximum (a double-click anywhere in the row): show it in the model."""
+        ext = self._overview.get("extremes", [])
+        if 0 <= row < len(ext):
+            t = ext[row].get("max_time_s")
+            self.placeChosen.emit({"node": int(ext[row]["max_node"]), **({} if t is None else {"time_s": t})}, zoom)
 
     def _on_modes(self) -> None:
         rows = self.tbl_modes.selectionModel().selectedRows()

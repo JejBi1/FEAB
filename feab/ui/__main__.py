@@ -66,23 +66,29 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(res, indent=1))
         return 0 if res["verdict"] == "visible" else 1
     from feab.ui import warmup
-    splash = warmup.splash()                       # on the screen within a second; the rest takes a few seconds
+    splash = warmup.splash()                       # on the screen within a second; the rest takes a second or two
+    started = warmup.early()
     warmup.message(splash, i18n.tr("Loading..."))
     from feab.app import Session
+    from feab.mesh.store import Store
     from feab.ui.window import MainWindow
-    sess = Session()
+    sess = Session(store=Store.of_user())
     warmup.message(splash, i18n.tr("Opening the window..."))
     win = MainWindow(sess)
+    win.restore_window()
     if icon_file is not None:              # before it shows: the splash may keep the focus, so `follow_windows` comes late
         winshell.set_window_identity(int(win.winId()), theme.APP_ID, icon_file)
-    warmup.prepare(win, splash)                    # OpenGL, the analysis types, fonts: no click of the window waits for them
+    warmup.prepare(win, splash)                    # OpenGL, the analysis types: no click of the window waits for them
+    started.set()
     if a.project:
         warmup.message(splash, i18n.tr("Opening the project..."))
-        win.open_project(a.project)
+        with warmup.behind_dialogs(app, splash):
+            win.open_project(a.project)
     win.show()
     if splash is not None:
         splash.finish(win)
-    warmup.import_in_background()
+    warmup.in_background(sess)
+    warmup.compile_kernel()
     try:
         return int(app.exec())
     finally:

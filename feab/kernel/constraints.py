@@ -429,7 +429,7 @@ class System:
         The beam blocks are not in it (`add_beams`)."""
         def make():
             data = np.zeros(len(self.indices))
-            tets64, cf = tets.astype(np.int64), np.asarray(coef, float)
+            tets64, cf = tets.astype(np.int64, order="C"), np.asarray(coef, float)
             mptr, mcol = self.M.indptr.astype(np.int64), self.M.indices.astype(np.int64)
             size, parts = chunks(len(tets64))
             me, (own, nt) = np.empty((size, 10, 10)), owners(self.nr)
@@ -502,7 +502,7 @@ def _assemble_parts(nodes, tets, mat_of, Ctab, fixed, g, con: Constraints, group
     indptr, indices = dof_pattern(nn + con.n_extra, nptr, ncol, free, 3)
     data = np.zeros(len(indices))
     rhs_g = np.zeros(nr)
-    tets64, mat64 = tets.astype(np.int64), mat_of.astype(np.int64)
+    tets64, mat64 = tets.astype(np.int64, order="C"), mat_of.astype(np.int64)
     mptr, mcol = M.indptr.astype(np.int64), M.indices.astype(np.int64)
     size, parts = chunks(len(tets64))
     Ke, dm = np.empty((size, 30, 30)), np.empty(size)

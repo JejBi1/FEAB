@@ -471,3 +471,19 @@ def test_offscreen_window_leaves_the_choice_to_vtk_without_opengl(monkeypatch, s
     assert vtkwidget.vtkObject.GetGlobalWarningDisplay() == before
     monkeypatch.setenv("VTK_DEFAULT_OPENGL_WINDOW", "vtkOSOpenGLRenderWindow")
     assert type(vtkwidget.offscreen_window()) is Factory
+
+
+def test_legend_labels_never_overlap_in_a_low_view(scene, tmp_path):
+    """The number of the labels follows the height of the view: in a low one every second or third band edge has a value."""
+    assert [len(legend_ticks(0.0, 1.0, 12, most)[0]) for most in (13, 12, 7, 6, 2, 0)] == [13, 7, 7, 5, 2, 2]
+    assert len(legend_ticks(0.0, 1.0, 0, 4)[0]) == 4
+    scene.set_legend(bands=12)
+    scene.set_coloring("Result", np.linspace(0.2, 15.0, scene._pts.GetNumberOfPoints()), "von Mises (MPa)")
+    counts = []
+    for h in (700, 260, 120, 700):
+        scene.save_png(tmp_path / "low.png", None, (900, h))
+        n = scene._ticks.GetNumberOfValues()
+        label = scene._text_size("0", scene.scalar_bar.GetLabelTextProperty())[1]
+        assert n == 2 or n * label < scene.scalar_bar.GetHeight() * h
+        counts.append(n)
+    assert counts[0] == counts[3] == 13 and counts[0] > counts[1] >= counts[2] >= 2

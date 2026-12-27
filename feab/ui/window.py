@@ -1,15 +1,17 @@
 """Main desktop window for FEAB (`MainWindow`) driving a `feab.app.Session` via `session.run(...)`.
 
-Layout: the model tree (left dock), the 3D view (centre: face picking, probe mode, setup markers, results) with the animation
-bar, the inspector (right dock: the form of the selected item), the result tables / plots / raw summary (bottom dock) and
-three toolbars (project and run, view, result display with the legend). Background jobs (mesh, solve) lock everything that
-changes the project (`_update_enabled`)."""
+Layout: the phases with their ribbon on top, the model tree (left dock), the 3D view (centre: picking, probe mode, setup markers,
+results) with its row of buttons and the animation bar, the inspector (right dock: the form of the selected item) with the
+display of the result behind it, the result tables / plots / raw summary (bottom dock). Background jobs (mesh, solve) lock
+everything that changes the project (`_update_enabled`)."""
 from __future__ import annotations
 
+import dataclasses as dc
 import json
 from pathlib import Path
 from typing import Any, Callable
 
+import numpy as np
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
@@ -20,15 +22,16 @@ from PySide6.QtWidgets import (
     QDialog,
     QDockWidget,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
     QMenu,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSlider,
     QSplitter,
-    QStackedWidget,
     QTabWidget,
     QToolBar,
     QToolButton,
@@ -38,10 +41,11 @@ from PySide6.QtWidgets import (
 
 from feab import modules
 from feab.app.checks import worst_level
-from feab.app.preview import cached_preview_of
 from feab.app.results_api import describe, with_csys
 from feab.app.session import CAD_FORMATS, MESH_FORMATS, CommandError, Session
-from feab.mesh.preview import preview_key
+from feab.mesh import same_shape
+from feab.mesh.elements import element_with
+from feab.mesh.preview import DETAILS
 from feab.mesh.quality import node_minimum
 from feab.model import DEFAULT_MESH, SchemaError, dump
 from feab.ui.animation import AnimationBar, ResultAnimation
@@ -49,10 +53,15 @@ from feab.ui.checks_dialog import CheckDialog
 from feab.ui.compare import CompareView, common_range
 from feab.ui.dialogs import QMessageBox, modal          # plain text: names and errors come from project files
 from feab.ui.display_panel import ResultDisplay
+from feab.ui.element_bar import ElementBar
+from feab.ui.history import History, geometry_paths
 from feab.ui.inspector import FEATURE_KINDS, Inspector
 from feab.ui.jobs import Job, JobBar, JobResult
 from feab.ui.movie import write_animation
 from feab.ui.materials import MaterialDialog
+from feab.ui.model_preview import ModelPreview, fitting_mesh
+from feab.ui.panels import SIDE_MIN_W, PageStack, PanelDock, PanelSizes
+from feab.ui.picks import KIND_OF_MODE, Picks
 from feab.ui.plots import PlotsWidget
 from feab.ui.projectfile import RecentFiles, project_signature
 from feab.ui.report_dialog import ReportDialog
@@ -63,17 +72,19 @@ from feab.ui import i18n, theme
 from feab.ui.calc_window import CalculatorDialog
 from feab.ui.scene import frame_lines, probe_text, selection_faces, setup_markers, surface_triangles
 from feab.ui.schematic import SchematicWidget
+from feab.ui.sizes_dialog import SizesDialog
 from feab.ui.start_page import StartPage
 from feab.ui.tool_schemas import tool_title
 from feab.ui.tools_dialog import CommandRunnerDialog, ToolHelpDialog
-from feab.ui.tree import ModelTree
+from feab.ui.tree import STATE_TEXT, ModelTree
+from feab.ui.view_header import HintLabel, ViewHeader
 from feab.ui.viewer import VtkViewer
 
 IMPORT_FILTER = (f"CAD ({' '.join('*' + e for e in CAD_FORMATS)});;"
                  f"Mesh / STL ({' '.join('*' + e for e in MESH_FORMATS)});;"
                  f"All geometry ({' '.join('*' + e for e in CAD_FORMATS + MESH_FORMATS)})")
 RESULT_ASK_S = 30.0             # s: unsaved results that took longer to compute are asked for before they are lost
-RIBBON_TEXT = 62                # px of the ribbon besides its icons (label, group caption, scroll bar)
+RESULTS_MIN_H = 90              # px: the tabs and a few lines of the result panel
 ANALYSIS_KEYED = {"analysis", "supports", "loads", "connections", "probes", "links", "results"}       # key = the analysis name
 
 
@@ -88,18 +99,14 @@ class MainWindow(QMainWindow):
         self._saved_sig = project_signature(self._project())     # the project as it is in its file (or new)
         self._job: Job | None = None
         self._close_when_done = False
-        self._picked: list[int] = []                         # faces, geometry curves and points picked in the view
-        self._picked_edges: list[int] = []
-        self._picked_points: list[int] = []
-        self._highlight: list[int] = []                      # what the view marks: faces, curves, points
-        self._hl_curves: list[int] = []
-        self._hl_points: list[int] = []
+        self.picks = Picks()                                  # faces, curves and points picked and marked in the view
         self._surf: dict | None = None
         self._surf_src: tuple | None = None                  # what _surf shows: ("mesh", key, n) or ("preview", key)
         self._surf_mesh_name = ""                            # the named mesh of a mesh surface
         self._surf_mesh = None                               # its Mesh object (kept for the setup markers of a stale picture)
-        self._preview = None                                  # feab.mesh.preview.Preview of the current geometry
-        self._preview_failed = ""                             # key of a geometry whose preview failed (not tried again)
+        self.preview = ModelPreview(self.session)             # the faces of the geometry before the first mesh
+        self._inspector_seen = True                           # the axes of an open coordinate system are drawn only with its form
+        self._fit_mesh = False                                # just imported: the element size follows the model once it is read
         self._quality_shown = None                            # (mesh object, node values) of the colouring Mesh quality
         self._shown: dict | None = None                       # the result on screen: analysis, res, view, mesh_key
         self._result_stale = False                            # ... and the model changed after it was made
@@ -113,27 +120,27 @@ class MainWindow(QMainWindow):
         saved_theme = str(self.recent.settings.value("theme", "dark") or "dark")
         self._theme = saved_theme if saved_theme in theme.THEMES else "dark"
         saved_size = str(self.recent.settings.value("icon_size", "medium") or "medium")
-        self._icon_size = saved_size if saved_size in theme.ICON_SIZES else "medium"
+        self._icon_size = saved_size if saved_size in (*theme.SIZES, "custom") else "medium"
+        self._sizes = theme.SIZES.get(self._icon_size) or theme.read_sizes(self.recent.json_value("sizes"))
+        self._icon_size_actions: dict[str, QAction] = {}
+        self._results_hidden_by_start = False                  # the start page took the room of the result panel
         self._phase = "model"
         self._open_windows: list[QWidget] = []
         self._solve_times: dict[str, tuple[Any, float]] = {}   # analysis -> (its result, the seconds of its solve)
         self._kept_results: list[Any] = []                     # results that are in a results file
         self._quality_legend = False                           # the legend is that of the mesh quality
-        self._undo_stack: list[dict] = []
-        self._redo_stack: list[dict] = []
-        self._last_snapshot: dict = json.loads(self._project().to_json())
-        self._restoring = False
+        self.history = History(self._state())
 
         self.setWindowTitle("FEAB")
         self.setWindowIcon(theme.app_icon())
         self.resize(1280, 800)
         self._build_ui()
         self._build_menu()
-        self.set_icon_size(self._icon_size)                       # also draws the icons in the colours of the theme
-        self.refresh_all()
+        self._apply_sizes()                                       # also draws the icons in the colours of the theme
         p = self._project()
         if self.session.path is None and not p.analyses and not p.materials and p.frame is None:
             self.show_start()                                     # an empty window starts with the start page
+        self.refresh_all()
         self._title_timer = QTimer(self)                      # fallback refresh for external edits
         self._title_timer.setInterval(5000)
         self._title_timer.timeout.connect(self._update_title)
@@ -187,7 +194,7 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.jobbar)
         self._build_model_panels()
         self._build_viewer()
-        self._build_central_stack(self._build_view_header(), self._build_clip_bar())
+        self._build_central_stack(self._build_view_header(), self._build_clip_bar(), self._build_element_bar())
         self._build_center()
         self._build_docks()
 
@@ -265,7 +272,7 @@ class MainWindow(QMainWindow):
     def _build_model_panels(self) -> None:
         """The model tree and the inspector."""
         self.tree = ModelTree(self.session)
-        self.tree.setMinimumWidth(280)
+        self.tree.setMinimumWidth(280)                           # of the first layout, then `PanelSizes.free`
         self.tree.activated.connect(self._on_tree_activated)
         self.tree.editRequested.connect(self._on_edit_requested)
         self.tree.addRequested.connect(self.add_item)
@@ -273,6 +280,9 @@ class MainWindow(QMainWindow):
         self.tree.error.connect(lambda msg: self.statusBar().showMessage(msg, 8000))
         self.inspector = Inspector(self.session)
         self.inspector.setMinimumWidth(300)
+        self.inspector.picked = lambda: self.picks.items
+        self.inspector.picked_axes = self._picked_axes
+        self.inspector.axesShown.connect(self._on_axes_shown)
         self.inspector.modified.connect(self._on_inspector_modified)
         self.inspector.status.connect(lambda msg: self.statusBar().showMessage(msg, 5000))
         self.inspector.error.connect(lambda msg: self.statusBar().showMessage(msg, 8000))
@@ -283,6 +293,7 @@ class MainWindow(QMainWindow):
         self.viewer.facePicked.connect(self._on_face_picked)
         self.viewer.edgePicked.connect(lambda c, shift: self._on_item_picked("edge", c, shift))
         self.viewer.vertexPicked.connect(lambda v, shift: self._on_item_picked("point", v, shift))
+        self.viewer.elementPicked.connect(self._on_element_picked)
         self.viewer.pointProbed.connect(self._on_point_probed)
         self.viewer.distanceMeasured.connect(self._on_distance_measured)
         self.anim = ResultAnimation(self.viewer, self)
@@ -297,32 +308,33 @@ class MainWindow(QMainWindow):
         self.btn_pick_sel = QPushButton("Selection from the picked")
         self.btn_pick_sel.setEnabled(False)
         self.btn_pick_sel.clicked.connect(self._selection_from_picked)
-        self.lbl_pick = QLabel("Click a face to pick (Shift adds)")
+        self.lbl_pick = HintLabel("Click a face to pick (Shift adds)")
         self.lbl_pick.setTextFormat(Qt.TextFormat.PlainText)            # part names come from the STEP file
         self.cmb_pick = QComboBox()
-        for mode, text in (("face", "Faces"), ("edge", "Edges"), ("point", "Points")):
+        for mode, text in (("face", "Faces"), ("edge", "Edges"), ("point", "Points"), ("element", "Elements")):
             self.cmb_pick.addItem(i18n.tr(text), mode)
-        self.cmb_pick.setToolTip(i18n.tr("What a click in the view picks: faces, geometry edges (curves) or geometry points"))
+        self.cmb_pick.setToolTip(i18n.tr("What a click in the view picks: faces, geometry edges (curves) or geometry points. "
+                                         "Elements: shows one element of the mesh."))
         self.cmb_pick.currentIndexChanged.connect(lambda _i: self.set_pick_mode(self.cmb_pick.currentData()))
-        vp_head = QWidget()
-        vp_head.setObjectName("vpHeader")
-        vh = QHBoxLayout(vp_head)
-        vh.setContentsMargins(6, 3, 6, 3)
-        vh.setSpacing(6)
-        btn_fit = self._view_button("Fit", "fit")
+        btn_fit = self._view_button("Fit", "fit", "Fit")
         btn_fit.clicked.connect(lambda _=False: self._set_view("fit"))
         self.btn_measure = self._view_button("Measure", "measure", i18n.tr("Click two points on the model to measure distance"),
                                              self._on_measure_toggled)
+        self.btn_elements = self._view_button("Elements", "mesh", i18n.tr(
+            "Show single elements of the mesh: click one in the model, or write the number of a node or an element"),
+            self._on_elements_toggled)
         self.btn_clip = self._view_button("Section", "section", i18n.tr("Cut the 3D view with a section plane"),
                                           self._on_clip_toggled)
         self.btn_compare = self._view_button("Compare", "compare", i18n.tr(
             "A second view beside this one: another analysis or case, the same camera and colours"), self._on_compare_toggled)
-        vh.addWidget(self.cmb_pick)
-        vh.addWidget(self.lbl_pick, 1)
-        for w in (self.btn_pick_sel, self.cmb_color, self.chk_edges, self.chk_setup, btn_fit, self.btn_probe, self.btn_measure,
-                  self.btn_clip, self.btn_compare):
-            vh.addWidget(w)
-        return vp_head
+        return ViewHeader([self.cmb_pick, self.lbl_pick, self.btn_pick_sel, self.cmb_color, self.chk_edges, self.chk_setup, btn_fit,
+                           self.btn_probe, self.btn_elements, self.btn_measure, self.btn_clip, self.btn_compare], self.lbl_pick)
+
+    def _build_element_bar(self) -> QWidget:
+        """The bar of the single elements (shown with the button Elements, or by a node or an element of a table)."""
+        self.element_bar = ElementBar(self.viewer)
+        self.element_bar.hide()
+        return self.element_bar
 
     def _build_clip_bar(self) -> QWidget:
         """The bar of the section plane (shown with the button Section)."""
@@ -357,6 +369,7 @@ class MainWindow(QMainWindow):
             vp_lay.addWidget(bar)
         self.compare = CompareView(self.session)
         self.compare.changed.connect(lambda: self.update_scene())
+        self.compare.turned.connect(lambda: self.viewer.render())
         self.compare.hide()
         self.view_split = QSplitter(Qt.Orientation.Horizontal)
         self.view_split.addWidget(self.viewer)
@@ -374,7 +387,7 @@ class MainWindow(QMainWindow):
         self.schematic.statusMessage.connect(lambda msg: self.statusBar().showMessage(msg, 5000))
         self.schematic.modelRequested.connect(self._on_schematic_model)
         self.schematic.meshAssignRequested.connect(self._on_schematic_mesh)
-        self.central_stack = QStackedWidget()
+        self.central_stack = PageStack()
         self.central_stack.addWidget(self.schematic)
         self.central_stack.addWidget(view_page)
         self.central_stack.setCurrentIndex(1)
@@ -444,6 +457,7 @@ class MainWindow(QMainWindow):
         self.results_panel.caseSelected.connect(self._select_case)
         self.results_panel.modeSelected.connect(self._select_case)
         self.results_panel.fieldSelected.connect(self._select_field)
+        self.results_panel.placeChosen.connect(self._on_extreme_place)
         self.plots = PlotsWidget()
         self.txt_summary = QPlainTextEdit()
         self.txt_summary.setReadOnly(True)
@@ -451,6 +465,7 @@ class MainWindow(QMainWindow):
         self.tabs_bottom.addTab(self.results_panel, "Results")
         self.tabs_bottom.addTab(self.plots, "Plots")
         self.tabs_bottom.addTab(self.txt_summary, "Raw JSON")
+        self.tabs_bottom.setMinimumHeight(RESULTS_MIN_H)         # instead of the sum of its tables: the panel can be made low
 
         self.setDockOptions(
             QMainWindow.DockOption.AllowNestedDocks
@@ -459,8 +474,14 @@ class MainWindow(QMainWindow):
         )
         self.dock_tree = self._dock("Model", self.tree, Qt.DockWidgetArea.RightDockWidgetArea, "dock_tree")
         self.dock_inspector = self._dock("Inspector", self.inspector, Qt.DockWidgetArea.RightDockWidgetArea, "dock_inspector")
+        self.dock_inspector.visibilityChanged.connect(self._on_inspector_seen)
         self.splitDockWidget(self.dock_tree, self.dock_inspector, Qt.Orientation.Vertical)
-        self.dock_display = self._dock("Result display", self.display, Qt.DockWidgetArea.RightDockWidgetArea, "dock_display")
+        scroll = QScrollArea()                                    # a low or narrow panel scrolls its many rows
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.display)
+        scroll.setMinimumWidth(SIDE_MIN_W)
+        self.dock_display = self._dock("Result display", scroll, Qt.DockWidgetArea.RightDockWidgetArea, "dock_display")
         self.tabifyDockWidget(self.dock_inspector, self.dock_display)
         self.dock_display.hide()
         self.dock_results = self._dock("Results", self.tabs_bottom, Qt.DockWidgetArea.BottomDockWidgetArea, "dock_results")
@@ -469,35 +490,22 @@ class MainWindow(QMainWindow):
         self.resizeDocks([self.dock_tree], [340], Qt.Orientation.Horizontal)
         self.resizeDocks([self.dock_tree, self.dock_inspector], [260, 320], Qt.Orientation.Vertical)
         self.resizeDocks([self.dock_results], [220], Qt.Orientation.Vertical)
+        self.panel_sizes = PanelSizes(self, self.recent, self.dock_tree, self.dock_inspector, self.dock_display, self.dock_results)
 
     def _dock(self, title: str, widget: QWidget, area: Qt.DockWidgetArea, name: str) -> QDockWidget:
-        d = QDockWidget(title, self)
-        d.setObjectName(name)
-        d.setWidget(widget)
-        d.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable | QDockWidget.DockWidgetFeature.DockWidgetFloatable
-                      | QDockWidget.DockWidgetFeature.DockWidgetClosable)
-        bar = QWidget(d)
-        lay = QHBoxLayout(bar)
-        lay.setContentsMargins(6, 2, 4, 2)
-        lay.setSpacing(4)
-        lbl = QLabel(title, bar)
-        lbl.setStyleSheet("font-weight: 600;")
-        bar.setCursor(Qt.CursorShape.OpenHandCursor)
-        lay.addWidget(lbl, 1)
-        pop = QToolButton(bar)
-        pop.setProperty("icon_name", "popout")
-        pop.setToolTip(i18n.tr("Detach or dock this panel"))
-        pop.setAutoRaise(True)
-        pop.clicked.connect(lambda _=False, dock=d: dock.setFloating(not dock.isFloating()))
-        lay.addWidget(pop)
-        cls_btn = QToolButton(bar)
-        cls_btn.setText("×")
-        cls_btn.setAutoRaise(True)
-        cls_btn.clicked.connect(d.close)
-        lay.addWidget(cls_btn)
-        d.setTitleBarWidget(bar)
+        d = PanelDock(title, widget, name, self)
         self.addDockWidget(area, d)
         return d
+
+    def restore_window(self) -> None:
+        """The place and size of the window at its last close; called before the program shows it."""
+        self.panel_sizes.restore_window()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        # when the window has its size on the screen; without a saved width the start page waits for the full layout
+        if "side_width" in self.panel_sizes.waiting or not self._results_hidden_by_start:
+            QTimer.singleShot(0, self, self.panel_sizes.free)
 
     def set_theme(self, name: str) -> None:
         """Apply SolidWorks Light (`light`) or Graphite Dark (`dark`) stylesheet, palette, icons and viewport gradient."""
@@ -508,7 +516,7 @@ class MainWindow(QMainWindow):
         if app is not None:
             app.setPalette(pal)
         self.setPalette(pal)
-        self.setStyleSheet(theme.stylesheet(self._theme))
+        self.setStyleSheet(theme.stylesheet(self._theme, self._sizes))
         icon_color, ribbon_color = theme.palette(self._theme)["icon"], theme.palette(self._theme)["ribbon_icon"]
         for btn in self.findChildren(QToolButton) + self.findChildren(QPushButton):
             iname = btn.property("icon_name")
@@ -516,33 +524,59 @@ class MainWindow(QMainWindow):
                 c = "#ffffff" if btn.objectName() == "primaryAction" else ribbon_color if btn.objectName() == "ribbonBtn" else icon_color
                 btn.setIcon(theme.svg_icon(iname, color=c, size=max(btn.iconSize().width(), 16)))
         self.viewer.set_theme(self._theme)
+        self.compare.set_theme(self._theme)
         self.schematic.set_theme(self._theme)
 
     def set_icon_size(self, name: str) -> None:
-        """Small, medium or large icons (View > Icon size, kept in the settings): the ribbon and its height, the toolbars, the
-        view header and the animation bar; the icons are drawn again at that size."""
-        self._icon_size = name if name in theme.ICON_SIZES else "medium"
+        """Small, medium or large icons and buttons (View > Icon size, kept in the settings)."""
+        self._icon_size = name if name in theme.SIZES else "medium"
+        self._sizes = theme.SIZES[self._icon_size]
         self.recent.settings.setValue("icon_size", self._icon_size)
-        px = theme.ICON_SIZES[self._icon_size]
-        bar = theme.bar_icon_px(px)
+        self._apply_sizes()
+
+    def set_sizes(self, sizes: theme.Sizes) -> None:
+        """Icons and buttons of any size (View > Icon size > Custom sizes, kept in the settings)."""
+        name = next((n for n, s in theme.SIZES.items() if s == sizes), "custom")
+        if name != "custom":
+            self.set_icon_size(name)
+            return
+        self._icon_size, self._sizes = name, sizes
+        self.recent.settings.setValue("icon_size", name)
+        self.recent.settings.setValue("sizes", json.dumps(dc.asdict(sizes)))
+        self._apply_sizes()
+
+    def sizes_dialog(self) -> None:
+        """The dialog of the custom sizes: a change shows in the window at once."""
+        with modal(SizesDialog(self._sizes, self.set_sizes, self)):
+            self._mark_icon_size()                                # also after Cancel: the click has checked the entry
+
+    def _mark_icon_size(self) -> None:
+        for act in self._icon_size_actions.values():
+            act.setChecked(act.data() == self._icon_size)
+
+    def _apply_sizes(self) -> None:
+        """The ribbon and its height, the toolbars, the view header, the animation bar and the style sheet in the sizes of the
+        window; the icons are drawn again at that size."""
+        bar = self._sizes.bar_icon
         for tb in self.findChildren(QToolBar):
             tb.setIconSize(QSize(bar, bar))
         for b in self.findChildren(QToolButton) + self.findChildren(QPushButton):
             if b.property("icon_name") and b.objectName() != "ribbonBtn":
                 b.setIconSize(QSize(bar, bar))
-        self.ribbon.icon_px = px
-        self.ribbon_area.setFixedHeight(px + RIBBON_TEXT)
-        for act in getattr(self, "_icon_size_actions", {}).values():
-            act.setChecked(act.data() == self._icon_size)
+        self.ribbon.sizes = self._sizes
+        self.ribbon_area.setFixedHeight(theme.ribbon_height(self._sizes))
+        self._mark_icon_size()
         self.set_theme(self._theme)
         self._populate_rail(self._phase)                          # after the style sheet: it sizes the labels
 
     def set_phase(self, phase: str) -> None:
         """Switch between Analysis Schematic (`schematic`) and 3D model/setup/results phases."""
         self._phase = phase
-        if getattr(self, "_results_hidden_by_start", False):    # leaving the start page: the result panel comes back
+        if self._results_hidden_by_start:                        # leaving the start page: the result panel comes back
             self._results_hidden_by_start = False
             self.dock_results.show()
+            if self.isVisible():
+                QTimer.singleShot(0, self, self.panel_sizes.free)
         if phase in self._phase_btns:
             self._phase_btns[phase].setChecked(True)
         self.central_stack.setCurrentIndex(0 if phase == "schematic" else 1)
@@ -555,6 +589,8 @@ class MainWindow(QMainWindow):
         if phase == "schematic":
             self.schematic.set_analysis_types(self.inspector.analysis_types()["types"])
             self.schematic.set_graph(self.session.run("project_graph"))
+        else:
+            self._ensure_preview()                                # boxes are drawn once the view can be seen
 
     def _populate_rail(self, phase: str) -> None:
         """The ribbon of a phase: groups of actions; in the result phase the evaluations of the session commands, offered by
@@ -582,6 +618,7 @@ class MainWindow(QMainWindow):
                                Item("solve", "Solve", "solve", self.run_solve)])],
             "results": [("Tools", [Item("probe_point", "Probe", "probe", lambda: self.btn_probe.toggle(),
                                         "Click a point of the model to read the result there"),
+                                   Item("elements", "Elements", "mesh", lambda: self.btn_elements.toggle()),
                                    tool("hotspots", "Hot spots", "hotspot"), tool("path_results", "Path", "path"),
                                    tool("section_force", "Section force", "cut")]),
                         ("Refine", [tool("error_estimate", "Error", "estimate"), tool("refine_hot_spots", "Refine", "refine"),
@@ -601,8 +638,7 @@ class MainWindow(QMainWindow):
         }.get(phase, [])
         groups = [(title, kept) for title, items in groups if (kept := [i for i in items if i is not None])]
         self.ribbon.set_groups(groups, theme.palette(self._theme)["ribbon_icon"])
-        if phase == "results":
-            self._update_ribbon()
+        self._update_ribbon()
 
     def _ribbon_tool(self, cmd: str, label: str, icon: str) -> Item | None:
         """A ribbon button that opens the dialog of a session command (its help is the tool tip); None for a command that
@@ -612,10 +648,15 @@ class MainWindow(QMainWindow):
         return Item(cmd, label, icon, lambda: self.open_tool_dialog(cmd), tool_title(cmd))
 
     def _update_ribbon(self) -> None:
-        """Grey the result tools that the shown result cannot take, with the reason (`ribbon.availability`)."""
+        """Grey what cannot be used now, with the reason: during a job what changes the project, in the phase of the results the
+        tools that the shown result cannot take (`ribbon.availability`)."""
+        busy = self._job is not None
+        if self._phase != "results":
+            for key in self.ribbon.buttons:
+                self.ribbon.set_available(key, i18n.tr("Wait for the running job") if busy and key != "fit" else "")
+            return
         kind = self.results_panel.kind if self._shown is not None else ""
         solved = self._shown is not None and not self._result_stale
-        busy = self._job is not None
         for key in self.ribbon.buttons:
             cmd = {"probe_point": "probe_point", "export_csv": "export_results", "export_vtu": "export_results"}.get(key, key)
             meta = self._commands_meta.get(cmd)
@@ -728,7 +769,7 @@ class MainWindow(QMainWindow):
             self.recent.add(path)
             self._saved_sig = project_signature(self._project())
             self._active_analysis, self._active_mesh = "", DEFAULT_MESH
-            self._preview = None
+            self.preview.shown = None
             self._rebuild_recent_menu()
         else:                                         # the open project stays as it is, with its undo and its open form
             self.recent.remove(path)
@@ -737,7 +778,7 @@ class MainWindow(QMainWindow):
         self._clear_picks()
         self._clear_inspector()
         loaded = self._load_results_beside()
-        self.refresh_all(reset_view=True, forget=True, show_result=loaded)
+        self.refresh_all(reset_view=True, forget=True, fresh=True, show_result=loaded)
         self.set_phase("results" if loaded else "model")
         return True
 
@@ -771,7 +812,7 @@ class MainWindow(QMainWindow):
             msg += "; " + i18n.tr("solve again (their mesh was replaced by the loaded one): {names}",
                                   names=", ".join(out["dropped"]))
         for w in out["warnings"]:
-            msg += "; " + w
+            msg += "; " + i18n.problem(w)
         self.statusBar().showMessage(msg, 10000)
         if out["analyses"] and self._active_analysis not in out["analyses"]:
             self._active_analysis = out["analyses"][0]
@@ -827,7 +868,7 @@ class MainWindow(QMainWindow):
         if not self._run_cmd(lambda: out.update(self.session.run("save_results", path=p)),
                              i18n.tr("Saved results {path}", path=p)):
             return None
-        self._results_kept()
+        self._results_kept(out["analyses"])
         return out
 
     def load_results_dialog(self, path: str | None = None) -> dict | None:
@@ -847,7 +888,7 @@ class MainWindow(QMainWindow):
             if "other_version" not in str(e):
                 QMessageBox.warning(self, "FEAB", str(e))
                 return None
-            if QMessageBox.question(self, "FEAB", f"{e}\n\n" + i18n.tr("Load it anyway?"), box.Yes | box.No, box.No) != box.Yes:
+            if QMessageBox.question(self, "FEAB", i18n.problem(e) + "\n\n" + i18n.tr("Load it anyway?"), box.Yes | box.No, box.No) != box.Yes:
                 return None
             out = {}
             if not self._run_cmd(lambda: out.update(self.session.run("load_results", path=path, other_version=True))):
@@ -862,7 +903,7 @@ class MainWindow(QMainWindow):
             self._forget_picture()
         self.refresh_all(show_result=took)
         if took:
-            self._results_kept()
+            self._results_kept(out["analyses"])
             self.set_phase("results")
         return out
 
@@ -911,10 +952,10 @@ class MainWindow(QMainWindow):
             self._saved_sig = project_signature(self._project())
             self._active_analysis, self._active_mesh = "", DEFAULT_MESH
             self._clear_picks()
-            self._preview = None
+            self.preview.shown = None
             self._clear_inspector()
-            self.refresh_all(reset_view=True, forget=True)
             self.show_start()
+            self.refresh_all(reset_view=True, forget=True, fresh=True)
 
     def _in_workdir(self) -> bool:
         """The project file is a copy in the temporary working folder (a gallery example): it is deleted with the window."""
@@ -924,17 +965,21 @@ class MainWindow(QMainWindow):
     def save_project(self) -> bool:
         if not self.session.path or self._in_workdir():               # never save into the folder that is deleted on close
             return self.save_as_dialog()
-        return self._saved(self._run_cmd(lambda: self.session.run("save"), i18n.tr("Saved")))
+        return self._saved(lambda: self.session.run("save"), i18n.tr("Saved"))
 
     def save_as_dialog(self) -> bool:
         p = self._save_path(i18n.tr("Save FEAB Project"), "" if self._in_workdir() else str(self.session.path or ""),
                             "FEAB (*.feab.json)", ".feab.json", (".json",))
         if not p:
             return False
-        return self._saved(self._run_cmd(lambda: self.session.run("save", path=p), i18n.tr("Saved {path}", path=p)))
+        return self._saved(lambda: self.session.run("save", path=p), i18n.tr("Saved {path}", path=p))
 
-    def _saved(self, ok: bool) -> bool:
+    def _saved(self, save: Callable[[], Any], message: str) -> bool:
+        before = geometry_paths(self._state())
+        ok = self._run_cmd(save, message)
         if ok:
+            now = geometry_paths(self._state())               # in another folder the same files have other relative paths
+            self.history.rename_files({a: b for a, b in zip(before, now) if a != b})
             self._saved_sig = project_signature(self._project())
             if self.session.path:
                 self.recent.add(self.session.path)
@@ -959,7 +1004,7 @@ class MainWindow(QMainWindow):
 
     def unsaved_results(self) -> list[str]:
         """The analyses whose results are in no results file and took longer than RESULT_ASK_S to compute."""
-        return [n for n, (key, seconds) in self._solve_times.items() if seconds > RESULT_ASK_S and key not in self._kept_results
+        return [n for n, (key, seconds) in self._solve_times.items() if seconds > RESULT_ASK_S and not any(key is k for k in self._kept_results)
                 and any(a.name == n for a in self._project().analyses) and self.session.state(n) == "up_to_date"
                 and self.session.stored("result", n) is key]
 
@@ -975,9 +1020,11 @@ class MainWindow(QMainWindow):
             return self.save_results_dialog() is not None
         return ans == box.Discard
 
-    def _results_kept(self) -> None:
-        """The results of the session are in a file now (saved or read)."""
-        self._kept_results = [self.session.stored("result", a.name) for a in self._project().analyses]
+    def _results_kept(self, names: list[str]) -> None:
+        """The results of these analyses are in a file now (saved or read)."""
+        held = [self.session.stored("result", a.name) for a in self._project().analyses]        # the others are not needed any more
+        self._kept_results = [k for k in self._kept_results if any(k is h for h in held)]
+        self._kept_results += [self.session.stored("result", n) for n in names]
 
     def _update_title(self) -> None:
         name = self.session.path.name if self.session.path else i18n.tr("Untitled")
@@ -1046,6 +1093,7 @@ class MainWindow(QMainWindow):
                                    ("y", "View along Y", "Ctrl+2"), ("z", "View along Z", "Ctrl+3")):
             act = cam.addAction(label, lambda o=orient: self._set_view(o))
             act.setShortcut(QKeySequence(key))
+        v.addAction(i18n.tr("Find a &node or element..."), self.find_element)
         v.addSeparator()
         th = v.addMenu(i18n.tr("&Theme"))
         for code, label in (("light", "SolidWorks Light"), ("dark", "Graphite Dark")):
@@ -1055,12 +1103,12 @@ class MainWindow(QMainWindow):
             th.addAction(act)
         sz = v.addMenu(i18n.tr("&Icon size"))
         group = QActionGroup(self)
-        self._icon_size_actions = {}
-        for code, label in (("small", "Small"), ("medium", "Medium"), ("large", "Large")):
+        for code, label in (("small", "Small"), ("medium", "Medium"), ("large", "Large"), ("custom", "Custom sizes...")):
             act = QAction(i18n.tr(label), self, checkable=True)
             act.setData(code)
             act.setChecked(code == self._icon_size)
-            act.triggered.connect(lambda _=False, c=code: self.set_icon_size(c))
+            act.triggered.connect((lambda _=False: self.sizes_dialog()) if code == "custom"
+                                  else (lambda _=False, c=code: self.set_icon_size(c)))
             group.addAction(act)
             sz.addAction(act)
             self._icon_size_actions[code] = act
@@ -1159,10 +1207,16 @@ class MainWindow(QMainWindow):
         p, _ = QFileDialog.getOpenFileName(self, i18n.tr("Import STEP"), "", IMPORT_FILTER)
         if p:
             kind = "mesh" if Path(p).suffix.lower() in MESH_FORMATS else "step"
-            self._run_cmd(lambda: self.session.run("set_geometry", kind=kind, path=p), i18n.tr("Geometry: {name}", name=Path(p).name))
+            quality = str(self.recent.settings.value("import_detail", "medium") or "medium")       # as the last time
+            done = self._run_cmd(lambda: self.session.run("set_geometry", kind=kind, path=p,
+                                                                display_quality=quality if quality in DETAILS else "medium"),
+                                 i18n.tr("Geometry: {name}", name=Path(p).name))
             self._clear_picks()
+            self._fit_mesh = done
             self.refresh_all(reset_view=True, forget=True)
             self.set_phase("model")
+            if done:
+                self._show_in_inspector("geometry", "")                      # the quality of the import is there
 
     def replace_geometry_dialog(self) -> None:
         p, _ = QFileDialog.getOpenFileName(self, i18n.tr("Replace Geometry (STEP)"), "", "STEP (*.step *.stp)")
@@ -1172,7 +1226,7 @@ class MainWindow(QMainWindow):
             self._clear_picks()
             self.refresh_all(reset_view=True, forget=True)
             if out.get("warning"):
-                QMessageBox.warning(self, "FEAB", out["warning"])
+                QMessageBox.warning(self, "FEAB", "; ".join(map(i18n.sentence, out["warning"].split("; "))))
 
     def _on_measure_toggled(self, on: bool) -> None:
         if on and self.btn_probe.isChecked():
@@ -1244,11 +1298,18 @@ class MainWindow(QMainWindow):
         """False when the solve must not start: an error, or a warning the user does not accept. Notes only go to the status bar."""
         level = worst_level(items)
         if level in ("error", "warning"):
-            with modal(CheckDialog(name, items, solving=True, parent=self)) as ok:
+            dlg = CheckDialog(name, items, solving=True, parent=self)
+            with modal(dlg) as ok:
+                self._show_checked(name, dlg)
                 return ok
         if items:
             self.statusBar().showMessage(i18n.tr("{n} note(s) on the setup of {name!r} (button Check)", n=len(items), name=name), 5000)
         return True
+
+    def _show_checked(self, name: str, dlg: CheckDialog) -> None:
+        """The element of a message of the check that the user wanted to see."""
+        if getattr(dlg, "element", -1) >= 0:
+            self.show_place({"analysis": name, "element": dlg.element}, True)
 
     def run_report(self) -> None:
         """Choose what goes into the calculation report, write it and open it."""
@@ -1271,13 +1332,13 @@ class MainWindow(QMainWindow):
             out = self.session.run("report", **options)
         except (CommandError, SchemaError, ValueError, OSError) as e:
             QMessageBox.warning(self, "FEAB", str(e))
-            self.statusBar().showMessage(i18n.tr("Report failed: {e}", e=e), 8000)
+            self.statusBar().showMessage(i18n.tr("Report failed: {e}", e=i18n.problem(e)), 8000)
             return None
         finally:
             QApplication.restoreOverrideCursor()
         msg = i18n.tr("Report written: {path}", path=out['pdf'] or out['html'])
         if out["problems"]:
-            msg += i18n.tr(" ({n} problem(s): {first})", n=len(out['problems']), first=out['problems'][0])
+            msg += i18n.tr(" ({n} problem(s): {first})", n=len(out['problems']), first=i18n.problem(out['problems'][0]))
         self.statusBar().showMessage(msg, 10000)
         if open_after:
             QDesktopServices.openUrl(QUrl.fromLocalFile(out["pdf"] or out["html"]))
@@ -1293,8 +1354,9 @@ class MainWindow(QMainWindow):
         except (CommandError, SchemaError) as e:
             QMessageBox.warning(self, "FEAB", str(e))
             return
-        with modal(CheckDialog(name, items, solving=False, parent=self)):
-            pass
+        dlg = CheckDialog(name, items, solving=False, parent=self)
+        with modal(dlg):
+            self._show_checked(name, dlg)
 
     def _geometry_ready(self) -> bool:
         """The geometry can be meshed (a STEP file exists, or boxes are given)."""
@@ -1303,7 +1365,7 @@ class MainWindow(QMainWindow):
             g.validate()
         except SchemaError:
             return False
-        return g.kind != "step" or (self.session.base / g.path).is_file()
+        return g.kind == "boxes" or (self.session.base / g.path).is_file()
 
     # -------------------------------------------------------------------------------- background jobs
     def _start_job(self, job: Job, after: Callable[[JobResult], None]) -> bool:
@@ -1325,12 +1387,16 @@ class MainWindow(QMainWindow):
         if res.cancelled:
             self.statusBar().showMessage(i18n.tr("{job}: cancelled", job=job.label), 6000)
         elif res.error:
-            self.statusBar().showMessage(i18n.tr("Error: {e}", e=res.error), 8000)
-            QMessageBox.warning(self, "FEAB", res.error)
+            error = i18n.problem(res.error)
+            self.statusBar().showMessage(i18n.tr("Error: {e}", e=error), 8000)
+            QMessageBox.warning(self, "FEAB", error)
         else:
             self.statusBar().showMessage(i18n.tr("{job}: done in {s:.1f} s", job=job.label, s=res.seconds), 5000)
         try:
             after(res)
+            notes = [w for m in res.value.values() for w in m.get("warnings", [])] if job.kind == "mesh" and res.ok else []
+            if notes:                                       # after the refresh, which writes to the status bar too
+                self.statusBar().showMessage("; ".join(map(i18n.problem, notes)), 30_000)
         finally:
             job.deleteLater()
             if self._close_when_done:
@@ -1360,17 +1426,16 @@ class MainWindow(QMainWindow):
         for w in (*self._busy_widgets, self.tree, self.inspector, *self._busy_actions, *self._busy_menus, self.schematic,
                   self.start_page, *self._project_windows(), self.act_shot, self.act_anim):
             w.setEnabled(not busy)
-        self.btn_pick_sel.setEnabled(not busy and self._any_picked())
+        self.btn_pick_sel.setEnabled(not busy and bool(self.picks))
         self.btn_probe.setEnabled(not busy and self._live)
         if self.btn_probe.isChecked() and not self.btn_probe.isEnabled():
             self.btn_probe.setChecked(False)
         for a in (self.act_csv, self.act_vtu):
             a.setEnabled(not busy and self._live)
-        self.act_undo.setEnabled(not busy and bool(self._undo_stack))
-        self.act_redo.setEnabled(not busy and bool(self._redo_stack))
+        self.act_undo.setEnabled(not busy and bool(self.history.undone))
+        self.act_redo.setEnabled(not busy and bool(self.history.redone))
         has_view = self._shown is not None and bool(self._shown["view"].cases) and self._shown["view"].kind != "none"
-        if "probe_point" in self.ribbon.buttons:
-            self._update_ribbon()
+        self._update_ribbon()
         for w in self._result_widgets:
             w.setEnabled(has_view)
         for w in (self.spn_lo, self.spn_hi):
@@ -1381,7 +1446,7 @@ class MainWindow(QMainWindow):
             fn()
         except (CommandError, SchemaError, ValueError, OSError) as e:
             QMessageBox.warning(self, "FEAB", str(e))
-            self.statusBar().showMessage(str(e), 6000)
+            self.statusBar().showMessage(i18n.problem(e), 6000)
             return False
         if ok_msg:
             self.statusBar().showMessage(ok_msg, 4000)
@@ -1409,6 +1474,24 @@ class MainWindow(QMainWindow):
         if self._active_mesh not in p.mesh_names():
             self._active_mesh = DEFAULT_MESH
 
+    def _activate(self, analysis: str) -> bool:
+        """Make an analysis the active one: its mesh, results and tables are shown. False when there is no such analysis."""
+        p = self._project()
+        if not analysis or all(a.name != analysis for a in p.analyses):
+            return False
+        mesh = p.analysis(analysis).mesh
+        changed = analysis != self._active_analysis or mesh != self._active_mesh
+        self._active_analysis, self._active_mesh = analysis, mesh
+        if changed:
+            self._update_mesh_buttons()
+            self._load_results_if_ready()
+            self.update_scene()
+            self._update_setup()
+            self._update_results_panel()
+            self._update_summary()
+            self._update_enabled()
+        return True
+
     def _on_tree_activated(self, kind: str, key: Any) -> None:
         """The current item of the tree changed: it becomes the active analysis / mesh and its form opens in the inspector."""
         analysis = ""
@@ -1416,19 +1499,7 @@ class MainWindow(QMainWindow):
             analysis = str(key)
         elif kind in ("support", "load", "connection", "probe", "case", "link", "result") and isinstance(key, tuple):
             analysis = key[0]
-        p = self._project()
-        if analysis and any(a.name == analysis for a in p.analyses):
-            changed = analysis != self._active_analysis
-            self._active_analysis = analysis
-            self._active_mesh = p.analysis(analysis).mesh
-            if changed:
-                self._update_mesh_buttons()
-                self._load_results_if_ready()
-                self.update_scene()
-                self._update_setup()
-                self._update_results_panel()
-                self._update_summary()
-                self._update_enabled()
+        if self._activate(analysis):
             if kind in ("case", "result") and isinstance(key, tuple) and key[1] in [self.cmb_case.itemText(i) for i in range(self.cmb_case.count())]:
                 self.cmb_case.setCurrentText(key[1])
                 if kind == "result" and self._live:
@@ -1436,13 +1507,17 @@ class MainWindow(QMainWindow):
         elif kind == "mesh":
             self._active_mesh = str(key)
             self._update_mesh_buttons()
-            self.update_scene()
+            name = self._current_analysis_name()
+            if name and self.cmb_color.currentData() == "Result" and self._project().analysis(name).mesh != key:
+                self._show_plain_model("model")                    # the result is on another mesh
+            else:
+                self.update_scene()
         elif kind == "selection":
             mesh = self.session.cached_mesh(self._active_mesh)
             if mesh is not None:
                 sel = self._project().selection(key)
-                self._highlight = selection_faces(mesh, sel) if (sel.faces or not (sel.edges or sel.points)) else []
-                self._hl_curves, self._hl_points = list(sel.edges), list(sel.points)
+                self.picks.mark(faces=selection_faces(mesh, sel) if (sel.faces or not (sel.edges or sel.points)) else [],
+                                edges=sel.edges, points=sel.points)
                 self._show_highlight()
                 self.viewer.render()
         self.inspector.show_item(kind, key)
@@ -1471,9 +1546,8 @@ class MainWindow(QMainWindow):
                 while f"LC{n}" in names:
                     n += 1
                 initial = {"case": f"LC{n}"}
-        elif kind == "selection" and self._any_picked():
-            initial = {k: sorted(v) for k, v in (("faces", self._picked), ("edges", self._picked_edges),
-                                                 ("points", self._picked_points)) if v}
+        elif kind == "selection" and self.picks:
+            initial = self.picks.fields()
         self.inspector.show_new(kind, key, initial)
         self.dock_inspector.show()
 
@@ -1506,12 +1580,12 @@ class MainWindow(QMainWindow):
 
     def add_selection_from_picked(self) -> None:
         """The form of a new selection with the faces, edges and points picked in the view."""
-        if not self._any_picked():
+        if not self.picks:
             self.statusBar().showMessage(i18n.tr("Pick faces in the view first (click, Shift adds)"), 4000)
         self.add_item("selection")
 
     def _selection_from_picked(self) -> None:
-        if self._any_picked():
+        if self.picks:
             self.add_item("selection")
 
     def _on_inspector_modified(self, action: str, kind: str, key: Any) -> None:
@@ -1524,49 +1598,53 @@ class MainWindow(QMainWindow):
     def _on_tree_modified(self, action: str, kind: str, key: Any) -> None:
         if action in ("delete", "rename"):
             new = self.tree.renamed_to if action == "rename" else None
-            self.inspector.item_gone(kind, key, new, self._last_snapshot, json.loads(self.session.project_data().to_json()))
+            self.inspector.item_gone(kind, key, new, self.history.current, self._state())
         self._after_edit(kind)
 
     def _after_edit(self, kind: str) -> None:
         """The project was changed by the tree or the inspector: the tree and the view follow, a result that is out of date
         stays on screen with a badge (the geometry itself is the exception: nothing of the old picture is valid)."""
+        now, before = dump(self.session.project_data().geometry), self.history.current.get("geometry") or {}
+        other = kind == "geometry" and not same_shape(before, now)           # not only drawn in another quality
         if kind == "geometry":
+            self.recent.settings.setValue("import_detail", now["display_quality"])
+        if other:
             self._clear_picks()
-        self.refresh_all(forget=kind == "geometry", reset_view=kind == "geometry")
+        self.refresh_all(forget=other, reset_view=other)
+        if kind == "geometry" and not other and self._surf_src is not None and self._surf_src[0] == "mesh":
+            self.statusBar().showMessage(i18n.tr("The view shows the mesh now: its smoothness follows the mesh settings"), 8000)
 
     # -------------------------------------------------------------------------------- scene sync
     def _project(self):
         """The project data (a copy, `Session.project_data`): one copy for a whole `refresh_all`, else a fresh one."""
         return self._project_now if self._project_now is not None else self.session.project_data()
 
-    def refresh_all(self, *, reset_view: bool = False, show_result: bool = False, forget: bool = False) -> None:
+    def _state(self) -> dict:
+        """The project as plain data, for Undo."""
+        return json.loads(self.session.project_data().to_json())
+
+    def refresh_all(self, *, reset_view: bool = False, show_result: bool = False, forget: bool = False,
+                    fresh: bool = False) -> None:
         """Bring the tree, the view, the tables and the buttons up to date with the session. `forget` = drop the picture of
-        the old model (a new project / geometry); otherwise a mesh or result that went out of date stays, marked as such."""
+        the old model (a new project / geometry); otherwise a mesh or result that went out of date stays, marked as such.
+        `fresh` = another project: there is nothing to undo in it yet (a new geometry can be undone)."""
         outer, self._project_now = self._project_now, self.session.project_data()     # one copy of the project for the refresh
         try:
-            self._refresh_all(reset_view, show_result, forget)
+            self._refresh_all(reset_view, show_result, forget, fresh)
         finally:
             self._project_now = outer
 
     def _forget_picture(self) -> None:
         """Drop the drawn surface and result: the next refresh builds them from the meshes and results of the session."""
+        self._no_result()
         self._surf, self._surf_src, self._surf_mesh, self._surf_mesh_name = None, None, None, ""
-        self._shown, self._result_stale, self._panel_key = None, False, None
+        self._panel_key = None
         self.viewer.scene.clear()
         self.compare.forget()
 
-    def _refresh_all(self, reset_view: bool, show_result: bool, forget: bool) -> None:
-        cur_snap = json.loads(self._project().to_json())
-        if forget:
-            self._undo_stack.clear()
-            self._redo_stack.clear()
-            self._last_snapshot = cur_snap
-        elif not self._restoring and cur_snap != self._last_snapshot:
-            self._undo_stack.append(self._last_snapshot)
-            if len(self._undo_stack) > 30:
-                self._undo_stack.pop(0)
-            self._redo_stack.clear()
-            self._last_snapshot = cur_snap
+    def _refresh_all(self, reset_view: bool, show_result: bool, forget: bool, fresh: bool) -> None:
+        state = json.loads(self._project().to_json())
+        self.history.start(state) if fresh else self.history.record(state)
         if forget:
             self._forget_picture()
         self._fix_active()
@@ -1608,6 +1686,12 @@ class MainWindow(QMainWindow):
             return shown["mesh_key"] == (mesh.key, mesh.n_nodes) or shown["mesh_key"] is None
         return shown["mesh_key"] is None or (self._surf_src is not None and self._surf_src[0] == "mesh" and self._surf_mesh_name == a.mesh)
 
+    def _no_result(self) -> None:
+        """No result is shown: nothing is left to play either."""
+        self._shown, self._result_stale = None, False
+        if self.anim.view is not None:
+            self.anim.set_result(None)
+
     def _load_results_if_ready(self, *, switch_color: bool = False) -> None:
         """The result of the current analysis: a solved one is loaded (fields and cases into the combo boxes); one that went
         out of date stays when it was on screen already (marked); anything else is dropped."""
@@ -1629,7 +1713,7 @@ class MainWindow(QMainWindow):
         elif self._shown is not None and self._shown["analysis"] == name and self._mesh_matches(self._shown, name):
             self._result_stale = True
         else:
-            self._shown, self._result_stale = None, False
+            self._no_result()
         if new_result:
             self.anim.step = -1
             self.chk_auto.setChecked(True)
@@ -1692,43 +1776,64 @@ class MainWindow(QMainWindow):
 
     def _on_color_mode(self, mode: str) -> None:
         self._result_put_away = False
+        if mode != "Result":
+            self.anim.stop()
         self._set_color(mode)
         self.update_scene()
         self._update_setup()
 
     # -------------------------------------------------------------------------------- geometry preview
-    def _current_preview(self):
-        """The surface preview of the current STEP geometry when it is ready, else None."""
-        g = self._project().geometry
-        if g.kind != "step" or not g.path:
-            return None
-        pv = cached_preview_of(self.session)
-        if pv is not None and (self._preview is None or self._preview.key != pv.key):
-            self._preview = pv
-        return pv
+    def _current_preview(self, exact: bool = False):
+        return self.preview.current(self._project().geometry, exact)
 
     def _ensure_preview(self) -> None:
-        """Read the faces of a STEP file in the background when nothing of it is on screen (before the first mesh), so the
+        """Read the faces of the geometry in the background when nothing of it is on screen (before the first mesh), so the
         faces can be looked at and picked right after the import."""
         g = self._project().geometry
-        if self._job is not None or g.kind != "step" or not g.path:
+        if self._job is not None or not self._geometry_ready():
             return
-        if self.session.cached_mesh(self._active_mesh) is not None or self._current_preview() is not None:
+        if self.session.cached_mesh(self._active_mesh) is not None or self._current_preview(exact=True) is not None:
+            if self._fit_mesh_size():
+                self.refresh_all()
             return
         if self._surf_src is not None and self._surf_src[0] == "mesh":            # an out-of-date mesh is on screen
             return
-        try:
-            key = preview_key(dump(g), self.session.base)
-        except (OSError, SchemaError):
+        key = self.preview.missing(g)
+        if not key or (g.kind == "boxes" and self.central_stack.currentIndex() != 1):         # `set_phase` comes back with boxes
             return
-        if key == self._preview_failed:
+
+        redrawn = self._current_preview() is not None                               # another quality: the view stays as it is turned
+        if g.kind == "boxes":                                                        # a second: no job that locks the window
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                self.session.run("geometry_preview")
+            except CommandError:
+                self.preview.failed = key
+            finally:
+                QApplication.restoreOverrideCursor()
+            if key != self.preview.failed:
+                self.refresh_all(reset_view=True)
             return
 
         def _after(res: JobResult) -> None:
-            if res.error:
-                self._preview_failed = key
-            self.refresh_all(reset_view=not res.error)
-        self._start_job(Job.call(self.session, "preview", "Reading the geometry", "geometry_preview", self), _after)
+            if res.error or res.cancelled:                                             # not again at the next redraw
+                self.preview.failed = key
+            self._fit_mesh_size()
+            self.refresh_all(reset_view=not res.error and not redrawn)
+        self._start_job(Job.call(self.session, "preview", i18n.tr("Reading the geometry"), "geometry_preview", self), _after)
+
+    def _fit_mesh_size(self) -> bool:
+        """After an import: an element size that fits the model in place of the one of an empty project, when nobody set another.
+        True = it was set."""
+        wanted, self._fit_mesh = self._fit_mesh, False
+        fits = fitting_mesh(self.session.project_data(), self._current_preview(exact=True)) if wanted else None
+        if fits is None:
+            return False
+        self.session.run("set_mesh", **fits)
+        self.history.current = self._state()                       # one step with the import for Undo
+        self.statusBar().showMessage(i18n.tr("Element size {size:g} mm by the shape of the model; it can be changed on the page Mesh",
+                                             size=fits["size"]), 10000)
+        return True
 
     def _quality_values(self, mesh, mesh_name: str):
         """Per node the smallest Jacobian ratio of its elements (command mesh_quality, once per mesh); None for a mesh
@@ -1748,12 +1853,12 @@ class MainWindow(QMainWindow):
         part / face / the chosen result field; the stale badge."""
         name = self._current_analysis_name()
         project = self._project()
-        mesh_name = project.analysis(name).mesh if name else self._active_mesh
+        mode = self.cmb_color.currentData()
+        mesh_name = project.analysis(name).mesh if name and mode == "Result" else self._active_mesh      # chosen in the tree
         mesh = self.session.cached_mesh(mesh_name)
         sc = self.viewer.scene
         stale_mesh = mesh is None and self._surf_src is not None and self._surf_src[0] == "mesh" and self._surf_mesh_name == mesh_name
         pv = None if (mesh is not None or stale_mesh) else self._current_preview()
-        mode = self.cmb_color.currentData()
         if (mode == "Mesh quality") != self._quality_legend:
             self._quality_legend = mode == "Mesh quality"
             sc.set_legend(**self._value_limits(), redraw=False)
@@ -1792,17 +1897,21 @@ class MainWindow(QMainWindow):
         res = self._shown["res"] if self._shown is not None else None
         k = max(self.cmb_case.currentIndex(), 0)
         sc.set_frame(frame_lines(project.frame, res, k, self.spn_scale.value() if res is not None else 0.0))
+        self.element_bar.set_mesh(self._surf_mesh)
         if reset_view:
             sc.set_view("iso")
         self.viewer.set_stale(stale_mesh or self._result_stale)
+        self.inspector.show_axes()                                # their length follows the size of the model
         if self.btn_clip.isChecked():
             self._update_clip_plane()
 
     def _on_frame_shown(self, _phase: float, step: int) -> None:
-        """Another output time in the main view: the second view shows its nearest time."""
+        """Another output time in the main view: the second view shows its nearest time, the bar Elements its values."""
         v = self._shown["view"] if self._shown is not None else None
+        if self.element_bar.isVisible():
+            self.element_bar.refresh()
         if self.btn_compare.isChecked() and v is not None and v.times is not None and self.anim.view is v:
-            self.compare.show_time(float(v.times[v.step_index(step)]))
+            self.compare.show_time(float(v.times[v.step_index(step)]), dict(self.viewer.scene.legend_opts))
 
     def _on_step_chosen(self, j: int) -> None:
         """A state of a load path chosen by the slider or the step buttons: it is the shown case (the case box follows
@@ -1865,7 +1974,7 @@ class MainWindow(QMainWindow):
         try:
             markers = setup_markers(self._project(), mesh, name, None)
         except Exception as e:                                   # a marker that cannot be drawn must not stop the window
-            self.statusBar().showMessage(i18n.tr("Setup markers: {e}", e=e), 5000)
+            self.statusBar().showMessage(i18n.tr("Setup markers: {e}", e=i18n.problem(e)), 5000)
             markers = []
         self.viewer.show_setup(markers)
 
@@ -1897,15 +2006,15 @@ class MainWindow(QMainWindow):
     def _update_summary(self) -> None:
         name = self._current_analysis_name()
         if not name:
-            self.txt_summary.setPlainText("No analysis yet.")
+            self.txt_summary.setPlainText(i18n.tr("No analysis yet."))
             return
         st = self.session.state(name)
         if st == "up_to_date":
             self.txt_summary.setPlainText(json.dumps(self.session.run("summary", analysis=name), indent=2))
         elif st == "failed":
-            self.txt_summary.setPlainText(f"FAILED ({name}):\n{self.session.failure(name)}")
+            self.txt_summary.setPlainText(f"{name}: {i18n.tr('error')}\n{i18n.problem(self.session.failure(name))}")
         else:
-            self.txt_summary.setPlainText(f"Analysis {name!r}: {st}")
+            self.txt_summary.setPlainText(f"{name}: {i18n.tr(STATE_TEXT.get(st, st))}")
 
     def _set_view(self, orient: str) -> None:
         self.viewer.scene.set_view(orient)
@@ -1963,32 +2072,35 @@ class MainWindow(QMainWindow):
 
     # -------------------------------------------------------------------------------- picking and probing
     def _clear_picks(self) -> None:
-        for lst in (self._picked, self._picked_edges, self._picked_points, self._highlight, self._hl_curves, self._hl_points):
-            lst.clear()
+        self.picks.clear()
+        self._pick_label()
+        self.inspector.picks_changed()
 
-    def _any_picked(self) -> bool:
-        return bool(self._picked or self._picked_edges or self._picked_points)
+    def _picked_axes(self, now: dict) -> dict:
+        """The origin and the axes of a coordinate system from the picked items (the inspector asks)."""
+        return self.picks.axes(self._current_preview(), self._surf, self._surf_mesh, now)
 
-    @staticmethod
-    def _toggle(lst: list[int], item: int, shift: bool) -> None:
-        """A click picks `item` alone; Shift adds it, or takes it away when it is picked already."""
-        if not shift:
-            lst[:] = [item]
-        elif item in lst:
-            lst.remove(item)
-        else:
-            lst.append(item)
+    def _on_axes_shown(self, values: dict | None) -> None:
+        """The coordinate system in the open form of the inspector: its axes on the model while the form can be seen."""
+        self.viewer.show_axes(values if self._inspector_seen else None)
+
+    def _on_inspector_seen(self, on: bool) -> None:
+        """The inspector was closed, opened, or another tab is in front of it."""
+        self._inspector_seen = on
+        self.inspector.show_axes()
 
     def _show_highlight(self) -> None:
         sc = self.viewer.scene
-        sc.highlight_faces(self._highlight)
-        sc.highlight_curves(self._hl_curves)
-        sc.highlight_vertices(self._hl_points)
+        sc.highlight_faces(self.picks.marked["faces"])
+        sc.highlight_curves(self.picks.marked["edges"])
+        sc.highlight_vertices(self.picks.marked["points"])
 
     def set_pick_mode(self, mode: str) -> None:
         """What a click in the view picks: 'face', 'edge' (geometry curves) or 'point' (geometry points). The picks of the other
-        modes stay (a selection takes them all)."""
+        modes stay (a selection takes them all). 'element': an element of the mesh is shown and described (the bar Elements)."""
         self.viewer.set_pick_mode(mode)
+        if mode == "element":
+            self._open_elements()
         k = self.cmb_pick.findData(mode)
         if k != self.cmb_pick.currentIndex():
             self.cmb_pick.blockSignals(True)
@@ -2000,47 +2112,110 @@ class MainWindow(QMainWindow):
     def _pick_hint(self) -> str:
         mode = self.viewer.pick_mode
         return i18n.tr({"face": "Click a face to pick (Shift adds)", "edge": "Click an edge to pick (Shift adds)",
-                        "point": "Click a point to pick (Shift adds)"}[mode])
+                        "point": "Click a point to pick (Shift adds)",
+                        "element": "Click an element (Shift: the nearest node)"}[mode])
 
-    def _on_item_picked(self, mode: str, item: int, shift: bool) -> None:
-        """A geometry curve (mode 'edge') or point ('point') was clicked: the list of that mode, the marks in the view, the line
-        under the view, the open selection form."""
-        self._toggle(self._picked_edges if mode == "edge" else self._picked_points, item, shift)
-        self._hl_curves, self._hl_points = list(self._picked_edges), list(self._picked_points)
+    def _on_item_picked(self, mode: str, item: int, shift: bool, part: str = "") -> None:
+        """A face, a geometry curve ('edge') or point was clicked: the marks in the view, the line under the view, the open
+        selection form."""
+        kind = KIND_OF_MODE[mode]
+        self.picks.pick(kind, item, shift)
         self._show_highlight()
         self.viewer.render()
-        self._pick_label()
-        self.inspector.set_picked(edges=self._picked_edges, points=self._picked_points)
+        self._pick_label(part)
+        self.inspector.set_picked(**{kind: self.picks.items[kind]})
+        self.inspector.picks_changed()
 
-    def _pick_label(self) -> None:
-        parts = []
-        if self._picked:
-            parts.append(i18n.tr("faces {items}", items=", ".join(map(str, self._picked))))
-        if self._picked_edges:
-            parts.append(i18n.tr("edges {items}", items=", ".join(map(str, self._picked_edges))))
-        if self._picked_points:
-            parts.append(i18n.tr("points {items}", items=", ".join(map(str, self._picked_points))))
-        self.lbl_pick.setText(i18n.tr("Picked: {what}", what="; ".join(parts)) if parts else self._pick_hint())
-        self.btn_pick_sel.setEnabled(self._any_picked() and self._job is None)
+    def _pick_label(self, part: str = "") -> None:
+        """The picked items; faces alone with their `part`, one face with its type and area."""
+        items, what = self.picks.items, self.picks.text()
+        text = i18n.tr("Picked: {what}", what=what) if what else self._pick_hint()
+        if part and items["faces"] and not (items["edges"] or items["points"]):
+            text = i18n.tr("Picked ({part}): {faces}", part=part, faces=", ".join(map(str, items["faces"])))
+            known = self.preview.shown
+            if len(items["faces"]) == 1 and known is not None and (face := known.face(items["faces"][0])) is not None:
+                text += f" - {i18n.tr(face['type'])}, {face['area']:.4g} mm2"
+        self.lbl_pick.setText(text)
+        self.btn_pick_sel.setEnabled(bool(self.picks) and self._job is None)
 
     def _on_face_picked(self, face_id: int, part: str, shift: bool) -> None:
-        self._toggle(self._picked, face_id, shift)
-        self._highlight = list(self._picked)
-        self._hl_curves, self._hl_points = list(self._picked_edges), list(self._picked_points)
-        self._show_highlight()
-        self.viewer.render()
-        info = ""
-        face = self._preview.face(self._picked[0]) if (len(self._picked) == 1 and self._preview is not None) else None
-        if face is not None:
-            info = f" - {i18n.tr(face['type'])}, {face['area']:.4g} mm2"
-        if self._picked and not (self._picked_edges or self._picked_points):
-            self.lbl_pick.setText(i18n.tr("Picked ({part}): {faces}", part=part, faces=', '.join(map(str, self._picked))) + info)
-            self.btn_pick_sel.setEnabled(self._job is None)
+        self._on_item_picked("face", face_id, shift, part)
+    # -------------------------------------------------------------------------------- single elements
+    def _open_elements(self) -> None:
+        """The bar Elements without a change of what a click picks (a row of a table opened it)."""
+        if not self.btn_elements.isChecked():
+            self.btn_elements.blockSignals(True)
+            self.btn_elements.setChecked(True)
+            self.btn_elements.blockSignals(False)
+        self.element_bar.show()
+
+    def _on_elements_toggled(self, on: bool) -> None:
+        self.element_bar.setVisible(on)
+        if on:
+            for b in (self.btn_probe, self.btn_measure):
+                b.setChecked(False)
+            self.set_pick_mode("element")
         else:
-            self._pick_label()
-        self.inspector.set_picked(faces=self._picked)
+            self.element_bar.clear()
+            if self.viewer.pick_mode == "element":
+                self.set_pick_mode("face")
+
+    def find_element(self) -> None:
+        """Write the number of a node or an element (menu View)."""
+        self._to_model()
+        self._open_elements()
+        self.element_bar.spn_number.setFocus()
+        self.element_bar.spn_number.selectAll()
+
+    def _to_model(self) -> None:
+        """The page with the 3D view, not the schematic or the start page."""
+        if self.central_stack.currentIndex() != 1:
+            self.set_phase("results" if self._live else "model")
+
+    def _on_element_picked(self, hit: dict, shift: bool) -> None:
+        mesh = self._surf_mesh
+        if mesh is None:
+            return self.statusBar().showMessage(i18n.tr("There is no mesh yet: mesh the model first."), 5000)
+        self._open_elements()
+        element = -1 if shift else element_with(mesh, hit["corners"], hit["part"])
+        self.element_bar.show_element(element) if element >= 0 else self.element_bar.show_node(hit["node"])
+
+    def _on_extreme_place(self, place: dict, zoom: bool) -> None:
+        if text := self.show_place({**place, "analysis": self._current_analysis_name()}, zoom):
+            self.statusBar().showMessage(text, 6000)
+
+    def show_place(self, place: dict, zoom: bool = False) -> str:
+        """Show the node or the element of a row of a table in the model, with its elements, in the case, field and time of the
+        row. `place`: 'node' or 'element' and what is known of 'analysis', 'mesh' (its name), 'mesh_key', 'case', 'field',
+        'time_s'. Returns "" or why it cannot be shown."""
+        p = self._project()
+        name = place.get("analysis") or ""
+        if not name and place.get("mesh") and place["mesh"] != self._surf_mesh_name:
+            name = next((a.name for a in p.analyses if a.mesh == place["mesh"]), "")
+        if name and name != self._current_analysis_name():
+            self._activate(name)
+        self._to_model()
+        mesh = self._surf_mesh
+        if mesh is None:
+            return i18n.tr("There is no mesh yet: mesh the model first.")
+        if place.get("mesh_key") and place["mesh_key"] != mesh.key:
+            return i18n.tr("The model shows another mesh than the one of this table: run the tool again.")
+        if self._live and name:
+            k = self.cmb_case.findText(place.get("case", ""))
+            if place.get("case") and k >= 0:
+                self._select_case(k)
+            if place.get("field"):
+                self._select_field(place["field"])
+            times = self._shown["view"].times
+            if place.get("time_s") is not None and times is not None and self.anim.view is self._shown["view"]:
+                self.anim.show_step(int(np.argmin(np.abs(np.asarray(times, float) - float(place["time_s"])))))
+        self._open_elements()
+        bar = self.element_bar
+        return bar.show_node(place["node"], zoom) if "node" in place else bar.show_element(place["element"], zoom)
 
     def _on_probe_toggled(self, on: bool) -> None:
+        if on:
+            self.btn_measure.setChecked(False)
         self.viewer.set_probe_mode(on)
         if on:
             self.lbl_pick.setText(i18n.tr("Probe: click a point of the model to read the result there"))
@@ -2057,7 +2232,7 @@ class MainWindow(QMainWindow):
             out = self.session.run("probe_point", analysis=name, point=[float(v) for v in xyz], case=self.cmb_case.currentText(),
                                    step=self._shown_step())
         except (CommandError, SchemaError, ValueError) as e:
-            return self.statusBar().showMessage(i18n.tr("Probe: {e}", e=e), 6000)
+            return self.statusBar().showMessage(i18n.tr("Probe: {e}", e=i18n.problem(e)), 6000)
         self.last_probe = out
         text = probe_text(out)
         self.viewer.show_probe_label(text)
@@ -2125,30 +2300,26 @@ class MainWindow(QMainWindow):
         return out
 
     def undo(self) -> bool:
-        if self._job is not None or not self._undo_stack:
-            return False
-        prev = self._undo_stack.pop()
-        self._redo_stack.append(self._last_snapshot)
-        return self._apply_snapshot(prev, i18n.tr("Undo"))
+        return bool(self.history.undone) and self._go_to(self.history.undo, self.history.redo, i18n.tr("Undo"))
 
     def redo(self) -> bool:
-        if self._job is not None or not self._redo_stack:
-            return False
-        nxt = self._redo_stack.pop()
-        self._undo_stack.append(self._last_snapshot)
-        return self._apply_snapshot(nxt, i18n.tr("Redo"))
+        return bool(self.history.redone) and self._go_to(self.history.redo, self.history.undo, i18n.tr("Redo"))
 
-    def _apply_snapshot(self, snap: dict, msg: str) -> bool:
-        self._restoring = True
-        try:
-            if not self._run_cmd(lambda: self.session.run("restore_project", data=snap), msg):
-                return False
-            self._last_snapshot = snap
-            self._clear_inspector()
-            self.refresh_all()
-            return True
-        finally:
-            self._restoring = False
+    def _go_to(self, step: Callable[[], dict], back: Callable[[], dict], msg: str) -> bool:
+        """The project of another step of the history; `back` returns there when the session refuses it."""
+        if self._job is not None:
+            return False
+        before = self.history.current.get("geometry")
+        state = step()
+        if not self._run_cmd(lambda: self.session.run("restore_project", data=state), msg):
+            back()
+            return False
+        other = state.get("geometry") != before
+        self._clear_inspector()
+        if other:                                           # nothing of the picture of the other geometry is valid
+            self._clear_picks()
+        self.refresh_all(forget=other, reset_view=other)
+        return True
 
     def open_tool_dialog(self, cmd: str) -> None:
         if cmd == "set_frame":
@@ -2160,6 +2331,8 @@ class MainWindow(QMainWindow):
         else:
             dlg = CommandRunnerDialog(self.session, cmd, self._current_analysis_name(), parent=self, runner=self._run_tool)
         dlg.executed.connect(lambda _c: self.refresh_all())
+        if isinstance(dlg, CommandRunnerDialog):
+            dlg.placeChosen.connect(lambda place, zoom, d=dlg: d.say_place(self.show_place(place, zoom)))
         dlg.setProperty("project", True)
         self._open_window(dlg)
 
@@ -2186,7 +2359,7 @@ class MainWindow(QMainWindow):
         if self._calcs is None:
             self._calcs = self.session.run("calculator_kinds")
         self._open_window(CalculatorDialog(self.session, self._calcs, parent=self, theme_name=self._theme,
-                                           icon_px=theme.ICON_SIZES[self._icon_size]))
+                                           sizes=self._sizes))
 
     def closeEvent(self, event) -> None:
         job = self._job
@@ -2205,6 +2378,7 @@ class MainWindow(QMainWindow):
         if not self.maybe_save():
             event.ignore()
             return
+        self.panel_sizes.save()
         self.anim.stop()
         self.session.stop_worker(timeout=2)
         self.viewer.close()

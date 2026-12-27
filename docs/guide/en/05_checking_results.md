@@ -81,21 +81,21 @@ The code is in the output of the command `check_setup`; the window shows the ite
 |---|---|---|---|
 | `no_material`, `part_no_material`, `no_default_material` | error | a part without a material; several materials without an assignment | assign a material to the part |
 | `material_property` | error / warning | E, density, k, cp, alpha or Re is missing for this analysis type | add the property |
-| `material_strength` | info | without Re and Rm there is no safety table | add Re, Rm |
+| `material_strength` | note | without Re and Rm there is no safety table | add Re, Rm |
 | `no_support` | error | no supports (heat: no heat outlet) = a singular problem | add a support |
 | `mechanism` | warning | the supports hold some directions only: rigid motion | add a support in the free direction |
-| `free_free` | info | modal analysis without supports: 6 rigid modes at 0 Hz | fine when intended |
+| `free_free` | note | modal analysis without supports: 6 rigid modes at 0 Hz | fine when intended |
 | `no_load`, `empty_case` | warning | no load / an empty case: the result is zero | add a load |
 | `no_excitation` | error | a response without excitation (`sine_base`, `random_base`, `shock_base`; `harmonic` also takes forces) | add the excitation |
 | `selection_empty` | error / warning | the selection has no face on the mesh or the geometry | fix the selection; mesh again after a STEP change |
 | `selection_faces` | warning | the selection lists face numbers that the geometry does not have | choose the faces again |
 | `geometry_changed` | warning | the geometry file was written over after the faces were chosen; the numbers may belong to other faces | replace the geometry with the same file (`replace_geometry`) |
-| `selection_unused` | info | nothing uses the selection | delete or use it |
+| `selection_unused` | note | nothing uses the selection | delete or use it |
 | `load_on_support` | warning | a load on faces that a support holds: it goes straight into the reaction | move the load |
 | `support_overlap` | warning | two supports hold the same faces: over-constrained | keep one |
 | `duplicate_load` | warning | two equal loads on the same selection add up | delete one |
 | `temperature_table` | warning | the temperature table of a material is not evaluated in this type | expect the constants |
-| `source_unsolved` | info | the source analysis is solved first | nothing |
+| `source_unsolved` | note | the source analysis is solved first | nothing |
 | `mesh_inverted`, `mesh_distorted`, `mesh_poor_shape` | see above | mesh quality | see above |
 
 ## Verification commands

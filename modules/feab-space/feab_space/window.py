@@ -229,6 +229,16 @@ TOOLS = (
 STYLES = {"orbit_load": ("Orbital heating", (0.98, 0.75, 0.10))}
 CATALOGS = {"cs": json.loads((Path(__file__).parent / "window_cs.json").read_text(encoding="utf-8"))}
 
+# the fields that wait under "Advanced settings" (`feab.ui.form_layout`)
+ADVANCED = {
+    "orbit_load": ("planet_radius", "albedo", "planet_infrared", "planet_infrared_day", "sides", "divisions", "rings"),
+    "tool.gmat_orbit": ("start", "duration"),
+    "tool.import_gmat": ("start", "duration", "pointing_axis", "velocity_axis", "samples"),
+    "tool.margins": ("KM", "KP", "KQ"),
+    "tool.bolt_margins": ("mu",),
+}
+
+
 # names of the fields of the features and of the values of the combo boxes: (English, Czech), keys as in feab.ui.field_labels
 NAMES: dict[str, tuple[str, str]] = {
     "orbit_load.points": ("Points of the orbit", "Body dráhy"),

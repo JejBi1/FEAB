@@ -34,6 +34,7 @@ import numpy as np
 from feab import __version__
 from feab.app.session import CAD_FORMATS, MESH_FORMATS, CommandError, Session, _hash, command
 from feab.model import SchemaError
+from feab.modules import replace_file
 
 FORMAT = 1
 SUFFIX = ".feabres"
@@ -118,7 +119,7 @@ def pack_project(self: Session, path: str = "") -> dict:
             z.writestr(f"{stem}.feab.json", p.to_json())
             for name, f in files.items():
                 z.write(f, name)
-        part.replace(out)
+        replace_file(part, out)
     finally:
         part.unlink(missing_ok=True)
     return {"path": str(out), "project": f"{stem}.feab.json", "files": list(files),
@@ -327,7 +328,7 @@ def save_results(self: Session, path: str = "") -> dict:
             for name, obj in items:                  # straight into the ZIP: no copy on disk (np.savez takes a stream)
                 with z.open(name, "w", force_zip64=True) as fh:
                     obj.save(fh)
-        part.replace(out)
+        replace_file(part, out)
     finally:
         part.unlink(missing_ok=True)
     return {"path": str(out), "analyses": list(results), "meshes": list(meshes), "skipped": skipped,
@@ -351,16 +352,17 @@ def _check_version(man: dict, other_version: bool) -> list[str]:
 _UNUSABLE = (OSError, SchemaError, CommandError)       # a missing STEP file, a broken reference, a circle of links
 
 
-def _keys(self: Session, analyses: list, budget: float | None) -> dict:
+def _keys(self: Session, analyses: list, budget: float | None, whole: bool = False) -> dict:
     """{analysis: result key with the memory budget `budget`; None when it cannot be made here (a missing STEP file, a
-    reference to a removed selection, a circle of links): such an analysis is stale, the others still load}."""
+    reference to a removed selection, a circle of links): such an analysis is stale, the others still load}. `whole`: the key
+    of the files written when the selections and materials that nothing uses were still in it."""
     saved, self.memory_budget_gb = self.memory_budget_gb, budget
     memo: dict = {}                                     # one pass: the keys of shared sources and meshes are made once
     try:
         out = {}
         for a in analyses:
             try:
-                out[a.name] = self._result_key(a, memo=memo)
+                out[a.name] = self._result_key(a, memo=memo, whole=whole)
             except _UNUSABLE:
                 out[a.name] = None
         return out
@@ -543,6 +545,7 @@ def load_results(self: Session, path: str = "", other_version: bool = False) -> 
             missing = [n for n in man["results"] if n not in names]
             fitting = _fitting_meshes(self, man["meshes"])
             keys = _keys(self, [names[n] for n in man["results"] if n in names], man.get("memory_budget_gb"))
+            old = _keys(self, [names[n] for n in keys], man.get("memory_budget_gb"), whole=True)
             ours = (keys if man.get("memory_budget_gb") == self.memory_budget_gb
                     else _keys(self, [names[n] for n in keys], self.memory_budget_gb))
             stale, take = [], []
@@ -551,7 +554,7 @@ def load_results(self: Session, path: str = "", other_version: bool = False) -> 
                     continue
                 a = names[name]
                 mesh = r.get("mesh")
-                if (keys[name] is None or r["key"] != keys[name] or r["type"] != a.type or a.type not in TYPES
+                if (keys[name] is None or r["key"] not in (keys[name], old[name]) or r["type"] != a.type or a.type not in TYPES
                         or (mesh is not None and (mesh not in fitting or mesh not in man["meshes"]))):
                     stale.append(name)
                 else:
@@ -577,6 +580,7 @@ def load_results(self: Session, path: str = "", other_version: bool = False) -> 
     dropped = []
     if replaced:
         self._meshes.update(replaced)
+        self._loaded.update({m.key: m for m in replaced.values()})
         self._transfers.clear()
         self._dm_cache = None
         for a in self.project.analyses:          # results of the session on a replaced mesh would read its new numbering

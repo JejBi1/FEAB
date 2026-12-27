@@ -15,7 +15,8 @@ from feab.app import Session
 from feab.model import CoordinateSystem, Geometry, Material, MeshSettings, Selection, describe
 from feab.model.schema import features
 from feab.ui import field_labels, i18n
-from feab.ui.forms import SchemaForm, field_tip, settings_schema, value_name
+from feab.ui.field_editors import field_tip, settings_schema, value_name
+from feab.ui.forms import SchemaForm
 from feab.ui.numbers import unit_text
 from feab.ui.richtext import symbol_html
 from feab.ui.tips import names_of, readable_html, tip_html
@@ -225,6 +226,8 @@ def test_the_quantities_of_a_result_have_names(monkeypatch):
     assert quantity_text("T [degC]") == "Teplota T [°C]" and legend_text("T [degC]") == "T [°C]"
     assert quantity_text("Ur [mm] (CS1)") == "Posuv Ur [mm] (CS1)" and quantity_text("acc_psd_g2Hz") == "PSD zrychlení [g²/Hz]"
     assert case_text("Mode 2 (113 Hz)") == "Vlastní tvar 2 (113 Hz)" and case_text("Load_case 1") == "Load_case 1"
+    assert case_text("Mode 4") == "Vlastní tvar 4" and case_text("(no load)") == "(bez zatížení)"
+    assert case_text("step 3 (load factor 0.5)") == "krok 3 (součinitel zatížení 0.5)"
 
 
 def test_a_combo_box_with_names_keeps_the_codes():
@@ -254,15 +257,15 @@ def test_the_table_of_a_tool_has_readable_columns(monkeypatch):
 # ------------------------------------------------------------------------------------------------ vectors, units
 def test_the_components_of_a_vector_have_their_names(schemas, lang):
     """x y z is the default; a longer vector and a pair (y, z) or (left, right) say what the numbers are."""
-    from feab.ui.forms import _is_vec
+    from feab.ui.field_editors import is_vec
     for where, schema in schemas.items():
         for path, name, parent, spec in fields(schema):
             for s in (spec, spec.get("items") or {}):
-                if _is_vec(s) and s["minItems"] != 3:
+                if is_vec(s) and s["minItems"] != 3:
                     cols = i18n.columns(name, parent)
                     assert len(cols) == s["minItems"] and len(set(cols)) == len(cols), f"{where}: {path}"
     editor = SchemaForm(schemas["calculator bolt_group"]).field_editor("centre")
-    assert [s.prefix() for s in editor.spins] == ["y ", "z "]
+    assert [lab.text() for lab in editor.labels] == ["y", "z"]
 
 
 def test_the_results_of_the_calculators_have_units():

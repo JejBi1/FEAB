@@ -314,16 +314,25 @@ It also imprints curves on faces and makes the seam of a crack.
 
 ### Method
 - The geometry goes into the OpenCASCADE kernel of Gmsh [1]. Several volumes are fragmented together, so touching parts share their nodes.
-- The 3D algorithm is HXT [2]. When it fails, Delaunay follows.
+- A nut on a bolt of the same diameter: OpenCASCADE can give one of them a second, false solid with a face of zero area. FEAB leaves it
+  out when the other pieces make up the whole volume of the part (relative difference at most 1e-6).
+- The 3D algorithm is HXT [2]. When it fails, Delaunay follows. When the surface mesh crosses itself, the named faces get elements of
+  half the size, down to 1/32 of `size`, also below `min_size`. The other faces keep `min_size`.
+- Solids that overlap: the common volume becomes a part. When the join leaves a face without an area, the error names the face and the part.
 - The mid-side nodes lie on the curved geometry.
 
 ### Why this option
 - Gmsh is open (GPL), has a Python interface and its own OpenCASCADE.
-- HXT is fast. FEAB runs it in one thread, so the same input gives the same mesh.
+- HXT is fast. FEAB runs it in one thread, so the same input gives the same mesh. Only the edges are divided on up to 8 cores: each edge
+  is divided alone, so the mesh does not depend on the number of cores (`tests/test_loading.py`).
 - Netgen (LGPL) is an alternative; FEAB does not use it.
 
 ### Internal procedure
 Gmsh runs in a child process, never in the session. The mesh key is a SHA-256 digest of the geometry, the settings and the STEP file.
+
+The face numbers of an assembly depend on how its solids are joined (`numbering` of the geometry, set by FEAB). 1 is the way of the
+older projects: the time grows with the square of the number of faces. 2 is the way of a new geometry: 7,500 faces are joined in
+seconds. The faces and the parts are the same, only the numbers differ, so a project whose selections hold face numbers keeps 1.
 
 | Setting of a mesh | Default | Meaning |
 |---|---|---|
@@ -355,7 +364,8 @@ follow.
 - Faces without a match are removed and reported. A selection that lost every face selects nothing.
 - Curve and point numbers do not follow.
 - A file changed in place: the setup check reports `geometry_changed` until `replace_geometry` runs with the same file. The comparison
-  needs the preview of the former content in the work folder. Without it the answer says that the numbers cannot be verified.
+  needs the preview of the former content in the work folder or in the [store of the window](../../guide/en/09_window.md#opening-again).
+  Without it the answer says that the numbers cannot be verified.
 
 ### Checks
 - Another element type than the one asked for, no solid, or a surface triangle without a tetrahedron: error.

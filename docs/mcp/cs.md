@@ -64,7 +64,7 @@ Každý nástroj popisuje své parametry. Tabulka ukazuje, co existuje.
 | Geometrie a díly | `set_geometry`, `replace_geometry`, `geometry_preview`, `set_part_state`, `add_coordinate_system`, `remove_coordinate_system` |
 | Výběry | `add_selection`, `remove_selection` |
 | Materiály | `list_materials`, `compare_materials`, `add_library_material`, `add_material`, `assign_material`, `remove_material` |
-| Síť | `set_mesh`, `add_mesh`, `list_meshes`, `remove_mesh`, `set_analysis_mesh`, `mesh`, `mesh_quality`, `refine_hot_spots`, `adapt_mesh`, `convergence` |
+| Síť | `set_mesh`, `add_mesh`, `list_meshes`, `remove_mesh`, `set_analysis_mesh`, `mesh`, `mesh_presets`, `mesh_quality`, `refine_hot_spots`, `adapt_mesh`, `convergence` |
 | Skořepiny a rámy | `set_shell_thickness`, `set_shell_layup`, `set_frame` |
 | Analýzy | `analysis_types`, `add_analysis`, `duplicate_analysis`, `remove_analysis`, `set_settings`, `link_analysis`, `check_setup`, `solve`, `cancel`, `set_memory_budget` |
 | Podpory, zatížení, spoje | `feature_kinds`, `add_support`, `add_load`, `add_connection`, `add_probe`, `update_feature`, `remove_feature`, `rename` |
@@ -95,6 +95,9 @@ Každý nástroj popisuje své parametry. Tabulka ukazuje, co existuje.
 - **Síť:** nastavení `spheres` a `face_sizes` zjemní jedno místo, `cracks` udělá šev se čtvrtinovými uzly.
   `element` = `hex20` dá strukturovanou síť jen pro `static`, `modal`, `nonlinear_static` a `nonlinear_dynamic`; každý objem
   musí být blok se 6 nebo 5 stěnami.
+- **Nastavení sítě podle kvality:** `feab_mesh_presets` vrátí pro kvality `coarse`, `medium`, `fine` a `very_fine` hodnoty `size`,
+  `min_size` a `curvature_elements` podle stěn a oblých tvarů modelu a zhruba počet prvků. Nic nemění; hodnoty předejte
+  příkazu `feab_set_mesh`.
 - **Kvalita sítě:** `feab_mesh_quality` spočítá prvky pod mezemi (poměr Jacobiánů, poměr poloměrů, úhly mezi stěnami) po
   dílech a vypíše nejhorší. `feab_check_setup` hlásí převrácené a ploché prvky jako chybu, zdeformované jako varování.
 - **Nelineární statika:** zpevnění je z `Re` s `plastic_Et`, nebo z `plastic_curve`; kroky z nastavení `sequence`
@@ -182,6 +185,9 @@ Nástroje zapisují soubory jen do těchto složek:
 
 Složky 1 a 3 neplatí, když jsou příliš široké: kořen disku, domovská složka nebo složka nad ní, složka systému nebo programu
 (jeho Python, nainstalovaný FEAB). Server to pak oznámí na stderr.
+
+Server si také sám ukládá obrazy modelů a sítě do složky mezipaměti uživatele, stejně jako okno:
+[Opakované otevření](../guide/cs/09_window.md#opakované-otevření). Klient tam neurčuje složku ani názvy.
 
 Cestu mimo tyto složky server odmítne chybou, která je vyjmenuje. Platí to i pro výchozí názvy (`<projekt>.feabres`,
 `<projekt>.feabpack.zip`, automatické uložení po dlouhé úloze). Jen `feab_save` bez cesty zapíše otevřený soubor projektu

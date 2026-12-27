@@ -53,19 +53,19 @@ class CalculatorDialog(QDialog):
     """The calculators (see the module text). `kind` = the calculator shown first."""
 
     def __init__(self, session, kinds: dict, kind: str = "", parent: QWidget | None = None, theme_name: str = "dark",
-                 icon_px: int = 0) -> None:
+                 sizes: theme.Sizes | None = None) -> None:
         super().__init__(parent)
         self.session, self.kinds, self._theme_name = session, kinds, theme_name
         self.setWindowTitle(i18n.tr("Analytic Calculator"))
         self.resize(1180, 760)
         self.ribbon = Ribbon(self)
-        if icon_px:
-            self.ribbon.icon_px = icon_px
+        if sizes is not None:
+            self.ribbon.sizes = sizes
         self.ribbon.set_groups([(cap, [Item(k, label, icon, lambda k=k: self.select(k), str(kinds[k].get("title") or k), True)
                                        for k, label, icon in items]) for cap, items in ribbon_groups(kinds)],
                                theme.palette(theme_name)["ribbon_icon"])
         ribbon_area = self.ribbon.scroll_area()
-        ribbon_area.setFixedHeight(self.ribbon.icon_px + 62)
+        ribbon_area.setFixedHeight(theme.ribbon_height(self.ribbon.sizes))
 
         left = QWidget(self)
         lv = QVBoxLayout(left)
@@ -127,7 +127,7 @@ class CalculatorDialog(QDialog):
         sc = i18n.schema(self.kinds[kind])
         self.lbl_title.setText(str(sc.get("title") or kind))
         self.lbl_about.setText(symbol_html(str(sc.get("description") or "")))        # S_D -> S with the subscript D
-        self.form = SchemaForm(sc)
+        self.form = SchemaForm(sc, layout=f"calc.{kind}")
         self.form.changed.connect(self._form_changed)
         self.scroll.setWidget(self.form)
         self.btn_example.setEnabled("x-example" in self.kinds[kind])
@@ -160,8 +160,7 @@ class CalculatorDialog(QDialog):
             return False
         self.form.reset()
         self.form.set_values(dict(ex))
-        for box in self.form.boxes.values():                      # open the sections the example fills
-            box.set_expanded(True)
+        self.form.open_sections(ex)
         return True
 
     def calculate(self) -> dict | None:
@@ -170,7 +169,7 @@ class CalculatorDialog(QDialog):
         try:
             out = self.session.run("calculate", kind=self.kind, **self.form.values())
         except (CommandError, SchemaError, ValueError) as e:
-            self.result.clear(str(e))
+            self.result.clear(i18n.problem(e))
             return None
         self.result.set_output(out)
         self._redraw_timer.stop()

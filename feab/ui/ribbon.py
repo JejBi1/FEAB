@@ -19,6 +19,7 @@ from feab.ui.richtext import literal
 
 SEP_WIDTH = 3                   # px of a group separator
 LABEL_PAD = 26                  # px around the label of a button (padding, border, the style's margins)
+ICON_GAP = 6                    # px between an icon and the label beside it
 
 
 @dc.dataclass(frozen=True)
@@ -52,7 +53,7 @@ class Ribbon(QWidget):
         super().__init__(parent)
         self.setObjectName("ribbon")
         self.buttons: dict[str, QToolButton] = {}
-        self.icon_px = theme.ICON_SIZES["medium"]                 # View > Icon size; applies at the next set_groups
+        self.sizes = theme.SIZES["medium"]                        # View > Icon size; applies at the next set_groups
         self._tips: dict[str, str] = {}
         self._lay = QHBoxLayout(self)
         self._lay.setContentsMargins(6, 2, 6, 2)
@@ -72,8 +73,10 @@ class Ribbon(QWidget):
         while self._lay.count():
             it = self._lay.takeAt(0)
             if it.widget() is not None:
+                it.widget().hide()                                # it is freed later, the new buttons stand there now
                 it.widget().deleteLater()
         self.buttons, self._tips, self._boxes = {}, {}, []
+        px, beside = self.sizes.icon, self.sizes.beside
         for gi, (caption, items) in enumerate(groups):
             if gi:
                 sep = QFrame()
@@ -94,14 +97,16 @@ class Ribbon(QWidget):
                 b.setObjectName("ribbonBtn")
                 b.setText(tr(item.label))
                 b.setProperty("icon_name", item.icon)
-                b.setIcon(theme.svg_icon(item.icon, color=icon_color, size=self.icon_px))
-                b.setIconSize(QSize(self.icon_px, self.icon_px))
-                b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+                b.setIcon(theme.svg_icon(item.icon, color=icon_color, size=px))
+                b.setIconSize(QSize(px, px))
+                b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon if beside
+                                     else Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
                 b.setAutoRaise(True)
                 b.setCheckable(item.checkable)
                 row.addWidget(b)
                 b.ensurePolished()
-                b.setMinimumWidth(max(54, b.fontMetrics().horizontalAdvance(b.text()) + LABEL_PAD))   # never an elided label
+                label = b.fontMetrics().horizontalAdvance(b.text()) + (px + ICON_GAP if beside else 0)
+                b.setMinimumWidth(max(self.sizes.ribbon_width, label + LABEL_PAD))                    # never an elided label
                 b.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)                # a narrow window scrolls
                 self._tips[item.key] = tr(item.tip or item.label)
                 b.setToolTip(self._tips[item.key])
@@ -111,6 +116,7 @@ class Ribbon(QWidget):
             cap = QLabel(tr(caption).upper())
             cap.setObjectName("ribbonCaption")
             cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            cap.setVisible(not beside)
             v.addWidget(cap)
         self._lay.addStretch(1)
         # the scroll area keeps this width (the new buttons are not shown yet, so the layout cannot tell): a narrow window

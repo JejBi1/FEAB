@@ -1,6 +1,7 @@
-"""SolidWorks-inspired Light (default) and Graphite Dark QSS themes plus crisp monochrome SVG icons."""
+"""The two styles of the window, "light" (default) and "dark" (QSS), and the monochrome SVG icons."""
 from __future__ import annotations
 
+import dataclasses as dc
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QSize, Qt
@@ -117,7 +118,6 @@ _ICONS: dict[str, str] = {
                '<circle cx="12" cy="19.2" r="1.6"/><circle cx="4.8" cy="12" r="1.6"/><circle cx="19.2" cy="12" r="1.6"/>',
 }
 ICON_NAMES = frozenset(_ICONS)
-ICON_SIZES = {"small": 16, "medium": 22, "large": 32}     # px of the ribbon icons (View > Icon size); bars: `bar_icon_px`
 
 
 def bar_icon_px(ribbon_px: int) -> int:
@@ -125,8 +125,46 @@ def bar_icon_px(ribbon_px: int) -> int:
     return max(14, round(0.8 * ribbon_px))
 
 
+@dc.dataclass(frozen=True)
+class Sizes:
+    """px of the icons and buttons of the window (View > Icon size)."""
+    icon: int = 22                        # icons of the ribbon
+    bar_icon: int = 18                    # icons of all other buttons
+    height: int = 26                      # buttons and fields; a higher icon or text needs more
+    side: int = 8                         # left and right of the text of a button
+    ribbon_width: int = 54                # least width of a ribbon button; a longer label needs more
+    beside: bool = False                  # the low ribbon: labels beside the icons, no group captions
+
+
+SIZES = {"small": Sizes(16, bar_icon_px(16), 22, 5, 40), "medium": Sizes(), "large": Sizes(32, bar_icon_px(32), 34, 8, 54)}
+SIZE_LIMITS = {"icon": (12, 48), "bar_icon": (10, 40), "height": (18, 48), "side": (2, 24), "ribbon_width": (24, 160)}
+
+
+def read_sizes(values: object) -> Sizes:
+    """Sizes from the saved settings: a missing or wrong value takes its default, a number out of the limits the limit."""
+    values = values if isinstance(values, dict) else {}
+    out = {}
+    for key, (lo, hi) in SIZE_LIMITS.items():
+        v = values.get(key)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v == v:
+            out[key] = int(min(max(v, lo), hi))
+    return Sizes(beside=values.get("beside") is True, **out)
+
+
+def ribbon_height(s: Sizes) -> int:
+    """px of the ribbon: the icon and what stands around it (label, group caption, scroll bar of a narrow window)."""
+    return max(s.icon, 16) + RIBBON_LOW if s.beside else s.icon + RIBBON_TEXT
+
+
+RIBBON_TEXT = 56                # px of the ribbon besides its icons (label, group caption, scroll bar)
+RIBBON_LOW = 22                 # px of the low ribbon besides its icons (padding, scroll bar)
+
+
 _PALETTES = {
     "light": {
+        "axis_x": "#c62828",             # the axes in the forms: red, green, blue as the axes in the corner of the view
+        "axis_y": "#2e7d32",
+        "axis_z": "#1565c0",
         "chrome": "#e6e8eb",
         "panel": "#f7f8fa",
         "head": "#eceef1",
@@ -140,6 +178,7 @@ _PALETTES = {
         "ribbon_icon": "#2f5f98",        # icons of the ribbon: a muted engineering blue, set off from the labels
         "sel_bg": "#2b6cb0",
         "sel_fg": "#ffffff",
+        "link": "#1d5fa8",               # a number in a table that a click shows in the model
         "accent": "#d97706",
         "btn_bg": "#ffffff",
         "btn_hover": "#eef2f7",
@@ -147,6 +186,9 @@ _PALETTES = {
         "icon": "#1f2937",
     },
     "dark": {
+        "axis_x": "#ff7070",
+        "axis_y": "#5fd068",
+        "axis_z": "#6ea8fe",
         "chrome": "#1b1d22",
         "panel": "#23262d",
         "head": "#2b2f38",
@@ -160,6 +202,7 @@ _PALETTES = {
         "ribbon_icon": "#8fb3e3",
         "sel_bg": "#2b6cb0",
         "sel_fg": "#ffffff",
+        "link": "#8fb8f5",
         "accent": "#f59e0b",
         "btn_bg": "#2f343e",
         "btn_hover": "#3a404c",
@@ -190,6 +233,7 @@ def qt_palette(name: str = "light") -> QPalette:
         (QPalette.ColorRole.ToolTipBase, "input"),
         (QPalette.ColorRole.ToolTipText, "text"),
         (QPalette.ColorRole.PlaceholderText, "muted"),
+        (QPalette.ColorRole.Link, "link"),
     ):
         pal.setColor(role, QColor(c[key]))
     pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor(c["muted"]))
@@ -244,8 +288,11 @@ def arrow_files(name: str = "light") -> dict[str, str]:
     return out
 
 
-def stylesheet(name: str = "light") -> str:
+def stylesheet(name: str = "light", sizes: Sizes = Sizes()) -> str:
     c = palette(name)
+    side = sizes.side
+    pad = min(max((sizes.height - 18) // 2, 0), 3)              # px over and under the text of a button (2 px = its border)
+    button_h, field_h = sizes.height - 2 - 2 * pad, sizes.height - 2 - 2 * min(pad, 2)
     arrows = arrow_files(name)
     return f"""
 QMainWindow, QDialog, QWidget {{
@@ -256,17 +303,32 @@ QLabel, QCheckBox, QRadioButton, QGroupBox {{
     background: transparent;
     color: {c["text"]};
 }}
-QCheckBox::indicator {{
+QLabel[axis="x"], QLabel[axis="y"], QLabel[axis="z"] {{
+    font-weight: 700;
+}}
+QLabel[axis="x"] {{
+    color: {c["axis_x"]};
+}}
+QLabel[axis="y"] {{
+    color: {c["axis_y"]};
+}}
+QLabel[axis="z"] {{
+    color: {c["axis_z"]};
+}}
+QLabel[axis]:disabled {{
+    color: {c["caption"]};
+}}
+QCheckBox::indicator, QGroupBox::indicator {{
     width: 14px;
     height: 14px;
     border: 1px solid {c["btn_border"]};
     border-radius: 2px;
     background: {c["input"]};
 }}
-QCheckBox::indicator:hover {{
+QCheckBox::indicator:hover, QGroupBox::indicator:hover {{
     border-color: {c["sel_bg"]};
 }}
-QCheckBox::indicator:checked {{
+QCheckBox::indicator:checked, QGroupBox::indicator:checked {{
     background: {c["sel_bg"]};
     border-color: {c["sel_bg"]};
 }}
@@ -312,7 +374,8 @@ QToolButton, QPushButton {{
     color: {c["text"]};
     border: 1px solid {c["btn_border"]};
     border-radius: 3px;
-    padding: 3px 8px;
+    padding: {pad}px {side}px;
+    min-height: {button_h}px;
 }}
 QToolButton:hover, QPushButton:hover {{
     background: {c["btn_hover"]};
@@ -322,6 +385,11 @@ QToolButton:checked, QPushButton:checked {{
     background: {c["sel_bg"]};
     color: {c["sel_fg"]};
     border-color: {c["sel_bg"]};
+}}
+QToolButton:disabled, QPushButton:disabled {{
+    background: {c["panel"]};
+    color: {c["caption"]};
+    border-color: {c["border_soft"]};
 }}
 QPushButton#primaryAction, QToolButton#primaryAction {{
     background: {c["sel_bg"]};
@@ -338,7 +406,7 @@ QPushButton#phaseTab {{
     border: none;
     border-bottom: 2px solid transparent;
     border-radius: 0px;
-    padding: 5px 10px;
+    padding: {pad + 2}px {side + 2}px;
     color: {c["muted"]};
 }}
 QPushButton#phaseTab:hover {{
@@ -428,8 +496,17 @@ QLabel#startCardTags {{
 QFrame#ribbonSep {{
     color: {c["border_soft"]};
 }}
+QMainWindow::separator {{
+    background: {c["border_soft"]};
+    width: 5px;
+    height: 5px;
+}}
+QMainWindow::separator:hover {{
+    background: {c["sel_bg"]};
+}}
 QDockWidget {{
     color: {c["text"]};
+    border: 1px solid {c["border"]};
 }}
 QTreeWidget, QTableWidget, QPlainTextEdit, QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QAbstractItemView {{
     background: {c["input"]};
@@ -440,11 +517,16 @@ QTreeWidget, QTableWidget, QPlainTextEdit, QLineEdit, QComboBox, QSpinBox, QDoub
 }}
 QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{
     border-radius: 4px;
-    padding: 2px 4px;
-    min-height: 20px;
+    padding: {min(pad, 2)}px 4px;
+    min-height: {field_h}px;
 }}
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {{
     border-color: {c["sel_bg"]};
+}}
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled, QAbstractItemView:disabled {{
+    background: {c["panel"]};
+    color: {c["caption"]};
+    border-color: {c["border_soft"]};
 }}
 QSpinBox, QDoubleSpinBox {{
     padding-right: 22px;
@@ -525,7 +607,7 @@ QTabBar::tab {{
     color: {c["muted"]};
     border: 1px solid {c["border"]};
     border-bottom: none;
-    padding: 4px 10px;
+    padding: {pad + 1}px {side + 2}px;
     margin-right: 2px;
 }}
 QTabBar::tab:selected {{

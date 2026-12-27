@@ -25,7 +25,7 @@ from feab.app.session import CommandError, Session
 from feab.model import SchemaError, dump
 from feab.ui import i18n
 from feab.ui.dialogs import QMessageBox, modal          # plain text: names and errors come from project files
-from feab.ui.forms import SciSpin
+from feab.ui.field_editors import SciSpin
 from feab.ui.numbers import fmt, number, numbers
 from feab.ui.result_names import NamedCombo, NameDelegate
 
@@ -138,6 +138,8 @@ class ArcDialog(QDialog):
     def rise(self) -> float:
         a, b = self.nodes[self.cmb_start.currentText()], self.nodes[self.cmb_end.currentText()]
         c = math.dist(a, b)
+        if c == 0:
+            raise ValueError("start and end are the same point")
         by, v = self.cmb_by.currentData(), self.spn.value()
         if by == "half":
             return c / 2
@@ -162,7 +164,7 @@ class ArcDialog(QDialog):
             self.lbl.setText(i18n.tr("radius R = {R}, angle {a}, middle point {p}", R=f"{R:.4g} mm", a=f"{ang:.4g}°",
                                      p=", ".join(f"{v:g}" for v in t)))
         except (ValueError, KeyError) as e:
-            self.lbl.setText(str(e))
+            self.lbl.setText(i18n.problem(e))
 
     def _ok(self) -> None:
         try:
@@ -170,7 +172,7 @@ class ArcDialog(QDialog):
                 raise ValueError(i18n.tr("start and end are the same node"))
             self.through()
         except (ValueError, KeyError) as e:
-            self.lbl.setText(str(e))
+            self.lbl.setText(i18n.problem(e))
             return
         self.accept()
 

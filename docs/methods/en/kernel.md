@@ -11,8 +11,9 @@ interface to the solver. It has no equation solver and no eigensolver of its own
 | Heat | [heat_conduction](#heat_conduction), [convection_film](#convection_film), [contact_conductance](#contact_conductance), [radiation_film](#radiation_film), [cavity_radiation](#cavity_radiation), [solar_load](#solar_load) |
 | Trust in the result | [memory_plan_precision](#memory_plan_precision), [equilibrium_checks](#equilibrium_checks), [mesh_convergence](#mesh_convergence), [mesh_quality](#mesh_quality) |
 
-- Numba compiles the kernel functions to machine code on their first use and stores them in a cache on the disk. So the first
-  run after an installation or an update takes longer.
+- Numba compiles the kernel functions to machine code on their first use and stores them in a cache on the disk. After an installation
+  or an update the window compiles them beside your work, in about a minute. Only an analysis started sooner, or without the
+  window, waits for it.
 - Many functions run on several threads. One thread forms each row of the matrix, always in the order of the elements. So the
   result does not depend on the number of threads, bit for bit.
 
@@ -1355,6 +1356,10 @@ What `check_setup` reports, each with the count, the worst element, its place an
 | `mesh_distorted` | Jacobian ratio < 0.1 | warning |
 | `mesh_poor_shape` | poor shape in 1 % of the elements or more | warning, below 1 % a note |
 
+- The mesher already repairs the elements with a Jacobian ratio < 0.1 (`feab.mesh.quality.straighten`): it moves their mid-side
+  nodes to the middle of the straight edges. The mid-side nodes on a small rounding lie on the CAD surface, and with elements
+  larger than the rounding the edge reaches through the element. The other elements stay curved. The summary of the mesh gives
+  the number of straightened elements.
 - A flat element typically comes from an edge of one body that lies in a face of a touching body.
 - Ways to fix: a finer mesh or a local refinement, `curvature_elements`, `high_order_optimize` or `second_order_linear`, removing
   small features from the geometry.

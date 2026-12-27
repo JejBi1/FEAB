@@ -147,7 +147,8 @@ Vyřešenou aktuální analýzu s uzlovými výsledky.
 5. **Spustit**.
 
 #### Výsledek
-Tabulka: pořadí, souřadnice x, y, z [mm], hodnota, podíl z extrému a díl.
+Tabulka: pořadí, číslo uzlu, souřadnice x, y, z [mm], hodnota, podíl z extrému a díl. Kliknutí na řádek ukáže uzel
+a prvky kolem něj v modelu, dvojklik je přiblíží.
 
 #### Pozor
 Maxima napětí u podpor, ostrých rohů a bodových sil jsou **singularity**: se zjemněním sítě rostou nade všechny meze.
@@ -253,7 +254,8 @@ Vyřešenou statickou analýzu.
 
 #### Výsledek
 - **eta** = globální relativní chyba v energetické normě (do 5 % dobré, nad 10 % zjemnit),
-- seznam prvků s největším indikátorem **eta_e** (1 = průměrný podíl chyby; zjemněte, kde eta_e >> 1), těžiště a díl.
+- v záložce **Místa v modelu** seznam prvků s největším indikátorem **eta_e** (1 = průměrný podíl chyby; zjemněte, kde
+  eta_e >> 1), těžiště a díl. Kliknutí na řádek ukáže prvek v modelu, dvojklik ho přiblíží.
 
 #### Pozor
 Lokální špička v singularitě (vnitřní ostrý roh, bodová síla, okraj podpory) zjemněním nezmizí. Pro automatické zjemnění

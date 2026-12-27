@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHB
                                QSlider, QSpinBox, QVBoxLayout, QWidget)
 
 from feab.ui.colormaps import COLORMAPS, DEFAULT as DEFAULT_COLORMAP, DEFAULT_BANDS
-from feab.ui.forms import SciSpin
+from feab.ui.field_editors import SciSpin
 from feab.ui.i18n import tr
 from feab.ui.result_names import NamedCombo, case_text, quantity_text
 from feab.ui.richtext import symbol_tip
@@ -25,6 +25,7 @@ PLACES = (("right", "Right"), ("left", "Left"), ("hidden", "Hidden"))
 GLOBAL = ""                          # data of the global coordinate system in the csys box
 CLIPS = ((0.0, "No cut"), (99.9, "Cut 0.1 % peaks"), (99.5, "Cut 0.5 % peaks"), (99.0, "Cut 1 % peaks"),
          (98.0, "Cut 2 % peaks"), (95.0, "Cut 5 % peaks"))
+FIELD_W = 88                         # px: the least width of a number or a list
 STEPS = 1000                         # positions of a range slider over the data range
 
 
@@ -116,13 +117,15 @@ class ResultDisplay(QWidget):
                 h.addWidget(x)
             return w
 
+        for x in (self.spn_scale, self.spn_lo, self.spn_hi, self.spn_flo, self.spn_fhi, self.spn_bands, self.cmb_cmap, self.cmb_clip):
+            x.setMinimumWidth(FIELD_W)                           # they ask for the longest text: a narrow panel would cut the rows off
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
         lay.addWidget(group("Result", [("Field", self.cmb_field), ("Case", self.cmb_case), ("Axes", self.cmb_csys)]))
         lay.addWidget(group("Deformation", [pair(self.spn_scale, self.chk_undef)]))
-        lay.addWidget(group("Colour scale", [pair(self.chk_auto, self.chk_sym, self.chk_surface), ("Peaks", self.cmb_clip),
+        lay.addWidget(group("Colour scale", [pair(self.chk_auto, self.chk_surface), ("Peaks", self.cmb_clip),
                                              pair(self.spn_lo, self.spn_hi), ("Max", self.sld_hi), ("Min", self.sld_lo),
-                                             pair(self.spn_bands, self.cmb_cmap), pair(self.chk_reverse, self.chk_outside),
+                                             pair(self.spn_bands, self.cmb_cmap), pair(self.chk_reverse, self.chk_sym, self.chk_outside),
                                              ("Legend", pair(self.cmb_place, self.chk_minmax))]))
         lay.addWidget(group("Value filter", [self.chk_filter, pair(self.spn_flo, self.spn_fhi)]))
         lay.addWidget(self.btn_reset)

@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
 
 from feab.analytic import profiles, shapes
 from feab.analytic.section import SectionError
-from feab.ui import i18n
+from feab.ui import i18n, numbers
 from feab.ui.richtext import symbol_html
 
 # the types in the order of the buttons: (shape of `shapes.SHAPES`, title, sketch path in a 24 x 24 box, fill rule)
@@ -238,7 +238,7 @@ class SectionEditor(QWidget):
             self.lbl_props.setText(symbol_html(f"A = {p.A:.5g} mm², I_y = {p.Iy:.5g} mm⁴, I_z = {p.Iz:.5g} mm⁴, I_t = {p.J:.5g} mm⁴"))
         except (ValueError, SectionError, TypeError, KeyError) as e:
             self.lbl_props.setTextFormat(Qt.TextFormat.PlainText)    # an error quotes the values of the section
-            self.lbl_props.setText(str(e) if self._type else i18n.tr("Choose the type of the section"))
+            self.lbl_props.setText(i18n.problem(e) if self._type else i18n.tr("Choose the type of the section"))
 
     # ---------------------------------------------------------------- value
     def get(self) -> dict:
@@ -286,7 +286,7 @@ class SectionEditor(QWidget):
             self._busy = True
             for k, v in dims.items():
                 if k in self.dim_edits:
-                    self.dim_edits[k].setText(f"{v:g}" if isinstance(v, (int, float)) else str(v))
+                    self.dim_edits[k].setText(numbers.fmt(v))
                 else:
                     self._extra[k] = v
             self._busy = False
@@ -323,7 +323,7 @@ class SectionDialog(QDialog):
         try:
             self.editor.get()
         except ValueError as e:
-            self.lbl_err.setText(str(e))
+            self.lbl_err.setText(i18n.problem(e))
             return
         self.accept()
 

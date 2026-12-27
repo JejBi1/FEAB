@@ -218,6 +218,15 @@ TOOLS = (
 )
 CATALOGS = {"cs": json.loads((Path(__file__).parent / "window_cs.json").read_text(encoding="utf-8"))}
 
+# the fields that wait under "Advanced settings" (`feab.ui.form_layout`)
+ADVANCED = {
+    "tool.crack_assessment": (
+        ("Details of the crack", ("cracks", "d", "bending_restrained", "weld_toe", "weld_L")),
+        ("Growth of the crack", ("case_min", "range_factor", "C", "m", "dK_th", "cycles_per_block", "design_blocks"))),
+    "tool.stress_intensity": ("points", "radius", "contours"),
+}
+
+
 COLUMNS = {                                    # of the results of the tools: (English, Czech)
     "column.J": ("J integral [N/mm]", "J integrál [N/mm]"),
     "column.J_spread": ("Spread of J between the contours", "Rozptyl J mezi konturami"),

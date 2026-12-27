@@ -21,7 +21,8 @@ flowchart TB
 ```
 
 Every analysis starts from the same discrete model. The cache keeps meshes and results under a hash of their input, so a change
-marks only the affected analyses as out of date. Frame analyses need no mesh and go from the project straight to their solver.
+marks only the affected analyses as out of date. The window and the MCP server also keep the meshes and the pictures of the geometry
+between the runs, on the disk under the same hash (`feab/mesh/store.py`); without this store everything is made again. Frame analyses need no mesh and go from the project straight to their solver.
 
 ## Layers
 
@@ -56,6 +57,23 @@ flowchart TB
 | `feab_plugins/` | Built-in load, support, mass, contact, bolt, weld, probe, and submodel feature plugins. |
 | `modules/` | Optional plugin packages (`feab-nastran`, `feab-ansys`, `feab-space`, `feab-fracture`, `feab-fatigue`, `feab-machine`). |
 
+### The Largest Parts
+
+| Module | What it does |
+|---|---|
+| `feab/app/session.py` | The project, the commands of the core, the cache of meshes and results, the solve. |
+| `feab/app/paths.py` | Where a command may write; the folders that are too wide for the MCP server. |
+| `feab/mesh/worker.py` | The meshing process: import, joining of the parts, sizes, retries, output. It runs outside the session. |
+| `feab/mesh/preview.py`, `sizing.py`, `attach.py` | The picture before the first mesh, the element size from the shape of the model, axes from picked faces. |
+| `feab/mesh/store.py`, `fill.py` | Pictures and meshes kept between the runs of the program; triangles of a flat face with many holes. |
+| `feab/kernel/precompile.py` | The list of the compiled functions; after an installation the window compiles them in processes of low priority. |
+| `feab/ui/warmup.py` | The start: what runs in a thread beside the imports, what must be ready when the window shows, what comes after it. |
+| `feab/ui/window.py` | Puts the window together: menus, panels, jobs, what is drawn. |
+| `feab/ui/history.py`, `picks.py`, `model_preview.py` | The state of the window without Qt: Undo, the picked items, the preview that belongs to the project. |
+| `feab/ui/panels.py` | The docks and their sizes for the next start. |
+| `feab/ui/forms.py` | A form from a schema. The editors of one value are in `field_editors.py`, the tables in `form_table.py`, the order of the fields in `form_layout.py`. |
+| `feab/ui/i18n.py`, `data/*.json` | Czech texts: labels, help, warnings (`cs.json`), errors (`cs_errors.json`). |
+
 ## Architecture Rules
 
 Automated tests (`tests/test_layers.py`, `tests/test_architecture.py`) enforce these rules:
@@ -67,6 +85,7 @@ Automated tests (`tests/test_layers.py`, `tests/test_architecture.py`) enforce t
 - **Optional modules:** a package in `modules/` describes itself by one `MODULE` object (`feab/modules.py`). The core names no module, a module imports only the names listed in `tests/test_module_interface.py` and never another module.
 - **Single source of result summaries:** UI panels, MCP tools, and reports read extremes, reactions, safety factors, and modes from `result_overview`.
 - **No duplicate commands or dead code:** Duplicate `@command` names fail on import, and `vulture` checks for unused code.
+- **Texts in Czech:** `tests/test_ui_i18n.py` reads the form texts, the messages of the setup check and the warnings from the code; a new one without a Czech text fails, and so does a translation of an error that the code no longer raises.
 
 ## Plugin Example
 

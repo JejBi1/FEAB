@@ -19,6 +19,7 @@ import numpy as np
 import pytest
 from numpy.lib import format as npf
 
+import feab.app.paths as paths_mod
 import feab.app.session as session_mod
 import feab.app.verification as verification
 import feab.mesh as mesh_mod
@@ -29,7 +30,7 @@ import feab.post as post
 from feab.app import CommandError, Session
 from feab.app import results_file as rf
 from feab.app.results_api import csv_cell, csv_text
-from feab.app.session import confined, inside, plain_path, too_wide
+from feab.app.paths import confined, inside, plain_path, too_wide
 from feab.backends.calculix.deck import text
 from feab.cli import main
 from feab.mesh import GMSH_ARGV, MeshError, NpzArrays, _step_digest, child_env, child_failed, generate, resolved_geometry
@@ -856,16 +857,16 @@ def test_the_lists_of_a_saved_result_must_fit_its_arrays(tmp_path, monkeypatch):
 
 def test_windows_drives_in_wsl_mounted_disks_and_a_network_home_are_wide(tmp_path, monkeypatch):
     drive = "Q:\\" if os.name == "nt" else "/mnt/q"         # a Windows drive (in WSL: its drvfs mount)
-    monkeypatch.setattr(session_mod, "_windows_drives", lambda: [drive])
+    monkeypatch.setattr(paths_mod, "_windows_drives", lambda: [drive])
     d = Path(drive)
     assert too_wide(d) and too_wide(d / "Users") and too_wide(d / "Users" / "somebody")
     assert too_wide(d / "Windows" / "System32") and too_wide(d / "Program Files" / "x") and too_wide(d / "ProgramData")
     assert not too_wide(d / "Users" / "somebody" / "projects") and not too_wide(d / "work")
     mount = tmp_path / "mnt" / "q"                          # a drive mounted in a folder (WSL): not the root of its path
     mount.mkdir(parents=True)
-    monkeypatch.setattr(session_mod, "_windows_drives", lambda: [str(mount)])
+    monkeypatch.setattr(paths_mod, "_windows_drives", lambda: [str(mount)])
     assert too_wide(mount) == "the root of a drive" and not too_wide(mount / "work")
-    monkeypatch.setattr(session_mod, "_windows_drives", lambda: [])
+    monkeypatch.setattr(paths_mod, "_windows_drives", lambda: [])
     assert too_wide(Path(Path.home().anchor)) == "the root of a drive"   # in no list, not only as a folder above the home
     if os.name != "nt":
         assert too_wide(Path("/mnt")) and too_wide(Path("/media/somebody")) and too_wide(Path("/run/media/somebody"))
@@ -875,12 +876,12 @@ def test_windows_drives_in_wsl_mounted_disks_and_a_network_home_are_wide(tmp_pat
     home = tmp_path / "net" / "home"                       # a network home folder (HOMESHARE)
     home.mkdir(parents=True)
     monkeypatch.setenv("HOMESHARE", str(home))
-    session_mod._network_home.cache_clear()
+    paths_mod._network_home.cache_clear()
     try:
         assert too_wide(home) and too_wide(home.parent) and not too_wide(home / "projects")
     finally:
         monkeypatch.undo()
-        session_mod._network_home.cache_clear()
+        paths_mod._network_home.cache_clear()
 
 
 @pytest.mark.skipif(not Path("/mnt/c/Users").is_dir() or os.name == "nt", reason="WSL with the Windows drive C:")
@@ -940,13 +941,13 @@ def test_a_wide_folder_in_its_verbatim_form_is_wide(tmp_path):
 def test_the_network_home_is_compared_without_asking_its_server(tmp_path, monkeypatch):
     net = tmp_path / "server" / "home"
     net.mkdir(parents=True)
-    monkeypatch.setattr(session_mod, "_network_home", lambda: net)
+    monkeypatch.setattr(paths_mod, "_network_home", lambda: net)
     touched = []
     real = os.stat
-    monkeypatch.setattr(session_mod.os, "stat", lambda p, *a, **k: touched.append(Path(p)) or real(p, *a, **k))
-    assert session_mod.too_wide(net) and session_mod.too_wide(net.parent)
+    monkeypatch.setattr(paths_mod.os, "stat", lambda p, *a, **k: touched.append(Path(p)) or real(p, *a, **k))
+    assert paths_mod.too_wide(net) and paths_mod.too_wide(net.parent)
     touched.clear()                                         # the check of any other folder (each confined write)
-    assert not session_mod.too_wide(tmp_path / "x") and not [p for p in touched if p in (net, net.parent)]
+    assert not paths_mod.too_wide(tmp_path / "x") and not [p for p in touched if p in (net, net.parent)]
 
 
 def test_a_path_with_nul_is_a_command_error(session, tmp_path):

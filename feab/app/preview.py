@@ -8,17 +8,19 @@ import numpy as np
 from feab.app.session import CommandError, Session, command, command_errors
 from feab.mesh import MeshError
 from feab.mesh.preview import Preview, changed_in_place, faces_key, make_preview, match_faces, preview_by_key
-from feab.model import Geometry, SchemaError, dump, load
+from feab.mesh.sizing import measures, suggested
+from feab.model import DEFAULT_MESH, Geometry, Project, SchemaError, dump, load
 
 
-def preview_of(self: Session) -> Preview:
-    """The Preview object of the geometry of the session (arrays; made or read from the cache). Not a command."""
+def preview_of(self: Session, geometry: Geometry | None = None) -> Preview:
+    """The Preview object of the geometry of the session, or of the own geometry of a mesh (arrays; made or read from the
+    cache). Not a command."""
     with command_errors("geometry_preview", (SchemaError, MeshError, OSError)):
-        g = self.project.geometry
+        g = geometry or self.project.geometry
         g.validate()
         if g.kind == "step" and not (self.base / g.path).is_file():
             raise MeshError(f"STEP file not found: {(self.base / g.path).resolve()}")
-        return make_preview(dump(self.project.geometry), self.base, self.workdir)
+        return make_preview(dump(g), self.base, self.workdir, store=self.store)
 
 
 @command
@@ -34,9 +36,47 @@ def cached_preview_of(self: Session) -> Preview | None:
     """The preview of the geometry when it is in the cache, else None (no child process: a window asks this every redraw)."""
     from feab.mesh.preview import cached_preview
     try:
-        return cached_preview(dump(self.project.geometry), self.base, self.workdir)
+        return cached_preview(dump(self.project.geometry), self.base, self.workdir, self.store)
     except (SchemaError, OSError):
         return None
+
+
+_PRESETS: dict[tuple[str, frozenset], dict] = {}        # (preview, parts) -> their settings: a second for an assembly, asked again and again
+MOST_PRESETS = 8
+
+
+def names_part(name: str, wanted, pv: Preview) -> bool:
+    """Whether a list of part names means this part: by its name, or by the one that several parts got a number for (Bolt_2)."""
+    base, _, number = name.rpartition("_")
+    return name in wanted or (number.isdigit() and base in wanted and base in pv.part_names)
+
+
+def presets_of(project: Project, mesh: str, pv: Preview) -> dict[str, dict]:
+    """The settings of a named mesh for every quality, from the preview of its geometry (`feab.mesh.sizing.suggested`)."""
+    want, skip = project.mesh_settings(mesh).parts, set(project.ignored_parts)
+    parts = frozenset(n for n in pv.part_names if (not want or names_part(n, want, pv)) and not names_part(n, skip, pv))
+    out = pv.presets if parts == set(pv.part_names) else _PRESETS.get((pv.key, parts)) if pv.key else None
+    if out is None:
+        out = suggested(measures(pv, parts))
+        if pv.key:
+            _PRESETS[pv.key, parts] = out
+            while len(_PRESETS) > MOST_PRESETS:
+                _PRESETS.pop(next(iter(_PRESETS)))
+    return {quality: dict(values) for quality, values in out.items()}
+
+
+@command
+def mesh_presets(self: Session, mesh: str = DEFAULT_MESH) -> dict:
+    """Mesh settings that fit the model, for the qualities coarse, medium, fine and very_fine: `size`, `min_size` [mm] and
+    `curvature_elements` for set_mesh, and the rough number of `elements` (within about a factor 2; a model full of tiny shapes has
+    more). The size follows the mean wall of the parts (2 x volume / area) and the size of the model; it grows when the mesh would
+    have too many elements. Nothing is changed: pass the values of one quality to set_mesh."""
+    with command_errors("mesh_presets"):
+        ms = self.project.mesh_settings(mesh)
+    out = presets_of(self.project, mesh, preview_of(self, ms.geometry))
+    if not out:
+        raise CommandError("mesh_presets: the geometry has no volume and no surface to take a size from")
+    return out
 
 
 LOST_FACE = 0            # the face number of a selection that lost all its faces: no face has it (an empty list = all outer faces)
@@ -57,8 +97,10 @@ def replace_geometry(self: Session, kind: str = "step", path: str = "", boxes: l
             former = changed_in_place(key, before, self.base)
         except OSError:
             former = bool(key)                                # the old file is gone: its preview may still be in the cache
-        olds[key] = preview_by_key(key.partition(":")[2], self.workdir) if former else preview_of(self)
-    self.set_geometry(kind=kind, path=path, boxes=boxes)
+        olds[key] = preview_by_key(key.partition(":")[2], self.workdir, self.store) if former else preview_of(self)
+    self.set_geometry(kind=kind, path=path, boxes=boxes, **{k: before[k] for k in ("feature_angle", "display_quality", "min_feature")})
+    if before["kind"] == kind == "step":                      # another revision: its edges, points and parts in the same order
+        self.project.geometry.numbering = before["numbering"]
     try:
         new = preview_of(self)
     except CommandError:
@@ -104,8 +146,8 @@ def replace_geometry(self: Session, kind: str = "step", path: str = "", boxes: l
         notes.append("the selections were chosen on different versions of the geometry: each was mapped from its own version, "
                      f"the table is of the selection {next(o for o, k in owners.items() if k == main)!r}")
     if lost:
-        notes.append(f"{len(lost)} face(s) of the old geometry have no counterpart: they are removed from the selections; "
-                     "check the selections " + ", ".join(repr(n) for n in changed))
+        notes.append(f"{len(lost)} face(s) of the old geometry have no counterpart: they are removed from the selections"
+                     + ("; check the selections " + ", ".join(repr(n) for n in changed) if changed else ""))
     if emptied:
         notes.append("no face is left in the selections " + ", ".join(map(repr, emptied)) + ": choose their faces again")
     if curves := [s.name for s in self.project.selections if s.edges or s.points]:

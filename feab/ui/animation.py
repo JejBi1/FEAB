@@ -30,10 +30,11 @@ import numpy as np
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSlider, QToolButton, QWidget
 
-from feab.ui.forms import SciSpin
+from feab.app.results_api import step_of
+from feab.ui.field_editors import SciSpin
 from feab.ui.scene import auto_scale
 from feab.ui.i18n import tr
-from feab.ui.result_names import case_text
+from feab.ui.result_names import case_text, legend_text
 
 _UNSET = object()
 STEPS_PER_SECOND = 10.0         # a time result runs through its output times at this rate (speed 1)
@@ -141,9 +142,7 @@ class ResultAnimation(QObject):
         self.configured.emit()
 
     def step_index(self, step: int) -> int:
-        """The step index 0..n_steps-1 of `step` (-1 = the last one)."""
-        n = self.n_steps
-        return int(step) % n if -n <= int(step) < n else n - 1
+        return step_of(step, self.n_steps)
 
     def _displacement(self, j: int) -> np.ndarray:
         """Displacements of step j: the output time j of the case, or the state (case) j of a load path."""
@@ -253,16 +252,20 @@ class ResultAnimation(QObject):
             self._show_step(step)
             self._drawn = step
         elif v.animation == "pulse" and self.field in v.fields:
-            sc.set_coloring("Result", v.field(self.field, self.case) * ramp_factor(self.phase), self.field)
+            sc.set_coloring("Result", v.field(self.field, self.case) * ramp_factor(self.phase), self._title())
         self.viewer.render()
         self.frameShown.emit(self.phase, step)
+
+    def _title(self) -> str:
+        """The title of the legend, as `VtkScene.show_result` writes it."""
+        return legend_text(self.field, self.viewer.scene.language)
 
     def _show_step(self, j: int) -> None:
         v, sc = self.view, self.viewer.scene
         d = self._displacement(j) if v.disp is not None else None
         sc.update_geometry(sc.nodes, d, self._scale if d is not None else 0.0)
         if self.field in v.fields:
-            sc.set_coloring("Result", self._field_values(j), self.field)
+            sc.set_coloring("Result", self._field_values(j), self._title())
         sc.set_time_label(self.step_text(j) or None)
 
     def show_step(self, step: int) -> None:
@@ -297,7 +300,7 @@ class ResultAnimation(QObject):
         elif v.animation in ("mode", "static") and self._disp is not None:
             sc.update_geometry(sc.nodes, self._disp, self._scale)
         elif v.animation == "pulse" and self.field in v.fields:
-            sc.set_coloring("Result", v.field(self.field, self.case), self.field)
+            sc.set_coloring("Result", v.field(self.field, self.case), self._title())
         self.viewer.render()
 
     # ------------------------------------------------------------------------------------------------ recording
@@ -333,7 +336,7 @@ class AnimationBar(QWidget):
         self.btn = QPushButton("Play")
         self.btn.setCheckable(True)
         self.btn.setProperty("icon_name", "play")
-        self.btn.setFixedWidth(84)
+        self.btn.setMinimumWidth(84)
 
         def tool(icon: str, tip: str, slot=None, checkable: bool = False) -> QToolButton:
             b = QToolButton()

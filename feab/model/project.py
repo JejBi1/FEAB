@@ -245,6 +245,16 @@ class Geometry:
                                  help="mesh file: the boundary is split into faces where neighbouring triangles turn by more")
     boxes: list[tuple[float, float, float, float, float, float]] = field(
         default_factory=list, unit="mm", help="x, y, z, dx, dy, dz of each box; touching boxes are meshed conforming")
+    display_quality: str = field("medium", choices=("coarse", "medium", "fine", "very_fine"),
+                                 help="How smooth the model is drawn before meshing. It changes only the picture and the time of the import, not "
+                                      "the mesh and the results. After meshing the view shows the mesh. The small roundings of a "
+                                      "model with thousands of faces are drawn one step coarser.")
+    min_feature: float = field(0.0, unit="mm", min=0.0,
+                               help="CAD file: edges and faces smaller than this are removed when the file is read; they make the mesh "
+                                    "needlessly fine or break the meshing (0 = the shape stays as it is in the file)")
+    numbering: int = field(1, min=1, max=2, internal=True,
+                           help="How the faces of touching parts are numbered (`feab.mesh.worker.join`): 1 = as in the projects made "
+                                "before it existed, whose selections hold such numbers; 2 = they keep the numbers of the file")
 
     def validate(self) -> None:
         if self.kind in ("step", "mesh") and not self.path:
@@ -366,6 +376,9 @@ class MeshSettings:
                          "hexahedra and wedges of blocks with 5 or 6 faces; only analyses that run in CalculiX)")
     hex_full_integration: bool = field(False, help="hex20: full integration C3D20 (False = reduced integration C3D20R)")
 
+
+# the fields of a geometry that are written only when they are used, with the value that changes nothing
+OPTIONAL_GEOMETRY_KEYS = {"display_quality": "medium", "min_feature": 0.0, "numbering": 1}
 
 # keys written only when they are used (a project without them is saved as before)
 OPTIONAL_MESH_KEYS = ("algorithm_2d", "threads", "curvature_elements", "high_order_optimize", "second_order_linear",
@@ -618,7 +631,7 @@ class Project:
         p = Path(path)
         tmp = p.with_suffix(p.suffix + ".tmp")
         tmp.write_text(self.to_json(), encoding="utf-8")
-        tmp.replace(p)
+        modules.replace_file(tmp, p)
 
     @classmethod
     def open(cls, path: str | Path) -> "Project":
@@ -649,7 +662,12 @@ def compact(data: dict) -> dict:
                 for k in keys:
                     m.pop(k, None)
         compact_material(m)
-    for ms in [data.get("mesh"), *(data.get("meshes") or {}).values()]:
+    meshes = [data.get("mesh"), *(data.get("meshes") or {}).values()]
+    for g in [data.get("geometry"), *(ms.get("geometry") for ms in meshes if isinstance(ms, dict))]:
+        for k, plain in OPTIONAL_GEOMETRY_KEYS.items():
+            if isinstance(g, dict) and g.get(k) == plain:
+                g.pop(k)
+    for ms in meshes:
         if isinstance(ms, dict):
             for k in OPTIONAL_MESH_KEYS:
                 if not ms.get(k):

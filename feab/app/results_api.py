@@ -24,6 +24,7 @@ from typing import Callable
 import numpy as np
 
 from feab.app.session import NODAL_RESULTS, CommandError, command, command_errors
+from feab.mesh.elements import elements_of
 
 STRESS_3D = ("Sxx [MPa]", "Syy [MPa]", "Szz [MPa]", "Sxy [MPa]", "Sxz [MPa]", "Syz [MPa]")   # FEAB order (kernel, CalculiX C3D10)
 STRESS_AXI = ("sigma_r [MPa]", "sigma_z [MPa]", "sigma_theta [MPa]", "tau_rz [MPa]")
@@ -31,6 +32,11 @@ EQUILIBRIUM_OK = 1e-4          # an imbalance above this is shown as "check" in 
 
 
 # ------------------------------------------------------------------------------------------------ the view of a result
+def step_of(step: int, n: int) -> int:
+    """The index 0..n-1 of a step (-1 = the last one, also for a step that is not there)."""
+    return int(step) % n if -n <= int(step) < n else n - 1
+
+
 @dc.dataclass
 class ResultView:
     """What the viewer can show of a result: cases (modes), scalar fields, displacements, output times."""
@@ -60,8 +66,7 @@ class ResultView:
                 "static": "static", "check": "static", "response": "pulse"}.get(self.kind)
 
     def step_index(self, step: int) -> int:
-        n = self.n_steps
-        return int(step) % n if -n <= int(step) < n else n - 1
+        return step_of(step, self.n_steps)
 
     def field(self, name: str, case: int = 0, step: int = -1) -> np.ndarray:
         return np.asarray(self.fields[name](int(case), self.step_index(step)), dtype=float)
@@ -613,20 +618,9 @@ def probe_point(self, analysis: str, point: list[float], case: str = "", field: 
 
 
 # ------------------------------------------------------------------------------------------------ hotspots
-def _part_elements(mesh):
-    """(elements, their part): the solids (hex cells or tets), else the shell triangles; empty without either."""
-    if getattr(mesh, "is_hex", False):
-        return mesh.cells, mesh.cell_part
-    if len(mesh.tets):
-        return mesh.tets, mesh.tet_part
-    if len(mesh.tris):
-        return mesh.tris, mesh.tri_parts[:, 0]
-    return np.zeros((0, 1), np.int64), np.zeros(0, np.int64)
-
-
 def part_of_nodes(mesh) -> np.ndarray:
     part = np.full(mesh.n_nodes, -1, np.int64)
-    E, P = _part_elements(mesh)
+    E, P = elements_of(mesh)
     for p in range(len(mesh.part_names)):
         e = E[P == p]
         part[e[e >= 0]] = p
@@ -636,7 +630,7 @@ def part_of_nodes(mesh) -> np.ndarray:
 def nodes_of_parts(mesh, parts: list[int]) -> np.ndarray:
     """Mask of the nodes of the elements of these parts, a node shared with another part included."""
     keep = np.zeros(mesh.n_nodes, bool)
-    E, P = _part_elements(mesh)
+    E, P = elements_of(mesh)
     e = E[np.isin(P, parts)]
     keep[e[e >= 0]] = True
     return keep
@@ -818,7 +812,7 @@ def modal_rows(res) -> list[dict]:
 
 def _nodes_of_part(mesh, part: int) -> np.ndarray:
     """Nodes of the elements of a part (solids, else shell triangles); a node on the interface of two parts belongs to both."""
-    E, P = _part_elements(mesh)
+    E, P = elements_of(mesh)
     e = E[P == part]
     return np.unique(e[e >= 0])
 

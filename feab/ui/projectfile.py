@@ -3,8 +3,10 @@ project in the session differs from the file."""
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QSettings
 
@@ -32,6 +34,13 @@ class RecentFiles:
     def __init__(self, settings: QSettings | None = None, limit: int = 10) -> None:
         self.settings = settings or default_settings()
         self.limit = limit
+
+    def json_value(self, key: str) -> Any:
+        """A JSON value of the settings; None when it is missing or damaged."""
+        try:
+            return json.loads(str(self.settings.value(key, "") or "null"))
+        except ValueError:
+            return None
 
     def _read(self) -> list[str]:
         v = self.settings.value(RECENT_KEY, [])

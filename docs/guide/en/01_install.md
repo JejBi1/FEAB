@@ -97,6 +97,9 @@ ZIP or a git clone; choose another folder.
 | `Install FEAB.bat` | `Uninstall FEAB.bat` | the FEAB files and your projects |
 | `install_linux.sh` | `bash FEAB/installer/install_linux.sh --uninstall` | the FEAB files and your projects |
 
+Only the Windows setup also deletes the stored pictures and meshes of your models. Otherwise delete that folder yourself:
+`~/.cache/FEAB/models` on Linux, `%LOCALAPPDATA%\FEAB\models` on Windows ([chapter 9](09_window.md)).
+
 ## CalculiX
 
 FEAB does not contain CalculiX, because its license is the GPL-2.0. On Windows, the setup and
@@ -129,4 +132,5 @@ FEAB looks for `ccx` in this order:
 - **The installer finds no Python.** The alias of the Microsoft Store does not count. Install Python from python.org with
   "Add python.exe to PATH" ticked, or accept the `winget` offer.
 - **A nonlinear analysis reports that ccx is missing.** See [CalculiX](#calculix).
-- **Some messages are in English in the Czech window.** The messages of the solver and of the setup check are always English.
+- **Some messages are in English in the Czech window.** The messages of other programs (Gmsh, CalculiX) and the names of
+  the commands have no translation.

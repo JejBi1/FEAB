@@ -29,12 +29,14 @@ from PySide6.QtWidgets import (
 from shiboken6 import isValid
 
 from feab.app.session import CommandError, Session
-from feab.model import SchemaError
+from feab.model import DEFAULT_MESH, SchemaError
 from feab.ui import i18n, result_columns, tool_help
 from feab.ui.dialogs import QMessageBox                    # plain text: errors quote the values of the form
-from feab.ui.forms import FormContext, SchemaForm
+from feab.ui.field_editors import FormContext
+from feab.ui.forms import SchemaForm
 from feab.ui.plots import CurvePlot
 from feab.ui.result_names import quantity_text
+from feab.ui.results_panel import as_link
 from feab.ui.richtext import RichDelegate, RichHeader
 from feab.ui.tool_schemas import analysis_schema, is_long, needs_analysis, tool_title
 
@@ -77,6 +79,7 @@ class CommandRunnerDialog(QDialog):
     """Run a session command with a schema form and show its table, curve plot, and JSON output."""
 
     executed = Signal(str)
+    placeChosen = Signal(object, bool)          # a row with a node or an element (`result_columns.place_of`), zoom to it
 
     def __init__(self, session: Session, cmd: str, active_analysis: str = "", parent: QWidget | None = None,
                  runner: Callable[[str, dict, Callable[[Any, str], None]], bool] | None = None) -> None:
@@ -118,7 +121,7 @@ class CommandRunnerDialog(QDialog):
         tl = QVBoxLayout(top)
         tl.setContentsMargins(0, 0, 0, 0)
         if sc.get("properties"):
-            self.form: SchemaForm | None = SchemaForm(sc, context=ctx)
+            self.form: SchemaForm | None = SchemaForm(sc, context=ctx, layout=f"tool.{cmd}")
             self.form.changed.connect(self._follow_analysis)
             self._scroll = scroll = QScrollArea(self)
             scroll.setWidgetResizable(True)
@@ -139,19 +142,33 @@ class CommandRunnerDialog(QDialog):
         tl.addLayout(row)
 
         self.tabs = QTabWidget(self)
-        self.table = QTableWidget(self)
-        self.table.setHorizontalHeader(RichHeader(self.table))
         self._rich = RichDelegate(self)
+        self._places: dict[QTableWidget, list[dict | None]] = {}     # table -> where each of its rows is in the model
+        self._mesh_key = ""                                          # of the mesh with the numbers of the tables
+        self._asked: dict[str, Any] = {}                             # the arguments of the last run
+        self._where: dict[str, str] = {}                             # its analysis or mesh
+        self.table, self.tbl_places = self._result_table(), self._result_table()
         self.plot = CurvePlot(self)
         self.txt = QPlainTextEdit(self)
         self.txt.setReadOnly(True)
         self.tabs.addTab(self.table, i18n.tr("Table"))
+        self._places_tab = self.tabs.addTab(self.tbl_places, i18n.tr("Places in the model"))
+        self.tabs.setTabVisible(self._places_tab, False)
         self.tabs.addTab(self.plot, i18n.tr("Plot"))
         self.tabs.addTab(self.txt, i18n.tr("Raw JSON"))
 
         left = QSplitter(Qt.Orientation.Vertical, self)
         left.addWidget(top)
-        left.addWidget(self.tabs)
+        below = QWidget(self)
+        bl = QVBoxLayout(below)
+        bl.setContentsMargins(0, 0, 0, 0)
+        self.lbl_place = QLabel(below)
+        self.lbl_place.setObjectName("hint")
+        self.lbl_place.setWordWrap(True)
+        self.lbl_place.hide()
+        bl.addWidget(self.tabs, 1)
+        bl.addWidget(self.lbl_place)
+        left.addWidget(below)
         left.setStretchFactor(1, 1)
         self.help = HelpBrowser(cmd, self)
         self.help.setMinimumWidth(320)
@@ -167,6 +184,33 @@ class CommandRunnerDialog(QDialog):
         box.button(QDialogButtonBox.StandardButton.Close).setText(i18n.tr("Close"))
         box.rejected.connect(self.reject)
         lay.addWidget(box)
+
+    # ------------------------------------------------------------------------------------------------ places in the model
+    def _result_table(self) -> QTableWidget:
+        t = QTableWidget(self)
+        t.setHorizontalHeader(RichHeader(t))
+        t.itemSelectionChanged.connect(lambda t=t: t.selectedItems() and self._choose_place(t, t.currentRow()))
+        t.cellClicked.connect(lambda row, _c, t=t: self._choose_place(t, row))
+        t.cellDoubleClicked.connect(lambda row, _c, t=t: self._choose_place(t, row, True))
+        return t
+
+    def _choose_place(self, table: QTableWidget, row: int, zoom: bool = False) -> None:
+        places = self._places.get(table, [])
+        if 0 <= row < len(places) and places[row] is not None:
+            self.placeChosen.emit({**places[row], "mesh_key": self._mesh_key}, zoom)
+
+    def say_place(self, text: str) -> None:
+        """Under the table: what a click on a row does, or why the place cannot be shown."""
+        self.lbl_place.setText(text or i18n.tr("Click a row to show its node or element in the model; a double-click zooms to it."))
+        self.lbl_place.setVisible(any(self._places.values()))
+
+    def _key_of_mesh(self, kw: dict) -> str:
+        """The key of the mesh whose nodes and elements the command numbers ('' when it is not in memory)."""
+        p = self.session.project_data()
+        an = str(kw.get("analysis") or "")
+        self._where = {"analysis": an} if an in [a.name for a in p.analyses] else {"mesh": str(kw.get("mesh") or DEFAULT_MESH)}
+        m = self.session.cached_mesh(p.analysis(an).mesh if "analysis" in self._where else self._where["mesh"])
+        return m.key if m is not None else ""
 
     def _show_help(self, on: bool) -> None:
         self.help.setVisible(on)
@@ -199,7 +243,7 @@ class CommandRunnerDialog(QDialog):
         new = sc["properties"]
         typed = {k: v for k, v in old.items() if k in new and v != before["properties"].get(k, {}).get("default")
                  and v in new[k].get("enum", [v])}
-        self.form = SchemaForm(sc, context=ctx)
+        self.form = SchemaForm(sc, context=ctx, layout=f"tool.{self.cmd}")
         self.form.set_values({**typed, "analysis": an})
         self.form.changed.connect(self._follow_analysis)
         was = self._scroll.takeWidget()                  # its signal is being handled: deleted later
@@ -216,7 +260,7 @@ class CommandRunnerDialog(QDialog):
             self._show_output(out)
 
     def _show_error(self, text: str) -> None:
-        self.txt.setPlainText(text)
+        self.txt.setPlainText(i18n.problem(text))
         self.tabs.setCurrentWidget(self.txt)
 
     def run_command(self) -> Any:
@@ -231,13 +275,16 @@ class CommandRunnerDialog(QDialog):
                     QMessageBox.warning(self, "FEAB", str(e))
                     return None
             elif self.cmd == "add_combination":
-                kw = {**kw, "factors": json.loads(kw.pop("factors_json", "{}"))}
+                factors = json.loads(kw.pop("factors_json", "{}"))               # taken out before the rest is copied
+                kw = {**kw, "factors": factors}
             elif self.cmd == "set_memory_budget" and kw.get("gb") == 0:
                 kw = {"gb": None}
             elif self.cmd == "convergence":
                 kw.pop("mode" if kw.get("quantity") != "frequency" else "case", None)
                 if not kw.get("case"):
                     kw.pop("case", None)
+            self._mesh_key = self._key_of_mesh(kw)                          # before the run: a command may change the mesh
+            self._asked = kw
             if self._runner is not None and is_long(self.cmd):
                 self._show_error(i18n.tr("Running. The progress and the button Cancel are at the bottom of the main window."))
                 if not self._runner(self.cmd, kw, self._ran):
@@ -252,31 +299,18 @@ class CommandRunnerDialog(QDialog):
     def _show_output(self, out: Any) -> Any:
         self.txt.setPlainText(json.dumps(out, indent=2, default=str))
         rows = _extract_rows(out)
-        self.table.clear()
-        if rows:
-            cols, data = result_columns.table(rows)
-            single = cols == ["item", "value"]                             # one row per value of a flat result
-            self.table.setRowCount(len(rows))
-            self.table.setColumnCount(len(cols))
-            self.table.setHorizontalHeaderLabels([result_columns.column_title(c) for c in cols])
-            for j, c in enumerate(cols):                                    # symbols in a check, not in a name of the project
-                self.table.setItemDelegateForColumn(j, self._rich if c in ("title", "note") else None)
-                self.table.horizontalHeaderItem(j).setToolTip(i18n.tr("Name in commands: {name}", name=c))
-            for i, r in enumerate(data):
-                for j, (c, v) in enumerate(zip(cols, r)):
-                    txt = (result_columns.item_title(v) if single and c == "item"
-                           else result_columns.cell_text(str(r[0]) if single else c, v))
-                    it = QTableWidgetItem(txt)
-                    if isinstance(v, (int, float)) and not isinstance(v, bool):
-                        it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-                    it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                    self.table.setItem(i, j, it)
-            self.table.resizeColumnsToContents()
-            self.tabs.setCurrentWidget(self.table)
-        else:
-            self.table.setRowCount(0)
-            self.table.setColumnCount(0)
-            self.tabs.setCurrentWidget(self.txt)
+        self._fill(self.table, rows)
+        places = [] if any(result_columns.place_of(r) for r in rows) else result_columns.place_rows(out)
+        self._fill(self.tbl_places, places)
+        self.tabs.setTabVisible(self._places_tab, bool(places))
+        self.tabs.setCurrentWidget(self.table if rows else self.tbl_places if places else self.txt)
+        self._mesh_key = self._mesh_key or self._key_of_mesh(self._asked)
+        whole = {k: out[k] for k in ("case", "field", "time_s") if out.get(k) is not None} if isinstance(out, dict) else {}
+        for t, its in ((self.table, rows), (self.tbl_places, places)):
+            found = [result_columns.place_of(r) for r in its]
+            self._places[t] = [None if p is None else {**self._where, **whole, **p} for p in found] if any(found) else []
+        self.say_place(i18n.tr("The tab {tab} lists the nodes or elements; a click on a row shows it in the model.",
+                               tab=self.tabs.tabText(self._places_tab)) if places and rows else "")
 
         # Plot path_results if present (s_mm + values dict)
         self.plot.clear()
@@ -285,9 +319,36 @@ class CommandRunnerDialog(QDialog):
                       and all(isinstance(x, (int, float)) for x in v)}
             if series:
                 self.plot.set_series(out["s_mm"], series, xlabel="s [mm]", ylabel=i18n.tr("Value"), title=i18n.tr(tool_title(self.cmd)))
-                self.tabs.setTabVisible(1, True)
         self.executed.emit(self.cmd)
         return out
+
+    def _fill(self, table: QTableWidget, rows: list[dict]) -> None:
+        """The rows of a command output with readable names; the number of a node or an element looks like a link."""
+        self._places[table] = []                                           # the selection of the old rows shows nothing any more
+        table.clear()
+        table.setRowCount(len(rows))
+        if not rows:
+            return table.setColumnCount(0)
+        cols, data = result_columns.table(rows)
+        single = cols == ["item", "value"]                                 # one row per value of a flat result
+        table.setColumnCount(len(cols))
+        table.setHorizontalHeaderLabels([result_columns.column_title(c) for c in cols])
+        for j, c in enumerate(cols):                                        # symbols in a check, not in a name of the project
+            table.setItemDelegateForColumn(j, self._rich if c in ("title", "note") else None)
+            table.horizontalHeaderItem(j).setToolTip(i18n.tr("Name in commands: {name}", name=c))
+        for i, r in enumerate(data):
+            link = next(iter(result_columns.place_of(rows[i]) or {}), "")
+            for j, (c, v) in enumerate(zip(cols, r)):
+                txt = (result_columns.item_title(v) if c == "item" and (single or table is self.tbl_places)
+                       else result_columns.cell_text(str(r[0]) if single else c, v))
+                it = QTableWidgetItem(txt)
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                if c == link:
+                    as_link(it, i18n.tr("Show it in the model"))
+                table.setItem(i, j, it)
+        table.resizeColumnsToContents()
 
 
 class ToolHelpDialog(QDialog):

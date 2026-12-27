@@ -23,8 +23,6 @@ import numpy as np
 from feab.modules import pip_install
 
 OP2_TO_FEAB_S = [0, 1, 2, 3, 5, 4]           # pyNastran oxx oyy ozz txy tyz txz -> FEAB xx yy zz xy xz yz
-INSTALL_HINT = ("the Nastran cross-check needs the optional package pyNastran (BSD-3); install it into the Python of "
-                f"FEAB: {pip_install('pyNastran')}")
 
 
 class Op2Error(RuntimeError):
@@ -41,7 +39,8 @@ def pynastran():
         import pyNastran
         from pyNastran.op2 import op2 as _op2   # noqa: F401  (checks the OP2 part too)
     except ImportError as e:
-        raise PyNastranMissing(f"{INSTALL_HINT} ({e})") from None
+        raise PyNastranMissing("the Nastran cross-check needs the optional package pyNastran (BSD-3); install it into the Python of "
+                               f"FEAB: {pip_install('pyNastran')} ({e})") from None
     return pyNastran
 
 

@@ -31,8 +31,8 @@ relace, řešič, výsledky. Tento dokument výsledky srovnává s publikovaným
 | Úloha | Veličina | Cíl | FEAB konvergovaný | Chyba |
 |---|---|---|---|---|
 | LE1 rovinná napjatost | sigma_yy v D [MPa] | 92,7 | 92,55 vlastní tri6, 92,60 CPS6 | -0,16 %, -0,10 % |
-| LE10 tlustá deska | sigma_yy v D [MPa] | -5,38 | -5,371 tet10, -5,400 hex20 | -0,17 %, +0,36 % |
-| LE11 teplotní | sigma_zz v A [MPa] | -105 | -104,42 tet10, -104,78 hex20 | -0,55 %, -0,21 % |
+| LE10 tlustá deska | sigma_yy v D [MPa] | -5,38 | -5,370 tet10, -5,400 hex20 | -0,18 %, +0,36 % |
+| LE11 teplotní | sigma_zz v A [MPa] | -105 | -104,40 tet10, -104,78 hex20 | -0,57 %, -0,21 % |
 | T1 horká skvrna | sigma_yy v D [MPa] | 50,0 | 50,44 vlastní, 50,44 CPS6 | +0,9 % (konečná deska) |
 | T3 nestacionární | T v 0,08 m, 32 s [degC] | 36,60 | 36,602 (Crank-Nicolson); 36,103 (zpětný Euler, 1 s) | +0,01 % |
 | T4 konvekce | T v E [degC] | 18,3 | 18,25 | -0,3 % (zaokrouhlený cíl) |
@@ -55,8 +55,8 @@ v příručce nejsou, jsou vynechány.
 | Úloha | Cíl | FEAB (konvergovaný) | Altair OptiStruct [7] | Autodesk Inventor Nastran 2024 [8] |
 |---|---|---|---|---|
 | LE1 sigma_yy v D [MPa] | 92,7 | 92,55 (tri6), 92,60 (CPS6) | 91,48 (Quad8 jemná), 96,64 (Tria6 jemná), 95,28 (Tetra10 jemná) | 91,2 (CQUAD4, 200 prvků) |
-| LE10 sigma_yy v D [MPa] | -5,38 | -5,371 (tet10), -5,400 (hex20) | 5,58 (Hex20 jemná), 5,029 (Tetra10 jemná); stránka uvádí absolutní hodnotu | - |
-| LE11 sigma_zz v A [MPa] | -105 | -104,42 (tet10), -104,78 (hex20) | -99,12 (Hex20 jemná), -103,7 (Penta15 jemná), -98,68 (Tetra10 jemná) | - |
+| LE10 sigma_yy v D [MPa] | -5,38 | -5,370 (tet10), -5,400 (hex20) | 5,58 (Hex20 jemná), 5,029 (Tetra10 jemná); stránka uvádí absolutní hodnotu | - |
+| LE11 sigma_zz v A [MPa] | -105 | -104,40 (tet10), -104,78 (hex20) | -99,12 (Hex20 jemná), -103,7 (Penta15 jemná), -98,68 (Tetra10 jemná) | - |
 | T1 sigma_yy v D [MPa] | 50,0 | 50,44 | 47,26 (Quad4) | - |
 | T3 T v 0,08 m, 32 s [degC] | 36,60 | 36,602 | 35,19 (Quad8 jemná), 34,58 (Quad4 jemná) | - |
 | T4 T v E [degC] | 18,3 | 18,25 | 17,77 (Quad4), 17,10 (Quad8), síť 10 x 6 | - |
@@ -103,12 +103,14 @@ ploše, uz = 0 na její střední čáře, symetrie. sigma_yy v D (2000, 0, 300)
 
 | Velikost | Uzly tet10 | Vlastní tet10 | CalculiX C3D10 | Uzly hex20 | CalculiX C3D20R |
 |---|---|---|---|---|---|
-| 300 | 2359 | -5,530 (+2,8 %) | -5,530 | 1237 | -5,532 (+2,8 %) |
-| 150 | 9938 | -5,411 (+0,57 %) | -5,411 | 7921 | -5,455 (+1,4 %) |
-| 75 | 58428 | -5,371 (-0,17 %) | -5,371 | 55199 | -5,400 (+0,36 %) |
+| 300 | 2359 | -5,528 (+2,7 %) | -5,528 | 1237 | -5,532 (+2,8 %) |
+| 150 | 9904 | -5,435 (+1,0 %) | -5,435 | 7921 | -5,455 (+1,4 %) |
+| 75 | 58360 | -5,370 (-0,18 %) | -5,370 | 55199 | -5,400 (+0,36 %) |
 
 FEAB průměruje rohové hodnoty všech prvků v uzlu. Na síti, kde se D dotýká jen jeden prvek, může toto průměrování
-ukázat jemnější síť jako horší; na sítích FEAB se v D stýká víc prvků a hodnota konverguje monotónně.
+ukázat jemnější síť jako horší; na sítích FEAB se v D stýká víc prvků a hodnota v tabulce konverguje monotónně.
+Volná síť ale pro každou velikost padne jinak: mezi 135 a 165 mm kolísá odchylka od -0,5 % do +1,6 %, od 130 mm níž
+zůstává do 0,3 %.
 
 ## LE11: plný válec / kužel / koule, lineární teplota
 
@@ -122,9 +124,9 @@ Stacionární tepelná analýza T = r + z dát nemůže (jeho laplacián je 1 / 
 
 | Velikost | Uzly tet10 | Vlastní tet10 | CalculiX C3D10 | Uzly hex20 | CalculiX C3D20R |
 |---|---|---|---|---|---|
-| 200 | 2147 | -100,42 (-4,4 %) | -100,42 | 1888 | -102,70 (-2,2 %) |
-| 100 | 10993 | -103,10 (-1,8 %) | -103,10 | 12733 | -104,06 (-0,9 %) |
-| 50 | 63013 | -104,42 (-0,55 %) | -104,42 | 83580 | -104,78 (-0,21 %) |
+| 200 | 2136 | -100,43 (-4,4 %) | -100,43 | 1888 | -102,70 (-2,2 %) |
+| 100 | 11086 | -103,29 (-1,6 %) | -103,29 | 12733 | -104,06 (-0,9 %) |
+| 50 | 63191 | -104,40 (-0,57 %) | -104,40 | 83580 | -104,78 (-0,21 %) |
 
 Sítě 25 mm
 překročí paměťový plán vlastní faktorizace (13,8 GB) i řešiče spooles CalculiXu.

@@ -16,6 +16,8 @@ FIELDS: dict[str, tuple[str, str]] = {
     # ---- geometry
     "path": ("File", "Soubor"),
     "feature_angle": ("Face split angle", "Úhel dělení ploch"),
+    "display_quality": ("Quality of the picture", "Kvalita zobrazení"),
+    "min_feature": ("Remove shapes smaller than", "Odstranit tvary menší než"),
     "boxes": ("Boxes", "Kvádry"),
     # ---- mesh
     "size": ("Element size", "Velikost prvku"),
@@ -70,6 +72,7 @@ FIELDS: dict[str, tuple[str, str]] = {
     "material": ("Material", "Materiál"),
     "case": ("Load case", "Zatěžovací stav"),
     "selection": ("Selection", "Výběr"),
+    "analysis": ("Analysis", "Analýza"),
     "selections": ("Selections", "Výběry"),
     "csys": ("Coordinate system", "Souřadný systém"),
     "source": ("Source analysis", "Zdrojová analýza"),
@@ -413,6 +416,10 @@ VALUES: dict[str, tuple[str, str]] = {
     "model_check": ("Model check", "Kontrola modelu"),
     # ---- geometry, mesh, coordinate system
     "step": ("CAD file", "Soubor CAD"),
+    "display_quality.coarse": ("Coarse", "Hrubá"),
+    "display_quality.medium": ("Medium", "Střední"),
+    "display_quality.fine": ("Fine", "Jemná"),
+    "display_quality.very_fine": ("Very fine", "Velmi jemná"),
     "kind.mesh": ("Mesh file", "Soubor sítě"),
     "boxes": ("Boxes", "Kvádry"),
     "rectangular": ("Rectangular", "Pravoúhlý"),

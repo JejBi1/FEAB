@@ -7,6 +7,7 @@ import shutil
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 pytestmark = pytest.mark.slow
 
@@ -14,11 +15,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets")
 pytest.importorskip("vtkmodules.vtkRenderingCore")
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QPoint, QSettings, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QDockWidget, QMessageBox, QToolBar
 
 from feab.app import Session
-from feab.ui import jobs
+from feab.ui import i18n, jobs, theme
+from feab.ui.field_editors import AttachButton, PickButton
 from feab.ui.window import MainWindow
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -80,11 +83,10 @@ def _wait(cond, timeout=60.0):
 
 
 def test_log_parsers():
-    frac, msg = jobs.parse_mesh_log("Info    : Meshing 1D...\nInfo    : Meshing 2D...\nInfo    : [ 60%] Meshing surface 4\n")
-    assert 0.1 < frac < 0.3 and "surface 4" in msg
-    frac2, _ = jobs.parse_mesh_log("Info : Meshing 3D...\nInfo : Done meshing 3D (Wall 1s)\n")
-    assert frac2 > frac
-    assert jobs.parse_mesh_log("") == (0.0, "")
+    frac = jobs.parse_mesh_log("Info    : Meshing 1D...\nInfo    : Meshing 2D...\nInfo    : [ 60%] Meshing surface 4\n")
+    assert 0.1 < frac < 0.3 and jobs.mesh_stage(frac) == "surfaces"
+    assert jobs.parse_mesh_log("Info : Meshing 3D...\nInfo : Done meshing 3D (Wall 1s)\n") > frac
+    assert jobs.parse_mesh_log("") == 0.0
     assert jobs.parse_worker_log("numba warning\nstage: load the model\nstage: solve static (10 nodes)\n") == "solve static (10 nodes)"
     assert jobs.parse_worker_log("nothing") == ""
 
@@ -102,6 +104,37 @@ def test_mesh_job_locks_the_panels_and_unlocks(win, tmp_path):
     assert win._job is None and win.tree.isEnabled() and win.inspector.isEnabled() and win.btn_add.isEnabled()
     assert win.session.cached_mesh() is not None
     assert not win.jobbar.isVisibleTo(win)
+
+
+def test_the_end_of_a_mesh_job_in_czech(win, tmp_path, messages):
+    """The reason of a failed mesh is a Czech sentence; the faces that the mesher made finer are in the status bar and in the
+    tooltip of the mesh in the tree."""
+    from feab.mesh import MeshError
+    win.open_project(_project(tmp_path))
+
+    def run(fn):
+        messages.clear()
+        win._start_job(jobs.Job(win.session, "mesh", "mesh", fn, names=("default",), parent=win), lambda _r: win.refresh_all())
+        win.wait_idle()
+        return list(messages), win.statusBar().currentMessage()
+
+    def fail():
+        raise MeshError("meshing failed: part Deska is not a closed solid: its surface has a gap at face 3, 4 near (0, 0, 20) mm; "
+                        "repair the geometry in the CAD program and export it again")
+    i18n.install(QApplication.instance(), "cs")
+    try:
+        said, _ = run(fail)
+        assert len(said) == 1 and "díl Deska není uzavřené těleso" in said[0] and "u plochy 3, 4, blízko bodu (0, 0, 20) mm" in said[0]
+        win.run_mesh()
+        win.wait_idle()
+        mesh = win.session.cached_mesh()
+        mesh.info["refinement"] = {"finer_faces": {"3": 2.5, "4": 1.25}}
+        said, status = run(lambda: {"default": mesh.summary()})
+        text = "pro některé plochy byly prvky moc velké, síťovač je tam zmenšil: 3 (2.5 mm), 4 (1.25 mm)"
+        assert not said and status == text
+        assert any(text in it.toolTip(0) for it in win.tree._items() if it.text(0) == "default")
+    finally:
+        i18n.install(QApplication.instance(), "en")
 
 
 def test_mesh_all_and_active_mesh_buttons(win, tmp_path):
@@ -179,7 +212,7 @@ def test_step_faces_can_be_picked_before_meshing(win, tmp_path):
     assert win._job is not None and not win.tree.isEnabled()          # reading the geometry runs in the background
     win.wait_idle()
     assert win._surf_src is not None and win._surf_src[0] == "preview" and len(win._surf["triangles"]) > 50
-    cyl = next(f for f in win._preview.faces if f["type"] == "Cylinder")
+    cyl = next(f for f in win.preview.shown.faces if f["type"] == "Cylinder")
     win._on_face_picked(cyl["id"], "p", False)
     assert "Cylinder" in win.lbl_pick.text() and win.btn_pick_sel.isEnabled()
     curves, points = set(win._surf["curve_id"].tolist()), set(win._surf["vertex_id"].tolist())
@@ -187,7 +220,7 @@ def test_step_faces_can_be_picked_before_meshing(win, tmp_path):
     assert win.session.cached_mesh() is None
     win.run_mesh()
     win.wait_idle()
-    assert win._surf_src[0] == "mesh" and sorted(set(win._surf["face_id"].tolist())) == sorted(f["id"] for f in win._preview.faces)
+    assert win._surf_src[0] == "mesh" and sorted(set(win._surf["face_id"].tolist())) == sorted(f["id"] for f in win.preview.shown.faces)
     mesh = win.session.cached_mesh()                              # the preview numbers the curves and points as the mesh
     assert set(mesh.edge_id.tolist()) == curves == set(win._surf["curve_id"].tolist())
     assert set(mesh.vertex_id.tolist()) == points == set(win._surf["vertex_id"].tolist())
@@ -376,6 +409,285 @@ def test_docks_and_toolbars_fit_1280_px(qapp, tmp_path, messages):
     sess.close()
 
 
+def test_the_height_of_the_result_panel_is_set_by_its_upper_edge(qapp, tmp_path, messages):
+    """The edge above the panel drags it from its tabs only to most of the window: neither the tables nor a hidden page of
+    the centre (start page, schematic) limits it."""
+    w = MainWindow(Session(workdir=tmp_path / "work", in_process=True), settings=_settings(tmp_path))
+    w.resize(1700, 950)
+    w.show()
+    w.set_phase("model")
+    w.dock_results.show()
+    qapp.processEvents()
+
+    def drag(dy: int) -> int:
+        g = w.dock_results.geometry()
+        start = QPoint(g.center().x(), g.top() - 2)
+        QTest.mousePress(w, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(w, start + QPoint(0, dy))
+        QTest.qWait(50)
+        QTest.mouseRelease(w, Qt.MouseButton.LeftButton, pos=start + QPoint(0, dy))
+        qapp.processEvents()
+        return w.dock_results.height()
+
+    assert drag(400) < 150
+    assert drag(-400) > 500
+    w.set_phase("schematic")                                   # the shown page keeps its own least height
+    qapp.processEvents()
+    assert w.schematic.height() >= w.schematic.minimumHeight()
+    w.close()
+
+
+def test_the_sizes_of_the_panels_and_the_window_are_kept(qapp, tmp_path, messages):
+    """Widths and heights set by the user come back at the next start, that of the results after the start page too."""
+    sess = Session(workdir=tmp_path / "work", in_process=True)
+
+    def window(phase: str) -> MainWindow:
+        w = MainWindow(sess, settings=_settings(tmp_path))
+        w.resize(2400, 900)                                    # without fonts the texts are wide
+        w.show()
+        for _ in range(3):
+            qapp.processEvents()
+        if phase:
+            w.set_phase(phase)
+        for _ in range(3):
+            qapp.processEvents()
+        return w
+
+    def sizes(w: MainWindow) -> list[int]:
+        return [w.dock_tree.width(), w.dock_tree.height(), w.dock_inspector.height(), w.dock_results.height()]
+
+    w = window("model")
+    w.resizeDocks([w.dock_tree], [240], Qt.Orientation.Horizontal)
+    w.resizeDocks([w.dock_tree, w.dock_inspector], [600, 200], Qt.Orientation.Vertical)
+    w.resizeDocks([w.dock_results], [140], Qt.Orientation.Vertical)
+    qapp.processEvents()
+    want = sizes(w)
+    assert want[0] == 240 and want[3] == 140 and want[1] > 2 * want[2]
+    w.close()
+    w = window("")                                             # closed on the start page: the hidden panel keeps its height
+    assert w.dock_results.isHidden()
+    w.showMaximized()
+    w.close()
+    w = window("model")
+    assert all(abs(a - b) <= 2 for a, b in zip(sizes(w), want)), (sizes(w), want)
+    w.restore_window()                                         # closed maximized the time before
+    assert w.isMaximized()
+    w.close()
+    sess.close()
+
+
+def test_a_load_takes_the_faces_picked_in_the_view(qapp, tmp_path, messages):
+    """The form of a load makes the selection of the picked faces itself and stays open; the same faces give the same one."""
+    sess = Session(workdir=tmp_path / "work", in_process=True)
+    sess.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 20, 30]])
+    sess.run("add_analysis", name="A", type="static")
+    w = MainWindow(sess, settings=_settings(tmp_path))
+    w.show()
+    w.add_item("load")
+    kinds = w.inspector.cmb_kind
+    kinds.setCurrentIndex(kinds.findData("force"))
+    form = w.inspector.form
+    field = form.field_editor("selection")
+    assert field.lbl_hint.isVisibleTo(field) and not field.btn_picked.isEnabled()          # no selection yet: what to do
+    w._on_face_picked(3, "Box", False)
+    w._on_face_picked(5, "Box", True)
+    assert field.btn_picked.isEnabled() and "2" in field.btn_picked.text()
+    form.set_values({"F": [0, 200, 0]})
+    field.btn_picked.click()
+    made = sess.project_data().selections
+    assert [s.faces for s in made] == [[3, 5]] and w.inspector.form is form
+    assert field.get() == made[0].name and form.values()["F"] == [0, 200, 0] and not field.lbl_hint.isVisibleTo(field)
+    field.btn_picked.click()
+    assert len(sess.project_data().selections) == 1
+    assert w.inspector.apply()
+    load = sess.project_data().analysis("A").cases[0].loads[0]
+    assert load.selection == made[0].name
+    w._clear_picks()
+    assert not w.inspector.form.field_editor("selection").btn_picked.isEnabled()           # the page of the added load has it too
+    w.close()
+    sess.close()
+
+
+def test_single_elements_from_the_tables_a_click_and_a_number(quick, qapp):
+    """The node of a hot spot and of a maximum is shown with its elements in the model; the bar Elements finds them by number."""
+    w = quick
+    _solved(w)
+    bar, sc = w.element_bar, w.viewer.scene
+    mesh = w.session.cached_mesh()
+    assert not bar.isVisible() and not sc.el_actor.GetVisibility()
+    w.cmb_color.setCurrentIndex(w.cmb_color.findData("Part"))
+    w.set_phase("schematic")
+    w.open_tool_dialog("hotspots")
+    dlg = w._open_windows[-1]
+    out = dlg.run_command()
+    qapp.processEvents()
+    dlg.table.setCurrentCell(1, 0)
+    node = out["spots"][1]["node"]
+    assert w.central_stack.currentIndex() == 1 and bar.isVisible() and w.btn_elements.isChecked()             # the model is shown
+    assert bar.node == node and sc.el_actor.GetVisibility() and sc.elnode_actor.GetVisibility()
+    assert w.cmb_color.currentData() == "Result" and w.cmb_field.currentText() == out["field"] and w.cmb_case.currentText() == out["case"]
+    assert f"{out['spots'][1]['value']:.5g}" in bar.lbl.text() and w.viewer.pick_mode == "face"               # faces are picked as before
+    w._select_field("|U| [mm]")
+    assert "|U|" in bar.lbl.text() and bar.node == node and sc.el_actor.GetVisibility()                       # another field, the same node
+    before = sc.renderer.GetActiveCamera().GetDistance()
+    dlg.table.cellDoubleClicked.emit(0, 0)
+    assert bar.node == out["spots"][0]["node"] and sc.renderer.GetActiveCamera().GetDistance() < before
+    dlg._places[dlg.table][0]["mesh_key"] = "x"
+    assert "another mesh" in w.show_place({"analysis": out["analysis"], "node": 0, "mesh_key": "old"})
+    assert "no node" in w.show_place({"node": mesh.n_nodes})
+    dlg.close()
+    ext = w.results_panel._overview["extremes"][0]
+    w.results_panel.tbl_extremes.cellClicked.emit(0, 4)
+    assert bar.node == ext["max_node"]
+    w.btn_elements.click()                                                                                     # the end: nothing is left
+    assert not bar.isVisible() and not sc.el_actor.GetVisibility()
+    w.btn_probe.click()
+    w.btn_elements.click()
+    assert w.viewer.pick_mode == "element" and not w.viewer.probe_mode and w.cmb_pick.currentData() == "element"
+    f, parts = mesh.tris[0], mesh.tri_parts[0]
+    w.viewer.elementPicked.emit({"corners": f[:3].tolist(), "part": int(parts[0]), "node": int(f[4])}, False)
+    assert set(f) <= set(mesh.tets[bar.element]) and bar.node == -1
+    w.viewer.elementPicked.emit({"corners": f[:3].tolist(), "part": int(parts[0]), "node": int(f[4])}, True)
+    assert bar.node == f[4]
+    w.btn_elements.click()
+    assert w.viewer.pick_mode == "face"
+    w.cmb_pick.setCurrentIndex(w.cmb_pick.findData("element"))                                                 # the other way in
+    assert bar.isVisible() and w.btn_elements.isChecked()
+    w.find_element()
+    bar.show_element(3)
+    w.session.run("set_mesh", size=11.0)                                                                       # the old picture stays: its numbers too
+    w.refresh_all()
+    assert bar.element == 3 and sc.el_actor.GetVisibility()
+    w._forget_picture()
+    w.update_scene()
+    assert bar.element == -1 and bar.mesh is None
+
+
+def test_a_coordinate_system_is_attached_to_the_picked_faces(qapp, tmp_path, messages):
+    """The form takes the origin and the axes from the picked faces, edges and points; its axes are drawn while it is open."""
+    sess = Session(workdir=tmp_path / "work", in_process=True)
+    sess.run("set_geometry", kind="boxes", boxes=[[5, 0, 0, 10, 20, 30]])
+    sess.run("set_mesh", size=10.0)
+    sess.run("mesh")
+    w = MainWindow(sess, settings=_settings(tmp_path))
+    w.show()
+    w.refresh_all(reset_view=True)
+    drawn = w.viewer.scene.axes_actor
+    assert not drawn.GetVisibility()
+    w.add_item("csys")
+    form = w.inspector.form
+    button = form.findChild(AttachButton)
+    assert drawn.GetVisibility() and not button.isEnabled()
+    mesh = sess.cached_mesh()
+    top = next(int(f) for f in set(mesh.tri_face.tolist()) if np.allclose(mesh.nodes[mesh.tris[mesh.tri_face == f]][..., 2], 30))
+    front = next(int(f) for f in set(mesh.tri_face.tolist()) if np.allclose(mesh.nodes[mesh.tris[mesh.tri_face == f]][..., 1], 0))
+    form.set_values({"name": "Top"})
+    w._on_face_picked(top, "Box", False)
+    assert button.isEnabled() and "1" in button.text()
+    button.click()
+    assert form.values() == {"name": "Top", "kind": "rectangular", "origin": [10, 10, 30], "z": [0, 0, 1], "x": [1, 0, 0]}
+    assert w.inspector.lbl_message.text() and w.inspector.form is form
+    w._on_face_picked(front, "Box", True)
+    button.click()
+    assert form.values()["x"] == [0, -1, 0]
+    corner = int(mesh.vertex_id[np.argmin(np.linalg.norm(mesh.nodes[mesh.vertex_node] - [15, 20, 30], axis=1))])
+    w._on_item_picked("point", corner, False)
+    button.click()
+    assert form.values()["origin"] == [15, 20, 30] and form.values()["x"] == [0, -1, 0]
+    assert w.inspector.apply()
+    made = sess.project_data().coordinate_systems[0]
+    assert (tuple(made.origin), tuple(made.x)) == ((15, 20, 30), (0, -1, 0)) and drawn.GetVisibility()       # its page is open now
+    w._clear_picks()
+    w._on_face_picked(12345, "Box", False)                               # a shape that gives no axes: the reason, nothing changed
+    w.inspector.form.findChild(AttachButton).click()
+    assert "12345" in w.inspector.lbl_message.text() and w.inspector.form.values()["origin"] == [15, 20, 30]
+    w.dock_inspector.close()
+    assert not drawn.GetVisibility()
+    w.dock_inspector.show()
+    qapp.processEvents()
+    assert drawn.GetVisibility()
+    w.inspector.show_item("mesh", "default")
+    assert not drawn.GetVisibility()
+    w.close()
+    sess.close()
+
+
+def test_a_mesh_is_refined_on_the_faces_picked_in_the_view(qapp, tmp_path, messages):
+    """The page of a mesh before the first meshing: the basic fields, the parts of the picture, a row with the picked faces."""
+    sess = Session(workdir=tmp_path / "work", in_process=True)
+    sess.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 20, 30], [0, 0, 30, 10, 20, 10]])
+    sess.run("geometry_preview")
+    w = MainWindow(sess, settings=_settings(tmp_path))
+    w.show()
+    w.inspector.show_item("mesh", "default")
+    form = w.inspector.form
+    assert form.field_editor("size").isVisibleTo(form) and not form.field_editor("algorithm").isVisibleTo(form)
+    assert not any(b.is_expanded() for b in form.boxes.values())
+    assert form.field_editor("part_sizes").cols[0].choices == ["Part1", "Part2"]
+    faces = form.field_editor("face_sizes")
+    button = faces.findChild(PickButton)
+    assert not button.isEnabled()
+    w._on_face_picked(3, "Box", False)
+    form.set_values({"size": 3.0})
+    button.click()
+    made = sess.project_data().selections
+    assert [s.faces for s in made] == [[3]] and faces.cols[0].choices == [made[0].name] and w.inspector.form is form
+    assert form.values()["face_sizes"] == [{"selection": made[0].name, "size": 1.5, "transition": 0.0}]
+    assert w.inspector.apply()
+    mesh = sess.project_data().mesh_settings("default")
+    assert (mesh.size, mesh.face_sizes[0].selection, mesh.face_sizes[0].size) == (3.0, made[0].name, 1.5)
+    form = w.inspector.form
+    form.field_editor("element").set("hex20")
+    shape = form.boxes["Shape of the elements"].body
+    assert form.field_editor("hex_full_integration").isVisibleTo(shape)
+    assert not form.field_editor("algorithm").isVisibleTo(form.boxes["Mesher (for experts)"].body)
+    assert form.field_editor("face_sizes").isVisibleTo(form.boxes["Finer mesh in places"].body)       # hex20 refuses it: it stays in sight
+    w.close()
+    sess.close()
+
+
+def test_a_load_on_several_selections_takes_the_picked_faces_one_after_another(qapp, tmp_path, messages):
+    sess = Session(workdir=tmp_path / "work", in_process=True)
+    sess.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 20, 30]])
+    sess.run("add_analysis", name="A", type="heat")
+    w = MainWindow(sess, settings=_settings(tmp_path))
+    w.show()
+    w.add_item("support")
+    kinds = w.inspector.cmb_kind
+    kinds.setCurrentIndex(kinds.findData("cavity_radiation"))
+    form = w.inspector.form
+    field = form.field_editor("selections")
+    assert field.lbl_hint.isVisibleTo(field) and not field.btn_picked.isEnabled() and not field.list.isVisibleTo(field)
+    for face in (3, 5):
+        w._on_face_picked(face, "Box", False)
+        field.btn_picked.click()
+    made = sess.project_data().selections
+    assert [s.faces for s in made] == [[3], [5]] and field.get() == [s.name for s in made] and w.inspector.form is form
+    assert field.list.isVisibleTo(field) and not field.lbl_hint.isVisibleTo(field)
+    form.set_values({"emissivity": [0.8]})
+    assert w.inspector.apply()
+    assert sess.project_data().analysis("A").supports[0].selections == [s.name for s in made]
+    assert w.inspector.form.field_editor("selections").get() == [s.name for s in made]
+    w.close()
+    sess.close()
+
+
+def test_the_time_curve_is_in_sight_only_in_a_calculation_over_time(qapp, tmp_path, messages):
+    sess = Session(workdir=tmp_path / "work", in_process=True)
+    sess.run("set_geometry", kind="boxes", boxes=[[0, 0, 0, 10, 20, 30]])
+    sess.run("add_selection", name="A", faces=[1])
+    w = MainWindow(sess, settings=_settings(tmp_path))
+    w.show()
+    for kind, seen in (("static", False), ("transient", True)):
+        sess.run("add_analysis", name=kind, type=kind)
+        sess.run("add_load", analysis=kind, case="LC1", kind="force", selection="A", F=[0, 0, 1])
+        w.inspector.show_item("load", (kind, "LC1", 0))
+        form = w.inspector.form
+        assert form.field_editor("curve").isVisibleTo(form) is seen and form.field_editor("F").isVisibleTo(form)
+    w.close()
+    sess.close()
+
+
 def test_setup_markers_then_the_result_panel_after_a_solve(quick, check_dialog):
     w = quick
     w.run_mesh()
@@ -467,6 +779,11 @@ def test_legend_controls_reach_the_view(quick):
     rng = sc.legend_opts["range"]
     assert rng is not None and rng[1] >= hi2 and cv.viewer.scene.legend_opts["range"] == rng
     assert cv.viewer.scene._surf_title == "von Mises [MPa]"
+    drawn = []                                                       # turning the second view turns this one too
+    w.viewer.render = lambda: drawn.append(1)
+    cv.viewer.viewTurned.emit()
+    del w.viewer.render
+    assert drawn == [1]
     w.btn_compare.setChecked(False)
     assert sc.legend_opts["range"] is None and cv.isHidden()
     w.cmb_field.setCurrentIndex(2)                                           # another field: another unit, the range is automatic again
@@ -633,6 +950,13 @@ def test_phases_schematic_theme_and_floating_docks(qapp, tmp_path, messages):
     w.set_theme("light")
     w.dock_tree.setFloating(True)
     assert w.dock_tree.isFloating()
+    for name in ("light", "dark", "light"):                    # the detached window has a frame on all its edges
+        w.set_theme(name)
+        qapp.processEvents()
+        img = w.dock_tree.grab().toImage()
+        right, bottom = img.width() - 1, img.height() - 1
+        edges = [(0, bottom // 2), (right, bottom // 2), (right // 2, 0), (right // 2, bottom)]
+        assert {img.pixelColor(x, y).name() for x, y in edges} == {theme.palette(name)["border"]}
     w.dock_tree.setFloating(False)
     sess.run("add_analysis", name="M", type="modal")
     sess.run("add_analysis", name="H", type="harmonic")

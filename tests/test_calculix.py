@@ -4,6 +4,7 @@ The ccx tests are skipped when no ccx executable is found (FEAB_CCX, tools/calcu
 Expected agreement: U ~1e-7 (the .dat has 7 significant digits), stresses ~1e-5 (the .frd has 6), reactions ~1e-6,
 the lowest frequencies ~1e-6 (ccx ARPACK; higher modes ~1e-5).
 """
+import os
 import re
 from pathlib import Path
 
@@ -108,8 +109,10 @@ def test_no_calculix_source_in_feab():
     """Licence separation: FEAB holds no CalculiX source file and imports nothing of it."""
     root = Path(__file__).resolve().parents[1]
     skip = {".venv", ".scratch", ".git", "dist", "build"}                  # not FEAB: environments, scratch, build output
-    bad = [str(f.relative_to(root)) for f in root.rglob("*") if f.suffix.lower() in (".c", ".f", ".f90", ".h")
-           and not skip & set(f.relative_to(root).parts)]
+    bad = []
+    for folder, folders, files in os.walk(root):
+        folders[:] = [d for d in folders if d not in skip]
+        bad += [str(Path(folder, f).relative_to(root)) for f in files if Path(f).suffix.lower() in (".c", ".f", ".f90", ".h")]
     assert not bad, bad
 
 

@@ -31,8 +31,8 @@ Gmsh mesh, session commands, solver, results. This document compares the results
 | Benchmark | Quantity | Target | FEAB converged | Error |
 |---|---|---|---|---|
 | LE1 plane stress | sigma_yy at D [MPa] | 92.7 | 92.55 own tri6, 92.60 CPS6 | -0.16 %, -0.10 % |
-| LE10 thick plate | sigma_yy at D [MPa] | -5.38 | -5.371 tet10, -5.400 hex20 | -0.17 %, +0.36 % |
-| LE11 thermal | sigma_zz at A [MPa] | -105 | -104.42 tet10, -104.78 hex20 | -0.55 %, -0.21 % |
+| LE10 thick plate | sigma_yy at D [MPa] | -5.38 | -5.370 tet10, -5.400 hex20 | -0.18 %, +0.36 % |
+| LE11 thermal | sigma_zz at A [MPa] | -105 | -104.40 tet10, -104.78 hex20 | -0.57 %, -0.21 % |
 | T1 hot spot | sigma_yy at D [MPa] | 50.0 | 50.44 own, 50.44 CPS6 | +0.9 % (finite plate) |
 | T3 transient | T at 0.08 m, 32 s [degC] | 36.60 | 36.602 (Crank-Nicolson); 36.103 (backward Euler, 1 s) | +0.01 % |
 | T4 convection | T at E [degC] | 18.3 | 18.25 | -0.3 % (target rounded) |
@@ -55,8 +55,8 @@ are not in a manual are left out.
 | Benchmark | Target | FEAB (converged) | Altair OptiStruct [7] | Autodesk Inventor Nastran 2024 [8] |
 |---|---|---|---|---|
 | LE1 sigma_yy at D [MPa] | 92.7 | 92.55 (tri6), 92.60 (CPS6) | 91.48 (Quad8 fine), 96.64 (Tria6 fine), 95.28 (Tetra10 fine) | 91.2 (CQUAD4, 200 elements) |
-| LE10 sigma_yy at D [MPa] | -5.38 | -5.371 (tet10), -5.400 (hex20) | 5.58 (Hex20 fine), 5.029 (Tetra10 fine); the page gives the magnitude | - |
-| LE11 sigma_zz at A [MPa] | -105 | -104.42 (tet10), -104.78 (hex20) | -99.12 (Hex20 fine), -103.7 (Penta15 fine), -98.68 (Tetra10 fine) | - |
+| LE10 sigma_yy at D [MPa] | -5.38 | -5.370 (tet10), -5.400 (hex20) | 5.58 (Hex20 fine), 5.029 (Tetra10 fine); the page gives the magnitude | - |
+| LE11 sigma_zz at A [MPa] | -105 | -104.40 (tet10), -104.78 (hex20) | -99.12 (Hex20 fine), -103.7 (Penta15 fine), -98.68 (Tetra10 fine) | - |
 | T1 sigma_yy at D [MPa] | 50.0 | 50.44 | 47.26 (Quad4) | - |
 | T3 T at 0.08 m, 32 s [degC] | 36.60 | 36.602 | 35.19 (Quad8 fine), 34.58 (Quad4 fine) | - |
 | T4 T at E [degC] | 18.3 | 18.25 | 17.77 (Quad4), 17.10 (Quad8), 10 x 6 mesh | - |
@@ -104,12 +104,14 @@ curved face, uz = 0 on its mid-plane line, symmetry. sigma_yy at D (2000, 0, 300
 
 | Size | Nodes tet10 | Own tet10 | CalculiX C3D10 | Nodes hex20 | CalculiX C3D20R |
 |---|---|---|---|---|---|
-| 300 | 2359 | -5.530 (+2.8 %) | -5.530 | 1237 | -5.532 (+2.8 %) |
-| 150 | 9938 | -5.411 (+0.57 %) | -5.411 | 7921 | -5.455 (+1.4 %) |
-| 75 | 58428 | -5.371 (-0.17 %) | -5.371 | 55199 | -5.400 (+0.36 %) |
+| 300 | 2359 | -5.528 (+2.7 %) | -5.528 | 1237 | -5.532 (+2.8 %) |
+| 150 | 9904 | -5.435 (+1.0 %) | -5.435 | 7921 | -5.455 (+1.4 %) |
+| 75 | 58360 | -5.370 (-0.18 %) | -5.370 | 55199 | -5.400 (+0.36 %) |
 
 FEAB averages the corner values of all elements at a node. On a mesh where only one element touches D this averaging
-can make a finer mesh look worse; on the FEAB meshes several elements meet at D and the value converges monotonically.
+can make a finer mesh look worse; on the FEAB meshes several elements meet at D and the value of the table converges monotonically. A free mesh still falls
+differently for every size: between 135 and 165 mm the error scatters from -0.5 % to +1.6 %, from 130 mm down it stays
+within 0.3 %.
 
 ## LE11: solid cylinder / taper / sphere, linear temperature
 
@@ -124,9 +126,9 @@ A steady heat analysis cannot produce T = r + z (its Laplacian is 1 / r, not zer
 
 | Size | Nodes tet10 | Own tet10 | CalculiX C3D10 | Nodes hex20 | CalculiX C3D20R |
 |---|---|---|---|---|---|
-| 200 | 2147 | -100.42 (-4.4 %) | -100.42 | 1888 | -102.70 (-2.2 %) |
-| 100 | 10993 | -103.10 (-1.8 %) | -103.10 | 12733 | -104.06 (-0.9 %) |
-| 50 | 63013 | -104.42 (-0.55 %) | -104.42 | 83580 | -104.78 (-0.21 %) |
+| 200 | 2136 | -100.43 (-4.4 %) | -100.43 | 1888 | -102.70 (-2.2 %) |
+| 100 | 11086 | -103.29 (-1.6 %) | -103.29 | 12733 | -104.06 (-0.9 %) |
+| 50 | 63191 | -104.40 (-0.57 %) | -104.40 | 83580 | -104.78 (-0.21 %) |
 
 The 25 mm meshes exceed the memory plan of the own factorization (13.8 GB) and of CalculiX spooles.
 

@@ -158,15 +158,15 @@ def _mesh_quality(out: "_Items", mesh, name: str) -> None:
     if n_flat:
         idx = np.flatnonzero(flat)
         names = list(mesh.part_names)
-        in_parts = ""
+        in_parts = "the mesh"
         if names:
             ids, cnt = np.unique(mesh.tet_part[idx], return_counts=True)
-            in_parts = " in " + ", ".join(f"'{names[i] if 0 <= i < len(names) else i}' ({c})" for i, c in zip(ids, cnt))
+            in_parts = ", ".join(f"'{names[i] if 0 <= i < len(names) else i}' ({c})" for i, c in zip(ids, cnt))
         e = int(idx[np.argmin(q.radius_ratio[idx])])
         box = q.centroid[idx]
         out.error("mesh_degenerate", item,
                   f"{n_flat} of {q.n} elements are flat (radius ratio < {mq.RADIUS_RATIO_DEGENERATE:g} or a dihedral angle > "
-                  f"{mq.DIHEDRAL_MAX_DEGENERATE:g} deg){in_parts}; worst element {e} at ({', '.join(f'{c:.4g}' for c in q.centroid[e])}), "
+                  f"{mq.DIHEDRAL_MAX_DEGENERATE:g} deg) in {in_parts}; worst element {e} at ({', '.join(f'{c:.4g}' for c in q.centroid[e])}), "
                   f"radius ratio {q.radius_ratio[e]:.2g}; all within x {box[:, 0].min():.4g}..{box[:, 0].max():.4g}, "
                   f"y {box[:, 1].min():.4g}..{box[:, 1].max():.4g}, z {box[:, 2].min():.4g}..{box[:, 2].max():.4g}. The stiffness "
                   "is near-singular there: the equilibrium check fails or the results are wrong. Usual cause: an edge or a face of "

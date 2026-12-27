@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPalette
 from PySide6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from feab.app.results_api import describe
-from feab.ui.i18n import enum_title, tr
+from feab.ui.i18n import enum_title, problem, tr
 from feab.ui.numbers import unit_text
 from feab.ui.result_names import NamedCombo, case_text, quantity_name, quantity_text
 from feab.ui.richtext import draw_symbols, symbol_width
@@ -405,7 +405,7 @@ class PlotsWidget(QWidget):
                 self.lbl.setText(tr("Click a point on the model in probe mode.") if src == "Point history" else "")
         except Exception as e:                              # a plot of what the session cannot give: say it
             self.plot.clear()
-            self.lbl.setText(str(e))
+            self.lbl.setText(problem(e))
 
     def _fill(self, combo: QComboBox, items: list[str]) -> None:
         cur = combo.currentText()

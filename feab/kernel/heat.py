@@ -207,7 +207,7 @@ def gap_conductance(nodes: np.ndarray, slave: np.ndarray, master: np.ndarray, h:
     v = np.concatenate([np.tile(N, (len(slave), 1)), -Nm], axis=1)
     conn = np.concatenate([np.repeat(slave, len(N), axis=0), master[face]], axis=1)
     w = da.ravel()
-    return conn.astype(np.int64)[over], v[over], float(h) * w[over], (float(w[over].sum()), float(w.sum()))
+    return conn.astype(np.int64, order="C")[over], v[over], float(h) * w[over], (float(w[over].sum()), float(w.sum()))
 
 
 def conductance_blocks(v: np.ndarray, w: np.ndarray) -> np.ndarray:
@@ -292,7 +292,7 @@ def assemble(nodes, tets, mat_of, Ktab, cap, fixed, g, film_tris=None, film_h=No
     dK = np.zeros(len(indices))
     dM = np.zeros(len(indices) if capacity else 1)
     rhs_g = np.zeros(nf)
-    tets64, mat64, cap = tets.astype(np.int64), mat_of.astype(np.int64), np.asarray(cap, float)
+    tets64, mat64, cap = tets.astype(np.int64, order="C"), mat_of.astype(np.int64), np.asarray(cap, float)
     size, parts = chunks(len(tets64))
     Ke, Me, dm = np.empty((size, 10, 10)), np.empty((size, 10, 10)), np.empty(size)
     dmin, (own, nt) = 1e300, owners(nn)
@@ -304,7 +304,7 @@ def assemble(nodes, tets, mat_of, Ktab, cap, fixed, g, film_tris=None, film_h=No
         raise ElementError(f"inverted or degenerate element (smallest Jacobian {dmin:.3g})")
     if film_tris is not None and len(film_tris):
         H = face_mass(nodes, film_tris) * np.asarray(film_h, float)[:, None, None]
-        add_blocks(film_tris.astype(np.int64), H, free, g, indptr, indices, dK, rhs_g)
+        add_blocks(film_tris.astype(np.int64, order="C"), H, free, g, indptr, indices, dK, rhs_g)
     if coupled:
         add_blocks(couple[0], conductance_blocks(couple[1], couple[2]), free, g, indptr, indices, dK, rhs_g)
     if shell is not None:
@@ -381,7 +381,7 @@ def recover(nodes, tets, mat_of, Ktab, T: np.ndarray, shell: ShellHeat | None = 
     Q = np.zeros((nn, 3, nc))
     cnt = np.zeros(nn, np.int64)
     R = np.zeros((nn, nc))
-    tets64, mat64, T = tets.astype(np.int64), mat_of.astype(np.int64), np.ascontiguousarray(T, float)
+    tets64, mat64, T = tets.astype(np.int64, order="C"), mat_of.astype(np.int64), np.ascontiguousarray(T, float)
     size, parts = chunks(len(tets64), 8 * 52 * nc)
     qc, r = np.empty((size, 4, 3, nc)), np.empty((size, 4, 10, nc))
     own, nt = owners(nn)

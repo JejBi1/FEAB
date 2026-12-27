@@ -20,12 +20,16 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from feab import modules
+from feab.app.preview import cached_preview_of, presets_of
 from feab.app.session import CommandError, Session
 from feab.model import (DEFAULT_MESH, CoordinateSystem, Geometry, MeshSettings, SchemaError, Selection, describe, dump, load,
                         load_feature)
 from feab.ui import i18n
-from feab.ui.forms import FormContext, SchemaForm, settings_schema
+from feab.ui.field_editors import AttachButton, ChecklistEditor, ChoiceEditor, FormContext, PickButton, settings_schema
+from feab.ui.form_table import TableEditor
+from feab.ui.forms import SchemaForm
 from feab.ui.materials import MaterialEditor
+from feab.ui.mesh_quality import MeshQuality
 from feab.ui.tips import kind_title, names_of, readable_text, tip_html
 from feab.ui.tree import add_text
 
@@ -72,14 +76,21 @@ def _moved_key(kind: str, key: Any, adding: bool, gone_kind: str, gone: Any, new
     return None
 
 
+NOTHING_SELECTED = ("Nothing is selected. Click an item in the model tree (a part, a material, the mesh, a support, a load...): its "
+                    "values open here, change them and press Apply. A new item is added by a right click in the tree or from the ribbon.")
+
+
 class Inspector(QWidget):
     modified = Signal(str, str, object)       # action (add | update), kind, key
     status = Signal(str)
     error = Signal(str)
+    axesShown = Signal(object)                # the coordinate system in the open form (its values), None = another page
 
     def __init__(self, session: Session, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.session = session
+        self.picked: Callable[[], dict[str, list[int]]] = dict        # what is picked in the view: faces, edges, points
+        self.picked_axes: Callable[[dict], dict] | None = None        # their origin and axes (`feab.mesh.attach.attached_axes`)
         self._fschemas: dict = session.run("feature_kinds")
         self._atypes: dict | None = None
         self._apply: Callable[[], tuple[str, str, Any]] | None = None
@@ -119,6 +130,7 @@ class Inspector(QWidget):
         lay.addWidget(self.lbl_message)
         for lbl in (self.lbl_title, self.lbl_info, self.lbl_message):     # names and errors come from project files
             lbl.setTextFormat(Qt.TextFormat.PlainText)
+            lbl.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         row = QHBoxLayout()
         self.btn_apply = QPushButton("Apply", self)
         self.btn_revert = QPushButton("Revert", self)
@@ -131,7 +143,7 @@ class Inspector(QWidget):
         self.clear()
 
     # ---------------------------------------------------------------- the pages
-    def clear(self, text: str = "Nothing selected.") -> None:
+    def clear(self, text: str = NOTHING_SELECTED) -> None:
         self._set_page(None, "", text, None)
 
     def _set_page(self, widget: QWidget | None, title: str, info: str, apply: Callable | None) -> None:
@@ -144,12 +156,13 @@ class Inspector(QWidget):
         elif isinstance(widget, MaterialEditor):
             self.editor = widget
             self.form = widget.form
-        if widget is not None:
-            self.scroll.setWidget(widget)
+        self.scroll.setWidget(QWidget() if widget is None else widget)     # an empty page: takeWidget keeps the old scroll bar
+        self.scroll.setVisible(widget is not None)                         # a low panel has room for the text of an empty page
         self.row_kind.hide()
         title, info = i18n.tr(title), i18n.tr(info)          # a fixed text; texts with values come translated
         self.lbl_title.setText(title)
         self.lbl_title.setToolTip("")
+        self.lbl_title.setVisible(bool(title))
         self.lbl_info.setText(info)
         self.lbl_info.setVisible(bool(info))
         self.lbl_message.setText("")
@@ -160,9 +173,27 @@ class Inspector(QWidget):
         if self.form is not None:
             self.form.validityChanged.connect(self._validity)
             self.form.changed.connect(lambda: self.lbl_message.setText(""))
+            if self.form.layout_key == "csys":
+                self.form.changed.connect(self.show_axes)
             self._validity(self.form.is_valid())
         elif apply is not None:
             self.btn_apply.setEnabled(True)
+        self.show_axes()
+
+    def show_axes(self) -> None:
+        """Tell the view the coordinate system of the open form as it is now."""
+        form = self.form if self.form is not None and self.form.layout_key == "csys" else None
+        self.axesShown.emit(None if form is None else form.quiet_values())
+
+    def _attach(self) -> None:
+        """The origin and the axes of the open coordinate system from what is picked in the view; the line under the form says what
+        they were taken from."""
+        try:
+            axes = self.picked_axes(self.form.quiet_values())
+        except ERRORS as e:
+            return self._message(str(e), ok=False)
+        self.form.set_values({k: axes[k] for k in ("origin", "z", "x")})
+        self._message(i18n.tr("Origin: {origin}. Axis z: {z}. Axis x: {x}.", **{k: i18n.tr(v) for k, v in axes["from"].items()}), ok=True)
 
     def _validity(self, ok: bool) -> None:
         self.btn_apply.setEnabled(ok and self._apply is not None)
@@ -171,6 +202,8 @@ class Inspector(QWidget):
         """The names a form of this project offers; `analysis` adds its load cases and the cases of the analyses it takes."""
         p = self.session.project_data()
         parts: list[str] = next((m.part_names for m in (self.session.cached_mesh(n) for n in p.mesh_names()) if m is not None), [])
+        if not parts and (seen := cached_preview_of(self.session)) is not None:       # not meshed yet: the parts of the picture
+            parts = seen.part_names
         cases: list[str] = []
         if analysis:
             a = p.analysis(analysis)
@@ -180,7 +213,8 @@ class Inspector(QWidget):
         return FormContext(selections=[s.name for s in p.selections], materials=[m.name for m in p.materials], cases=cases,
                            analyses=[a.name for a in p.analyses if a.name != analysis], parts=list(parts),
                            nodes=[n.name for n in fr.nodes] if fr else [], members=[m.name for m in fr.members] if fr else [],
-                           csys=[c.name for c in p.coordinate_systems])
+                           csys=[c.name for c in p.coordinate_systems],
+                           picked=lambda: sum(map(len, self.picked().values())), new_selection=self.selection_from_picked)
 
     # -- edits that were not applied
     def is_dirty(self) -> bool:
@@ -242,7 +276,7 @@ class Inspector(QWidget):
             getattr(self, f"_edit_{kind}", self._edit_none)(kind, key)
             self._restore()
         except ERRORS as e:                              # the item is gone (deleted meanwhile)
-            self.clear(f"{i18n.tr(kind)}: {e}")
+            self.clear(f"{i18n.tr(kind)}: {i18n.problem(e)}")
 
     def show_new(self, kind: str, key: Any = "", initial: dict | None = None) -> None:
         """Show the form of a new item. kind: material | selection | mesh | analysis | support | load | connection | probe (key = the
@@ -263,7 +297,48 @@ class Inspector(QWidget):
             else:
                 self._start = {} if self.form is None else self.form.quiet_values()
         except ERRORS as e:
-            self.clear(f"{i18n.tr(kind)}: {e}")
+            self.clear(f"{i18n.tr(kind)}: {i18n.problem(e)}")
+
+    def picks_changed(self) -> None:
+        """Other items are picked in the view: the buttons of the selection fields follow."""
+        for b in self.form.findChildren(PickButton) if self.form is not None else []:
+            b.show_picked()
+
+    def selection_from_picked(self) -> str:
+        """A selection of what is picked in the view, for the open form; gives its name. The one that already holds just these
+        items is taken again. '' = nothing is picked or the command was refused (the message is under the form)."""
+        items = {k: sorted(v) for k, v in self.picked().items() if v}
+        if not items:
+            return ""
+        have = self.session.project_data().selections
+        want = dump(Selection(name="", **items))
+        name = next((s.name for s in have if {**dump(s), "name": ""} == want), "")
+        if not name:
+            one = {"faces": "Face {ids}", "edges": "Edge {ids}", "points": "Point {ids}"}
+            many = {"faces": "Faces {ids}", "edges": "Edges {ids}", "points": "Points {ids}"}
+            base = name = " - ".join(i18n.tr((one if len(v) == 1 else many)[k], ids=" ".join(map(str, v[:4]))
+                                             + (f" +{len(v) - 4}" if len(v) > 4 else "")) for k, v in items.items())
+            n = 1
+            while any(s.name == name for s in have):
+                n += 1
+                name = f"{base} ({n})"
+            try:
+                self.session.run("add_selection", name=name, **items)
+            except ERRORS as e:
+                self._message(str(e), ok=False)
+                return ""
+            self.modified.emit("update", "selection", name)           # not 'add': the tree would open its page over this form
+            self.status.emit(i18n.tr("Added selection {name!r}", name=name))
+        for e in self.form.findChildren(ChoiceEditor) if self.form is not None else []:
+            if e.what == "selection":
+                e.add_choice(name)
+        for e in self.form.findChildren(ChecklistEditor) if self.form is not None else []:
+            if e.btn_picked is not None:
+                e.add_choice(name)
+        for t in self.form.findChildren(TableEditor) if self.form is not None else []:
+            if t.pick_col is not None:
+                t.add_choice(name)
+        return name
 
     def set_picked(self, **items: list[int]) -> bool:
         """Put what was picked in the viewer (faces=, edges=, points=: geometry numbers) into those fields of the open
@@ -279,7 +354,7 @@ class Inspector(QWidget):
                        i18n.tr("Right-click it in the tree: {action}", action=i18n.tr(add_text(kind))) if kind in GROUP_HINT else "", None)
 
     def _edit_geometry(self, kind: str, key: Any) -> None:
-        form = SchemaForm(describe(Geometry), initial=dump(self.session.project_data().geometry),
+        form = SchemaForm(describe(Geometry), initial=dump(self.session.project_data().geometry), layout="geometry",
                           validator=lambda v: load(Geometry, v, "geometry"))
 
         def apply():
@@ -325,7 +400,7 @@ class Inspector(QWidget):
         try:
             text = json.dumps(self.session.run("summary", analysis=name), indent=1, default=str)
         except ERRORS as e:
-            text = str(e)
+            text = i18n.problem(e)
         box = QPlainTextEdit(text[:20000])
         box.setReadOnly(True)
         self._set_page(box, i18n.tr("Results of {name}", name=name), "Summary of the solved analysis.", None)
@@ -375,8 +450,10 @@ class Inspector(QWidget):
         def build():
             init = {"name": ""} if adding else dump(getattr(self.session.project_data(), kind)(name))
             init.update(initial or {})
-            return SchemaForm(describe(cls), initial=init, context=self.context(), disabled=() if adding else ("name",),
-                              validator=lambda v: load(cls, v, noun))
+            ctx = self.context()
+            return SchemaForm(describe(cls), initial=init, context=ctx, layout=kind, disabled=() if adding else ("name",),
+                              validator=lambda v: load(cls, v, noun),
+                              head=AttachButton(ctx, self._attach) if kind == "csys" and self.picked_axes is not None else None)
 
         def apply():
             v = self.form.values()
@@ -407,18 +484,49 @@ class Inspector(QWidget):
         def build():
             p = self.session.project_data()
             schema = describe(MeshSettings)
-            init = dump(p.mesh_settings(name)) if not adding else {}
+            init = dump(p.mesh_settings(name or DEFAULT_MESH))
             init.update(initial or {})
             if adding:
                 new = {"name": {"type": "string", "default": f"mesh {len(p.mesh_names()) + 1}", "description": NAME_HELP},
                        "copy_from": {"type": "string", "enum": p.mesh_names(), "x-names": True, "default": DEFAULT_MESH,
-                                     "description": "The mesh whose settings fill the fields that are not given."}}
+                                     "description": "The mesh whose settings the form takes over."}}
                 schema = {**schema, "properties": {**new, **schema["properties"]}, "required": []}
-            return SchemaForm(schema, initial=init, context=self.context(), validator=lambda v: load(
+            context = self.context()
+            context.row_start = finer
+            quality = MeshQuality(presets, lambda: self.session.run("mesh_presets", mesh=name or DEFAULT_MESH), ERRORS)
+            form = SchemaForm(schema, initial=init, context=context, layout="mesh", head=quality, validator=lambda v: load(
                 MeshSettings, {k: x for k, x in v.items() if k not in ("name", "copy_from")}, "mesh"))
+            quality.chosen.connect(form.set_values)
+            quality.failed.connect(lambda text: self._message(text, ok=False))
+            source = [DEFAULT_MESH]
+
+            def copied() -> None:
+                """Another mesh to copy from: the form shows its settings."""
+                wanted = form.quiet_values().get("copy_from", source[0])
+                if wanted != source[0]:
+                    source[0] = wanted
+                    form.set_values(dump(self.session.project_data().mesh_settings(wanted)))
+            form.changed.connect(copied)
+            form.changed.connect(lambda: quality.show_values(form.quiet_values()))
+            quality.show_values(form.quiet_values())
+            return form
+
+        def presets() -> dict:
+            """The settings of the qualities when the shape of the model is known already (no waiting for the page)."""
+            p, pv = self.session.project_data(), cached_preview_of(self.session)
+            at = name or DEFAULT_MESH
+            return {} if pv is None or p.mesh_settings(at).geometry is not None else presets_of(p, at, pv)
+
+        def finer() -> dict:
+            """A new local refinement begins at half of the element size."""
+            try:
+                half = self.form.field_editor("size").get() / 2
+            except ValueError:                               # being typed
+                return {}
+            return {"part_sizes": half, "face_sizes.size": half, "spheres.size": half}
 
         def apply():
-            v = self.form.values()
+            v = self.form.values(omit_none=False)            # an emptied field is taken away
             if adding:
                 self.session.run("add_mesh", **v)
                 return "add", "mesh", v["name"]
@@ -449,10 +557,10 @@ class Inspector(QWidget):
             p = self.session.project_data()
             a = p.analysis(key)
             schema = settings_schema(meta, mesh_names=p.mesh_names(), mesh=a.mesh)
-            return SchemaForm(schema, initial={"mesh": a.mesh, **a.settings}, context=self.context(key))
+            return SchemaForm(schema, initial={"mesh": a.mesh, **a.settings}, context=self.context(key), layout=f"settings.{a.type}")
 
         def apply():
-            v = self.form.values()
+            v = self.form.values(omit_none=False)            # an emptied field is not set any more
             mesh = v.pop("mesh")
             if mesh != self.session.project_data().analysis(key).mesh:
                 self.session.run("set_analysis_mesh", analysis=key, mesh=mesh)
@@ -501,7 +609,7 @@ class Inspector(QWidget):
 
         def build():
             cur = self._feature_state(kind, key)[3]
-            return SchemaForm(self._fschemas[cur.KIND], initial=dump(cur), context=self.context(analysis),
+            return SchemaForm(self._fschemas[cur.KIND], initial=dump(cur), context=self.context(analysis), basic=self._over_time(analysis),
                               validator=lambda v: load_feature({"kind": cur.KIND, **v}, cur.KIND, "tool" if kind == "probe" else kind))
 
         def apply():
@@ -513,6 +621,11 @@ class Inspector(QWidget):
         self.lbl_title.setToolTip(self._kind_tip(f.KIND))
 
     _edit_support = _edit_load = _edit_connection = _edit_probe = _edit_feature
+
+    def _over_time(self, analysis: str) -> tuple[str, ...]:
+        """The fields of a load that matter only in a calculation over time: there they stay in sight."""
+        meta = self.analysis_types()["types"].get(self.session.project_data().analysis(analysis).type) or {}
+        return ("curve", "follow_source_time") if "end_time" in meta.get("settings", {}) else ()
 
     def _kind_tip(self, kind: str) -> str:
         """The tool tip of a kind of support, load, connection: what it does, its name in the commands."""
@@ -531,7 +644,7 @@ class Inspector(QWidget):
         physics = "shell" if on_shell else meta["physics"]         # as feab.analyses.physics_of, without loading the solver
         all_exc = {e for t in atypes.values() for e in t["excitations"]}
         if domain == "probe":
-            return ["probe"]
+            return ["probe"] if meta["probes"] else []
         return [k for k, s in self._fschemas.items()
                 if s["x-domain"] == domain and (s["x-physics"] == physics or k in meta["extra_features"] or k in meta["excitations"])
                 and (k in meta["excitations"] or k not in all_exc)]
@@ -542,6 +655,9 @@ class Inspector(QWidget):
             a = self.session.project_data().analysis(analysis)
             text = i18n.tr("The analysis type {type} takes none of: {what}.", type=kind_title(a.type),
                            what=i18n.tr(f"{domain}s".capitalize()).lower())
+            if domain == "probe":
+                text = i18n.tr("Probes record a quantity over time or frequency; the analysis type {type} has no such results. A value at a "
+                               "point of its results shows the button Probe over the model.", type=kind_title(a.type))
             self._set_page(None, i18n.tr(f"New {domain}"), text, None)
             return
         self.row_kind.show()
@@ -579,7 +695,7 @@ class Inspector(QWidget):
             load_feature({"kind": kind, **data}, kind, "tool" if domain == "probe" else domain)
 
         def build():
-            return SchemaForm(schema, initial=initial, context=ctx, validator=check)
+            return SchemaForm(schema, initial=initial, context=ctx, basic=self._over_time(analysis), validator=check)
 
         def apply():
             v = self.form.values()
@@ -608,7 +724,7 @@ class Inspector(QWidget):
             action, kind, key = self._apply()
         except ERRORS as e:
             self._message(str(e), ok=False)
-            self.error.emit(str(e))
+            self.error.emit(i18n.problem(e))
             return False
         self._start = {} if self.form is None else self.form.quiet_values()
         self._message("Added." if action == "add" else "Applied.", ok=True)
@@ -631,4 +747,4 @@ class Inspector(QWidget):
 
     def _message(self, text: str, *, ok: bool) -> None:
         self.lbl_message.setStyleSheet("color: #4caf50;" if ok else "color: #d9534f;")
-        self.lbl_message.setText(i18n.tr(text))
+        self.lbl_message.setText(i18n.problem(text))

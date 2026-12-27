@@ -61,13 +61,13 @@ def test_a_project_that_does_not_open_leaves_the_open_one_as_it_was(quick, tmp_p
     w = quick
     w.session.run("set_mesh", size=9.0)
     w.refresh_all()
-    undo = len(w._undo_stack)
+    undo = len(w.history.undone)
     w.inspector.show_item("material", w.session.project.materials[0].name)
     w.inspector.form.set_values({"nu": 0.123})
     bad = tmp_path / "bad.feab.json"
     bad.write_text("{x")
     assert undo and not w.open_project(bad)
-    assert len(w._undo_stack) == undo and w.inspector.is_dirty() and w.session.project.mesh.size == 9.0
+    assert len(w.history.undone) == undo and w.inspector.is_dirty() and w.session.project.mesh.size == 9.0
 
 
 def test_changes_of_other_items_survive_a_delete_and_a_rename(quick):  # noqa: F811

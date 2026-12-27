@@ -1,6 +1,6 @@
-"""The material dialog: the properties in groups (elastic, density, thermal, strength, fatigue, plasticity, orthotropic, temperature
-dependence) and a picker of
-the built-in library (`feab.model.library`: steels, aluminium, cast iron, titanium, copper, POM, PA6) in the project units.
+"""The material dialog: the elastic constants, density and strength; the other properties in groups under "Advanced settings"
+(`feab.ui.form_layout`: thermal, fatigue, plasticity, orthotropic, temperature dependence and others); a picker of the built-in
+library (`feab.model.library`: steels, aluminium, cast iron, titanium, copper, POM, PA6) in the project units.
 
 `MaterialEditor` is the widget (also for the inspector panel), `MaterialDialog` puts it in a dialog.
 `values()` is the data for the session command `add_material(name, **props)` (it replaces a material of the same name).
@@ -17,27 +17,12 @@ from PySide6.QtWidgets import (
 from feab.model import Material, describe, load
 from feab.model.project import hyper_initial
 from feab.model.library import library_groups, library_material, library_materials, library_note
-from feab.ui.forms import SchemaForm, default_for
-from feab.ui.i18n import tr
+from feab.ui.field_editors import default_for
+from feab.ui.forms import SchemaForm
+from feab.ui.i18n import sentence, tr
 from feab.ui.material_library import shown_text
 from feab.ui.tips import tip_html
 
-GROUPS: list[tuple[str, list[str]]] = [
-    ("Identification", ["name"]),
-    ("Elastic", ["E", "nu"]),
-    ("Density", ["rho"]),
-    ("Thermal", ["alpha", "k", "cp"]),
-    ("Strength", ["Re", "Rm"]),
-    ("Fatigue S-N curve", ["fatigue_SD", "fatigue_ND", "fatigue_k", "fatigue_k2"]),
-    ("Fatigue strain-life", ["en_sigma_f", "en_b", "en_eps_f", "en_c", "en_K", "en_n",
-                             "en_tau_f", "en_b0", "en_gamma_f", "en_c0", "en_k_fs", "en_sigma_y", "en_bm_s"]),
-    ("Plasticity", ["plastic_Et", "plastic_curve", "plastic_hardening", "plastic_kinematic_share"]),
-    ("Hyperelasticity", ["hyperelastic", "hyper_C10", "hyper_C01", "hyper_C20", "hyper_C30", "hyper_mu", "hyper_alpha", "hyper_D1"]),
-    ("Creep", ["creep_A", "creep_n", "creep_m"]),
-    ("Orthotropic", ["model", "E2", "E3", "nu13", "nu23", "G12", "G13", "G23", "k2", "k3", "orientation"]),
-    ("Ply strength", ["ply_Xt", "ply_Xc", "ply_Yt", "ply_Yc", "ply_S"]),
-    ("Temperature dependence", ["temperature_table"]),
-]
 NEW_MATERIAL = {"name": "Steel", "E": 210000.0, "nu": 0.3, "rho": 7.85e-9}
 
 
@@ -104,10 +89,8 @@ class MaterialEditor(QWidget):
         schema = describe(Material)
         schema["properties"]["temperature_table"]["title"] = "Temperature table"
         init = {**{n: default_for(s) for n, s in schema["properties"].items()}, **(initial or NEW_MATERIAL)}
-        self.form = SchemaForm(schema, initial=init, groups=GROUPS, validator=_check, disabled=("name",) if editing else (),
+        self.form = SchemaForm(schema, initial=init, layout="material", validator=_check, disabled=("name",) if editing else (),
                                parent=self)
-        self.form.boxes["Identification"].set_expanded(True)
-        self.form.boxes["Elastic"].set_expanded(True)
         self.form.changed.connect(self._update_hints)
         self.form.validityChanged.connect(lambda _ok: self._update_hints())
         lay.addWidget(self.form)
@@ -136,7 +119,7 @@ class MaterialEditor(QWidget):
             hints = material_hints(self.form.values(), self.existing, self.editing)
         except ValueError:
             hints = []
-        self.lbl_hint.setText("\n".join(hints))
+        self.lbl_hint.setText("\n".join(map(sentence, hints)))
         self.lbl_hint.setVisible(bool(hints))
 
     def apply_library(self, key: str) -> dict:

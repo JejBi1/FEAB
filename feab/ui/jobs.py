@@ -13,11 +13,15 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QW
 
 from feab.app.session import Session
 from feab.model import DEFAULT_MESH
-from feab.ui.i18n import tr
+from feab.ui.i18n import sentence, tr
+from feab.ui.tips import kind_title
 
-# what Gmsh prints (mesh.log) -> how far the meshing is (the weights are a guess: the 3D step takes most of the time)
-_MESH_STAGES = (("Meshing 1D", 0.05), ("Meshing 2D", 0.15), ("Meshing 3D", 0.35), ("Done meshing 3D", 0.65),
-                ("Optimizing mesh", 0.7), ("Meshing order 2", 0.85), ("Done meshing order 2", 0.95), ("mesh:", 1.0))
+# what Gmsh prints (mesh.log) -> how far the meshing is (the weights are a guess: the 3D step takes most of the time) and what
+# the window says about it
+_MESH_STAGES = (("Meshing 1D", 0.05, "edges"), ("Meshing 2D", 0.15, "surfaces"), ("Meshing 3D", 0.35, "volume"),
+                ("Done meshing 3D", 0.65, "volume"), ("Optimizing mesh", 0.7, "improving the elements"),
+                ("Meshing order 2", 0.85, "mid-side nodes"), ("Done meshing order 2", 0.95, "check of the elements"),
+                ("mesh:", 1.0, "saving the mesh"))
 
 
 @dataclass
@@ -30,18 +34,19 @@ class JobResult:
     seconds: float = 0.0
 
 
-def parse_mesh_log(text: str) -> tuple[float, str]:
-    """(fraction 0..1, message) of a Gmsh log: the furthest stage seen, and the last line of the log."""
-    frac, last = 0.0, ""
-    for line in text.splitlines():
-        line = line.strip()
-        if not line or "unknown option '-skip_petscrc'" in line:   # the first line of every log (feab.mesh.GMSH_ARGV)
-            continue
-        last = line.removeprefix("Info").lstrip(" :").strip() or last
-        for key, f in _MESH_STAGES:
-            if key in line:
-                frac = max(frac, f)
-    return frac, last[:90]
+def parse_mesh_log(text: str) -> float:
+    """How far the mesher is (0..1): the furthest stage of a Gmsh log."""
+    return max((f for key, f, _text in _MESH_STAGES if key in text), default=0.0)
+
+
+def mesh_stage(frac: float) -> str:
+    """What the mesher does at this fraction (`parse_mesh_log`), for the user."""
+    return tr(([text for _key, f, text in _MESH_STAGES if f <= frac] or ["reading the geometry"])[-1])
+
+
+def worker_stage(text: str) -> str:
+    """A stage of the compute worker ("solve static (10 nodes, 30 DOF)") in the language of the window."""
+    return sentence(text, lambda v: kind_title(v) if v.isidentifier() else v)
 
 
 def parse_worker_log(text: str) -> str:
@@ -50,7 +55,9 @@ def parse_worker_log(text: str) -> str:
     return stages[-1] if stages else ""
 
 
-def _tail(path: Path, n: int = 4000) -> str:
+def _tail(path: Path | None, n: int = 4000) -> str:
+    if path is None:
+        return ""
     try:
         with open(path, "rb") as f:
             f.seek(0, 2)
@@ -180,16 +187,25 @@ class Job(QObject):
         text, frac = (tr("Cancelling: {job}...", job=self.label), -1.0) if self.cancelled else self.describe()
         self.progress.emit(f"{text} ({time.monotonic() - self._t0:.0f} s)", frac)
 
+    def _newest(self, pattern: str) -> Path | None:
+        """The log of the child process that runs now."""
+        logs = [p for p in self.session.workdir.glob(pattern) if _fresh(p, self._wall0)]
+        return max(logs, key=lambda p: p.stat().st_mtime, default=None)
+
     def describe(self) -> tuple[str, float]:
         """(text, fraction) of the job now, from the logs of the child processes."""
+        if self.kind == "preview":
+            stage = parse_worker_log(_tail(self._newest("preview_*/preview.log")))
+            return f"{self.label}: {worker_stage(stage)}" if stage else self.label + "...", -1.0
         if self.kind not in ("mesh", "solve"):
             return self.label + "...", -1.0
         s, n, mesh = self.session, max(len(self.names), 1), self.kind == "mesh"
         done = sum(1 for k in self.names if s.stored("mesh" if mesh else "result", k) is not self._before.get(k))
         cur = self.names[min(done, n - 1)] if self.names else (DEFAULT_MESH if mesh else "")
         head = (tr("Meshing {name!r}", name=cur) if mesh else tr("Solving {name!r}", name=cur)) + (f" ({done + 1}/{n})" if n > 1 else "")
-        logs = [p for p in s.workdir.glob("mesh*/mesh.log") if _fresh(p, self._wall0)]
-        frac, msg = parse_mesh_log(_tail(max(logs, key=lambda p: p.stat().st_mtime))) if logs else (None, "")
+        log = self._newest("mesh*/mesh.log")
+        frac = parse_mesh_log(_tail(log)) if log else None
+        msg = "" if frac is None else mesh_stage(frac)
         if mesh:
             return (f"{head}: {msg}" if msg else f"{head}..."), min((done + (frac or 0.0)) / n, 0.99)
         wlog = s.workdir / "worker.log"
@@ -197,7 +213,7 @@ class Job(QObject):
         if frac is not None and frac < 1.0 and (not worker or "stage:" not in _tail(wlog)):  # the mesh of the analysis, while it is made
             phase = tr("meshing") + (f": {msg}" if msg else "")
         else:
-            phase = (parse_worker_log(_tail(wlog)) if worker else "") or tr("building the model")
+            phase = (worker_stage(parse_worker_log(_tail(wlog))) if worker else "") or tr("building the model")
         return f"{head}: {phase}", (done / n if n > 1 else -1.0)
 
     # ------------------------------------------------------------------------------------ end

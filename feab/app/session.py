@@ -11,7 +11,6 @@ from the keys.
 from __future__ import annotations
 
 import contextlib
-import contextvars
 import copy
 import dataclasses
 import functools
@@ -30,7 +29,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from feab import modules, plugins
+from feab.app.paths import absolute, inside, is_confined, plain_path, too_wide, write_folders
 from feab.mesh import Mesh, MeshError, child_env, generate, mesh_key
+from feab.mesh.store import Store
 from feab.model import (DEFAULT_MESH, Analysis, Frame, Geometry, LoadCase, Material, MeshSettings, Project, SchemaError, Selection,
                         dump, load, load_feature)
 from feab.model.project import CAD_FORMATS, MESH_FORMATS, material_data, remote_path
@@ -63,6 +64,12 @@ def _texts(data) -> set[str]:
         return {data}
     items = data.values() if isinstance(data, dict) else data if isinstance(data, (list, tuple)) else ()
     return set().union(*map(_texts, items))
+
+
+def _named_in(items: list[dict], data) -> list[dict]:
+    """The items whose name occurs in a text of the data (also as a part of a longer text: rather one too many)."""
+    texts = _texts(data)
+    return [x for x in items if any(x["name"] in t for t in texts)]
 
 
 def _result_checks(res) -> dict:
@@ -153,22 +160,6 @@ def _hash(obj: Any) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()[:20]
 
 
-# the folders a command may write into while a front end confines the commands (`confined`: the MCP server, whose agent can
-# be led by text it reads in files); None = anywhere (the window, the command line, scripts)
-_WRITE_ROOTS: contextvars.ContextVar[tuple[Path, ...] | None] = contextvars.ContextVar("feab_write_roots", default=None)
-
-
-@contextlib.contextmanager
-def confined(roots=()):
-    """Commands run inside write only into `roots`, the folder of the project file and the work folder of the session, and
-    never to a network (UNC) or device path (`Session.output_path`)."""
-    token = _WRITE_ROOTS.set(tuple(Path(r).resolve() for r in roots))
-    try:
-        yield
-    finally:
-        _WRITE_ROOTS.reset(token)
-
-
 @contextlib.contextmanager
 def command_errors(cmd: str = "", errors: tuple = (SchemaError,)):
     """The `errors` raised inside as a CommandError with the same text (prefixed by `cmd: ` when given)."""
@@ -176,186 +167,6 @@ def command_errors(cmd: str = "", errors: tuple = (SchemaError,)):
         yield
     except errors as e:
         raise CommandError(f"{cmd}: {e}" if cmd else str(e)) from None
-
-
-def is_confined() -> bool:
-    return _WRITE_ROOTS.get() is not None
-
-
-def inside(path: Path, root: Path) -> bool:
-    """`path` is `root` or lies in it (both resolved; the case of the letters ignored on Windows)."""
-    a, b = os.path.normcase(str(path)), os.path.normcase(str(root)).rstrip("\\/")
-    return a == b or a.startswith(b + os.sep)
-
-
-def too_wide(folder: Path) -> str:
-    """Why `folder` is too wide to be a write folder that nobody chose ('' = it is not): the root of a drive or file system,
-    the home folder or a folder above it, a folder of the system, the Python of the program or an installed FEAB. A client
-    may start the MCP server in such a folder, or open a project file that lies there (`Session.write_roots`)."""
-    p = plain_path(folder.resolve())
-    same = _identity()                                  # one folder under several names (case, 8.3, \\?\, C$ ...)
-
-    def within(a: Path, b: Path) -> bool:
-        return any(same(x, b) for x in (a, *a.parents))
-
-    windows = [Path(d) for d in _windows_drives()]      # Windows drives: the letters, or their mounts in WSL (/mnt/c)
-    if p == Path(p.anchor) or any(same(p, d) for d in windows) or _removable_root(p, same):
-        return "the root of a drive"
-    parents = {*_home_parents(), *(d / "Users" for d in windows)}       # the homes of all users, and each one of them
-    net = _network_home()                               # by its name only: a stat would ask its server each time
-    if (any(within(h, p) for h in _homes() if h != net) or (net is not None and p in (net, *net.parents))
-            or any(same(p, x) or same(p.parent, x) for x in parents)):
-        return "the home folder or a folder above it"
-    system = [os.environ.get(v, "") for v in ("SystemRoot", "windir", "ProgramFiles", "ProgramW6432", "ProgramFiles(x86)",
-                                              "ProgramData")] if os.name == "nt" else []
-    system += [str(d / n) for d in windows for n in ("Windows", "Program Files", "Program Files (x86)", "ProgramData")]
-    if os.name != "nt":                                 # of /var only its system folders: a home or a job folder may lie there
-        system += ["/usr", "/etc", "/bin", "/sbin", "/lib", "/boot", "/dev", "/proc", "/sys", "/System", "/Library",
-                   "/Applications", "/run", *(f"/var/{n}" for n in ("lib", "log", "cache", "spool", "db", "mail", "empty", "opt"))]
-    media = os.name != "nt" and within(p, Path("/run/media"))      # disks of the user (/run/media/<user>/<disk>/...)
-    if any(within(p, Path(s).resolve()) for s in system if s) and not media:
-        return "a folder of the system"
-    root = Path(__file__).resolve().parents[2]
-    program = [sys.prefix, sys.base_prefix, *([root] if not (root / ".git").exists() else [])]   # not a source checkout
-    if any(within(p, Path(s).resolve()) for s in program):
-        return "a folder of the program"
-    return ""
-
-
-def plain_path(p: Path) -> Path:
-    r"""Windows: a verbatim path (\\?\C:\x, \\?\UNC\server\share) in its plain form (C:\x, \\server\share): a client
-    may start the server in a folder of that form (Rust's canonicalize gives it), and resolve() keeps it."""
-    s = str(p)
-    if os.name != "nt" or not s.startswith("\\\\?\\"):
-        return p
-    if s[4:8].upper() == "UNC\\":
-        return Path("\\\\" + s[8:])
-    return Path(s[4:]) if s[5:6] == ":" else p
-
-
-def _identity() -> Callable[[Path, Path], bool]:
-    r"""A comparison of folders: equal paths, or one folder by its identity (device and file number; one stat for each
-    folder, kept for the comparisons of one call). A disk that ignores the case of the letters (the Windows drives in
-    WSL, macOS) or takes short 8.3 names (/mnt/c/PROGRA~1), a verbatim path, an administrative share (\\localhost\C$)
-    or a volume name give one folder many names."""
-    seen: dict = {}
-
-    def ident(x: Path):
-        if x not in seen:
-            try:
-                st = os.stat(x)
-                seen[x] = (st.st_dev, st.st_ino) if st.st_ino else None
-            except (OSError, ValueError):
-                seen[x] = None
-        return seen[x]
-
-    def same(a: Path, b: Path) -> bool:
-        return a == b or (ident(a) is not None and ident(a) == ident(b))
-    return same
-
-
-def _windows_drives() -> list[str]:
-    """The roots of the Windows drives: on Windows the system drive (a client may give the server few variables); in WSL
-    the mounts of the Windows drives (drvfs, usually /mnt/c), where the profile of the user and the system lie too."""
-    if os.name == "nt":
-        return [(os.environ.get("SystemDrive") or "C:") + "\\"]
-    out = []
-    try:
-        with open("/proc/self/mounts", encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                f = line.split()
-                if len(f) >= 4 and (f[2] == "drvfs" or (f[2] == "9p" and "aname=drvfs" in f[3])):
-                    out.append(f[1].replace("\\040", " "))
-    except OSError:
-        pass
-    return out
-
-
-def _removable_root(p: Path, same: Callable[[Path, Path], bool]) -> bool:
-    """POSIX: whether `p` is the root of a mounted drive (/mnt/<disk>, /media/<user>/<disk>, /run/media/<user>/<disk>,
-    /Volumes/<disk>) or a folder that holds them."""
-    if os.name == "nt":
-        return False
-    holders = [Path(x) for x in ("/mnt", "/media", "/run/media", "/Volumes")]
-    if any(same(p, h) for h in holders) or any(same(p.parent, h) for h in holders[1:3]):
-        return True
-    return ((any(same(p.parent, h) for h in (holders[0], holders[3])) or any(same(p.parent.parent, h) for h in holders[1:3]))
-            and os.path.ismount(p))
-
-
-@functools.lru_cache(maxsize=1)
-def _network_home() -> Path | None:
-    """Windows: the network home folder of the user (HOMESHARE, else HOMEDRIVE + HOMEPATH on another drive than the
-    system's; from the registry when the client gave no variables), resolved once (a server out of reach would make each
-    check wait)."""
-    if os.name != "nt":
-        return None
-    env = {k: os.environ.get(k, "") for k in ("HOMESHARE", "HOMEDRIVE", "HOMEPATH")}
-    if not any(env.values()):
-        try:
-            import winreg
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Volatile Environment") as key:
-                for k in env:
-                    try:
-                        env[k] = str(winreg.QueryValueEx(key, k)[0])
-                    except OSError:
-                        pass
-        except OSError:
-            pass
-    system = (os.environ.get("SystemDrive") or "C:").lower()
-    home = env["HOMESHARE"] or (env["HOMEDRIVE"] + env["HOMEPATH"] if env["HOMEDRIVE"].lower() not in ("", system) else "")
-    try:
-        return Path(home).resolve() if home else None
-    except OSError:
-        return None
-
-
-def _homes() -> list[Path]:
-    """The home folder of the user, resolved: by the variables (Path.home) and, as a client may start the server without
-    them, by the system (the password database on POSIX, the profile folder on Windows), and a network home folder."""
-    out = []
-    try:
-        out.append(Path.home())
-    except (OSError, RuntimeError):
-        pass
-    if os.name == "nt":
-        try:
-            import ctypes
-            import uuid
-            guid = (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID("5E6C858F-0E22-4760-9AFE-EA3317B67173").bytes_le)
-            buf = ctypes.c_wchar_p()                    # FOLDERID_Profile: the profile folder of the user of the process
-            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(buf)) == 0:
-                out.append(Path(buf.value))
-            ctypes.windll.ole32.CoTaskMemFree(buf)
-        except (OSError, AttributeError, ValueError):
-            pass
-    else:
-        try:
-            import pwd
-            out.append(Path(pwd.getpwuid(os.getuid()).pw_dir))
-        except (ImportError, KeyError):
-            pass
-    resolved = []
-    for h in out:
-        try:
-            resolved.append(h.resolve())
-        except OSError:
-            pass
-    if _network_home() is not None:                     # resolved once (a server out of reach would make each call wait)
-        resolved.append(_network_home())
-    return resolved
-
-
-def _home_parents() -> set[Path]:
-    """The folders that hold the home folders of the users: a folder directly in one of them is the home of some user."""
-    names = [d + "Users" for d in _windows_drives()] if os.name == "nt" else ["/home", "/Users", "/var/home"]
-    out = set()
-    for n in names:
-        try:
-            out.add(Path(n).resolve())
-        except OSError:
-            pass
-    return out
 
 
 def _nul_argument(value: Any, key: str = "", depth: int = 0) -> str:
@@ -397,38 +208,27 @@ def _check_name(name: Any, what: str) -> None:
         check_name(name, what)
 
 
-def _absolute(path: str | Path) -> Path:
-    """`path` made absolute without following a mapped drive letter or a junction of a folder (resolve() turns a mapped
-    drive into the network path of its share): the form the project file is kept in (`Session.path`), and the form a
-    geometry path is written in when a project is saved to another drive. That form is kept only when it names the same
-    file in the same folder as the resolved path; else (a link of the file itself, a `..` after a link of a folder, which
-    the system takes after the link) the resolved path, so that the folder of `Session.path` is where the file lies.
-    Relative paths count from the resolved folder (`Session.base`). The name of the file is its real one (not a short
-    8.3 name or another case of the letters: the default names of the results file and the ZIP follow it)."""
-    a = Path(os.path.abspath(path))
-    r = Path(path).resolve()
-    return plain_path(a.parent / r.name if a.resolve() == r and a.parent.resolve() == r.parent else r)
-
-
 # commands that `cancel` ends between their steps (`Session.check_stop`)
 STOPPABLE = frozenset({"mesh", "solve", "convergence", "parametric_study", "adapt_mesh", "verification", "cross_check"})
 
 
 class Session:
     def __init__(self, project: Project | None = None, path: str | Path | None = None, workdir: str | Path | None = None,
-                 in_process: bool = False):
+                 in_process: bool = False, store: Store | None = None):
         plugins.load()
         self._tls = threading.local()                        # the snapshot of the project of the running command
         self._project = project or Project()
-        self.path = _absolute(path) if path else None
+        self.path = absolute(path) if path else None
         self._own_workdir = not workdir                      # a temporary folder made here is removed by close()
         self.workdir = Path(os.path.abspath(workdir)) if workdir else Path(tempfile.mkdtemp(prefix="feab_"))
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.in_process = in_process
+        self.store = store                                   # the meshes and geometry previews kept between the runs
         self._worker: subprocess.Popen | None = None        # compute worker kept for all solves (its matrix cache)
         self._worker_lock = threading.Lock()
         self.memory_budget_gb: float | None = None
         self._meshes: dict[str, Mesh] = {}                 # mesh name -> generated mesh (key = its inputs)
+        self._loaded: dict[str, Mesh] = {}                  # key -> mesh of a results file: its results hold only on it
         self._transfers: dict[tuple, Any] = {}             # (source mesh key, target mesh key) -> feab.mesh.transfer.Transfer
         self._results: dict[str, tuple[str, Any]] = {}      # analysis -> (key, results)
         self._failed: dict[str, tuple[str, str]] = {}       # analysis -> (key, message)
@@ -583,7 +383,7 @@ class Session:
         """The folders a confined command writes into (`confined`): the given ones, the folder of the project file (not
         when it is `too_wide`: a project file at the root of a drive or in the home folder) and the work folder of the
         session."""
-        roots = list(_WRITE_ROOTS.get() or ())
+        roots = list(write_folders())
         own = [plain_path(self.path.parent.resolve())] if self.path else []
         return [*roots, *(f for f in own if not too_wide(f)), plain_path(self.workdir.resolve())]
 
@@ -607,7 +407,7 @@ class Session:
                 raise CommandError(f"{what}: {p} lies outside the folders this server writes into "
                                    f"({', '.join(map(str, roots))}); more folders: --allow-dir or FEAB_MCP_ALLOW_DIRS")
         shown = self.path.parent if self.path else Path.cwd()   # the form given (a mapped drive letter), when it names p
-        given = _absolute(text if Path(text).is_absolute() else shown / text)
+        given = absolute(text if Path(text).is_absolute() else shown / text)
         return given if given.resolve() == p else p
 
     # -------------------------------------------------------------------------------- project
@@ -642,7 +442,7 @@ class Session:
                                    "message of what is wrong when it holds its \"version\")") from None
             raise
         self.project = project
-        self.path = _absolute(f)
+        self.path = absolute(f)
         self._forget_artefacts()
         out = self.status()
         if getattr(self.project, "notes", None):
@@ -652,6 +452,7 @@ class Session:
     def _forget_artefacts(self) -> None:
         """Drop every generated mesh, transfer and result (a new project: nothing of the old one may be reused)."""
         self._meshes.clear()
+        self._loaded.clear()
         self._transfers.clear()
         self._results.clear()
         self._failed.clear()
@@ -698,7 +499,7 @@ class Session:
             try:
                 g.path = Path(os.path.relpath(f, here)).as_posix()
             except ValueError:                               # another drive: absolute; with the drive letter as opened
-                a = _absolute(shown / g.path)               # when resolve() gave the network path of a mapped drive
+                a = absolute(shown / g.path)               # when resolve() gave the network path of a mapped drive
                 g.path = str(a if remote_path(str(f)) and a.resolve() == f else f)
         remote = [g.path for g, _ in old if remote_path(g.path)]
         if remote:                                           # a project file never names a network path (it is not read)
@@ -709,12 +510,16 @@ class Session:
         return old
 
     @command
-    def set_geometry(self, kind: str = "step", path: str = "", boxes: list | None = None, feature_angle: float = 40.0) -> dict:
+    def set_geometry(self, kind: str = "step", path: str = "", boxes: list | None = None, feature_angle: float = 40.0,
+                     display_quality: str = "medium", min_feature: float = 0.0) -> dict:
         """Set the geometry: kind 'step' = a CAD file (STEP, IGES, BREP), kind 'mesh' = a mesh file whose boundary becomes
         the solid (STL, MSH, BDF, UNV, VTK, INP; split into faces at `feature_angle`, meshed again), or boxes (x, y, z,
-        dx, dy, dz). A file must exist; a relative path is read from the folder of the project file."""
+        dx, dy, dz). A file must exist; a relative path is read from the folder of the project file. `display_quality` = how smooth it is
+        drawn before meshing (coarse, medium, fine, very_fine; the picture only), `min_feature` = edges and faces of a CAD file
+        smaller than this [mm] are removed (0 = none; a repair that changes the volume is refused)."""
         with command_errors("set_geometry"):
-            g = load(Geometry, {"kind": kind, "path": path, "boxes": boxes or [], "feature_angle": feature_angle}, "geometry")
+            g = load(Geometry, {"kind": kind, "path": path, "boxes": boxes or [], "feature_angle": feature_angle, "display_quality": display_quality,
+                                "min_feature": min_feature}, "geometry")
         if g.kind in ("step", "mesh"):
             f = Path(g.path)
             f = f if f.is_absolute() else self.base / f
@@ -728,8 +533,16 @@ class Session:
                 why = mesh_file_problem(f)
                 if why:
                     raise CommandError(f"set_geometry: {why}")
+        self._number_faces(g, self.project.geometry)
         self.project.geometry = g
         return self.status()
+
+    def _number_faces(self, g: Geometry, *known: Geometry | None) -> None:
+        """How the faces of a CAD file are numbered (`Geometry.numbering`): as in a `known` geometry of the same file, else the new
+        way. A project holds the numbers of faces, edges and points, and the names of its parts come in the same order."""
+        if g.kind == "step":
+            place = (self.base / g.path).resolve()
+            g.numbering = next((k.numbering for k in known if k is not None and k.kind == "step" and (self.base / k.path).resolve() == place), 2)
 
     def _put_mesh(self, name: str, ms: MeshSettings, chosen: bool = True) -> None:
         """Set a mesh; `chosen` False = its imprints are not chosen anew (other sizes only: `_note_faces`)."""
@@ -822,7 +635,7 @@ class Session:
         s = load(Selection, {"name": name, **rules}, f"selection {name}")
         old = next((x for x in self.project.selections if x.name == name), None)
         kept = old is not None and old.faces == s.faces and dump(old) != dump(s)     # another rule changed, not the faces
-        self.project.selections = [x for x in self.project.selections if x.name != name] + [s]
+        self.project.selections = [s if x is old else x for x in self.project.selections] + ([] if old else [s])
         self._note_faces("" if kept else name)
         return dump(s)
 
@@ -889,10 +702,14 @@ class Session:
 
     @command
     def set_settings(self, analysis: str, **settings) -> dict:
-        """Change settings of an analysis (for example end_time, dt, theta, frames, initial_temperature of transient_heat)."""
+        """Change settings of an analysis (for example end_time, dt, theta, frames, initial_temperature of transient_heat); null takes
+        a setting without a default away again."""
         a = self.project.analysis(analysis)
-        self._check_settings(a, settings)
-        a.settings.update(settings)
+        known = self._type_of(a).SETTINGS
+        gone = [k for k, v in settings.items() if v is None and k in known and known[k] is None]
+        given = {k: v for k, v in settings.items() if k not in gone}
+        self._check_settings(a, given)
+        a.settings = {k: v for k, v in a.settings.items() if k not in gone} | given
         return dict(a.settings)
 
     def _type_of(self, a: Analysis):
@@ -1096,15 +913,31 @@ class Session:
 
     def _mesh_for(self, name: str = DEFAULT_MESH) -> Mesh:
         """The generated mesh of a name (meshed again when its key changed)."""
-        key = self._mesh_key(name)
-        m = self._meshes.get(name)
-        if m is None or m.key != key:
+        m = self._held_mesh(name)
+        if m is None:
             wd = self.workdir / ("mesh" if name == DEFAULT_MESH else f"mesh_{_hash(name)[:8]}")
             if not self.in_process:
                 with self._worker_lock:
                     self._start_worker()
             self._dm_cache = None                         # the cached discrete model must not keep the old mesh alive
             m = generate(self._mesh_geometry(name), self._mesh_job(name), self.base, wd)
+            self._meshes[name] = m
+            if self.store is not None:
+                self.store.save("mesh", m.key, m.save)
+        return m
+
+    def _held_mesh(self, name: str) -> Mesh | None:
+        """The up-to-date mesh of a name: of this session or of a results file, else of an earlier session (`store`); None = it has to
+        be made. Gmsh of another computer numbers a mesh of the same key differently, so a loaded one goes before the store."""
+        key = self._mesh_key(name)
+        m = self._meshes.get(name)
+        if m is not None and m.key == key:
+            return m
+        m = self._loaded.get(key)
+        if m is None and self.store is not None:
+            m = self.store.load("mesh", key, Mesh.load)
+        if m is not None:
+            self._dm_cache = None                         # the cached discrete model must not keep the old mesh alive
             self._meshes[name] = m
         return m
 
@@ -1178,7 +1011,7 @@ class Session:
                     out.append(x)
         return out + [name]
 
-    def _result_key(self, a: Analysis, _seen: tuple = (), memo: dict | None = None) -> str:
+    def _result_key(self, a: Analysis, _seen: tuple = (), memo: dict | None = None, whole: bool = False) -> str:
         """Key of the inputs of an analysis. `memo` (one dict per pass over the project) keeps the key of every analysis
         and mesh once, so the analysis graph is walked once however many analyses look at the same source."""
         p = self.project
@@ -1191,9 +1024,11 @@ class Session:
         for src in self.sources(a):
             if src in _seen or src == a.name:
                 raise CommandError(f"analyses link to each other in a circle: {' -> '.join((*_seen, a.name, src))}")
-            deps[src] = self._result_key(p.analysis(src), (*_seen, a.name), memo)
+            deps[src] = self._result_key(p.analysis(src), (*_seen, a.name), memo, whole)
+        materials = [material_data(m) for m in p.materials]
         if self.solves_project(a):                        # frame types: the frame model instead of the mesh
-            key = _hash({"frame": dump(p.frame), "materials": [material_data(m) for m in p.materials], "analysis": dump(a),
+            frame = dump(p.frame)
+            key = _hash({"frame": frame, "materials": materials if whole else _named_in(materials, [frame, dump(a)]), "analysis": dump(a),
                          "budget": self.memory_budget_gb, "inputs": deps, **self._module_digests(a)})
         else:
             mk = memo.get(("m", a.mesh))
@@ -1207,11 +1042,16 @@ class Session:
                 rest.pop("frame", None)
             if p.mesh_settings(a.mesh).hex_full_integration:              # not in the mesh key: the element of the deck
                 rest["hex_full_integration"] = True
-            what = {"mesh": mk, "materials": [material_data(m) for m in p.materials], "assignment": p.assignment,
+            what = {"mesh": mk, "materials": materials, "assignment": p.assignment,
                     "default": p.default_material, "selections": dump(p.selections), "analysis": dump(a), **rest}
+            if not whole:                                    # a selection or a material that nothing names is no input
+                users = {k: v for k, v in what.items() if k not in ("mesh", "materials", "selections")}
+                what["selections"] = _named_in(what["selections"], users)
+                if p.default_material:                       # without one, a part may take the only material there is
+                    what["materials"] = _named_in(materials, users)
             if "coordinate_systems" in what:                 # one that only turns the shown components is no input
                 systems = what.pop("coordinate_systems")
-                named = _texts([dump(p.materials), what])
+                named = _texts([dump(p.materials) if whole else what["materials"], what])
                 if used := [c for c in systems if c["name"] in named]:
                     what["coordinate_systems"] = used
             key = _hash({**what, "budget": self.memory_budget_gb, "inputs": deps, **self._module_digests(a)})
@@ -1376,7 +1216,7 @@ class Session:
         w = self._worker
         if w is None or w.poll() is not None:
             self.workdir.mkdir(parents=True, exist_ok=True)         # the folder of a closed session is made again
-            env = child_env(PYTHONIOENCODING="utf-8", **modules.environment())
+            env = child_env(**modules.environment())
             with open(self.workdir / "worker.log", "w", encoding="utf-8") as log:
                 w = self._worker = subprocess.Popen([sys.executable, "-P", "-m", "feab.analyses.worker"], stdin=subprocess.PIPE,
                                                     stdout=subprocess.PIPE, stderr=log, env=env, text=True, encoding="utf-8",
@@ -1427,13 +1267,11 @@ class Session:
             return self._mesh_for(name)
 
     def cached_mesh(self, name: str = DEFAULT_MESH) -> Mesh | None:
-        """Up-to-date Mesh object in memory without triggering Gmsh, or None."""
+        """Up-to-date Mesh object without triggering Gmsh, or None."""
         try:
-            key = self._mesh_key(name)
+            return self._held_mesh(name)
         except (OSError, SchemaError):
             return None
-        m = self._meshes.get(name)
-        return m if m is not None and m.key == key else None
 
     def failure(self, analysis: str) -> str | None:
         """Last failure message of an analysis when its current state is 'failed', else None."""

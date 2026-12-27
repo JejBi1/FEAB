@@ -152,7 +152,7 @@ def geometric(nodes, tets, mat_of, Ctab, U: np.ndarray, free, indptr, indices, a
     has_T = dT is not None
     a = np.asarray(alpha if alpha is not None else np.zeros(len(Ctab)), float)
     t = np.ascontiguousarray(dT, float) if has_T else np.zeros(1)
-    tets64, mat64, U = tets.astype(np.int64), mat_of.astype(np.int64), np.ascontiguousarray(U, float)
+    tets64, mat64, U = tets.astype(np.int64, order="C"), mat_of.astype(np.int64), np.ascontiguousarray(U, float)
     size, parts = chunks(len(tets64))
     kg, st = np.empty((size, 10, 10)), np.empty((size, 3))
     smin, smax, smag = 1e300, -1e300, 0.0
