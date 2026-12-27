@@ -309,8 +309,6 @@
   "the element edges cover {a} mm of the {b} mm between the two points: the crack front must be an edge of the geometry (the tip of a notch or of a thin slit, or the border of the ligament)": "hrany prvků pokrývají jen {a} mm z {b} mm mezi oběma body: čelo trhliny musí být hranou geometrie",
   "bolt {a} has no preload": "šroub {a} nemá předpětí",
   "analysis {a}: margins need a static result with stresses": "analýza {a}: rezervy potřebují statický výsledek s napětím",
-  "Abaqus not found: set FEAB_ABAQUS or put the abaqus command in PATH": "Abaqus nenalezen: nastavte proměnnou FEAB_ABAQUS, nebo přidejte příkaz abaqus do PATH",
-  "{a}: no Abaqus input for {b} yet ({c})": "pro typ {b} zatím vstup pro Abaqus není ({c})",
   "{a}: no Ansys input for {b} yet ({c})": "pro typ {b} zatím vstup pro Ansys není ({c})",
   "{a}: no Nastran export / comparison for {b} yet ({c})": "pro typ {b} zatím export do Nastranu není ({c})",
   "the file {a} is not in {b}: run the input in Ansys and give the folder it ran in": "soubor {a} není ve složce {b}: spusťte vstup v Ansysu a zadejte složku, kde běžel",

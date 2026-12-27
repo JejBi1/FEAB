@@ -80,6 +80,7 @@ def cache(tmp_path, monkeypatch):
     monkeypatch.setenv("NUMBA_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(precompile, "KERNEL", "cavity._coprime_stride i\n")         # the smallest one
     monkeypatch.setattr(precompile.modules, "active", lambda: ())
+    monkeypatch.setattr(precompile.platform, "processor", lambda: "a processor")   # on Linux it starts `uname -p`: the tests replace Popen
     return tmp_path
 
 
