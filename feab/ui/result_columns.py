@@ -17,7 +17,7 @@ from feab.ui.numbers import unit_text
 from feab.ui.result_names import case_text, quantity_text
 
 NAMES: dict[str, tuple[str, str]] = {
-    "analysis": ("Analysis", "Analýza"), "item": ("Item", "Položka"), "name": ("Name", "Název"), "quantity": ("Quantity", "Veličina"),
+    "analysis": ("Analysis", "Analýza"), "item": ("Item", "Položka"), "result": ("Result", "Výsledek"), "name": ("Name", "Název"), "quantity": ("Quantity", "Veličina"),
     "value": ("Value", "Hodnota"), "unit": ("Unit", "Jednotka"), "note": ("Note", "Poznámka"), "title": ("Check", "Kontrola"),
     "kind": ("Kind", "Druh"), "class": ("Class", "Třída"), "ok": ("Passed", "Vyhověl"), "pass": ("Passed", "Vyhověl"),
     "passed": ("Passed", "Vyhověl"), "status": ("Status", "Stav"), "error": ("Error", "Chyba"), "location": ("Location", "Místo"),
@@ -31,7 +31,9 @@ NAMES: dict[str, tuple[str, str]] = {
     "size": ("Element size [mm]", "Velikost prvku [mm]"), "length": ("Length", "Délka"), "thickness": ("Thickness", "Tloušťka"),
     "s": ("Position s", "Poloha s"), "start": ("Start", "Začátek"), "end": ("End", "Konec"), "mode": ("Mode", "Tvar"),
     # ---- load cases, checks
-    "case": ("Load case", "Zatěžovací stav"), "factors": ("Factors", "Součinitele"), "category": ("Category", "Kategorie"),
+    "case": ("Load case", "Zatěžovací stav"), "factors": ("Factors", "Součinitele"), "factor": ("Factor", "Součinitel"), "category": ("Category", "Kategorie"),
+    "membrane": ("Membrane stress", "Membránové napětí"), "membrane_bending": ("Membrane + bending", "Membrána + ohyb"),
+    "peak": ("Peak stress", "Špičkové napětí"), "total": ("Total stress", "Celkové napětí"),
     "psi_class": ("ψ class", "Třída ψ"), "exclusive": ("Never at the same time as", "Nikdy současně s"),
     "governing": ("Governing check", "Rozhodující posudek"), "governing_case": ("Governing case", "Rozhodující stav"),
     "utilization": ("Utilization", "Využití"), "max_utilization": ("Largest utilization", "Největší využití"),
@@ -58,6 +60,9 @@ NAMES: dict[str, tuple[str, str]] = {
     "solution_norm_sq": ("Solution norm squared", "Kvadrát normy řešení"),
     "elements_above_2": ("Elements over 2 × the average error", "Prvky nad 2 × průměrnou chybu"),
     "cycle": ("Cycle", "Cyklus"), "level": ("Level", "Úroveň"), "h": ("Mean element size h [mm]", "Střední velikost prvku h [mm]"),
+    "extrapolated": ("Value extrapolated to zero element size", "Hodnota extrapolovaná na nulovou velikost prvku"),
+    "gci_fine": ("Uncertainty of the finest mesh (GCI, share)", "Nejistota nejjemnější sítě (GCI, podíl)"),
+    "p": ("Order of convergence", "Řád konvergence"),
     "end_time": ("End time", "Konec v čase"), "strip_width": ("Strip width", "Šířka pásu"), "seconds": ("Time [s]", "Čas [s]"), "moved": ("Shift of the location", "Posun místa"), "at_support": ("At the support", "U podpory"),
     # ---- response to a sine
     "probe": ("Probe", "Sonda"), "key": ("Quantity", "Veličina"), "component": ("Component", "Složka"),
@@ -67,6 +72,10 @@ NAMES: dict[str, tuple[str, str]] = {
     "amplification": ("Amplification", "Zesílení"), "at_range_end": ("At the end of the range", "Na konci rozsahu"),
     "min_margin": ("Smallest margin", "Nejmenší rezerva"), "min_margin_at": ("Smallest margin at", "Nejmenší rezerva při"),
     "notched": ("Notched", "Se snížením vstupu"),
+    # ---- a comparison with a reference or another program
+    "reference": ("Reference", "Reference"), "deviation": ("Deviation", "Odchylka"), "tolerance": ("Tolerance", "Tolerance"),
+    "source": ("Source", "Zdroj"), "frames": ("Output times", "Počet výstupů"), "max_u": ("Largest displacement", "Největší posuv"),
+    "max_node_deviation": ("Largest difference of the node positions", "Největší rozdíl poloh uzlů"),
     # ---- the program and the project
     "memory_budget": ("Memory budget", "Paměťový limit"), "feab": ("FEAB", "FEAB"), "feab_commit": ("FEAB commit", "Commit FEAB"),
     "python": ("Python", "Python"), "platform": ("System", "Systém"), "calculix": ("CalculiX", "CalculiX"),
@@ -75,22 +84,24 @@ NAMES: dict[str, tuple[str, str]] = {
 UNITS = {"N_mm": "N/mm", "MPa": "MPa", "mm2": "mm^2", "mm": "mm", "Nmm": "N mm", "Hz": "Hz", "degC": "degC", "dB": "dB", "gb": "GB",
          "g": "g", "N": "N", "percent": "%", "W_m2": "W/m^2", "deg": "deg", "s": "s"}
 _UNIT_RE = re.compile(rf"(.+?)_({'|'.join(UNITS)})")
+SETUP = ("analysis", "mesh", "case", "unit", "step", "time_s", "path", "cases", "elements", "nodes")     # not a result of the tool
 CASES = ("case", "governing_case")
-ENUMS = ("kind", "status", "category", "unit")
+ENUMS = ("kind", "status", "category", "component", "unit")
 TEXTS = ("title", "note", "notes", "source", "root", "quantity", "origin", "reading", "method", "reason")
 JOINED = 6                          # a dict or a list with at most this many plain values is one text
 
 
 def column_title(key: str) -> str:
-    """'sigma_MPa' -> 'Stress σ [MPa]'; a path of the user ('mesh.size', a parametric study) stays as it is."""
+    """'sigma_MPa' -> 'Stress σ [MPa]'; a path of a parametric study ('mesh.size') is named by `summary_names`."""
     if re.search(r"[.:\[]", key):
-        return key
+        from feab.ui.summary_names import path_title                    # it takes the names of this table
+        return path_title(key)
     if " / " in key:                                                    # a column of a nested row
         return " · ".join(map(column_title, key.split(" / ")))
     m = _UNIT_RE.fullmatch(key)
     for name, unit in ((key, ""), (m[1], UNITS[m[2]]) if m else (key, "")):
         if text := _name(name):
-            return f"{text} [{unit_text(unit)}]" if unit else text
+            return f"{text} [{unit_text(unit)}]" if unit and not text.endswith("]") else text
     name, unit = (m[1], f" [{unit_text(UNITS[m[2]])}]") if m else (key, "")
     title = result_title("", name)
     return (tr(title) if title else symbol(name) if len(name) <= 4 or any(c.isupper() for c in name) else words(name)) + unit
@@ -119,6 +130,32 @@ def place_rows(out: Any, path: tuple[str, ...] = ()) -> list[dict]:
     return []
 
 
+def path_rows(out: dict) -> list[dict]:
+    """The linearized stresses of `path_results` at both ends of the path (von Mises): membrane, with bending, peak, total."""
+    lin = out.get("linearization")
+    if not isinstance(lin, dict):
+        return []
+    return [{"location": tr(title), "xyz": out[end], "membrane_MPa": lin["membrane_von_mises"],
+             "membrane_bending_MPa": lin[end]["membrane_plus_bending_von_mises"], "peak_MPa": lin[end]["peak_von_mises"],
+             "total_MPa": lin[end]["total_von_mises"]} for end, title in (("start", "Start of the path"), ("end", "End of the path"))]
+
+
+def summary_rows(out: Any, asked: dict) -> list[dict]:
+    """The single values of an output that has a table too (the extreme of an envelope, the life of a crack), one row per value
+    with a known name; what the form asked (`asked`) is left out."""
+    if not isinstance(out, dict) or not any(isinstance(v, (list, dict)) and v for v in out.values()):
+        return []
+    rows = []
+    for k, v in out.items():
+        if k in SETUP or k in asked or isinstance(v, bool) and k not in ("ok", "pass", "notched") or not (_plain(v) and v not in (None, "")):
+            continue
+        if k == "governing" and isinstance(v, str) and not _name(v):          # an envelope: the governing load case
+            k = "governing_case"
+        if _known(k):
+            rows.append({"item": k, "value": v})
+    return rows
+
+
 def item_title(key: str) -> str:
     """The name of one value of a flat result; a name that is not a key of FEAB (a package, a part) stays as it is."""
     return column_title(key) if _known(key) else key
@@ -141,7 +178,7 @@ def cell_text(key: str, v: Any) -> str:
     if isinstance(v, bool):
         return tr("yes") if v else tr("no")
     if isinstance(v, float):
-        return f"{v:.5g}"
+        return f"{v:.5g}".replace("inf", "∞")                           # a life without a damage
     if isinstance(v, (list, tuple)):
         return ", ".join(cell_text(key, x) for x in v)
     if isinstance(v, dict):

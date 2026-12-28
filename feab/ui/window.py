@@ -70,7 +70,7 @@ from feab.ui.ribbon import Item, Ribbon, availability
 from feab.ui.richtext import literal
 from feab.ui import i18n, theme
 from feab.ui.calc_window import CalculatorDialog
-from feab.ui.scene import frame_lines, probe_text, selection_faces, setup_markers, surface_triangles
+from feab.ui.scene import frame_fields, frame_lines, probe_text, selection_faces, setup_markers, surface_triangles
 from feab.ui.schematic import SchematicWidget
 from feab.ui.sizes_dialog import SizesDialog
 from feab.ui.start_page import StartPage
@@ -114,6 +114,7 @@ class MainWindow(QMainWindow):
         self.last_probe: dict | None = None                   # the last result of the probe mode (command probe_point)
         self._active_analysis: str = ""
         self._result_put_away = False                            # the schematic showed the plain model over a result
+        self._frame_put_away: dict | None = None                 # the same for beams: the result (`_shown`) that waits
         self._active_mesh: str = DEFAULT_MESH
         self._analysis_names: list[str] = [a.name for a in self._project().analyses]
         self._calcs: dict | None = None
@@ -586,6 +587,9 @@ class MainWindow(QMainWindow):
         self._populate_rail(phase)
         if phase == "results" and self._result_put_away and self._shown is not None and self._shown["view"].kind != "none":
             self._on_color_mode("Result")
+        elif phase == "results" and self._frame_put_away is not None:
+            self._frame_put_away = None
+            self.update_scene()
         if phase == "schematic":
             self.schematic.set_analysis_types(self.inspector.analysis_types()["types"])
             self.schematic.set_graph(self.session.run("project_graph"))
@@ -692,6 +696,7 @@ class MainWindow(QMainWindow):
             self._on_color_mode("Part")
             self._result_put_away = True
         else:
+            self._frame_put_away = self._shown if self.viewer.scene.frame_colored else self._frame_put_away
             self.update_scene()
             self._update_setup()
 
@@ -1436,10 +1441,11 @@ class MainWindow(QMainWindow):
         self.act_redo.setEnabled(not busy and bool(self.history.redone))
         has_view = self._shown is not None and bool(self._shown["view"].cases) and self._shown["view"].kind != "none"
         self._update_ribbon()
+        frame = not has_view and self._shown is not None and self.viewer.scene.frame_colored
         for w in self._result_widgets:
-            w.setEnabled(has_view)
+            w.setEnabled(has_view or frame and w in self.display.frame_widgets)
         for w in (self.spn_lo, self.spn_hi):
-            w.setEnabled(has_view and not self.chk_auto.isChecked())
+            w.setEnabled((has_view or frame) and not self.chk_auto.isChecked())
 
     def _run_cmd(self, fn: Callable[[], Any], ok_msg: str = "") -> bool:
         try:
@@ -1689,7 +1695,7 @@ class MainWindow(QMainWindow):
     def _no_result(self) -> None:
         """No result is shown: nothing is left to play either."""
         self._shown, self._result_stale = None, False
-        if self.anim.view is not None:
+        if self.anim.mode is not None or self.anim.view is not None:
             self.anim.set_result(None)
 
     def _load_results_if_ready(self, *, switch_color: bool = False) -> None:
@@ -1724,9 +1730,10 @@ class MainWindow(QMainWindow):
         self.cmb_case.clear()
         if sh is not None:
             view = sh["view"]
-            self.cmb_field.addItems(list(view.fields))
+            fields = list(view.fields) or frame_fields(sh["res"])
+            self.cmb_field.addItems(fields)
             self.cmb_case.addItems(list(view.cases) or list(getattr(sh["res"], "case_names", [])))
-            if prev_field in view.fields:
+            if prev_field in fields:
                 self.cmb_field.setCurrentText(prev_field)
             elif view.default_field:
                 self.cmb_field.setCurrentText(view.default_field)
@@ -1894,13 +1901,18 @@ class MainWindow(QMainWindow):
         else:
             self._surf, self._surf_src, self._surf_mesh, self._surf_mesh_name = None, None, None, ""
             sc.clear()
-        res = self._shown["res"] if self._shown is not None else None
+        res = self._shown["res"] if self._shown is not None and self._shown is not self._frame_put_away else None
         k = max(self.cmb_case.currentIndex(), 0)
-        sc.set_frame(frame_lines(project.frame, res, k, self.spn_scale.value() if res is not None else 0.0))
+        mult, field = self.spn_scale.value() if res is not None else 0.0, self.cmb_field.currentText()
+        if self._shown is not None and self._shown["view"].kind == "none":                          # a result of beams
+            self.anim.set_frame(project.frame, res, k, field, mult)
+        sc.set_frame(frame_lines(project.frame, res, k, mult, field))
+        if sc.frame_colored and self.chk_auto.isChecked():
+            self.display.set_range(sc.shown_range, sc.data_range)
         self.element_bar.set_mesh(self._surf_mesh)
         if reset_view:
             sc.set_view("iso")
-        self.viewer.set_stale(stale_mesh or self._result_stale)
+        self.viewer.set_stale(stale_mesh or (self._result_stale and (mode == "Result" or sc.frame_colored)))      # what is on screen
         self.inspector.show_axes()                                # their length follows the size of the model
         if self.btn_clip.isChecked():
             self._update_clip_plane()
@@ -1956,7 +1968,8 @@ class MainWindow(QMainWindow):
         if on:
             self.compare.follow_camera(self.viewer.scene.renderer.GetActiveCamera())
             self._update_compare_sources()
-            self.view_split.setSizes([1, 1])
+            half = max(self.view_split.width(), 2) // 2         # [1, 1] would give the main view what the minimum of the second leaves
+            self.view_split.setSizes([half, half])
         else:
             self._on_legend_changed()
         self.update_scene()
@@ -2010,7 +2023,7 @@ class MainWindow(QMainWindow):
             return
         st = self.session.state(name)
         if st == "up_to_date":
-            self.txt_summary.setPlainText(json.dumps(self.session.run("summary", analysis=name), indent=2))
+            self.txt_summary.setPlainText(json.dumps(self.session.run("summary", analysis=name), indent=2, ensure_ascii=False))
         elif st == "failed":
             self.txt_summary.setPlainText(f"{name}: {i18n.tr('error')}\n{i18n.problem(self.session.failure(name))}")
         else:

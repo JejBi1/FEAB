@@ -743,7 +743,7 @@ Společné ovládání:
 
 1. Vyberte **Analýzu**. Většina nástrojů potřebuje vyřešenou aktuální analýzu.
 2. Vyplňte pole (pole s * jsou povinná). Jednotky: mm, N, MPa.
-3. **Spustit**. Výsledek je v kartě **Tabulka**, průběhy v kartě **Graf**, úplná data v kartě **JSON**.
+3. **Spustit**. Výsledek je v kartě **Tabulka**, hlavní čísla v kartě **Souhrn**, průběhy v kartě **Graf**, úplná data v kartě **JSON**.
    Chybová zpráva se ukáže v kartě **JSON**.
 
 Stejné nástroje jsou příkazy MCP a příkazové řádky (název příkazu je v bublině pole a v nadpisu každé části).""",
@@ -755,7 +755,7 @@ Common use:
 
 1. Select the **Analysis**. Most tools need a solved analysis that is up to date.
 2. Fill in the fields (the fields with * are required). Units: mm, N, MPa.
-3. **Run**. The result is in the tab **Table**, curves in the tab **Plot**, all data in the tab **Raw JSON**.
+3. **Run**. The result is in the tab **Table**, the main numbers in the tab **Summary**, curves in the tab **Plot**, all data in the tab **Raw JSON**.
    An error message shows in the tab **Raw JSON**.
 
 The same tools are commands of MCP and of the command line (the command name is in the tool tip of a field and in the

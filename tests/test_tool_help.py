@@ -83,9 +83,51 @@ def test_czech_dialog_with_help_and_correct_defaults(tmp_path):
     assert watch == '["Static:cases.Load.max_von_mises_MPa"]'
 
 
+def test_the_study_offers_a_value_that_the_analysis_has():
+    """The main value of the summary of every type of analysis; the name of a case with a dot is in brackets."""
+    from feab.analyses import TYPES
+    from feab.ui.summary_names import path_title
+    from feab.ui.tool_schemas import WATCH, watched
+    assert set(WATCH) - {"fatigue"} <= set(TYPES)                                       # fatigue is of a module
+    assert watched("fatigue", "Life", "Block") == ["Life:cases.Block.min_safety"] and watched("modal", "Modes", "") == ["Modes:modes[0].frequency_Hz"]
+    assert watched("static", "Static", "Tip 1.5 kN") == ["Static:cases[Tip 1.5 kN].max_von_mises_MPa"] and watched("static", "Static", "") == []
+    assert watched("nonlinear_static", "NL", "Tip") == ["NL:cases.Step 1: Tip x1.max_von_mises_MPa"]
+    for kind in {*TYPES, "fatigue"} - {"model_check"}:
+        path, = watched(kind, "A", "Case")
+        assert path_title(path) != path, kind
+
+
 def test_rows_of_a_result():
     assert _extract_rows({"spots": [{"rank": 1}], "case": "A"}) == [{"rank": 1}]
+    assert _extract_rows({"cases": {"A": [], "B": []}}) == [{"case": "A", "result": "nothing found"}, {"case": "B", "result": "nothing found"}]
     assert _extract_rows({"memory_budget_gb": 4.0}) == [{"item": "memory_budget_gb", "value": 4.0}]
+
+
+def test_path_crack_and_convergence_have_rows_summary_and_plots():
+    from feab.ui.plots import tool_plots
+    from feab.ui.result_columns import cell_text, column_title, summary_rows
+
+    end = {"membrane_plus_bending_von_mises": 7.0, "peak_von_mises": 3.0, "total_von_mises": 10.0}
+    path = {"analysis": "A", "case": "L", "start": [0, 0, 0], "end": [1, 0, 0], "s_mm": [0.0, 1.0],
+            "values": {"von Mises [MPa]": [10.0, 9.0], "S1 [MPa]": [8.0, 7.0], "Sxx [MPa]": [1.0, 2.0], "|U| [mm]": [0.1, 0.2], "T [degC]": [20.0, 30.0]},
+            "linearization": {"thickness_mm": 1.0, "membrane_von_mises": 5.0, "start": end, "end": end}}
+    rows = _extract_rows(path)
+    assert [r["location"] for r in rows] == ["Start of the path", "End of the path"] and rows[0]["membrane_MPa"] == 5.0 and rows[0]["total_MPa"] == 10.0
+    plots = tool_plots(path)                                                    # stresses and displacements never share an axis
+    assert [d["title"] for d in plots] == ["Stress", "Stress components", "Displacement", "Temperature T [°C]"]
+    assert plots[0]["ylabel"] == "Stress [MPa]" and len(plots[0]["series"]) == 2
+
+    crack = {"analysis": "A", "K_mat": 100.0, "life_cycles": 1e6, "pass": True, "checks": [{"title": "x"}], "growth": {"x": [0, 1e6], "a": [2.0, 9.0], "c": [10.0, 20.0]}}
+    assert [r["item"] for r in summary_rows(crack, {"K_mat": 100.0})] == ["life_cycles", "pass"]
+    assert tool_plots(crack)[0]["series"]["Depth a"] == [2.0, 9.0]
+    env = {"analysis": "A", "extreme": 5.0, "node": 3, "governing": "Wind", "governing_cases": [{"case": "Wind", "nodes": 4}]}
+    assert [r["item"] for r in summary_rows(env, {})] == ["extreme", "node", "governing_case"]
+    assert summary_rows({"memory_budget_gb": 4.0}, {}) == []                    # a flat result is in the table already
+
+    study = {"quantity": "max_von_mises", "levels": [{"nodes": 10, "value": 1.0}, {"nodes": 20, "value": 1.5}], "extrapolated": 1.7}
+    d = tool_plots(study)[0]
+    assert d["x"] == [10, 20] and d["series"]["Extrapolated"] == [1.7, 1.7]
+    assert tool_plots({"rows": [1]}) == [] and cell_text("category", "variable") == "Variable (Q)" and column_title("radius_mm") == "Radius [mm]"
 
 
 def test_convergence_dialog_chooses_the_case_of_an_analysis_with_two_cases(tmp_path):

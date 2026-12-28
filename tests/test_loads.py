@@ -112,6 +112,18 @@ def test_bearing_load_has_the_force_and_loads_one_half(face, sign):
     assert side.min() > -R * np.sin(2 * np.pi / 16) - 1e-9     # the loaded half and the faces that cross its edge
 
 
+def test_bearing_load_takes_a_radial_force_although_the_fitted_axis_leans():
+    """The axis fitted to a coarse mesh leans a little (0.08 deg measured on holes with straightened elements): a radial force is no
+    mistake of the user, and its resultant stays the given force."""
+    m = tube()
+    lean = 1.5e-3
+    m.nodes = m.nodes + np.outer(m.nodes[:, 2], [lean, 0.0, 0.0])
+    F = np.array([500.0, 0.0, 0.0])
+    p = project([{"kind": "fixed", "selection": "F5"}], {"B": [{"kind": "bearing_load", "selection": "F1", "F": list(F)}]})
+    f = loads_of(p, m).sum(axis=0)
+    assert f[0] == pytest.approx(500.0, rel=1e-9) and np.linalg.norm(f - F) < 2 * lean * 500.0
+
+
 def test_bearing_load_refuses_an_axial_force_and_rotation_validates():
     m = tube()
     p = project([{"kind": "fixed", "selection": "F5"}], {"B": [{"kind": "bearing_load", "selection": "F1", "F": [0, 10.0, 5.0]}]})

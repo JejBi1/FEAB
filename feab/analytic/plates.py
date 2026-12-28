@@ -262,7 +262,7 @@ def clamped_ritz(a, b, D, nu, q, p=12, rho_t=None):
 
 @calculator("plate", "Plate bending (circular, annular, rectangular)")
 class PlateCalc:
-    """Thin plate (Kirchhoff) of constant thickness. Circular / annular: any edge pair (clamped, simply_supported, free,
+    """Thin plate (Kirchhoff) of constant thickness. Circular / annular: any edge pair (clamped, simply supported, free,
     guided), uniform pressure on a radial band, ring loads, a central force. Rectangular: simply supported on all edges
     (Navier series: uniform pressure, a patch or a point force) or clamped on all edges (uniform pressure, Ritz).
     Outputs w_max, the moments, sigma_max with its place, the reactions and optionally the first natural frequency."""

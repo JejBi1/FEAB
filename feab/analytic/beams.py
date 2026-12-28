@@ -226,10 +226,12 @@ def _grid(L, n, jumps, extra=()):
 
 
 def _extremes(x, vals, at):
-    """Extremes on the grid, refined by sampling the neighbourhood (4 rounds of 33 points); always a real value."""
+    """Extremes on the grid, refined by sampling the neighbourhood (4 rounds of 33 points); always a real value, the round-off beside
+    the largest one is 0."""
     out = {}
     for qi, name in enumerate(QUANTITIES):
         y, d = vals[qi], {}
+        noise = 1e-12 * float(np.abs(y).max())
         for key, sgn in (("max", 1.0), ("min", -1.0)):
             i = int(np.argmax(sgn * y))
             best = (float(y[i]), float(x[i]))
@@ -242,7 +244,7 @@ def _extremes(x, vals, at):
                     if sgn * f[k] > sgn * best[0]:
                         best = (float(f[k]), float(t[k]))
                     lo, hi = t[max(k - 1, 0)], t[min(k + 1, 32)]
-            d[key] = best
+            d[key] = best if abs(best[0]) > noise else (0.0, best[1])
         d["abs"] = d["max"] if abs(d["max"][0]) >= abs(d["min"][0]) else d["min"]
         out[name] = d
     return out

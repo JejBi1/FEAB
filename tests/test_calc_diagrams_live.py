@@ -7,6 +7,7 @@ import re
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import numpy as np
 import pytest
 from PySide6.QtCore import QByteArray
 from PySide6.QtSvg import QSvgRenderer
@@ -84,6 +85,23 @@ def test_beam_labels_and_load_positions_follow_the_form():
     assert [_texts(s).count("= 3 m") for s in spans] == [2, 4]
 
 
+@pytest.mark.parametrize(("ends", "loads"), [
+    (("pinned", "pinned"), [{"kind": "distributed", "value": 5.0}, {"kind": "force", "value": 10000.0, "x": 2000.0}]),
+    (("fixed", "free"), [{"kind": "distributed", "value": 0.0, "value_end": 6.0, "x": 1000.0, "end": 3000.0},
+                         {"kind": "force", "value": -3000.0, "x": 4000.0}]),
+    (("fixed", "pinned"), [{"kind": "moment", "value": 8.0e6, "x": 1000.0}, {"kind": "distributed", "value": 4.0}]),
+])
+def test_the_moment_line_of_the_picture_is_that_of_the_calculator(ends, loads):
+    """Loads of different kinds together: the shape of the drawn line follows from their sizes (N, N mm, N/mm)."""
+    v = {"length": 4000.0, "E": 210000.0, "I": 1.943e7, "left": ends[0], "right": ends[1], "loads": loads, "diagram": True}
+    drawn = cd._beam_fe(cd._beam_loads(cd._C("light", v), 4000.0), *ends, [])[1]
+    dia = registry.calculate("beam", v)["results"]["diagram"]
+    M = np.interp(np.linspace(0, 4000, 121), dia["x"], dia["M"])
+    away = np.ones(121, bool)
+    away[29:32] = not any(ld["kind"] == "moment" for ld in loads)                 # the jump of a moment is drawn over one element
+    assert np.asarray(drawn)[away] / np.abs(drawn).max() == pytest.approx(M[away] / np.abs(M).max(), abs=0.03)
+
+
 @pytest.mark.parametrize("kind, a, b", [
     ("column", {"case": "pinned-pinned"}, {"case": "fixed-free"}),
     ("bolt_group", {"points": [[0, 0], [80, 0]]}, {"points": [[0, 0], [80, 0], [0, 80], [80, 80], [40, 40]]}),
@@ -102,7 +120,7 @@ def test_proportions_follow_the_form(kind, a, b):
 
 def test_the_colour_follows_the_worst_utilization(results):
     ex, out = KINDS["column"]["x-example"], results["column"]
-    for u, col in ((0.5, draw.OK), (0.9, draw.WARN), (1.2, draw.BAD)):
+    for u, col in ((0.5, draw.OK), (0.9, draw.OK), (0.95, draw.WARN), (1.0, draw.WARN), (1.2, draw.BAD)):
         res = {**out, "checks": [{**out["checks"][0], "utilization": u}]}
         svg = cd.diagram_svg("column", "light", ex, res)
         assert col in svg and f"u = {draw.num3(u)}" in _texts(svg)

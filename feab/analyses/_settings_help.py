@@ -156,6 +156,16 @@ OF_TYPE: dict[str, dict[str, str]] = {
 }
 
 
+# the settings that are only on or off: a number 1 or 0 in the project and in the commands, a check box in the forms
+SWITCHES = frozenset({"include_preload", "torsion", "plasticity", "nlgeom", "limit_load", "fixed_increments", "keep_files", "beams", "keep_boundary"})
+
+
+def switches_of(module) -> list[str]:
+    """The on/off settings of an analysis type: those of this file and its own ones (SWITCHES)."""
+    own = SWITCHES | set(getattr(module, "SWITCHES", ()))
+    return [k for k in module.SETTINGS if k in own]
+
+
 def of_type(kind: str, module) -> tuple[dict[str, str], dict[str, str]]:
     """(help texts, units) of the settings of an analysis type: its own ones, else those of this file."""
     own = {**HELP, **OF_TYPE.get(kind, {}), **getattr(module, "SETTINGS_HELP", {})}

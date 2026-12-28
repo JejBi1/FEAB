@@ -31,7 +31,7 @@ figcaption { color: var(--muted); font-size: 12.5px; margin-top: 4px; }
 p.note { border-left: 4px solid var(--line); padding: 4px 10px; margin: 6px 0; background: #fafbfc; }
 p.note.error { border-color: var(--err); color: var(--err); }
 p.note.warning { border-color: var(--warn); color: var(--warn); }
-nav.toc ol { margin: 4px 0 0; padding-left: 22px; }
+nav.toc ol { margin: 4px 0 0; padding-left: 4px; list-style: none; }
 nav.toc li { margin: 1px 0; }
 nav.toc a { color: inherit; text-decoration: none; }
 .meta th { width: 18%; }

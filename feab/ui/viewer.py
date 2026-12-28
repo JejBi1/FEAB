@@ -222,6 +222,7 @@ class VtkScene:
         self._edge_pd, self._edge_map, self.edge_actor = self._layer(shared=True, offset=-0.5, color=(0.14, 0.16, 0.20),
                                                                      line_width=1.0, opacity=0.35)          # soft lines
         self._hl_pd, self._hl_map, self.hl_actor = self._layer(shared=True, offset=-1.0, color=(1.0, 0.72, 0.15), opacity=0.55)
+        self._frame_values: tuple[np.ndarray, str] | None = None   # (values, title) of the coloured beams of a frame
         self._frame_pd, self._frame_map, self.frame_actor = self._layer(color=(0.35, 0.78, 0.98), line_width=3.0)
         # picked geometry curves and points (edge and point selections), drawn on the shared surface points
         self._chl_pd, self._chl_map, self.chl_actor = self._layer(shared=True, offset=-2.0, color=(1.0, 0.45, 0.1), line_width=5.0)
@@ -522,12 +523,24 @@ class VtkScene:
         self._frame_pd.SetPoints(_vtk_points(coords))
         self._frame_pd.SetLines(_cells(frame_data["segments"]))
         vals = frame_data.get("values")
+        self._frame_values = None
         if vals is not None and len(vals) == len(coords) and len(vals):
-            self._apply_scalars(self._frame_pd, self._frame_map, vals, frame_data.get("field") or "")
+            self._frame_values = (vals, legend_text(frame_data.get("field") or "", self.language))
+            self._apply_scalars(self._frame_pd, self._frame_map, *self._frame_values)
+            if frame_data.get("scale"):
+                self._update_scale_text(frame_data["scale"])
         else:
             self._frame_pd.GetPointData().SetScalars(None)
             self._uploaded.pop(id(self._frame_pd), None)    # the values are gone: the same array again is uploaded again
             self._frame_map.ScalarVisibilityOff()
+            if self._surf_values is None:                       # plain beams and no result on a surface: no legend, no scale
+                self.scalar_bar.VisibilityOff()
+                self._update_scale_text(0.0)
+
+    @property
+    def frame_colored(self) -> bool:
+        """The beams of a frame are drawn with the colours of a result."""
+        return self._frame_values is not None
 
     def set_coloring(self, mode: str, values: np.ndarray | None = None, title: str = "") -> None:
         n_pts = len(self._surf["nodes"])
@@ -607,6 +620,8 @@ class VtkScene:
             self.scalar_bar.SetPosition(*LEGEND_PLACES[self.legend_opts["place"]])
         if redraw and self._surf_values is not None:
             self._apply_scalars(self._surf_pd, self._surf_map, self._surf_values, self._surf_title, surface=True)
+        elif redraw and self._frame_values is not None:
+            self._apply_scalars(self._frame_pd, self._frame_map, *self._frame_values)
 
     def _apply_scalars(self, pd: vtkPolyData, mapper: vtkPolyDataMapper, values: np.ndarray, title: str, *,
                        surface: bool = False) -> None:

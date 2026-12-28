@@ -290,7 +290,9 @@ both faces of every ply. The reserve factor R is the load factor to the first-pl
 `tsai_hill`, `max_stress`); FI = 1 / R.
 
 `info["laminate"]` has per case and part the smallest R with its element, ply, face and ply stresses. Per ply it has the
-smallest R and the largest |sigma1|, |sigma2|, |tau12|.
+smallest R and the largest |sigma1|, |sigma2|, |tau12|. In the window it is the tab Plies of the Results panel; the stresses at
+the top and bottom face of a shell are fields of their own (`Sxx top [MPa]`, `Sxx bottom [MPa]`), `Sxx [MPa]` is the stress of
+the middle surface.
 
 ### Why this option
 - CLT is the standard of the first-ply failure analysis. The transverse shear stresses are not given (thin laminates).

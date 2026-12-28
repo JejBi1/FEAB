@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QHeaderView, QLabel, QPlainTex
                                QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 
 from feab.ui import results_panel
+from feab.ui.calc_draw import ucolor
 from feab.ui.calc_labels import result_title
 from feab.ui.i18n import enum_title, phrase, sentence, tr
 from feab.ui.numbers import unit_text
@@ -235,7 +236,7 @@ class CalcResultView(QWidget):
         self.tbl_checks.setRowCount(len(checks))
         for r, c in enumerate(checks):
             u = c.get("utilization")
-            color = None if u is None else (_GREEN if u <= 0.9 else _AMBER if u <= 1.0 else _RED)
+            color = None if u is None else QColor(ucolor(u))
             title = phrase(str(c.get("title") or c.get("key", ""))).replace("<=", "≤").replace(">=", "≥")
             self.tbl_checks.setItem(r, 0, _item(title, tip=symbol_tip(title)))
             bar = QProgressBar()

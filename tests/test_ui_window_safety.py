@@ -102,6 +102,13 @@ def test_a_material_can_be_taken_away_and_a_default_set(win):
     i.form.set_values({"material": "Alu"})
     i.apply()
     assert s.project.default_material == "Alu"
+    i.show_item("part", "Part1")                                  # the page of a part names the default it uses
+    combo = i.form.rows["material"].editor.combo
+    assert "Alu" in combo.currentText() and combo.currentIndex() == 0 and not i.form.values().get("material")
+    i.form.set_values({"material": "Steel"})
+    assert i.form.values()["material"] == "Steel"
+    i.form.set_values({"material": ""})
+    assert not i.form.values().get("material") and not i.is_dirty()
     s.run("assign_material", part="*", material="")
     assert s.project.default_material == ""
 

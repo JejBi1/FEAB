@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 pytestmark = pytest.mark.slow
 
+from feab.app.results_api import _field_name, view_and_mesh
 from feab.backends import calculix
 from feab.kernel import laminate as lm
 from tests.test_shell import near, plane, session
@@ -175,3 +176,26 @@ def test_layup_of_equal_isotropic_plies_equals_the_plain_shell(tmp_path, solver)
         out[name] = (s.results("A").U[:, 2, 0].min(), s.results("M").frequencies[:3])
     assert out["layup"][0] == pytest.approx(out["plain"][0], rel=1e-5)          # measured 3e-6 (two layers of integration)
     assert out["layup"][1] == pytest.approx(out["plain"][1], rel=1e-5)
+
+
+def test_the_faces_and_the_plies_of_a_bent_laminate_are_in_the_result_overview(tmp_path):
+    """Pure bending: the stress in the middle of the thickness is zero, so the fields of the faces and the table of the plies
+    show what the laminate carries."""
+    s, L, b = strip(tmp_path, [0, 90, 90, 0], 0.25)
+    s.run("set_settings", analysis="A", solver="feab")
+    s.run("add_load", analysis="A", case="Tip", kind="shell_force", selection="Tip", F=[0, 0, -2.0])
+    s.run("solve", analysis="A")
+    res = s.results("A")
+    view, _mesh, _res = view_and_mesh(s, "A")
+    top, bottom = view.fields["Sxx top [MPa]"](0, 0), view.fields["Sxx bottom [MPa]"](0, 0)
+    assert np.abs(view.fields["Sxx [MPa]"](0, 0)).max() < 1e-6 * np.abs(top).max()
+    assert top == pytest.approx(res.S_top[:, 0, 0]) and top == pytest.approx(-bottom, abs=1e-6 * np.abs(top).max())
+    assert view.fields["S1 top [MPa]"](0, 0).max() == pytest.approx(top.max(), rel=0.02)          # tension along the strip
+    assert _field_name(view, "Sxx") == "Sxx [MPa]" and _field_name(view, "von Mises") == "von Mises [MPa]"    # not ambiguous
+    assert _field_name(view, "sxx top") == "Sxx top [MPa]"
+    rows = s.run("result_overview", analysis="A")["plies"]
+    rec = res.info["laminate"]["cases"]["Tip"]["parts"]
+    assert [(r["ply"], r["angle"], r["criterion"]) for r in rows] == [(1, 0.0, "tsai_wu"), (2, 90.0, "tsai_wu"), (3, 90.0, "tsai_wu"), (4, 0.0, "tsai_wu")]
+    assert min(r["reserve"] for r in rows) == pytest.approx(next(iter(rec.values()))["min_reserve_factor"])
+    assert rows[0]["sigma_1_MPa"] > 10 * rows[1]["sigma_1_MPa"]                                 # the outer plies along the strip carry it
+    s.close()

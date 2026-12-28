@@ -115,6 +115,10 @@ def parametric_study(self: Session, watch: list[str], parameters: dict | None = 
         raise CommandError(f"parametric_study: {len(pts)} design points (at most {MAX_POINTS})")
     base_json = self.project.to_json()
     base = json.loads(base_json)
+    from feab.analyses import TYPES                           # here: the window and the MCP server start without the solvers
+    for a in base.get("analyses", []):                        # a setting left on its default is not in the project: it can be varied too
+        known = getattr(TYPES.get(a.get("type")), "SETTINGS", {})
+        a["settings"] = {**known, **a.get("settings", {})}
     for p in pts:                                             # every path must exist before anything is solved
         for path in p:
             set_path(json.loads(base_json), path, get_path(base, path))
@@ -144,7 +148,7 @@ def parametric_study(self: Session, watch: list[str], parameters: dict | None = 
     if f is not None:
         f.parent.mkdir(parents=True, exist_ok=True)
         cols = ["point", *out["columns"], "error"]
-        with f.open("w", newline="", encoding="utf-8") as fh:
+        with f.open("w", newline="", encoding="utf-8-sig") as fh:
             wr = csv.writer(fh)
             wr.writerow([csv_cell(c) for c in cols])        # names of the project: no formula, no line break
             for r in rows:

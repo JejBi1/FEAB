@@ -25,6 +25,7 @@ def test_availability_follows_the_declared_result_kinds():
     assert meta["solve"]["results"] == [] and availability(meta["solve"], "", False) == ""
     assert availability(meta["plasticity_assessment"], "static", True) == ""
     assert availability(meta["plasticity_assessment"], "static", False) == "Solve the analysis first"
+    assert not availability(meta["en1990_combinations"], "", False)         # makes combinations of the cases, needs no result
     why = availability(meta["steel_check"], "static", True)
     assert "Frame" in why and "Statics" in why                             # the names of the window, not the codes
     assert availability(meta["hotspots"], "modal", True) == "" and availability(meta["hotspots"], "frame", True)

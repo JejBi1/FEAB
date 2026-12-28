@@ -15,6 +15,9 @@ loop switch, the speed, the step slider and the export button. Which kind of ani
 - pulse (harmonic, random, spectrum): those results keep envelopes of the amplitude (no phase, no direction), so the
   field breathes 0 -> amplitude -> 0 on the unchanged geometry.
 
+A result of beams has no `ResultView`: `set_frame` takes the frame and its result, a mode shape vibrates (mode), a deformation
+grows and goes back (static).
+
 Steps (time, sequence) can be walked one by one (`show_step`, `step_by`); without `loop` the playing stops at the last
 step. `record(grab)` draws the frames of one cycle (every step of a time / sequence result, `frames` phases of the others)
 with the colour scale of the playing and returns what `grab()` gave for each; `feab.ui.movie` writes them to a file.
@@ -32,7 +35,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSlider, QToolBu
 
 from feab.app.results_api import step_of
 from feab.ui.field_editors import SciSpin
-from feab.ui.scene import auto_scale
+from feab.ui.scene import auto_scale, frame_fields, frame_lines
 from feab.ui.i18n import tr
 from feab.ui.result_names import case_text, legend_text
 
@@ -88,6 +91,7 @@ class ResultAnimation(QObject):
         self.phase = 0.0
         self._disp: np.ndarray | None = None
         self._scale = 0.0
+        self._beams: dict | None = None                         # a result of beams: `frame_lines` with the straight points
         self._saved_range = _UNSET
         self._drawn: int | None = None                          # the step drawn last while playing
         self._unit_scale: tuple = (None, 0.0, None)            # (key, scale of the largest step, the view it is of)
@@ -99,6 +103,8 @@ class ResultAnimation(QObject):
     @property
     def mode(self) -> str | None:
         """mode | static | time | sequence | pulse, None without an animatable result."""
+        if self._beams is not None:
+            return self._beams["mode"]
         return None if self.view is None else self.view.animation
 
     @property
@@ -119,6 +125,7 @@ class ResultAnimation(QObject):
         time shown when the animation is not running (a load path: the state is the case); `disp` and `scale` = what the
         view has just drawn for that case and step (not read and scaled again)."""
         self.stop()
+        self._beams = None
         self.view, self.case, self.scale_mult, self.step = view, int(case), float(scale_mult), int(step)
         self.field = field or (view.default_field if view is not None else "")
         self._disp, self._scale = None, 0.0
@@ -140,6 +147,23 @@ class ResultAnimation(QObject):
                 self._scale = self.scale_mult * auto_scale(nodes, self._disp)
         self.viewer.scene.set_time_label(self.step_text(self.step_index(self.step)) if self.mode in STEPPED else None)
         self.configured.emit()
+
+    def set_frame(self, frame, res, case: int = 0, field: str = "", scale_mult: float = 1.0) -> None:
+        """The same for a result of beams (does not draw): `frame` = the frame of the project, `res` its result; any other result
+        leaves nothing to play."""
+        self.set_result(None)
+        if not frame_fields(res):
+            return
+        shown = frame_lines(frame, res, case, scale_mult, field)
+        self.case, self.field, self.scale_mult = int(case), shown["field"], float(scale_mult)
+        self._beams = {**shown, "mode": "static" if hasattr(res, "diagrams") else "mode",
+                       "straight": frame_lines(frame, res, case, 0.0, field)["points"]}
+        self.configured.emit()
+
+    def _draw_beams(self, factor: float) -> None:
+        """The beams deformed by `factor` x what is drawn at rest; the colours and the scale in the text stay."""
+        b = self._beams
+        self.viewer.scene.set_frame({**b, "points": b["straight"] + factor * (b["points"] - b["straight"])})
 
     def step_index(self, step: int) -> int:
         return step_of(step, self.n_steps)
@@ -181,7 +205,7 @@ class ResultAnimation(QObject):
         sc = self.viewer.scene
         if self._saved_range is _UNSET:
             self._saved_range = sc.legend_opts["range"]
-        if self.field not in self.view.fields:
+        if self.view is None or self.field not in self.view.fields:
             return
         if self.mode == "sequence":
             rs = [self.view.value_range(self.field, j, all_steps=False) for j in range(self.n_steps)]
@@ -239,7 +263,12 @@ class ResultAnimation(QObject):
         v, sc = self.view, self.viewer.scene
         self.phase = float(phase) % 1.0
         step = -1
-        if v is None or v.animation is None:
+        if self.mode is None:
+            return
+        if self._beams is not None:
+            self._draw_beams((sine_factor if self.mode == "mode" else ramp_factor)(self.phase))
+            self.viewer.render()
+            self.frameShown.emit(self.phase, step)
             return
         nodes = sc.nodes
         if v.animation in ("mode", "static") and self._disp is not None:
@@ -293,9 +322,11 @@ class ResultAnimation(QObject):
         """The result without animation: a stepped result at `step`, a mode / deformation at full amplitude, a pulse at the
         amplitude."""
         v, sc = self.view, self.viewer.scene
-        if v is None or v.animation is None:
+        if self.mode is None:
             return
-        if v.animation in STEPPED:
+        if self._beams is not None:
+            self._draw_beams(1.0)
+        elif v.animation in STEPPED:
             self._show_step(self.step_index(self.step))
         elif v.animation in ("mode", "static") and self._disp is not None:
             sc.update_geometry(sc.nodes, self._disp, self._scale)

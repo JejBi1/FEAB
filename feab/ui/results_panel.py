@@ -145,11 +145,21 @@ class ResultsPanel(QWidget):
         self.tbl_modes.itemSelectionChanged.connect(self._on_modes)
         self.tbl_path = _table(PATH_HEADERS["arc"])
         self.tbl_path.itemSelectionChanged.connect(lambda: self._emit_case(self.tbl_path))
+        self.tbl_plies = _table(["Case", "Part", "Ply", "Material", "Angle [°]", "|sigma_1| [MPa]", "|sigma_2| [MPa]", "|tau_12| [MPa]", "Reserve R"])
+        self.tbl_plies.itemSelectionChanged.connect(lambda: self._emit_case(self.tbl_plies))
+        self.lbl_plies = QLabel("")
+        self.lbl_plies.setWordWrap(True)
+        pl = QWidget()
+        lay = QVBoxLayout(pl)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.lbl_plies)
+        lay.addWidget(self.tbl_plies)
         self.txt_warnings = QPlainTextEdit()
         self.txt_warnings.setReadOnly(True)
 
         self._tabs = {"extremes": self.tabs.addTab(self.tbl_extremes, "Extremes"), "reactions": self.tabs.addTab(rx, "Reactions"),
-                      "safety": self.tabs.addTab(sf, "Safety"), "modes": self.tabs.addTab(self.tbl_modes, "Modes"),
+                      "safety": self.tabs.addTab(sf, "Safety"), "plies": self.tabs.addTab(pl, tr("Plies")),
+                      "modes": self.tabs.addTab(self.tbl_modes, "Modes"),
                       "path": self.tabs.addTab(self.tbl_path, "Load path"),
                       "warnings": self.tabs.addTab(self.txt_warnings, "Warnings")}
         lay = QVBoxLayout(self)
@@ -176,7 +186,7 @@ class ResultsPanel(QWidget):
 
     def clear(self) -> None:
         self._cases, self._overview = [], {}
-        for t in (self.tbl_extremes, self.tbl_reactions, self.tbl_balance, self.tbl_safety, self.tbl_modes, self.tbl_path):
+        for t in (self.tbl_extremes, self.tbl_reactions, self.tbl_balance, self.tbl_safety, self.tbl_plies, self.tbl_modes, self.tbl_path):
             t.setRowCount(0)
         self.txt_warnings.clear()
         for i in self._tabs.values():
@@ -191,7 +201,7 @@ class ResultsPanel(QWidget):
         self._cases = list(ov.get("cases", []))
         has_t = bool(ov.get("times"))
         _fill(self.tbl_extremes, [[_coded(r["case"], case_text), _coded(r["field"], quantity_text), fmt(r["min"]), fmt(r["max"]),
-                                   as_link(_item(str(r["max_node"]), right=True), tr("Show it in the model")),
+                                   as_link(_item(str(r["max_node"]), right=True), tr("Show it in the model")) if r["max_node"] >= 0 else "-",
                                    fmt(r.get("max_time_s")) if has_t else "-"] for r in ov.get("extremes", [])])
         self.tabs.setTabVisible(self._tabs["extremes"], bool(ov.get("extremes")))
 
@@ -213,6 +223,14 @@ class ResultsPanel(QWidget):
                           self._safety_cell(r["safety_Re"]), fmt(r["Rm"] or None), self._safety_cell(r["safety_Rm"])])
         _fill(self.tbl_safety, srows)
         self.tabs.setTabVisible(self._tabs["safety"], bool(srows))
+
+        plies = ov.get("plies") or []
+        _fill(self.tbl_plies, [[_coded(r["case"], case_text), r["part"], str(r["ply"]), r["material"], fmt(r["angle"]),
+                                *[fmt(r[k]) for k in ("sigma_1_MPa", "sigma_2_MPa", "tau_12_MPa")], self._safety_cell(r["reserve"])] for r in plies])
+        if plies:
+            self.lbl_plies.setText(tr("Ply 1 is at the bottom. Reserve R: the multiple of the load at which the first ply fails ({criterion}).",
+                                      criterion=enum_title(plies[0]["criterion"], "failure_criterion")))
+        self.tabs.setTabVisible(self._tabs["plies"], bool(plies))
 
         mrows = []
         for m in ov.get("modes", []):
@@ -294,7 +312,7 @@ class ResultsPanel(QWidget):
     def _on_node(self, row: int, zoom: bool = False) -> None:
         """A click on the node of a maximum (a double-click anywhere in the row): show it in the model."""
         ext = self._overview.get("extremes", [])
-        if 0 <= row < len(ext):
+        if 0 <= row < len(ext) and ext[row]["max_node"] >= 0:            # a field without a value anywhere has no such node
             t = ext[row].get("max_time_s")
             self.placeChosen.emit({"node": int(ext[row]["max_node"]), **({} if t is None else {"time_s": t})}, zoom)
 

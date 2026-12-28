@@ -18,7 +18,7 @@ DUR = 3.0                        # s, one loop of every animation
 STEP = 0.05                      # s between the sampled values of an animation
 TIMES = [i * STEP for i in range(round(DUR / STEP) + 1)]
 
-OK, WARN, BAD = "#2ea05a", "#d69614", "#d23c32"     # utilization < 0.8, < 1, >= 1 (as `calc_result`)
+OK, WARN, BAD = "#2ea05a", "#d69614", "#d23c32"     # the colours of a utilization (`ucolor`)
 Pt = tuple[float, float]
 
 
@@ -303,14 +303,19 @@ def dim_v(x, y1, y2, label, c: Pen, size=12.0, ext: tuple[float, float] | None =
     return "".join(out)
 
 
-def load_row(xs: list[float], y_top: float, y_tip: float, defl: Callable[[float], float], c: Pen, lift=9.0) -> str:
+def load_row(xs: list[float], y_top: float, y_tip: float, defl: Callable[[float], float], c: Pen, lift=9.0,
+             size: Callable[[float], float] = lambda x: 1.0) -> str:
     """A distributed load: arrows at `xs` from y_top to y_tip with a line over them; they push in with `env` and follow
-    the deflection defl(x) (px at the full load) of the structure under them."""
+    the deflection defl(x) (px at the full load) of the structure under them. `size` (-1..1) = the intensity at x: the length
+    of the arrow, a negative one points up."""
     out = []
+    y = lambda x: y_tip - abs(size(x)) * (y_tip - y_top)
     for x in xs:
-        out.append(move(lambda t, x=x: (0.0, defl(x) * env(t) - lift * (1 - env(t))),
-                         arrow(x, y_top, x, y_tip, c.load, 1.5, 6.5, 3.0)))
-    top = path(points([(x, y_top + defl(x)) for x in spaced(xs[0], xs[-1], 40)]), c.load, 1.6, extra=NSS)
+        if abs(size(x)) > 0.3:                                     # a shorter one would be only a head
+            ends = (y(x), y_tip) if size(x) > 0 else (y_tip, y(x))
+            out.append(move(lambda t, x=x: (0.0, defl(x) * env(t) - lift * (1 - env(t))),
+                             arrow(x, ends[0], x, ends[1], c.load, 1.5, 6.5, 3.0)))
+    top = path(points([(x, y(x) + defl(x)) for x in spaced(xs[0], xs[-1], 40)]), c.load, 1.6, extra=NSS)
     out.append(move(lambda t: (0.0, -lift * (1 - env(t))), scale_from(lambda t: (1.0, env(t)), 0.0, y_top, top)))
     return "".join(out)
 
@@ -444,7 +449,8 @@ def quantity(v, unit: str) -> str | None:
 
 
 def ucolor(u: float) -> str:
-    return OK if u < 0.8 else WARN if u < 1.0 else BAD
+    """Green up to 0.9, amber up to 1, red above: the picture and the table of the checks alike."""
+    return OK if u <= 0.9 else WARN if u <= 1.0 else BAD
 
 
 def spring_path(x0: float, x1: float, ytop: float, ybot: float, n: int, front: bool) -> str:

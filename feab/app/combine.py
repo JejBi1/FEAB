@@ -65,7 +65,7 @@ def remove_combination(self: Session, analysis: str, name: str = "") -> dict:
     return {"removed": before - len(a.combinations), "left": len(a.combinations)}
 
 
-@command(results=COMBINED_TYPES)
+@command(results=COMBINED_TYPES, solved=False)
 def en1990_combinations(self: Session, analysis: str, sets: str = "uls,characteristic,frequent,quasi_permanent",
                         expression: str = "6.10", gamma_G_sup: float = 1.35, gamma_G_inf: float = 1.0, gamma_Q: float = 1.5,
                         xi: float = 0.85, accidental_psi: str = "psi1", replace: bool = True) -> dict:

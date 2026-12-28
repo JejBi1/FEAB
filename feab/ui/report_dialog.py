@@ -41,7 +41,7 @@ class ReportDialog(QDialog):
         self.lst_analyses = QListWidget()
         for a in session.project_data().analyses:
             solved = session.state(a.name) == "up_to_date"
-            it = QListWidgetItem(a.name + ("" if solved else "  (not solved)"))
+            it = QListWidgetItem(a.name + ("" if solved else "  " + tr("(not solved)")))
             it.setData(Qt.ItemDataRole.UserRole, a.name)
             it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             it.setCheckState(Qt.CheckState.Checked if solved or a.name == current else Qt.CheckState.Unchecked)

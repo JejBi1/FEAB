@@ -286,7 +286,20 @@ def test_inspector_adds_items_and_then_shows_them_for_editing():
     insp.form.field_editor("name").edit.setText("Hole")
     assert insp.apply() and s.project.selection("Hole").faces == [3, 4, 5] and got[-1] == ("add", "selection", "Hole")
     assert insp.current == ("selection", "Hole") and not insp.adding and not insp.form.field_editor("name").isEnabled()
+    # what is picked right after that is for the next selection; opened from the tree the selection takes the picks
+    assert not insp.set_picked(faces=[9, 7]) and insp.form.values()["faces"] == [3, 4, 5] and not insp.unapplied()
+    insp.show_item("selection", "Hole")
+    insp.picked = lambda: {"faces": [9, 7], "edges": [], "points": []}
     assert insp.set_picked(faces=[9, 7]) and insp.form.values()["faces"] == [7, 9]
+    # "selection from the picked faces": the picks belong to the new one, the open one has nothing to apply
+    insp.show_new("selection", initial={"faces": [7, 9]})
+    assert not insp._drafts and s.project.selection("Hole").faces == [3, 4, 5]
+    insp.show_item("selection", "Hole")
+    assert insp.form.values()["faces"] == [3, 4, 5] and insp.set_picked(faces=[9, 7])
+    insp.form.field_editor("faces").edit.setText("1-2")                    # typed by hand: a change of this selection
+    insp.show_new("selection", initial={"faces": [7, 9]})
+    assert len(insp._drafts) == 1
+    insp._drafts.clear()
     # a new support: the kind picker, the selection combo starts empty
     insp.show_new("support", "Static")
     assert insp.cmb_kind.currentData() == "fixed" and not insp.row_kind.isHidden()

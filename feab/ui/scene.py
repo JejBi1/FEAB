@@ -70,37 +70,58 @@ def _curves_and_points(mesh, vis) -> dict:
     return {"curve_segments": seg, "curve_id": cid, "vertex_node": vn, "vertex_id": vid}
 
 
-def frame_lines(frame, res=None, case: int = 0, scale: float = 0.0) -> dict:
-    """Segments and optional nodal scalars for a Frame model or FrameResults / FrameModeResults."""
-    empty = {"points": np.zeros((0, 3)), "segments": np.zeros((0, 2), np.int64), "values": None, "field": ""}
+# what the beams of a frame can be coloured with: the code of the field and its key in the diagrams of a member
+FRAME_FIELDS = {"sigma [MPa]": "sigma", "|U| [mm]": "u", "force_N [N]": "N", "force_Vy [N]": "Vy", "force_Vz [N]": "Vz",
+                "moment_T [N mm]": "T", "moment_My [N mm]": "My", "moment_Mz [N mm]": "Mz"}
+
+
+def frame_fields(res) -> list[str]:
+    """The fields of a result of beams (the first one is shown first); [] for any other result."""
+    if hasattr(res, "diagrams"):
+        return list(FRAME_FIELDS)
+    return ["|phi|"] if hasattr(res, "shapes") and hasattr(res, "node_names") else []
+
+
+def frame_lines(frame, res=None, case: int = 0, scale: float = 0.0, field: str = "") -> dict:
+    """Segments and optional nodal scalars for a Frame model or FrameResults / FrameModeResults. The beams are deformed by `scale` x the
+    automatic factor (`auto_scale`) and coloured with `field` (one of `frame_fields`, by default the largest stress); 'scale' of the
+    result = the factor drawn."""
+    empty = {"points": np.zeros((0, 3)), "segments": np.zeros((0, 2), np.int64), "values": None, "field": "", "scale": 0.0}
     if frame is None or not frame.members:
         return empty
     if hasattr(res, "diagrams"):
         k = min(max(int(case), 0), len(res.diagrams) - 1)
-        pts, segs, vals, off = [], [], [], 0
+        field = field if field in FRAME_FIELDS else "sigma [MPa]"
+        pts, disp, segs, vals, off = [], [], [], [], 0
         for m in frame.members:
             d = res.diagrams[k].get(m.name)
             if d is None or len(d["x"]) < 2:
                 continue
-            pts.append(d["x"] + scale * d["u"])
+            pts.append(d["x"])
+            disp.append(d["u"])
             n = len(d["x"])
             segs.append(np.column_stack([np.arange(off, off + n - 1), np.arange(off + 1, off + n)]))
-            vals.append(np.asarray(d["sigma"], float))
+            v = np.asarray(d[FRAME_FIELDS[field]], float)
+            vals.append(np.linalg.norm(v, axis=1) if v.ndim == 2 else v)
             off += n
-        return ({"points": np.vstack(pts), "segments": np.vstack(segs), "values": np.concatenate(vals), "field": "sigma [MPa]"}
-                if pts else empty)
+        if not pts:
+            return empty
+        xyz, u = np.vstack(pts), np.vstack(disp)
+        f = scale * auto_scale(xyz, u)
+        return {"points": xyz + f * u, "segments": np.vstack(segs), "values": np.concatenate(vals), "field": field, "scale": f}
     if hasattr(res, "shapes") and hasattr(res, "node_names"):
         k = min(max(int(case), 0), res.shapes.shape[2] - 1)
         idx = {nm: i for i, nm in enumerate(res.node_names)}
         if all(m.start in idx and m.end in idx for m in frame.members):
             u = res.shapes[:, :3, k]
-            pts = res.xyz + scale * u
+            f = scale * auto_scale(res.xyz, u)
+            pts = res.xyz + f * u
             segs = np.array([[idx[m.start], idx[m.end]] for m in frame.members], dtype=np.int64)
-            return {"points": pts, "segments": segs, "values": np.linalg.norm(u, axis=1), "field": "|phi|"}
+            return {"points": pts, "segments": segs, "values": np.linalg.norm(u, axis=1), "field": "|phi|", "scale": f}
     idx = {n.name: i for i, n in enumerate(frame.nodes)}
     pts = np.array([n.xyz for n in frame.nodes], dtype=float)
     segs = np.array([[idx[m.start], idx[m.end]] for m in frame.members], dtype=np.int64)
-    return {"points": pts, "segments": segs, "values": None, "field": ""}
+    return {"points": pts, "segments": segs, "values": None, "field": "", "scale": 0.0}
 
 
 def auto_scale(nodes: np.ndarray, disp: np.ndarray | None) -> float:

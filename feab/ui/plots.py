@@ -107,6 +107,35 @@ def history_series(out: dict, field: str = "") -> dict:
             "title": tr("{quantity} at {point}", quantity=quantity_text(f), point=p), "fields": fields}
 
 
+_PATH_GROUPS = (("Stress", ("von Mises", "Tresca", "S1", "S2", "S3")), ("Stress components", ("Sxx", "Syy", "Szz", "Sxy", "Sxz", "Syz")),
+                ("Displacement", ("|U|", "Ux", "Uy", "Uz")))
+
+
+def tool_plots(out) -> list[dict]:
+    """The charts of the output of a tool, each like `probe_series`: the fields along a path (one chart per kind of field), the
+    growth of a crack, the value of a convergence study over the size of the mesh."""
+    if not isinstance(out, dict):
+        return []
+    s, values, grow, levels = out.get("s_mm"), out.get("values"), out.get("growth"), out.get("levels")
+    if isinstance(s, list) and len(s) >= 2 and isinstance(values, dict):
+        left = {k: v for k, v in values.items() if isinstance(v, list) and len(v) == len(s) and all(isinstance(x, (int, float)) for x in v)}
+        groups = [(tr(name), [k for k in left if k.split(" [")[0] in stems]) for name, stems in _PATH_GROUPS]
+        known = {k for _, ks in groups for k in ks}
+        groups += [(quantity_text(k), [k]) for k in left if k not in known]
+        return [{"x": s, "series": {quantity_text(k): left[k] for k in ks}, "xlabel": "s [mm]",
+                 "ylabel": quantity_text(ks[0]) if len(ks) == 1 else f"{name} [{ks[0].split(' [')[-1]}", "title": name} for name, ks in groups if ks]
+    if isinstance(grow, dict) and len(grow.get("x") or []) >= 2:
+        return [{"x": grow["x"], "series": {tr("Depth a"): grow["a"], tr("Half length c"): grow["c"]}, "xlabel": tr("Load cycles"),
+                 "ylabel": "a, c [mm]", "title": tr("Growth of the crack")}]
+    if isinstance(levels, list) and len(levels) >= 2 and all(isinstance(r, dict) and isinstance(r.get("value"), (int, float)) and r.get("nodes") for r in levels):
+        x = [r["nodes"] for r in levels]
+        far = out.get("extrapolated")
+        series = {tr("Computed"): [r["value"] for r in levels], **({tr("Extrapolated"): [far] * len(x)} if isinstance(far, (int, float)) else {})}
+        name = enum_title(str(out.get("quantity") or ""), "quantity")
+        return [{"x": x, "series": series, "xlabel": tr("Nodes of the mesh"), "ylabel": name, "title": name}]
+    return []
+
+
 # ------------------------------------------------------------------------------------------------ the chart
 _CURVE_COLORS = ("#3b82f6", "#ef4444", "#10b981", "#f59e0b", "#8b5cf6", "#06b6d4", "#ec4899", "#84cc16")
 
@@ -229,9 +258,11 @@ class CurvePlot(QWidget):
         legend = list(self._series) != [self._title]                 # one curve under its own name needs no legend
         leg_h = (fm.height() + 10) if self._series and legend else 0
         bot_pad = fm.height() * 2 + 12 + leg_h
-        right_pad = 16
+        n_x = N_TICKS
+        x_ticks = [f"{self._value_at(i / n_x, self._xrange, self._logx):.4g}" for i in range(n_x + 1)]
+        right_pad = max(16, fm.horizontalAdvance(x_ticks[-1]) // 2 + 6)                    # half of the last number is outside the chart
         height = max(30.0, self.height() - top_pad - bot_pad)
-        n_x, n_y = N_TICKS, max(1, min(N_TICKS, int(height / (1.4 * fm.height()))))          # a low chart has fewer numbers
+        n_y = max(1, min(N_TICKS, int(height / (1.4 * fm.height()))))          # a low chart has fewer numbers
         y_ticks = [f"{self._value_at(i / n_y, self._yrange, self._logy):.4g}" for i in range(n_y + 1)]
         name_w = fm.height() + 6 if self._ylabel else 0                                    # the upright name, then the numbers
         left_pad = max(68, name_w + max(map(fm.horizontalAdvance, y_ticks)) + 10)
@@ -254,8 +285,7 @@ class CurvePlot(QWidget):
             p.drawLine(QPointF(gx, plot.top()), QPointF(gx, plot.bottom()))
             if has_pts:
                 p.setPen(fg)
-                p.drawText(QRectF(gx - 34, plot.bottom() + 2, 68, fm.height()), Qt.AlignmentFlag.AlignCenter,
-                           f"{self._value_at(i / n_x, self._xrange, self._logx):.4g}")
+                p.drawText(QRectF(gx - 40, plot.bottom() + 2, 80, fm.height()), Qt.AlignmentFlag.AlignCenter, x_ticks[i])
         for i, text in enumerate(y_ticks):
             gy = plot.bottom() - i / n_y * plot.height()
             p.setPen(QPen(grid_col, 1.0))
@@ -330,6 +360,8 @@ class PlotsWidget(QWidget):
         self.lbl = QLabel("")
         self.lbl.setTextFormat(Qt.TextFormat.PlainText)              # errors name the items of the project
         self.plot = CurvePlot()
+        for c in (self.cmb_source, self.cmb_item, self.cmb_qty, self.cmb_case):
+            c.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)      # filled only later: the name must not be cut off
         row = QHBoxLayout()
         for w in (QLabel("Plot"), self.cmb_source, self.cmb_item, self.cmb_qty, self.cmb_case, self.chk_phase, self.chk_logx):
             row.addWidget(w)

@@ -19,6 +19,8 @@ from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QDockWidget, QMessageBox, QToolBar
 
+from vtkmodules.util.numpy_support import vtk_to_numpy
+
 from feab.app import Session
 from feab.ui import i18n, jobs, theme
 from feab.ui.field_editors import AttachButton, PickButton
@@ -773,6 +775,8 @@ def test_legend_controls_reach_the_view(quick):
     w.cmb_field.setCurrentText("von Mises [MPa]")
     w.btn_compare.setChecked(True)
     cv = w.compare
+    left, right = w.view_split.sizes()
+    assert min(left, right) > 0.4 * (left + right)                            # both halves can be seen
     assert cv.cmb_analysis.currentText() == "Static" and cv.viewer.scene.renderer.GetActiveCamera() is         sc.renderer.GetActiveCamera()
     cv.cmb_case.setCurrentIndex(1)
     lo2, hi2 = cv.data_range("von Mises [MPa]", sc.legend_opts)
@@ -790,6 +794,78 @@ def test_legend_controls_reach_the_view(quick):
     assert w.chk_auto.isChecked() and sc.legend_opts["range"] is None
     w.spn_scale.setValue(0.0)
     assert sc.deform_scale == 0.0
+
+
+def test_a_frame_has_the_case_the_deformation_and_the_colours(quick, tmp_path):
+    """A result of beams: its case, its deformation and its colour scale can be set. What was set for a solid before (reversed colours)
+    can be taken back."""
+    w, sc, d = quick, quick.viewer.scene, quick.display
+    _solved(w)
+    d.chk_reverse.setChecked(True)
+    w.session.run("save", path=str(tmp_path / "solid.feab.json"))
+    p = tmp_path / "frame.feab.json"
+    shutil.copy(ROOT / "examples" / "gallery" / "portal_frame.feab.json", p)
+    w.open_project(p)
+    w.run_solve()
+    w.wait_idle(120_000)
+    name = w._current_analysis_name()
+    assert w.session.state(name) == "up_to_date" and sc.frame_colored
+    assert d.chk_reverse.isEnabled() and d.btn_reset.isEnabled() and w.cmb_case.isEnabled() and w.spn_scale.isEnabled()
+    assert w.cmb_field.isEnabled() and not w.chk_undef.isEnabled()                          # the undeformed shape needs a mesh
+    assert w.spn_hi.value() == pytest.approx(sc.data_range[1], rel=1e-5) and sc.data_range[1] > 1.0
+    d.btn_reset.click()
+    assert not sc.legend_opts["reverse"] and sc._lut_key[2] is False
+    top = sc.data_range[1]
+    d = w.session.results(name).diagrams[0]
+    for field, key in (("moment_My [N mm]", "My"), ("force_N [N]", "N"), ("sigma [MPa]", "sigma")):       # inner forces of the members
+        w.cmb_field.setCurrentText(field)
+        want = np.concatenate([x[key] for x in d.values()])
+        assert sc.data_range == pytest.approx((want.min(), want.max()), rel=1e-6)
+    assert w.cmb_field.shown_text() == "Největší napětí [MPa]" or w.cmb_field.shown_text() == "Largest stress [MPa]"
+    d = w.display
+    w.cmb_case.setCurrentIndex(1)                                                            # the other case: other stresses, drawn
+    assert sc.data_range[1] != top and w.spn_hi.value() == pytest.approx(sc.data_range[1], rel=1e-5)
+
+    def points():
+        return vtk_to_numpy(sc._frame_pd.GetPoints().GetData()).copy()
+    deformed = points()
+    w.spn_scale.setValue(0.0)
+    straight = points()
+    size = np.linalg.norm(np.ptp(straight, axis=0))
+    assert np.linalg.norm(deformed - straight, axis=1).max() == pytest.approx(0.1 * size, rel=1e-3)      # 10 % of the model, as for solids
+    w.chk_auto.setChecked(False)
+    assert w.spn_hi.isEnabled()
+    w.spn_hi.setValue(top / 2)
+    assert sc.shown_range[1] == pytest.approx(top / 2, rel=1e-5)
+    w.spn_scale.setValue(1.0)
+    w._show_plain_model("setup")                                                             # the phases before the results: the plain beams
+    assert not sc.frame_colored and len(points()) < len(straight)                              # the axis from node to node
+    assert not sc.scalar_bar.GetVisibility() and not sc.scale_actor.GetVisibility() and w.anim.mode is None
+    w.set_phase("results")
+    assert sc.frame_colored and np.linalg.norm(points() - straight, axis=1).max() > 0.05 * size
+    assert sc.scalar_bar.GetVisibility() and sc.scale_actor.GetVisibility()
+
+    full = points()                                                                            # the deformation grows and goes back
+    assert w.anim.mode == "static" and w.anim_bar.btn.isEnabled()
+    w.anim.show_phase(0.25)
+    assert points() == pytest.approx((full + straight) / 2, abs=1e-6 * size) and sc.frame_colored
+    assert w.anim.play()
+    w.anim.stop()
+    assert points() == pytest.approx(full)
+    w.session.run("add_analysis", name="Modes", type="frame_modal")                            # a mode shape vibrates
+    for s in w.session.project.analysis(name).supports:
+        w.session.run("add_support", analysis="Modes", kind="frame_support", node=s.node, fixed=list(s.fixed))
+    w._active_analysis = "Modes"
+    w.refresh_all()
+    w.run_solve()
+    w.wait_idle(120_000)
+    assert w._current_analysis_name() == "Modes" and w.anim.mode == "mode"
+    full = points()
+    w.anim.show_phase(0.75)
+    mirrored = points()
+    w.anim.show_phase(0.0)
+    assert (full + mirrored) / 2 == pytest.approx(points(), abs=1e-6 * size) and np.abs(full - mirrored).max() > 0.1 * size
+    assert len(w.anim.record(lambda: 1, frames=4)) == 4 and points() == pytest.approx(full)
 
 
 def test_probe_animation_and_export(quick, tmp_path):
@@ -810,7 +886,7 @@ def test_probe_animation_and_export(quick, tmp_path):
     assert w.viewer.scene.deform_scale > 0 and abs(w.viewer.scene.deform_scale - w.anim._scale) < 1e-9
     # export
     out = w.export_results("csv", str(tmp_path / "r.csv"))
-    assert out["nodes"] > 0 and (tmp_path / "r.csv").read_text().startswith("node,x,y,z")
+    assert out["nodes"] > 0 and (tmp_path / "r.csv").read_text(encoding="utf-8-sig").startswith("node,x,y,z")
     assert w.export_results("vtu", str(tmp_path / "r.vtu"))["format"] == "vtu" and (tmp_path / "r.vtu").stat().st_size > 1000
     png = w.export_screenshot(str(tmp_path / "s.png"))
     assert png and Path(png).stat().st_size > 500

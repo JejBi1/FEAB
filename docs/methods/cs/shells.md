@@ -288,7 +288,8 @@ vrstvy. Součinitel rezervy R je násobek zatížení do porušení první vrstv
 `max_stress`); FI = 1 / R.
 
 `info["laminate"]` má pro každý stav a díl nejmenší R s jeho prvkem, vrstvou, plochou a napětím ve vrstvě. Pro každou vrstvu má
-nejmenší R a největší |sigma1|, |sigma2|, |tau12|.
+nejmenší R a největší |sigma1|, |sigma2|, |tau12|. V okně je to karta Vrstvy panelu Výsledky; napětí na horní a spodní ploše
+skořepiny jsou samostatná pole (`Sxx top [MPa]`, `Sxx bottom [MPa]`), `Sxx [MPa]` je napětí ve střední ploše.
 
 ### Proč tato volba
 - CLT je standard výpočtu porušení první vrstvy. Příčná smyková napětí se neuvádějí (tenké lamináty).

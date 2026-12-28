@@ -102,6 +102,7 @@
  "press_fit": {},
  "bonded_lap": {
   "lambda": "Volkersen parameter λ",
+  "tau": "Shear stress in the adhesive τ",
   "beta": "Peel parameter β"
  },
  "snap_fit": {},

@@ -39,7 +39,7 @@ def availability(meta: dict, kind: str, solved: bool) -> str:
     if not kinds:
         return ""
     if not solved:
-        return tr("Solve the analysis first")
+        return tr("Solve the analysis first") if meta.get("solved", True) else ""
     if kind not in kinds:
         return tr("Needs a {kinds} result (this one: {kind})", kinds=" / ".join(enum_title(k, "result") for k in kinds),
                   kind=enum_title(kind, "result") or "-")

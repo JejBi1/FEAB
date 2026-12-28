@@ -172,3 +172,21 @@ def test_the_empty_properties_panel_says_what_it_is_for_and_has_no_scroll_bar(tm
     assert not ins.scroll.verticalScrollBar().isVisible() and ins.form is None and ins.editor is None
     assert ins.lbl_info.text() == i18n.tr(NOTHING_SELECTED) and not ins.btn_apply.isVisible()
     ins.close()
+
+
+def test_the_lines_of_the_schematic_go_behind_the_cards(monkeypatch):
+    """The line from the model to the second column passes the card of the first one: it must not cross its texts."""
+    from feab.ui.schematic import SchematicWidget
+    s = SchematicWidget()
+    s.resize(1100, 400)
+    s.set_graph({"analyses": [{"name": "Modes", "type": "modal"}, {"name": "Sine", "type": "harmonic"}],
+                 "links": [{"from": "Modes", "to": "Sine", "role": "basis"}]})
+    order = []
+    for name in ("_draw_bezier", "_draw_card"):
+        real = getattr(SchematicWidget, name)
+        static = name == "_draw_bezier"
+        monkeypatch.setattr(SchematicWidget, name, staticmethod(lambda *a, r=real: (order.append("line"), r(*a))) if static else
+                            lambda self, *a, r=real: (order.append("card"), r(self, *a)))
+    s.grab()
+    assert order == ["line"] * 3 + ["card"] * 2
+    assert s._card_rects["Modes"].right() < s._card_rects["Sine"].left()

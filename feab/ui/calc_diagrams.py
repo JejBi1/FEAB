@@ -37,10 +37,10 @@ STILL_T = 1.5                    # s: the moment drawn by `render_diagram` (load
 _STILL = {"damping": 2.95, "natural_frequency": 0.25}
 
 
-def _beam_fe(loads: list[tuple[str, float, float, float]], left: str, right: str, inner: Iterable[float],
+def _beam_fe(loads: list[tuple[str, float, float, float, float]], left: str, right: str, inner: Iterable[float],
              n: int = 120) -> tuple[list[float], list[float]] | None:
     """Deflection (down positive) and moment (sagging positive) at n + 1 points of a beam of length 1 and EI = 1:
-    Hermite beam elements, loads (kind, value, from, to) at fractions of the length, the end conditions free / pinned /
+    Hermite beam elements, loads (kind, value, from, to, value at the end) at fractions of the length, the end conditions free / pinned /
     fixed / guided, inner supports at fractions. None when the beam is a mechanism."""
     import numpy as np
     h, size = 1.0 / n, 2 * (n + 1)
@@ -50,7 +50,7 @@ def _beam_fe(loads: list[tuple[str, float, float, float]], left: str, right: str
     for e in range(n):
         k[2 * e:2 * e + 4, 2 * e:2 * e + 4] += ke
     node = lambda s: min(n, max(0, round(s * n)))
-    for kind, v, a, b in loads:
+    for kind, v, a, b, v_end in loads:
         if kind == "force":
             f[2 * node(a)] += v
         elif kind == "moment":
@@ -58,7 +58,8 @@ def _beam_fe(loads: list[tuple[str, float, float, float]], left: str, right: str
         else:
             for e in range(n):
                 if a <= (e + 0.5) * h <= b:
-                    f[2 * e:2 * e + 4] += v * h * np.array([0.5, h / 12, 0.5, -h / 12])
+                    q = v + (v_end - v) * ((e + 0.5) * h - a) / (b - a)
+                    f[2 * e:2 * e + 4] += q * h * np.array([0.5, h / 12, 0.5, -h / 12])
     held = {2 * node(s) for s in inner}
     for i, bc in ((0, left), (n, right)):
         held |= {2 * i} if bc in ("pinned", "fixed") else set()
@@ -90,21 +91,31 @@ def _support(bc: str, x: float, y: float, side: int, c: _C) -> str:
     return ""
 
 
-def _beam_loads(c: _C, length: float) -> list[tuple[str, float, float, float]]:
-    """The loads of the form as (kind, value, from, to) in fractions of the length (at most eight)."""
+def _beam_loads(c: _C, length: float) -> list[tuple[str, float, float, float, float]]:
+    """The loads of the form as (kind, value, from, to, value at the end) in fractions of the length (at most eight); the values are those
+    of a beam of length 1 with the same shape of the moment line: a moment M / L, a distributed load q L."""
     out = []
     for ld in (c.v.get("loads") if isinstance(c.v.get("loads"), list) else [])[:8]:
         v = _pick(ld, "value") if isinstance(ld, dict) else None
         kind = ld.get("kind", "force") if isinstance(ld, dict) else ""
-        if kind not in ("force", "moment", "distributed") or isinstance(v, bool) or not isinstance(v, (int, float)) \
-                or not math.isfinite(v) or v == 0:
+        v_end = _pick(ld, "value_end") if kind == "distributed" else None
+        real = lambda q: isinstance(q, (int, float)) and not isinstance(q, bool) and math.isfinite(q)
+        v_end = v_end if real(v_end) else v
+        if kind not in ("force", "moment", "distributed") or not real(v) or (v == 0 and v_end == 0):
             continue
         x = ld.get("x", 0.0)
         a = min(1.0, max(0.0, x / length)) if isinstance(x, (int, float)) and math.isfinite(x) else 0.0
         e = ld.get("end")
         b = min(1.0, max(a, e / length)) if isinstance(e, (int, float)) and math.isfinite(e) else 1.0
-        out.append((kind, float(v), a, b))
+        unit = {"force": 1.0, "moment": 1.0 / length, "distributed": length}[kind]
+        out.append((kind, unit * v, a, b, unit * v_end))
     return out
+
+
+def _intensity(x0: float, x1: float, v: float, v_end: float):
+    """The intensity of a distributed load between the places x0 and x1 of the picture, -1..1 of its largest value (`load_row`)."""
+    top = max(abs(v), abs(v_end))
+    return lambda x: (v + (v_end - v) * (x - x0) / (x1 - x0)) / top
 
 
 def _bent(pts: list[tuple[float, float]], y0: float, width: float, c: _C) -> str:
@@ -124,7 +135,7 @@ def _beam_live(c: _C, length: float, left: str, right: str, inner: list[float], 
     """A beam drawn from the form: its supports, loads at their places along the length, the deflected shape and the
     moment line of the loads (`_beam_fe`); `spans` (fractions) draw a continuous beam with its span dimensions."""
     x0, x1, y0, yb = 46.0, 354.0, 60.0, 106.0
-    loads = _beam_loads(c, length) or [("distributed", 1.0, 0.0, 1.0)]
+    loads = _beam_loads(c, length) or [("distributed", 1.0, 0.0, 1.0, 1.0)]
     res = _beam_fe(loads, left, right, inner)
     if res is None:
         raise ValueError("a mechanism")
@@ -137,7 +148,7 @@ def _beam_live(c: _C, length: float, left: str, right: str, inner: list[float], 
     out.append(_support(left, x0, y0, -1, c) + _support(right, x1, y0, 1, c))
     out.append("".join(_roller(x0 + (x1 - x0) * s, y0 + 3, c) for s in inner))
     X = lambda s: x0 + (x1 - x0) * s
-    for kind, v, a, b in loads:
+    for kind, v, a, b, v_end in loads:
         if kind == "force":
             tip, tail = (y0 - 4, y0 - 42) if v > 0 else (y0 - 42, y0 - 4)
             out.append(_move(lambda t, x=X(a): (0.0, wd(x) * env(t) - 10 * (1 - env(t))),
@@ -145,8 +156,10 @@ def _beam_live(c: _C, length: float, left: str, right: str, inner: list[float], 
         elif kind == "moment":
             out.append(_turn(lambda t: 10 * env(t), X(a), y0, _arc_arrow(X(a), y0, 16, 200, -20, c.load, 2.0)))
         elif b - a > 1e-3:
-            out.append(_q_row(_linspace(X(a), X(b), max(2, round(1 + 12 * (b - a)))), y0 - 26, y0 - 4, wd, c))
-            out.append(_t(X(b) + 6, y0 - 27, "q", c.load, 13, "start"))
+            out.append(_q_row(_linspace(X(a), X(b), max(2, round(1 + 12 * (b - a)))), y0 - 26, y0 - 4, wd, c,
+                              size=_intensity(X(a), X(b), v, v_end)))
+            right = not any(ld[0] == "force" and a + 0.55 * (b - a) < ld[2] <= b + 0.2 for ld in loads)      # beside the label of F
+            out.append(_t(X(b) if right else X(a), y0 - 32, "q", c.load, 13, "end" if right else "start"))
     imax = max(range(len(w)), key=lambda k: abs(w[k]))
     out.append(_move(lambda t: (0.0, w[imax] * env(t)), _t(xs[imax] + 9, y0 + 16 if w[imax] >= 0 else y0 - 8, "w", c.acc, 12,
                                                               "start")))
@@ -218,7 +231,7 @@ def _beam_torsion(c: _C) -> str:
     bcs = ("free", "pinned", "fixed", "guided")
     left, right = c.word("left", bcs, "pinned"), c.word("right", bcs, "pinned")
     held = c.word("twist_held", ("left", "right", "both"), "left")
-    loads = _beam_loads(c, ln) if c.v else [("force", 1.0, 0.35, 0.35)]
+    loads = _beam_loads(c, ln) if c.v else [("force", 1.0, 0.35, 0.35, 1.0)]
     torques = []
     for tq in (c.v.get("torques") if isinstance(c.v.get("torques"), list) else [])[:6]:
         v, x = (tq.get("value"), tq.get("x", 0.0)) if isinstance(tq, dict) else (None, None)
@@ -235,7 +248,7 @@ def _beam_torsion(c: _C) -> str:
     out = [_line(x0 - 8, y0, x1 + 14, y0, c.mut, 0.9, "8,3,2,3")]
     out.append(_bent(list(zip(xs, w)), y0, 9.0, c))
     out.append(_support(left, x0, y0 + 2, -1, c) + _support(right, x1, y0 + 2, 1, c))
-    for kind, v, a, _b in loads:
+    for kind, v, a, _b, v_end in loads:
         if kind == "force":
             tip, tail = (y0 - 6, y0 - 40) if v > 0 else (y0 - 40, y0 - 6)
             out.append(_move(lambda t, x=X(a): (0.0, wd(x) * env(t) - 8 * (1 - env(t))),
@@ -243,7 +256,8 @@ def _beam_torsion(c: _C) -> str:
         elif kind == "moment":
             out.append(_turn(lambda t: 10 * env(t), X(a), y0, _arc_arrow(X(a), y0, 16, 200, -20, c.load, 2.0)))
         elif _b - a > 1e-3:
-            out.append(_q_row(_linspace(X(a), X(_b), max(2, round(1 + 12 * (_b - a)))), y0 - 26, y0 - 6, wd, c))
+            out.append(_q_row(_linspace(X(a), X(_b), max(2, round(1 + 12 * (_b - a)))), y0 - 26, y0 - 6, wd, c,
+                              size=_intensity(X(a), X(_b), v, v_end)))
     for v, a in torques:
         out.append(_torque_marks(X(a), y0, v, c))
     for side, x in (("left", x0), ("right", x1)):                      # the end that holds the twist
@@ -945,6 +959,8 @@ def _live_labels(kind: str, values: dict, schema: dict) -> tuple[dict, list]:
     """{drawn symbol: (symbol, " = value")} for `_t` and [((x, y, anchor), symbol, text)] of the labels of their own."""
     live, extra = {}, []
     for drawn, path, unit, at, shown in (e + ("", None, None)[len(e) - 2:] for e in labels(kind)):
+        if (kind, path) == ("torsion_section", "D") and values.get("shape") != "tube":        # left in the form from the tube
+            continue
         if unit.startswith("@"):
             unit = str(_pick(values, unit[1:]) or "")
         v = _pick(values, path)
@@ -1049,7 +1065,7 @@ def diagram_svg(kind: str, theme_name: str = "dark", values: dict | None = None,
     `values` (the form) write the main inputs at their symbols ("F = 12 kN", units from `schema`, the calculator's, looked
     up when not given) and set the proportions where that is clear (loads and supports of a beam, spans, column ends,
     fasteners, coils, radius ratios, the shaft step); `result` (of `calculate`) writes the governing result and colours
-    the critical part by the worst utilization (green < 0.8, amber < 1, red). Input that does not fit gives the default
+    the critical part by the worst utilization (`ucolor`). Input that does not fit gives the default
     picture, never an error."""
     if (isinstance(values, dict) and values) or isinstance(result, dict):
         try:

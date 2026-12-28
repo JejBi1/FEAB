@@ -141,6 +141,12 @@ class ResultDisplay(QWidget):
                 self.chk_surface, self.spn_bands, self.cmb_cmap, self.chk_minmax, self.cmb_place, self.chk_filter, self.btn_reset,
                 self.sld_lo, self.sld_hi, self.cmb_clip, self.chk_reverse, self.chk_outside]
 
+    @property
+    def frame_widgets(self) -> list[QWidget]:
+        """Those of them that a frame of beams has too: the field, the case, the scale of the deformation and the colours."""
+        return [self.cmb_field, self.cmb_case, self.spn_scale, self.chk_auto, self.chk_sym, self.spn_bands, self.cmb_cmap, self.cmb_place, self.btn_reset,
+                self.sld_lo, self.sld_hi, self.cmb_clip, self.chk_reverse, self.chk_outside]
+
     def set_csys_names(self, names: list[str]) -> None:
         """The coordinate systems of the project (the global one first); the chosen one stays when it still exists."""
         keep = self.cmb_csys.currentData()

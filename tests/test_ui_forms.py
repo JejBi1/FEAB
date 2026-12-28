@@ -101,6 +101,11 @@ def test_a_form_for_every_analysis_type_gives_settings_the_session_accepts(sessi
                 assert values[k] == pytest.approx(dv), (t, k)
         for k in meta["choices"]:
             assert isinstance(form.field_editor(k), field_editors.EnumEditor)
+        for k in meta["switches"]:                                      # on / off: a check box, in the project the number 1 or 0
+            e = form.field_editor(k)
+            assert isinstance(e, field_editors.BoolEditor) and meta["settings"][k] in (0.0, 1.0)
+            e.set(1.0 - e.get())
+            assert form.values()[k] == 1.0 - meta["settings"][k] and isinstance(form.values()[k], float)
         s = Session(in_process=True)
         s.run("add_analysis", name="A", type=t, **values)                # the session takes every default the form shows
         s.run("set_settings", analysis="A", **values)

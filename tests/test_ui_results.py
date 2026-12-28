@@ -105,6 +105,11 @@ def test_panel_modes_warnings_and_failed_balance(app, sess):
     assert p.tbl_balance.item(0, 5).text() == "CHECK" and not p.tabs.isTabVisible(p._tabs["extremes"])
     assert p.load(sess, "Trans") is True
     assert p.tbl_extremes.item(0, 5).text() != "-"                                # a time result shows the time of the maximum
+    p.set_overview({**ov, "extremes": [{"case": "a", "field": "life_blocks", "min": None, "max": None, "min_node": -1, "max_node": -1}]})
+    shown = []
+    p.placeChosen.connect(lambda place, zoom: shown.append(place))
+    p._on_node(0)
+    assert p.tbl_extremes.item(0, 4).text() == "-" and not shown                  # no value anywhere: no node to show
     sess.run("add_analysis", name="Unsolved", type="static")
     assert p.load(sess, "Unsolved") is False and p.tbl_extremes.rowCount() == 0
     assert fmt(None) == "-" and fmt(float("nan")) == "-" and fmt(1234.56789) == "1234.6"
@@ -170,6 +175,7 @@ def test_plots_widget_probe_and_history(app, sess, tmp_path):
     assert w.sources == ["Probe"] and w.cmb_item.currentText() == "Tip" and w.plot.series_names()
     r = sess.results("H")
     assert w.plot.title() == "Probe Tip: Displacement" and w.cmb_qty.shown_text() == "Displacement [mm]"
+    assert w.cmb_qty.sizeHint().width() > w.cmb_qty.fontMetrics().horizontalAdvance("Displacement [mm]")      # filled later than shown: not cut off
     mag = sess.run("probe_curves", analysis="H", probe="Tip", quantity="u_mm")["curves"]["u_mm"]["cases"]["Sine"]["magnitude"]
     assert np.allclose(w.plot.series_points("y")[:, 1], np.asarray(mag)[:, 1])
     assert np.allclose(w.plot.series_points("y")[:, 0], r.frequencies)
@@ -333,3 +339,18 @@ def test_animation_bar_follows_the_result(app, sess, viewer):
     assert not anim.playing
     anim.set_result(None)
     assert not bar.btn.isEnabled()
+
+
+def test_the_plies_of_a_laminate_have_a_table(app):
+    from feab.ui.result_names import legend_text, quantity_text
+    p = ResultsPanel()
+    ply = {"case": "Tip", "part": "P", "ply": 1, "material": "CFRP", "angle": 45.0, "criterion": "tsai_wu", "sigma_1_MPa": 120.0, "sigma_2_MPa": 3.0,
+           "tau_12_MPa": 1.5, "reserve": 2.5}
+    p.set_overview({"analysis": "A", "kind": "static", "cases": ["Tip"], "plies": [ply, {**ply, "ply": 2, "reserve": 0.8}, {**ply, "ply": 3, "reserve": None}]})
+    assert p.tabs.isTabVisible(p._tabs["plies"]) and p.tbl_plies.rowCount() == 3 and "Tsai-Wu" in p.lbl_plies.text()
+    assert [p.tbl_plies.item(i, 8).text() for i in range(3)] == ["2.5", "0.8", "-"]
+    assert p.tbl_plies.item(0, 8).foreground() != p.tbl_plies.item(1, 8).foreground()
+    p.set_overview({"analysis": "A", "kind": "static", "cases": ["Tip"]})
+    assert not p.tabs.isTabVisible(p._tabs["plies"])
+    assert quantity_text("Sxx top [MPa]") in ("Stress Sxx, top face [MPa]", "Napětí Sxx, horní plocha [MPa]")
+    assert legend_text("Sxx bottom [MPa]") in ("Sxx, bottom face [MPa]", "Sxx, spodní plocha [MPa]")

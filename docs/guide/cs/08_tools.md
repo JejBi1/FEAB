@@ -16,7 +16,7 @@ Společné ovládání:
 
 1. Vyberte **Analýzu**. Většina nástrojů potřebuje vyřešenou aktuální analýzu.
 2. Vyplňte pole (pole s * jsou povinná). Jednotky: mm, N, MPa.
-3. **Spustit**. Výsledek je v kartě **Tabulka**, průběhy v kartě **Graf**, úplná data v kartě **JSON**.
+3. **Spustit**. Výsledek je v kartě **Tabulka**, hlavní čísla v kartě **Souhrn**, průběhy v kartě **Graf**, úplná data v kartě **JSON**.
    Chybová zpráva se ukáže v kartě **JSON**.
 
 Stejné nástroje jsou příkazy MCP a příkazové řádky (název příkazu je v bublině pole a v nadpisu každé části).

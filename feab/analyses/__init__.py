@@ -50,6 +50,11 @@ def settings_texts(kind: str) -> tuple[dict[str, str], dict[str, str]]:
     return _settings_help.of_type(kind, TYPES[kind])
 
 
+def switches_of(module) -> list[str]:
+    """The settings of an analysis type that are only on (1) or off (0)."""
+    return _settings_help.switches_of(module)
+
+
 def capabilities_of(kind: str) -> frozenset[str]:
     """What an analysis type takes from the discretization (`feab.discrete.build`): "constraints" (constraint equations between
     nodes: bolts), "probes", "hex20" (a hex20 / wedge15 mesh: the types that run in CalculiX), "temperature_field" (evaluates

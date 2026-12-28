@@ -50,6 +50,30 @@ def test_result_helpers():
     assert worst([{"utilization": 0.3}, {"utilization": None}, {"utilization": 0.8}]) == 0.8 and worst([]) is None
 
 
+def test_the_same_key_has_the_name_of_its_calculator():
+    """r is a radius of a plate and a fillet of a section; the strips of an open section have a name and a unit."""
+    from feab.ui.calc_labels import result_title
+    from feab.ui.calc_result import unit_of
+    assert result_title("plate", "r") == "Radius r" and result_title("section", "r") == "Root radius r"
+    assert result_title("plate", "M_t") == "Tangential bending moment M_t"
+    out = registry.calculate("torsion_section", {"shape": "open", "T": 5e5, "G": 81000.0, "strips": [{"length": 175.9, "t": 4.0}]})
+    for key in ("J_strips", "tau_strips"):
+        assert key in out["results"] and "strip" in result_title("torsion_section", key) and unit_of(key, out["units"]), key
+
+
+def test_the_results_of_a_clamped_beam_and_of_bolts_read_right():
+    """The moment in the clamp is no tightening torque, the round-off at the free end is 0 and the number of a bolt has no unit."""
+    from feab.ui.calc_labels import result_title
+    v = {"length": 500.0, "E": 210000.0, "section": {"shape": "rect", "dims": {"h": 40.0, "b": 30.0}}, "left": "fixed", "right": "free",
+         "loads": [{"kind": "force", "value": 1000.0, "x": 500.0}]}
+    out = registry.calculate("beam", v)["results"]
+    assert "M_A" in out["reactions"] and result_title("beam", "M_A") == "Moment in the clamp M_A"
+    assert result_title("bolt_joint", "M_A") == "Tightening torque M_A"
+    assert out["extremes"]["M"]["max"]["value"] == 0.0 and out["extremes"]["V"]["abs"]["value"] == pytest.approx(1000.0)
+    bolts = registry.calculate("bolt_group", registry.kinds()["bolt_group"]["x-example"])
+    assert unit_of("Q_max_bolt", bolts["units"]) == "-" and unit_of("Q_max", bolts["units"]) == "N"
+
+
 def test_every_example_goes_through_the_form_and_calculates():
     """The form gives back what the calculator takes (enum values in tables keep their type, an empty optional list is
     not sent, a factory default is the form's default)."""

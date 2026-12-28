@@ -48,6 +48,15 @@ def tool_title(cmd: str) -> str:
     return tool.title if tool is not None else TOOL_TITLES.get(cmd, cmd)
 
 
+# the main value in the summary of an analysis type for a parametric study; not listed: the largest von Mises stress of the first case
+WATCH = {"fatigue": "cases{case}.min_safety", "heat": "cases{case}.max_T_C", "transient_heat": "cases{case}.max_T_C",
+         "frame_static": "cases{case}.max_displacement_mm", "harmonic": "cases{case}.von_mises_MPa.max",
+         "response_spectrum": "cases{case}.von_mises_MPa.max", "random_vibration": "cases{case}.von_mises_rms_MPa.max",
+         "arc_length": "arc_length.max_load_factor", "model_check": "",
+         **dict.fromkeys(("modal", "shell_modal", "twod_modal", "frame_modal"), "modes[0].frequency_Hz"),
+         **dict.fromkeys(("buckling", "frame_buckling"), "modes[0].load_factor")}
+
+
 def is_long(cmd: str) -> bool:
     tool = modules.tools().get(cmd)
     return tool.long if tool is not None else cmd in LONG
@@ -63,9 +72,19 @@ def _names(names: list[str]) -> dict[str, Any]:
     return {"enum": names, "x-names": True} if any(names) else {}
 
 
+def watched(kind: str, analysis: str, case: str) -> list[str]:
+    """The result a parametric study offers to watch: the main value in the summary of an analysis of this type."""
+    path = WATCH.get(kind, "cases{case}.max_von_mises_MPa")
+    if not analysis or not path or "{case}" in path and not case:
+        return []
+    if kind == "nonlinear_static" and not case.startswith("Step "):            # its results are named by the steps
+        case = f"Step 1: {case} x1"
+    return [f"{analysis}:" + path.replace("{case}", f"[{case}]" if set(case) & set(".[") else f".{case}")]
+
+
 def analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str], probes: list[str],
-                     combinations: list[str] | None = None) -> dict:
-    """Build a JSON schema for the parameters of `cmd`."""
+                     combinations: list[str] | None = None, kind: str = "") -> dict:
+    """Build a JSON schema for the parameters of `cmd`; `kind` = the type of the active analysis."""
     first = active if active in analyses else (analyses[0] if analyses else "")
     an_prop = prop("string", first, "Analysis", "The analysis to evaluate. It must be solved and its result up to date.",
                  **_names(analyses))
@@ -80,8 +99,9 @@ def analysis_schema(cmd: str, analyses: list[str], active: str, cases: list[str]
     if tool is not None:
         return tool.form(ToolContext(tuple(analyses), first, tuple(cases), an_prop, case_prop, cases_prop))
     combos = list(combinations or [])
-    watch_default = json.dumps([f"{first}:cases.{cases[0]}.max_von_mises_MPa"] if first and cases else [])
-    factors_default = json.dumps({c: 1.35 if i == 0 else 1.5 for i, c in enumerate(cases[:2])} if cases else {"Load": 1.35})
+    watch_default = json.dumps(watched(kind, first, cases[0] if cases else ""), ensure_ascii=False)
+    factors_default = json.dumps({c: 1.35 if i == 0 else 1.5 for i, c in enumerate(cases[:2])} if cases else {"Load": 1.35},
+                                 ensure_ascii=False)
     specs: dict[str, dict[str, Any]] = {
         "cross_check": {"properties": {"analysis": an_prop,
                                        "keep_files": prop("boolean", False, "Keep the CalculiX files",

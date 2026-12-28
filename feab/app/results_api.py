@@ -28,6 +28,7 @@ from feab.mesh.elements import elements_of
 
 STRESS_3D = ("Sxx [MPa]", "Syy [MPa]", "Szz [MPa]", "Sxy [MPa]", "Sxz [MPa]", "Syz [MPa]")   # FEAB order (kernel, CalculiX C3D10)
 STRESS_AXI = ("sigma_r [MPa]", "sigma_z [MPa]", "sigma_theta [MPa]", "tau_rz [MPa]")
+SHELL_FACES = ("top", "bottom")          # the faces of a shell: 'Sxx top [MPa]'; top = the side of the surface normal
 EQUILIBRIUM_OK = 1e-4          # an imbalance above this is shown as "check" in the panel (the solvers refuse 1e-6 / 1e-4 themselves)
 
 
@@ -126,17 +127,25 @@ def principal_stresses(S6: np.ndarray) -> np.ndarray:
     return out
 
 
-def _principal_fields(f: dict, S6_of) -> None:
+def _at_face(name: str, at: str) -> str:
+    """The field of a face of a shell: 'Sxx [MPa]', 'top' -> 'Sxx top [MPa]'."""
+    return name.replace(" [", f" {at} [", 1) if at else name
+
+
+def _principal_fields(f: dict, S6_of, at: str = "") -> None:
     """S1, S2, S3 and Tresca (S1 - S3) of a stress getter S6_of(case, step) -> (n, 6); the eigenvalues of the last case /
-    step asked for are kept (the four fields of one picture are one eigen solution)."""
+    step asked for are kept (the four fields of one picture are one eigen solution). `at`: the face of a shell in the names
+    (" top"), with S1 and S3 only."""
     memo: dict = {}
 
     def ps(k: int, j: int) -> np.ndarray:
         if memo.get("key") != (k, j):
             memo.update(key=(k, j), val=principal_stresses(S6_of(k, j)))
         return memo["val"]
-    for c, name in enumerate(("S1 [MPa]", "S2 [MPa]", "S3 [MPa]")):
-        f[name] = lambda k, j, c=c: ps(k, j)[:, c]
+    for c in (0, 2) if at else (0, 1, 2):
+        f[f"S{c + 1}{at} [MPa]"] = lambda k, j, c=c: ps(k, j)[:, c]
+    if at:
+        return
     f["Tresca [MPa]"] = lambda k, j: ps(k, j)[:, 0] - ps(k, j)[:, 2]
 
 
@@ -151,16 +160,19 @@ def with_csys(view: ResultView, nodes: np.ndarray, cs) -> ResultView:
     if view.disp is not None:
         for c in range(3):
             f[f"U{ax[c]} [mm] ({cs.name})"] = lambda k, j, c=c: np.einsum("ni,ni->n", A[:, c], view.disp(k, j))
-    if all(n in view.fields for n in STRESS_3D):
+    for at in ("", *SHELL_FACES):
+        names = [_at_face(n, at) for n in STRESS_3D]
+        if not all(n in view.fields for n in names):
+            continue
         memo: dict = {}
 
-        def local(k: int, j: int) -> np.ndarray:
+        def local(k: int, j: int, names=names, memo=memo) -> np.ndarray:
             if memo.get("key") != (k, j):
-                S = stress_tensors(np.stack([view.fields[n](k, j) for n in STRESS_3D], axis=1))
+                S = stress_tensors(np.stack([view.fields[n](k, j) for n in names], axis=1))
                 memo.update(key=(k, j), val=A @ S @ np.swapaxes(A, -1, -2))      # A S A^T per node (matmul: ~3x einsum)
             return memo["val"]
         for a, b in ((0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)):
-            f[f"S{ax[a]}{ax[b]} [MPa] ({cs.name})"] = lambda k, j, a=a, b=b: local(k, j)[:, a, b]
+            f[_at_face(f"S{ax[a]}{ax[b]} [MPa] ({cs.name})", at)] = lambda k, j, a=a, b=b, local=local: local(k, j)[:, a, b]
     return dc.replace(view, fields=f)
 
 
@@ -174,6 +186,7 @@ def _vec(fields: dict, prefix: str, unit: str, getter) -> None:
 def describe(res, n_nodes: int | None = None, rows: np.ndarray | None = None) -> ResultView:
     """The `ResultView` of any FEAB result object; the arrays are cut to the first `n_nodes` rows (nodes of the mesh), or
     to the nodes `rows` (the fields at those nodes only: a probe)."""
+    from feab.kernel.recovery import von_mises
     from feab.post import (BucklingResults, FatigueResults, ModalResults, ModelCheckResults, ResponseResults, StaticResults,
                            ThermalResults, TransientResults)
     n = np.asarray(rows, np.int64) if rows is not None else slice(None) if n_nodes is None else slice(0, int(n_nodes))
@@ -187,6 +200,12 @@ def describe(res, n_nodes: int | None = None, rows: np.ndarray | None = None) ->
             f[name] = lambda k, j, c=c: res.S[n, c, k]
         if names is STRESS_3D:
             _principal_fields(f, lambda k, j: res.S[n, :, k])
+        for at, S in zip(SHELL_FACES, (getattr(res, "S_top", None), getattr(res, "S_bot", None))):
+            if S is not None:                                      # a shell: S above is the middle of its thickness (0 in pure bending)
+                f[_at_face("von Mises [MPa]", at)] = lambda k, j, S=S: von_mises(S[n, :, k])
+                for c, name in enumerate(STRESS_3D):
+                    f[_at_face(name, at)] = lambda k, j, c=c, S=S: S[n, c, k]
+                _principal_fields(f, lambda k, j, S=S: S[n, :, k], f" {at}")
         if getattr(res, "dT", None) is not None:
             f["dT [K]"] = lambda k, j: res.dT[n, k]
         for key, name in (("peeq", "PEEQ [-]"), ("ceeq", "CEEQ [-]")):        # plastic and creep equivalent strains
@@ -316,7 +335,8 @@ def _field_name(view: ResultView, field: str) -> str:
         return view.default_field
     if field in view.fields:
         return field
-    low = [n for n in view.fields if n.lower() == field.lower() or n.lower().startswith(field.lower())]
+    low = [n for n in view.fields if field.lower() in (n.lower(), n.lower().split(" [")[0])] or \
+          [n for n in view.fields if n.lower().startswith(field.lower())]
     if len(low) == 1:
         return low[0]
     raise CommandError(f"no field {field!r} (fields: {', '.join(view.fields) or 'none'})")
@@ -781,7 +801,8 @@ def export_results(self, analysis: str, path: str, format: str = "", case: str =
     if fmt == "csv":
         table = np.column_stack([np.arange(n), xyz, *cols])
         header = ",".join(["node", "x", "y", "z", *map(csv_text, names)])
-        np.savetxt(p, table, delimiter=",", header=header, comments="", fmt=["%d"] + ["%.9g"] * (3 + len(cols)))
+        np.savetxt(p, table, delimiter=",", header=header, comments="", fmt=["%d"] + ["%.9g"] * (3 + len(cols)),
+                   encoding="utf-8-sig")                       # with the mark Excel reads the names of the user right
     else:
         data = dict(zip(names, cols))
         if view.disp is not None:
@@ -911,7 +932,7 @@ def result_overview(self, analysis: str) -> dict:
     """The tables of the result panel of a solved analysis: extremes (min / max of every field per case), reactions with
     the equilibrium check (sum of the reactions and the imbalance), warnings of the solver, safety factors against Re and
     Rm per part (static results with a material strength), the modal / buckling table and the load path (the states of an
-    arc-length or nonlinear static analysis: `load_path_rows`). Frame results give reactions, the equilibrium check and
+    arc-length or nonlinear static analysis: `load_path_rows`) and the plies of layered shells (`ply_rows`). Frame results give reactions, the equilibrium check and
     (modal / buckling) the modes."""
     view, mesh, res = view_and_mesh(self, analysis, nodal=False)
     extremes = [{"field": f, "unit": unit_of(f), **row}
@@ -950,7 +971,18 @@ def result_overview(self, analysis: str) -> dict:
     return {"analysis": analysis, "kind": kind, "cases": list(view.cases) or list(getattr(res, "case_names", [])),
             "extremes": extremes, "reactions": reactions, "balance": balance, "warnings": warnings,
             "safety": safety_rows(res, mesh, self.project), "modes": modal_rows(res) if modes else [],
-            "times": None if view.times is None else [float(t) for t in view.times], "path": view.path or []}
+            "times": None if view.times is None else [float(t) for t in view.times], "path": view.path or [],
+            "plies": ply_rows(info)}
+
+
+def ply_rows(info: dict) -> list[dict]:
+    """The plies of the layered shells of a static result (`info.laminate`), a row per case, part and ply: its material and
+    angle, the largest |stress| along and across the fibre and in shear, the smallest reserve factor R of the failure
+    criterion (None: the material has no strengths of a ply)."""
+    lam = info.get("laminate") or {}
+    return [{"case": case, "part": part, "ply": p["ply"], "material": p["material"], "angle": p["angle"], "criterion": lam["criterion"],
+             **dict(zip(("sigma_1_MPa", "sigma_2_MPa", "tau_12_MPa"), p["max_abs_stress_MPa"])), "reserve": p["min_reserve_factor"]}
+            for case, c in lam.get("cases", {}).items() for part, rec in c["parts"].items() for p in rec["plies"]]
 
 
 # ------------------------------------------------------------------------------------------------ curves of probes and bolts

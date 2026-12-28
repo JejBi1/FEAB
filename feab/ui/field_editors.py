@@ -90,8 +90,9 @@ def required_fields(schema: dict) -> set[str]:
 
 
 def settings_schema(meta: dict, *, mesh_names: list[str] | None = None, mesh: str = "default") -> dict:
-    """The form schema of the settings of an analysis type from the `analysis_types` entry: numbers, choices (combos) and texts,
-    with their help texts and units; a setting without a default is required before the solve (empty value = not set).
+    """The form schema of the settings of an analysis type from the `analysis_types` entry: numbers, choices (combos), texts
+    and switches (check boxes), with their help texts and units; a setting without a default is required before the solve
+    (empty value = not set).
     `mesh_names` adds the field `mesh`."""
     props: dict[str, dict] = {}
     if mesh_names:
@@ -103,6 +104,8 @@ def settings_schema(meta: dict, *, mesh_names: list[str] | None = None, mesh: st
             props[k] = {"type": "string", "enum": list(meta["choices"][k]), "default": dv, **({"nullable": True} if dv is None else {})}
         elif k in meta.get("text", ()) or isinstance(dv, str):
             props[k] = {"type": "string", "default": dv or ""}
+        elif k in meta.get("switches", ()):
+            props[k] = {"type": "boolean", "default": float(dv), "x-number": True}
         else:
             props[k] = {"type": "number", "default": dv, "nullable": dv is None, **({"x-required": True} if dv is None else {})}
         if k in texts:
@@ -189,14 +192,17 @@ def check_count(spec: dict, out, what: str = "item(s)"):
 
 
 class BoolEditor(Editor):
+    """A check box; with `x-number` in the schema its value is 1.0 or 0.0 (a switch among the settings of an analysis)."""
+
     def __init__(self, spec: dict, parent=None) -> None:
         super().__init__(parent)
+        self.number = bool(spec.get("x-number"))
         self.box = QCheckBox(self)
         self._box(self.box).addStretch(1)
         self.box.toggled.connect(lambda _=False: self.changed.emit())
 
-    def get(self) -> bool:
-        return self.box.isChecked()
+    def get(self) -> bool | float:
+        return float(self.box.isChecked()) if self.number else self.box.isChecked()
 
     def set(self, value: Any) -> None:
         self.box.setChecked(bool(value))
@@ -419,7 +425,8 @@ def _no_selection_hint(parent: QWidget, shown: bool) -> QLabel:
 
 class ChoiceEditor(Editor):
     """A name from the existing ones of the project, EMPTY at the start. `free` lets a new name be typed (a load case). A field
-    of a selection can make one of what is picked in the view (`ctx.new_selection`)."""
+    of a selection can make one of what is picked in the view (`ctx.new_selection`). The schema key `x-empty` = what the
+    empty line says (the default that is used then)."""
 
     def __init__(self, spec: dict, choices: list[str], required: bool, free: bool = False, parent=None, what: str = "",
                  ctx: FormContext | None = None) -> None:
@@ -427,7 +434,7 @@ class ChoiceEditor(Editor):
         self.required, self.nullable, self.what = required and not spec.get("nullable"), bool(spec.get("nullable")), what
         self.combo = QComboBox(self)
         self.combo.setEditable(free)
-        self.combo.addItem("")
+        self.combo.addItem(spec.get("x-empty", ""))
         self.combo.addItems([c for c in choices if c])
         if free:
             self.combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
@@ -465,7 +472,7 @@ class ChoiceEditor(Editor):
 
     def get(self) -> str | None:
         t = self.combo.currentText().strip()
-        if not t:
+        if not t or (self.combo.currentIndex() == 0 and not self.combo.isEditable()):
             if self.required:
                 n = self.combo.count() - 1
                 what = i18n.field_title(self.what).lower()
@@ -477,7 +484,7 @@ class ChoiceEditor(Editor):
         t = "" if value is None else str(value)
         if t and self.combo.findText(t) < 0:       # a name that is not (yet) in the project: show it, the error comes from the model
             self.combo.addItem(t)
-        self.combo.setCurrentIndex(self.combo.findText(t))
+        self.combo.setCurrentIndex(self.combo.findText(t) if t else 0)
         if self.combo.isEditable():
             self.combo.setCurrentText(t)
 
@@ -741,7 +748,7 @@ class JsonEditor(Editor):
             raise ValueError(i18n.tr("invalid JSON ({why}, position {pos})", why=e.msg, pos=e.pos)) from None
 
     def set(self, value: Any) -> None:
-        self.edit.setPlainText("" if value is None else json.dumps(value))
+        self.edit.setPlainText("" if value is None else json.dumps(value, ensure_ascii=False))
 
 
 def is_vec(spec: dict) -> bool:

@@ -56,7 +56,7 @@ class Strip:
     free_ends: int = sfield(0, min=0, max=2, help="free ends of the strip (end correction); 0 = plain L t^3 / 3")
 
 
-UNITS = {"J": "mm^4", "W_t": "mm^3", "tau_max": "MPa", "theta": "rad/mm", "phi": "rad", "phi_deg": "deg", "q": "N/mm",
+UNITS = {"J": "mm^4", "J_strips": "mm^4", "W_t": "mm^3", "tau_max": "MPa", "tau_strips": "MPa", "tau_walls": "MPa", "theta": "rad/mm", "phi": "rad", "phi_deg": "deg", "q": "N/mm",
          "Ip": "mm^4", "J_bredt_thin": "mm^4", "terms": "-"}
 
 

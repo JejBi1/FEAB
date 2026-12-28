@@ -17,12 +17,13 @@ in English.
 """
 from __future__ import annotations
 
+import contextlib
 import copy
 import functools
 import json
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from feab import modules
@@ -47,7 +48,7 @@ CS = {
     "names separated by commas": "názvy oddělené čárkou",
     "numbers, ranges: 3, 5, 8-12": "čísla, rozsahy: 3, 5, 8-12",
     "STEP": "STEP", "Selection": "Výběr", "CSYS": "Souř. sys.",
-    "(none)": "(žádný)", "Clear list": "Vymazat seznam", "Screenshot (PNG)...": "Snímek obrazovky (PNG)...",
+    "(none)": "(žádný)", "(not solved)": "(nevyřešeno)", "Clear list": "Vymazat seznam", "Screenshot (PNG)...": "Snímek obrazovky (PNG)...",
     "Results (CSV)...": "Výsledky (CSV)...", "Results (VTU, ParaView)...": "Výsledky (VTU, ParaView)...",
     # toolbars
     "Project": "Projekt", "New": "Nový", "Open": "Otevřít", "Save": "Uložit", "Import STEP": "Importovat STEP",
@@ -206,6 +207,8 @@ CS = {
     "Parametric Study": "Parametrická studie",
     "{item}: the changes are not applied, they wait in the form":
         "{item}: změny nejsou použity, čekají ve formuláři",
+    "Added. Faces picked now are for the next selection; click this one in the tree to change it.":
+        "Přidáno. Plochy označené teď patří dalšímu výběru; tento změníte, když na něj kliknete ve stromu.",
     "These changes are not applied yet.":
         "Tyto změny ještě nejsou použity.",
     "the changes in the panel Properties are not applied: the solve does not use them":
@@ -379,6 +382,7 @@ CS = {
         "Sondy zaznamenávají veličinu v čase nebo podle frekvence; analýza typu {type} takové výsledky nemá. Hodnotu v bodě jejích "
         "výsledků ukáže tlačítko Sonda nad modelem.",
     "The name under which the other pages and the results show it.": "Název, pod kterým ji ukazují ostatní stránky a výsledky.",
+    "(default: {name})": "(výchozí: {name})",
     "The material of this part; empty = the default material (page Parts)":
         "Materiál tohoto dílu; prázdné = výchozí materiál (stránka Díly)",
     "The mesh whose settings the form takes over.": "Síť, jejíž nastavení formulář převezme.",
@@ -617,7 +621,10 @@ CS = {
     "origin {o}, z {z}, x {x}": "počátek {o}, z {z}, x {x}", "size {h}": "velikost {h}", "{n} nodes": "uzlů: {n}",
     "used by {names}": "používá: {names}", "not used by any analysis": "nepoužívá ji žádná analýza",
     "{type} on the mesh {mesh}": "{type} na síti {mesh}", "inactive": "neaktivní", "unknown selection {name!r}": "neznámý výběr {name!r}",
-    "{n} load(s)": "zatížení: {n}", "result": "výsledek",
+    "{n} load(s)": "zatížení: {n}", "result": "výsledek", "nothing found": "nic nenalezeno", "Start of the path": "Začátek dráhy", "End of the path": "Konec dráhy", "Summary": "Souhrn",
+    "Stress": "Napětí", "Stress components": "Složky napětí", "Displacement": "Posuv", "Growth of the crack": "Růst trhliny",
+    "Depth a": "Hloubka a", "Half length c": "Poloviční délka c",
+    "Load cycles": "Zatěžovací cykly", "Nodes of the mesh": "Uzlů sítě", "Computed": "Spočítáno", "Extrapolated": "Extrapolováno",
     "this item has no name: give it one in its form": "tato položka nemá název: zadejte ho v jejím formuláři",
     # tags of the gallery
     "#static": "#statika", "#heat": "#teplo", "#modal": "#kmitání", "#frame": "#rám", "#steel": "#ocel", "#nonlinear": "#nelineární",
@@ -671,6 +678,17 @@ _lang = "en"
 
 def language() -> str:
     return _lang
+
+
+@contextlib.contextmanager
+def speaking(lang: str) -> Iterator[None]:
+    """The names and sentences of this module in `lang` inside the block (a report in another language than that of the window)."""
+    global _lang
+    before, _lang = _lang, lang if lang in LANGUAGES else "en"
+    try:
+        yield
+    finally:
+        _lang = before
 
 
 def choose(setting: str | None = None) -> str:
@@ -765,7 +783,7 @@ def _patterns(catalog: dict[str, str]) -> list[tuple[str, str, str]]:
     for text, translated in catalog.items():
         parts = _PLACE_RE.split(text)                       # text, name, text, name, ...
         fixed = "".join(parts[::2])
-        if len(parts) > 1 and sum(c.isalpha() for c in fixed) >= 4:
+        if len(parts) > 1 and (sum(c.isalpha() for c in fixed) >= 4 or fixed.startswith("T at ")):
             pattern = "".join(re.escape(p) if i % 2 == 0 else f"(?P<{p}>{_VALUES.get(p, '.+?')})" for i, p in enumerate(parts))
             if not parts[-1] and pattern.endswith(".+?)"):
                 pattern = pattern.removesuffix(".+?)") + ".*)"

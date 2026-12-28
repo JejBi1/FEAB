@@ -6,6 +6,7 @@ import os
 import re
 from pathlib import Path
 
+import numpy as np
 import pytest
 pytestmark = pytest.mark.slow
 
@@ -55,6 +56,20 @@ def test_czech_report_has_every_section_and_embedded_pictures(solved):
     assert data.fmt(235.0 / s["max_von_mises_MPa"]) in h                           # safety against Re = 235 MPa
 
 
+def test_the_names_in_the_report_are_those_of_the_window(solved):
+    """No code of a kind, of a setting or of a value in the tables, in either language; the language of the window stays."""
+    from feab.ui import i18n
+    before = i18n.language()
+    for lang, names in (("cs", ("Vetknutí", "Největší posuv [mm]", "Velikost prvku", "Tolerance rovnováhy", "rovina n=", "Volné stupně volnosti")),
+                        ("en", ("Fixed support", "Largest displacement [mm]", "Element size", "Equilibrium tolerance", "plane n=", "Free degrees of freedom"))):
+        h = text(solved.run("report", analysis="Static", path=str(solved.out / f"names_{lang}.html"), lang=lang, images=False)["html"])
+        for name in names:
+            assert name in h, (lang, name)
+        for code in ("equilibrium_tol", "max displacement", "curvature_elements", ">fixed<", ">size<"):
+            assert code not in h, (lang, code)
+    assert i18n.language() == before
+
+
 def test_english_report_and_the_choice_of_pictures(solved):
     all_ = solved.run("report", analysis="Static", path=str(solved.out / "en.html"), lang="en")
     assert 'lang="en"' in text(all_["html"]) and "FEAB calculation report" in text(all_["html"])
@@ -62,7 +77,7 @@ def test_english_report_and_the_choice_of_pictures(solved):
                      cases=["Gravity"])
     assert 0 < few["images"] < all_["images"]
     h = text(few["html"])
-    assert "von Mises [MPa], case Gravity" in h and "case Tip force" not in h.split("Results: Static")[1]
+    assert "von Mises stress [MPa], case Gravity" in h and "case Tip force" not in h.split("Results: Static")[1]
     none = solved.run("report", analysis="Static", path=str(solved.out / "none.html"), images=False)
     assert none["images"] == 0 and "data:image" not in text(none["html"])
 
@@ -74,7 +89,7 @@ def test_unsolved_analysis_is_reported_by_its_setup_only(solved, tmp_path):
     out = solved.run("report", analysis="Later", path=str(tmp_path / "later.html"), lang="en")
     h = text(out["html"])
     assert "This analysis is not solved" in h and "Extreme values per case" not in h
-    assert "Supports" in h and "fixed" in h and "force" in h
+    assert "Supports" in h and "Fixed support" in h and "Force" in h
     solved.project.analyses = [a for a in solved.project.analyses if a.name != "Later"]
 
 
@@ -95,8 +110,8 @@ def test_thermal_chain_of_the_heated_plate(tmp_path):
     out = s.run("report", path=str(tmp_path / "heat.html"), lang="cs")
     assert out["analyses"] == ["Warm-up", "Thermal stress"] and out["problems"] == []
     h = text(out["html"])
-    assert "Hot end" in h and "Heater" in h and "max T [degC]" in h
-    assert "temperature_field" in h                                                    # the link to the heat analysis in the loads
+    assert "Hot end" in h and "Heater" in h and "Nejvyšší teplota [°C]" in h and "max T" not in h
+    assert "Teplota z tepelné analýzy" in h                                                    # the link to the heat analysis in the loads
     s.close()
 
 
@@ -131,6 +146,41 @@ def test_value_formats():
     assert data.fmt(1.5e-9) == "1.500e-09" and data.fmt(None) == "-" and data.fmt([1.0, 2.5]) == "(1; 2.5)"
     assert data.pretty_key("max_von_mises_MPa") == "max von Mises [MPa]" and data.pretty_key("heat_W_m2") == "heat [W/m2]"
     assert data.pretty_key("time_s") == "time [s]" and data.pretty_key("balance") == "balance"
+    assert data.fmt(float("inf")) == "∞" and data.fmt(float("nan")) == "-"
+
+
+def test_a_frame_has_tables_of_its_reactions_and_of_its_members(tmp_path):
+    """No dict in a cell: a row per support and per member (the most stressed ones), the buckling without the columns of a modal analysis."""
+    s = Session(workdir=tmp_path / "w", in_process=True)
+    s.run("open", path=str(ROOT / "examples" / "gallery" / "portal_frame.feab.json"))
+    name = s.project.analyses[0].name
+    s.run("solve", analysis=name)
+    h = text(s.run("report", analysis=name, path=str(tmp_path / "f.html"), lang="cs", images=False)["html"])
+    res = s.results(name)
+    member = max(res.diagrams[0], key=lambda m: float(np.abs(res.diagrams[0][m]["sigma"]).max()))
+    assert "Vnitřní síly prutů" in h and "My [N mm]" in h and member in h and data.fmt(float(np.abs(res.diagrams[0][member]["sigma"]).max())) in h
+    for code in ("s_mm", "value:", "node_residual", "Poměrný rozdíl reakcí", "members"):
+        assert code not in h, code
+    s.close()
+
+
+def test_the_values_of_every_kind_of_a_result_have_names():
+    """The tables of a response to a vibration, of a fatigue and of a buckling: names, one row per quantity, no number of a node."""
+    from feab.ui import i18n
+    def tables(summary, ov):
+        with i18n.speaking("cs"):
+            doc = data.Doc("cs")
+            data._result_tables(doc, summary, ov)
+        return [b for b in doc.blocks if b["t"] == "table"], doc.blocks
+    (t,), _ = tables({"cases": {"Sinus": {"acc_g": {"max": 2.5, "at_node": 7}, "max_acc_g": {"peak": 2.5, "at_Hz": 80.0}}}}, {})
+    assert t["head"] == ["Stav", "Veličina", "Maximum", "Při frekvenci [Hz]"]
+    assert t["rows"] == [["Sinus", "Zrychlení [g]", "2.5", "-"], ["Sinus", "Největší zrychlení [g]", "2.5", "80"]]
+    (t,), blocks = tables({"kind": "history", "cases": {"Provoz": {"max_damage": 0.0, "at_node": 3, "min_life_blocks": float("inf"), "min_safety": 1.28,
+                                                                  "at_node_safety": 5, "worst_nodes": []}}}, {})
+    assert t["head"][1:] == ["Největší poškození za blok", "Nejkratší životnost [bloky]", "Nejmenší součinitel bezpečnosti"]
+    assert t["rows"] == [["Provoz", "0", "∞", "1.28"]] and len(blocks) == 1
+    (t,), blocks = tables({"base_case": "Tlak"}, {"modes": [{"mode": 1, "load_factor": 7.8}]})
+    assert t["head"] == ["Tvar", "Součinitel zatížení [-]"] and blocks[-1]["rows"] == [("Zatěžovací stav", "Tlak")]
 
 
 def test_pdf_where_qt_can_write_one(solved, tmp_path):

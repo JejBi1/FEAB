@@ -249,9 +249,25 @@ def test_the_table_of_a_tool_has_readable_columns(monkeypatch):
     assert [column_title(k) for k in keys[:6]] == ["Zatěžovací stav", "Napětí σ [MPa]", "Neuber · Napětí σ [MPa]", "Neuber · Deformace ε",
                                                    "Vyhověl", "x, y, z [mm]"]
     assert [cell_text(k, v) for k, v in zip(keys, values[0])][:6] == ["Vlastní tvar 2 (113 Hz)", "12.346", "235", "0.001", "ano", "1, 2, 3"]
-    assert column_title("mesh.size") == "mesh.size" and item_title("numpy") == "numpy"                 # a path, a name of the user
+    assert column_title("mesh.order") == "mesh.order" and item_title("numpy") == "numpy"               # a path without a name, a name of the user
+    assert cell_text("life", float("inf")) == "∞"
     monkeypatch.setattr(i18n, "_lang", "en")
     assert column_title("share_of_extreme") == "Share of the extreme" and column_title("J_N_mm").endswith("[N/mm]")
+
+
+def test_the_columns_of_a_parametric_study_have_names():
+    """A path into the project or into a summary is named; one with an unknown step stays as the user wrote it."""
+    from feab.ui.summary_names import path_title
+    names = {"mesh.size": "Velikost prvku [mm]", "materials[Steel].Re": "Mez kluzu Re (Steel)", "mesh.part_sizes.Kryt": "Velikosti podle dílů (Kryt)",
+             "analyses[Únava].settings.marin": "Marinův součinitel (Únava)", "shell_thickness.Panel": "Tloušťka skořepiny (Panel)",
+             "Static:cases.Tip.max_displacement_mm": "Static · Tip · Největší posuv [mm]", "Modes:modes[0].frequency_Hz": "Modes · Vlastní tvar 1 · Frekvence [Hz]",
+             "Únava:cases[Provoz 1.5].min_safety": "Únava · Provoz 1.5 · Nejmenší součinitel bezpečnosti"}
+    with i18n.speaking("cs"):
+        assert {p: path_title(p) for p in names} == names
+        for path in ("analyses[Static].cases[Tip].loads[0].F[2]", "Static:cases.Tip", "Static:cases.Tip.nonsense", "Static:info.dof", "point", "a:"):
+            assert path_title(path) == path
+    with i18n.speaking("en"):
+        assert path_title("materials[Steel].Re") == "Yield strength Re (Steel)"
 
 
 # ------------------------------------------------------------------------------------------------ vectors, units

@@ -119,6 +119,7 @@ class Inspector(QWidget):
         self.row_kind.hide()
         self._new_context: tuple[str, str, dict | None] = ("", "", None)
         self._start: dict = {}                           # the values of the form when it was opened or applied
+        self._just_added = False                         # the page shows the item it added: what is picked now is for the next one
         self._drafts: dict[tuple, tuple[str, dict]] = {}       # (kind, key, adding) -> (title, values) left without Apply
         self.cmb_kind.currentIndexChanged.connect(lambda _i: self._kind_changed())
         lay.addWidget(self.row_kind)
@@ -271,7 +272,7 @@ class Inspector(QWidget):
     def show_item(self, kind: str, key: Any) -> None:
         """Show an item of the project for editing (kind, key as the model tree gives them)."""
         self._remember()
-        self.current, self.adding = (kind, key), False
+        self.current, self.adding, self._just_added = (kind, key), False, False
         try:
             getattr(self, f"_edit_{kind}", self._edit_none)(kind, key)
             self._restore()
@@ -282,8 +283,10 @@ class Inspector(QWidget):
         """Show the form of a new item. kind: material | selection | mesh | analysis | support | load | connection | probe (key = the
         analysis of a feature; the active analysis when empty). `initial` = values to start with (for example the picked faces)."""
         kind = GROUP_HINT.get(kind, kind)
+        if kind == "selection" and self._only_picks():
+            self._start = self.form.quiet_values()         # the picks are for the new selection, the open one keeps its faces
         self._remember()
-        self.current, self.adding = (kind, key), True
+        self.current, self.adding, self._just_added = (kind, key), True, False
         try:
             if kind in FEATURE_KINDS:
                 names = [a.name for a in self.session.project_data().analyses]
@@ -340,10 +343,19 @@ class Inspector(QWidget):
                 t.add_choice(name)
         return name
 
+    def _only_picks(self) -> bool:
+        """The open selection differs from the project by nothing but what is picked in the view."""
+        if self.current is None or self.current[0] != "selection" or self.adding or not self.is_dirty():
+            return False
+        now, picked = self.form.quiet_values(), self.picked()
+        changed = [k for k in now.keys() | self._start.keys() if now.get(k) != self._start.get(k)]
+        return all(k in picked and (now.get(k) or []) == sorted(picked[k]) for k in changed)
+
     def set_picked(self, **items: list[int]) -> bool:
         """Put what was picked in the viewer (faces=, edges=, points=: geometry numbers) into those fields of the open
-        selection form; False when none is open."""
-        if self.form is None or not all(k in self.form.rows for k in items):
+        selection form; False when none is open, or when it shows the selection that was just added (the next picks are for
+        another one; a click on it in the tree opens it for a change)."""
+        if self.form is None or self._just_added or not all(k in self.form.rows for k in items):
             return False
         self.form.set_values({k: sorted(v) for k, v in items.items()})
         return True
@@ -378,7 +390,8 @@ class Inspector(QWidget):
     def _edit_part(self, kind: str, key: Any) -> None:
         def build():
             p = self.session.project_data()                 # a snapshot read when the page is built (again after an apply)
-            schema = {"properties": {"material": {"type": "string", "default": p.assignment.get(key, ""), "nullable": True,
+            default = i18n.tr("(default: {name})", name=p.default_material) if p.default_material else ""
+            schema = {"properties": {"material": {"type": "string", "default": p.assignment.get(key, ""), "nullable": True, "x-empty": default,
                                                   "description": "The material of this part; empty = the default material (page Parts)"},
                                      "shell_thickness": {"type": "number", "unit": "mm", "minimum": 0.0, "default": p.shell_thickness.get(key, 0.0),
                                                          "description": "Surface parts of the shell analyses; 0 = not a shell"},
@@ -398,7 +411,7 @@ class Inspector(QWidget):
     def _edit_result(self, kind: str, key: Any) -> None:
         name = key[0] if isinstance(key, tuple) else key
         try:
-            text = json.dumps(self.session.run("summary", analysis=name), indent=1, default=str)
+            text = json.dumps(self.session.run("summary", analysis=name), indent=1, default=str, ensure_ascii=False)
         except ERRORS as e:
             text = i18n.problem(e)
         box = QPlainTextEdit(text[:20000])
@@ -733,6 +746,9 @@ class Inspector(QWidget):
         self.modified.emit(action, kind, key)
         if action == "add":                                # show the new item for editing
             self.show_item(kind, key)
+            if kind == "selection":
+                self._just_added = True
+                self._message("Added. Faces picked now are for the next selection; click this one in the tree to change it.", ok=True)
         return True
 
     def revert(self) -> None:

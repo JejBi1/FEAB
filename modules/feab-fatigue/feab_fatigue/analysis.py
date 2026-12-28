@@ -69,6 +69,7 @@ CHOICES = {"equivalent": ("signed_von_mises", "max_principal", "critical_plane")
            "spectral_method": ("dirlik", "narrow_band"), "cp_criterion": ("findley", "normal", "fatemi_socie", "brown_miller"),
            "life_model": ("stress_life", "strain_life"), "en_mean_stress": ("swt", "morrow", "none"),
            "notch": ("neuber", "glinka", "none"), "en_estimate": ("none", "uniform_material_law")}
+SWITCHES = ("closed_blocks", "sequence_memory")
 SETTINGS_HELP = {
     "blocks": "How many repetitions of the load history the part must survive. The safety is calculated for this number.",
     "closed_blocks": "The load history repeats without a break, so every cycle of it closes. 1 = yes, 0 = no: an open rest counts as "

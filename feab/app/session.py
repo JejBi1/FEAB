@@ -100,17 +100,19 @@ NODAL_RESULTS = ("static", "thermal", "transient", "modal", "buckling", "respons
 STATIC_RESULTS = ("static",)
 
 
-def command(fn: Callable | None = None, *, readonly: bool = False, results: tuple[str, ...] = (), tet10: bool = False):
+def command(fn: Callable | None = None, *, readonly: bool = False, results: tuple[str, ...] = (), solved: bool = True, tet10: bool = False):
     """Register a session command. `@command(readonly=True)` = the command only reads the session (no change, no
     long calculation), so a server may answer it while another command runs (attribute `readonly` of the function).
     `results` = the kinds of result the command evaluates (`result_overview` kind: a `ResultView` kind such as 'static',
-    or 'frame'); empty = it does not need a result. The window offers the command only for those results.
+    or 'frame'); empty = it does not need a result. The window offers the command only for those results. `solved=False` = it
+    works on the setup of such an analysis, so the result may be old or missing.
     `tet10` = the command works on tet10 elements: refused (CommandError) when its `analysis` is on a hex20 mesh."""
     def register(f: Callable) -> Callable:
         if tet10:
             f = _tet10_only(f)
         f.readonly = readonly                       # type: ignore[attr-defined]  # read by is_readonly
         f.results = tuple(results)                  # type: ignore[attr-defined]  # read by Session.commands
+        f.solved = solved                           # type: ignore[attr-defined]
         old = _COMMANDS.get(f.__name__)
         if old is not None and (old.__module__, old.__qualname__) != (f.__module__, f.__qualname__):
             raise RuntimeError(f"command {f.__name__!r} is defined twice ({old.__module__} and {f.__module__})")
@@ -342,7 +344,8 @@ class Session:
             params = {p: {"required": a.default is inspect.Parameter.empty,
                           **({} if a.default is inspect.Parameter.empty else {"default": a.default})}
                       for p, a in sig.parameters.items() if p != "self" and a.kind != a.VAR_KEYWORD}
-            out[name] = {"help": inspect.getdoc(fn) or "", "params": params, "results": list(getattr(fn, "results", ()))}
+            out[name] = {"help": inspect.getdoc(fn) or "", "params": params, "results": list(getattr(fn, "results", ())),
+                         "solved": getattr(fn, "solved", True)}
         return out
 
     def run(self, name: str, /, **args) -> Any:

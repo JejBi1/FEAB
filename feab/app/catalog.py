@@ -17,8 +17,9 @@ from feab.model.schema import describe, features
 
 @command(readonly=True)
 def analysis_types(self: Session) -> dict:
-    """Analysis types with their group, physics, settings (default; null = required), choices, the text settings, link inputs, the base
-    excitation features they use and whether they need a mesh - everything the "add analysis" picker of a window or an MCP client needs."""
+    """Analysis types with their group, physics, settings (default; null = required), choices, the text settings, the switches
+    (1 = on, 0 = off), link inputs, the base excitation features they use and whether they need a mesh - everything the
+    "add analysis" picker of a window or an MCP client needs."""
     return cached_analysis_types()
 
 
@@ -79,10 +80,10 @@ def cached_analysis_types() -> dict:
 
 def _analysis_types_now() -> dict:
     """`analysis_types` from the analysis modules (imports them)."""
-    from feab.analyses import GROUPS, TYPES, group_of, settings_texts
+    from feab.analyses import GROUPS, TYPES, group_of, settings_texts, switches_of
     types = {k: {"group": group_of(k), "physics": m.PHYSICS, "settings": dict(m.SETTINGS),
                  "choices": {a: list(b) for a, b in getattr(m, "CHOICES", {}).items()}, "text": list(getattr(m, "TEXT_SETTINGS", ())),
-                 "inputs": dict(getattr(m, "INPUTS", {})),
+                 "switches": switches_of(m), "inputs": dict(getattr(m, "INPUTS", {})),
                  **dict(zip(("settings_help", "settings_units"), settings_texts(k))),
                  "needs_mesh": not getattr(m, "SOLVES_PROJECT", False), "excitations": sorted(getattr(m, "EXCITATIONS", ())),
                  "extra_features": list(getattr(m, "EXTRA_FEATURES", ())), "probes": bool(getattr(m, "PROBES", False)),

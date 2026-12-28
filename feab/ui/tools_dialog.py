@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QHBoxLayout,
@@ -34,8 +35,7 @@ from feab.ui import i18n, result_columns, tool_help
 from feab.ui.dialogs import QMessageBox                    # plain text: errors quote the values of the form
 from feab.ui.field_editors import FormContext
 from feab.ui.forms import SchemaForm
-from feab.ui.plots import CurvePlot
-from feab.ui.result_names import quantity_text
+from feab.ui.plots import CurvePlot, tool_plots
 from feab.ui.results_panel import as_link
 from feab.ui.richtext import RichDelegate, RichHeader
 from feab.ui.tool_schemas import analysis_schema, is_long, needs_analysis, tool_title
@@ -46,6 +46,8 @@ def _extract_rows(out: Any) -> list[dict]:
     if isinstance(out, list) and all(isinstance(x, dict) for x in out):
         return out
     if isinstance(out, dict):
+        if out.get("linearization"):
+            return result_columns.path_rows(out)
         for k in ("rows", "parts", "benchmarks", "levels", "added", "governing_cases", "resonances",
                   "results", "items", "combinations", "cases", "points", "members", "welds", "bolts"):
             v = out.get(k)
@@ -56,6 +58,8 @@ def _extract_rows(out: Any) -> list[dict]:
                         for r in lst if isinstance(r, dict)]
                 if flat:
                     return flat
+                if all(isinstance(lst, list) for lst in v.values()):                   # nothing found in any case: say it
+                    return [{"case": kk, "result": i18n.tr("nothing found")} for kk in v]
                 return [{"item": kk, **(vv if isinstance(vv, dict) else {"value": vv})} for kk, vv in v.items()]
         for v in out.values():                          # any other list of rows (spots, peaks, ...)
             if isinstance(v, list) and v and all(isinstance(x, dict) for x in v):
@@ -147,14 +151,24 @@ class CommandRunnerDialog(QDialog):
         self._mesh_key = ""                                          # of the mesh with the numbers of the tables
         self._asked: dict[str, Any] = {}                             # the arguments of the last run
         self._where: dict[str, str] = {}                             # its analysis or mesh
-        self.table, self.tbl_places = self._result_table(), self._result_table()
+        self.table, self.tbl_places, self.tbl_summary = self._result_table(), self._result_table(), self._result_table()
         self.plot = CurvePlot(self)
+        self._plots: list[dict] = []                                 # the charts of the output, one of them is shown
+        self.cmb_plot = QComboBox(self)
+        self.cmb_plot.currentIndexChanged.connect(lambda i: 0 <= i < len(self._plots) and self.plot.show_data(self._plots[i]))
+        page = QWidget(self)
+        pl = QVBoxLayout(page)
+        pl.addWidget(self.cmb_plot, 0, Qt.AlignmentFlag.AlignLeft)
+        pl.addWidget(self.plot, 1)
         self.txt = QPlainTextEdit(self)
         self.txt.setReadOnly(True)
         self.tabs.addTab(self.table, i18n.tr("Table"))
+        self._summary_tab = self.tabs.addTab(self.tbl_summary, i18n.tr("Summary"))
+        self.tabs.setTabVisible(self._summary_tab, False)
         self._places_tab = self.tabs.addTab(self.tbl_places, i18n.tr("Places in the model"))
         self.tabs.setTabVisible(self._places_tab, False)
-        self.tabs.addTab(self.plot, i18n.tr("Plot"))
+        self._plot_tab = self.tabs.addTab(page, i18n.tr("Plot"))
+        self.tabs.setTabVisible(self._plot_tab, False)
         self.tabs.addTab(self.txt, i18n.tr("Raw JSON"))
 
         left = QSplitter(Qt.Orientation.Vertical, self)
@@ -228,7 +242,7 @@ class CommandRunnerDialog(QDialog):
         analyses = [x.name for x in p.analyses]
         ctx = FormContext(selections=[s.name for s in p.selections], materials=[m.name for m in p.materials], cases=cases,
                           analyses=analyses, parts=parts)
-        return analysis_schema(self.cmd, analyses, an, cases, probes, combos), ctx
+        return analysis_schema(self.cmd, analyses, an, cases, probes, combos, a.type if a else ""), ctx
 
     def _follow_analysis(self) -> None:
         """Another analysis was chosen: the form offers its cases, combinations and probes. A value that was typed stays when
@@ -297,12 +311,15 @@ class CommandRunnerDialog(QDialog):
         return self._show_output(out)
 
     def _show_output(self, out: Any) -> Any:
-        self.txt.setPlainText(json.dumps(out, indent=2, default=str))
+        self.txt.setPlainText(json.dumps(out, indent=2, default=str, ensure_ascii=False))
         rows = _extract_rows(out)
         self._fill(self.table, rows)
         places = [] if any(result_columns.place_of(r) for r in rows) else result_columns.place_rows(out)
         self._fill(self.tbl_places, places)
         self.tabs.setTabVisible(self._places_tab, bool(places))
+        summary = result_columns.summary_rows(out, self._asked) if rows else []
+        self._fill(self.tbl_summary, summary)
+        self.tabs.setTabVisible(self._summary_tab, bool(summary))
         self.tabs.setCurrentWidget(self.table if rows else self.tbl_places if places else self.txt)
         self._mesh_key = self._mesh_key or self._key_of_mesh(self._asked)
         whole = {k: out[k] for k in ("case", "field", "time_s") if out.get(k) is not None} if isinstance(out, dict) else {}
@@ -312,13 +329,12 @@ class CommandRunnerDialog(QDialog):
         self.say_place(i18n.tr("The tab {tab} lists the nodes or elements; a click on a row shows it in the model.",
                                tab=self.tabs.tabText(self._places_tab)) if places and rows else "")
 
-        # Plot path_results if present (s_mm + values dict)
         self.plot.clear()
-        if isinstance(out, dict) and isinstance(out.get("s_mm"), list) and len(out["s_mm"]) >= 2 and isinstance(out.get("values"), dict):
-            series = {quantity_text(k): v for k, v in out["values"].items() if isinstance(v, list) and len(v) == len(out["s_mm"])
-                      and all(isinstance(x, (int, float)) for x in v)}
-            if series:
-                self.plot.set_series(out["s_mm"], series, xlabel="s [mm]", ylabel=i18n.tr("Value"), title=i18n.tr(tool_title(self.cmd)))
+        self._plots = tool_plots(out)
+        self.cmb_plot.clear()
+        self.cmb_plot.addItems([d["title"] for d in self._plots])          # shows the first one
+        self.cmb_plot.setVisible(len(self._plots) > 1)
+        self.tabs.setTabVisible(self._plot_tab, bool(self._plots))
         self.executed.emit(self.cmd)
         return out
 

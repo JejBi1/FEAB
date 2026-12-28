@@ -361,6 +361,7 @@
  "Shear force per rivet and shear plane F_v,Ed": "Síla na nýt a střižnou rovinu F_v,Ed",
  "Shear resistance per shear plane F_v,Rd": "Únosnost ve střihu na střižnou rovinu F_v,Rd",
  "Shear stress τ": "Smykové napětí τ",
+ "Shear stress in the adhesive τ": "Smykové napětí v lepidle τ",
  "Slack side tension F_2": "Síla ve volné větvi F_2",
  "Slope angle α": "Úhel sklonu α",
  "Snap-fit": "Zaklapávací spoj",

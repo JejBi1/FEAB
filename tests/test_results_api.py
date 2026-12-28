@@ -234,8 +234,9 @@ def test_export_csv_and_vtu(sess, tmp_path):
     csv = tmp_path / "one.csv"
     out = sess.run("export_results", analysis="Static", path=str(csv), case="Pull")
     assert out["format"] == "csv" and out["nodes"] == mesh.n_nodes
-    head = csv.read_text().splitlines()[0].split(",")
+    head = csv.read_text(encoding="utf-8-sig").splitlines()[0].split(",")
     assert head[:4] == ["node", "x", "y", "z"] and '"von Mises [MPa]"' in head
+    assert csv.read_bytes().startswith("node".encode("utf-8-sig"))            # UTF-8 with the mark: Excel reads names with accents
     data = np.genfromtxt(csv, delimiter=",", skip_header=1)
     assert data.shape == (mesh.n_nodes, len(head)) and np.allclose(data[:, 1:4], mesh.nodes)
     j = head.index('"von Mises [MPa]"')

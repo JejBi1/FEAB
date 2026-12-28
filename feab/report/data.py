@@ -17,8 +17,11 @@ from feab.model import DEFAULT_MESH, Analysis, dump, selection_names
 from feab.model.refs import field_role
 from feab.report import images
 from feab.report.labels import tr, type_name
+from feab.ui import i18n
+from feab.ui.tips import kind_title
 
-NODE_KEYS = ("at_node", "at_node_vm", "at_node_max")
+APART = ("equilibrium", "reactions", "reactions_N", "members", "worst_nodes", "kind")     # values with a table of their own, or without a meaning here
+MAX_MEMBERS = 15                                 # members of a frame per load case, the most stressed ones
 UNIT_SUFFIX = {"mm": "mm", "MPa": "MPa", "N": "N", "Hz": "Hz", "C": "degC", "s": "s", "W": "W", "K": "K", "kg": "kg", "t": "t",
                "g": "g", "Nmm": "N mm", "W_m2": "W/m2", "mm2": "mm2", "mm3": "mm3"}
 
@@ -29,13 +32,13 @@ def fmt(x: Any, digits: int = 4) -> str:
     if x is None:
         return "-"
     if isinstance(x, bool):
-        return "yes" if x else "no"
+        return i18n.tr("yes") if x else i18n.tr("no")
     if isinstance(x, (int, np.integer)):
         return str(int(x))
     if isinstance(x, (float, np.floating)):
         x = float(x)
         if not math.isfinite(x):
-            return str(x)
+            return "-" if math.isnan(x) else "∞" if x > 0 else "-∞"
         if x == 0:
             return "0"
         if abs(x) < 1e9 and abs(x - round(x)) <= 1e-9 * abs(x) + 1e-12:            # 210000, 79999.99999999997 -> 80000
@@ -62,6 +65,30 @@ def pretty_key(key: str) -> str:
             break
     words = " ".join(parts).replace("von mises", "von Mises")
     return f"{words} [{unit}]" if unit else words
+
+
+def column(key: str) -> str:
+    """The name of a value of a summary as the window shows it ("Largest displacement [mm]"), else its `pretty_key`."""
+    try:
+        from feab.ui.summary_names import value_title
+    except ImportError:                                           # no Qt in this installation
+        return pretty_key(key)
+    title = value_title(key)
+    return pretty_key(key) if title == key else title
+
+
+def result_text(name: str, of: str) -> str:
+    """The name of a case ('Mode 2 (113 Hz)') or of a field ('von Mises [MPa]') of a result as the window shows it."""
+    try:
+        from feab.ui.result_names import case_text, quantity_text
+    except ImportError:                                           # no Qt in this installation
+        return name
+    return case_text(name) if of == "case" else quantity_text(name)
+
+
+def setting(key: str, value: Any) -> tuple[str, Any]:
+    """The name and the value of a setting of a mesh or an analysis as the form shows them."""
+    return i18n.field_title(key, "settings"), value if isinstance(value, bool) or not isinstance(value, (str, int)) else i18n.enum_title(value, key)
 
 
 # ------------------------------------------------------------------------------------------------ blocks
@@ -120,19 +147,19 @@ class Options:
 
 
 # ------------------------------------------------------------------------------------------------ the pieces of the model
-def _rule(sel) -> str:
+def _rule(doc: Doc, sel) -> str:
     out = []
     if sel.faces:
-        out.append("faces " + ", ".join(map(str, sel.faces)))
+        out.append(doc.t("rule_faces") + " " + ", ".join(map(str, sel.faces)))
     if sel.parts:
-        out.append("parts " + ", ".join(sel.parts))
+        out.append(doc.t("rule_parts") + " " + ", ".join(sel.parts))
     if sel.plane is not None:
-        out.append(f"plane n={fmt(sel.plane.normal)} p={fmt(sel.plane.point)} tol={fmt(sel.plane.tol)}")
+        out.append(f"{doc.t('rule_plane')} n={fmt(sel.plane.normal)} p={fmt(sel.plane.point)} tol={fmt(sel.plane.tol)}")
     if sel.box is not None:
-        out.append(f"box {fmt(sel.box.lo)} .. {fmt(sel.box.hi)}")
+        out.append(f"{doc.t('rule_box')} {fmt(sel.box.lo)} .. {fmt(sel.box.hi)}")
     if sel.sphere is not None:
-        out.append(f"sphere {fmt(sel.sphere.center)} r {sel.sphere.radius:g}")
-    return "; ".join(out) or "all outer faces"
+        out.append(f"{doc.t('rule_sphere')} {fmt(sel.sphere.center)} r {sel.sphere.radius:g}")
+    return "; ".join(out) or doc.t("rule_all")
 
 
 def _selection_faces_area(mesh, sel) -> tuple[list[int], float | None]:
@@ -156,7 +183,9 @@ def _feature_params(f, schema: dict) -> str:
         if k in ("kind", "name") or field_role(k) in ("selection", "selections") or v is None or v == [] or v == {} or v == "":
             continue
         unit = (props.get(k) or {}).get("unit", "")
-        out.append(f"{k} = {fmt(v)}" + (f" {unit}" if unit and not isinstance(v, (str, dict)) else ""))
+        name = i18n.tr(props[k]["title"]) if (props.get(k) or {}).get("title") else i18n.field_title(k, f.KIND)
+        text = i18n.enum_title(v, k) if isinstance(v, str) and v in ((props.get(k) or {}).get("enum") or ()) else fmt(v)
+        out.append(f"{name} = {text}" + (f" {unit}" if unit and not isinstance(v, (str, dict)) else ""))
     return "; ".join(out)
 
 
@@ -234,12 +263,12 @@ def _model_section(doc: Doc, session, analyses: list[Analysis], meshes: dict) ->
         if s.name not in used:
             continue
         faces, area = _selection_faces_area(first, s)
-        srows.append([s.name, _rule(s), ", ".join(map(str, faces)) or "-", area if area is not None else "-"])
+        srows.append([s.name, _rule(doc, s), ", ".join(map(str, faces)) or "-", area if area is not None else "-"])
     doc.table([doc.t("selection"), doc.t("rule"), doc.t("faces"), doc.t("area")], srows, doc.t("selections"))
     for name, mesh in meshes.items():
         doc.h(2, f"{doc.t('mesh')}: {name}")
         ms = dump(p.mesh_settings(name))
-        doc.kv([(k, v) for k, v in ms.items() if v not in (None, [], {}, 0.0)], doc.t("mesh_settings"))
+        doc.kv([setting(k, v) for k, v in ms.items() if v not in (None, [], {}, 0.0)], doc.t("mesh_settings"))
         if mesh is None:
             doc.p(doc.t("not_meshed"))
             continue
@@ -259,10 +288,10 @@ def _setup_section(doc: Doc, session, a: Analysis, mesh, schema: dict, mod, surf
     doc.h(2, f"{doc.t('setup')}: {a.name}")
     doc.kv([(doc.t("type"), f"{type_name(doc.lang, a.type)} ({a.type})"), (doc.t("mesh"), a.mesh)], doc.t("analysis"))
     eff = {**dict(getattr(mod, "SETTINGS", {})), **a.settings}
-    rows = [[k, "-" if v is None else v, doc.t("entered") if k in a.settings else doc.t("default")] for k, v in eff.items()]
+    rows = [[*setting(k, "-" if v is None else v), doc.t("entered") if k in a.settings else doc.t("default")] for k, v in eff.items()]
     doc.table([doc.t("setting"), doc.t("value"), ""], rows, doc.t("settings"))
     if a.links:
-        doc.table([doc.t("setting"), doc.t("analysis")], [[k, v] for k, v in a.links.items()], doc.t("links"))
+        doc.table([doc.t("setting"), doc.t("analysis")], [[i18n.role_title(k), v] for k, v in a.links.items()], doc.t("links"))
 
     def _faces(f) -> tuple[str, str]:
         names = selection_names(f)
@@ -280,20 +309,20 @@ def _setup_section(doc: Doc, session, a: Analysis, mesh, schema: dict, mod, surf
         rows = []
         for f in feats:
             fc, ar = _faces(f)
-            rows.append([f.KIND + (f" '{getattr(f, 'name', '')}'" if getattr(f, "name", "") else ""), ", ".join(selection_names(f)) or getattr(f, "node", "-"),
+            rows.append([kind_title(f.KIND) + (f" '{getattr(f, 'name', '')}'" if getattr(f, "name", "") else ""), ", ".join(selection_names(f)) or getattr(f, "node", "-"),
                          fc, ar, _feature_params(f, schema)])
         doc.table(head, rows, title)
     rows = []
     for c in a.cases:
         for f in c.loads:
             fc, ar = _faces(f)
-            rows.append([c.name, f.KIND, ", ".join(selection_names(f)) or getattr(f, "node", "") or "-", fc, ar, _feature_params(f, schema)])
+            rows.append([c.name, kind_title(f.KIND), ", ".join(selection_names(f)) or getattr(f, "node", "") or "-", fc, ar, _feature_params(f, schema)])
         if not c.loads:
             rows.append([c.name, "-", "-", "-", "-", "-"])
     doc.table([doc.t("load_case"), doc.t("kind"), doc.t("selection"), doc.t("faces"), doc.t("area"), doc.t("parameters")], rows,
               doc.t("loads"))
     if a.probes:
-        doc.table([doc.t("kind"), doc.t("parameters")], [[f.KIND, _feature_params(f, schema)] for f in a.probes], doc.t("probes"))
+        doc.table([doc.t("kind"), doc.t("parameters")], [[kind_title(f.KIND), _feature_params(f, schema)] for f in a.probes], doc.t("probes"))
     # pictures of the setup
     if o.images and surf is not None and mesh is not None and doc.images < o.max_images:
         from feab.app.checks import Faces
@@ -318,57 +347,108 @@ def _setup_section(doc: Doc, session, a: Analysis, mesh, schema: dict, mod, surf
 
 # ------------------------------------------------------------------------------------------------ results
 def _result_tables(doc: Doc, summary: dict, ov: dict) -> None:
-    """The tables of the results. The per-case values of the result class (`summary`) are laid out as they are; what the result panel
+    """The tables of the results. The per-case values of the result class (`summary`) are laid out by their form; what the result panel
     also shows - reactions with the equilibrium check, modes - comes from `result_overview` (`ov`), the one place that computes it."""
     cases = summary.get("cases") if isinstance(summary.get("cases"), dict) else {}
     if cases:
-        scal: dict[str, None] = {}
-        for c in cases.values():
-            for k, v in c.items():
-                if isinstance(v, (int, float, str, bool)) and not isinstance(v, np.ndarray) and k not in NODE_KEYS and k != "equilibrium":
-                    scal[k] = None
-        rows = [[name] + [c.get(k, "-") for k in scal] for name, c in cases.items()]
-        doc.table([doc.t("case")] + [pretty_key(k) for k in scal], rows, doc.t("max_values"))
-        # a dict per case (heat flows per boundary, ...) except the reactions, shown below
-        subs: dict[str, None] = {k: None for c in cases.values() for k, v in c.items() if isinstance(v, dict) and k != "reactions_N"}
-        for k in subs:
-            cols: dict[str, None] = {kk: None for c in cases.values() for kk in (c.get(k) or {})}
-            rows = [[name] + [(c.get(k) or {}).get(col, "-") for col in cols] for name, c in cases.items()]
-            doc.table([doc.t("case")] + list(cols), rows, pretty_key(k))
+        _values(doc, cases)
+        _envelopes(doc, cases)
+        _groups(doc, cases)
         _reactions(doc, ov)
-    modes = ov.get("modes")
-    if modes:
-        rows = []
-        for m in modes:
-            em = m.get("effective_mass_ratio") or {}
-            rows.append([m.get("mode", ""), m.get("frequency_Hz", m.get("load_factor", "-")),
-                         doc.t("yes") if m.get("rigid") else "",
-                         " / ".join(fmt(em.get(c)) for c in "xyz") if em else "-"])
-        doc.table([doc.t("mode"), doc.t("frequency" if "frequency_Hz" in modes[0] else "load_factor"), doc.t("rigid"), doc.t("eff_mass")], rows,
-                  doc.t("modes" if "frequency_Hz" in modes[0] else "buckling_modes"))
-    top = {k: v for k, v in summary.items() if k not in ("cases", "modes", "info") and isinstance(v, (int, float, str, bool))}
-    doc.kv([(pretty_key(k), v) for k, v in top.items()], doc.t("other_results"))
+        _members(doc, cases)
+    _modes(doc, ov.get("modes") or [])
+    top = {k: v for k, v in summary.items() if k not in ("cases", "modes", "info") and k not in APART and isinstance(v, (int, float, str, bool))}
+    for k in ("arc_length", "topology"):
+        top.update({kk: v for kk, v in (summary.get(k) or {}).items() if isinstance(v, (int, float))})
+    doc.kv([(column(k), v) for k, v in top.items()], doc.t("other_results"))
+
+
+def _case_values(cases: dict, kind: type | tuple[type, ...]) -> list[str]:
+    """The keys of the values of a type in any case; the number of a node says nothing in a report."""
+    return list(dict.fromkeys(k for c in cases.values() for k, v in c.items()
+                              if isinstance(v, kind) and k not in APART and not k.startswith("at_node")))
+
+
+def _values(doc: Doc, cases: dict) -> None:
+    """The largest values of every case, one row per case."""
+    keys = [k for k in _case_values(cases, (int, float, str, bool)) if k != "time_s" or any(c.get(k) for c in cases.values())]
+    if keys:
+        doc.table([doc.t("case")] + [column(k) for k in keys],
+                  [[result_text(name, "case")] + [c.get(k, "-") for k in keys] for name, c in cases.items()], doc.t("max_values"))
+
+
+def _is_envelope(v: Any) -> bool:
+    return isinstance(v, dict) and ("max" in v or "peak" in v) and set(v) <= {"max", "at_node", "max_3sigma", "peak", "at_Hz"}
+
+
+def _envelopes(doc: Doc, cases: dict) -> None:
+    """A response over the frequencies: the largest value of every quantity, its 3 sigma and the frequency of the peak."""
+    rows = [[result_text(name, "case"), column(k), v.get("max", v.get("peak")), v.get("max_3sigma", "-"), v.get("at_Hz", "-")]
+            for name, c in cases.items() for k, v in c.items() if _is_envelope(v)]
+    used = [j for j in range(5) if j < 3 or any(r[j] != "-" for r in rows)]
+    head = [doc.t("case"), doc.t("quantity"), column("max"), column("max_3sigma"), column("at_Hz")]
+    doc.table([head[j] for j in used], [[r[j] for j in used] for r in rows], doc.t("max_values"))
+
+
+def _groups(doc: Doc, cases: dict) -> None:
+    """The other values by a name of the user: the heat flow of every boundary."""
+    for k in _case_values(cases, dict):
+        cols = list(dict.fromkeys(kk for c in cases.values() if not _is_envelope(c.get(k)) for kk in (c.get(k) or {})))
+        if cols:
+            doc.table([doc.t("case")] + cols, [[result_text(name, "case")] + [(c.get(k) or {}).get(kk, "-") for kk in cols] for name, c in cases.items()],
+                      column(k))
+
+
+def _members(doc: Doc, cases: dict) -> None:
+    """The largest internal forces of the members of a frame, the most stressed members of every case first."""
+    from feab.post import FRAME_FORCES
+    rows, total = [], 0
+    for name, c in cases.items():
+        members = c.get("members") or {}
+        total = max(total, len(members))
+        for m in sorted(members, key=lambda m: -abs(members[m]["sigma"]["value"]))[:MAX_MEMBERS]:
+            d = members[m]
+            rows.append([result_text(name, "case"), m, *(d[q]["value"] for q in FRAME_FORCES), abs(d["sigma"]["value"]), d["max_displacement_mm"]])
+    doc.table([doc.t("case"), doc.t("member"), *(f"{q} [{'N mm' if q[0] in 'TM' else 'N'}]" for q in FRAME_FORCES), "σ [MPa]", "|U| [mm]"], rows,
+              doc.t("members"))
+    if total > MAX_MEMBERS:
+        doc.p(doc.t("members_note").format(shown=MAX_MEMBERS, total=total))
+
+
+def _modes(doc: Doc, modes: list[dict]) -> None:
+    """The natural frequencies with their effective masses, or the load factors of the buckling modes."""
+    if not modes:
+        return
+    if "frequency_Hz" not in modes[0]:
+        return doc.table([doc.t("mode"), doc.t("load_factor")], [[m.get("mode", ""), m.get("load_factor", "-")] for m in modes], doc.t("buckling_modes"))
+    rows = []
+    for m in modes:
+        em = m.get("effective_mass_ratio") or {}
+        rows.append([m.get("mode", ""), m["frequency_Hz"], doc.t("yes") if m.get("rigid") else "",
+                     " / ".join(fmt(em.get(c)) for c in "xyz") if em else "-"])
+    doc.table([doc.t("mode"), doc.t("frequency"), doc.t("rigid"), doc.t("eff_mass")], rows, doc.t("modes"))
 
 
 def _reactions(doc: Doc, ov: dict) -> None:
-    """Reactions of the supports (Fx, Fy, Fz, of a shell also Mx, My, Mz about the origin) per case with their sum and the equilibrium verdict of `result_overview`;
-    other reactions (frame forces and moments, heat flows) are shown by the generic tables of the summary."""
+    """Reactions of the supports per case with their sum and the equilibrium verdict of `result_overview`: Fx, Fy, Fz, of a shell also
+    Mx, My, Mz about the origin, of a frame Mx, My, Mz about the supported node (they have no sum). The heat flows have a table of their own."""
     balance = {b["case"]: b for b in ov.get("balance", [])}
     rows, cls = [], []
     comps = ["Fx", "Fy", "Fz"]
-    if not str(ov.get("kind", "")).startswith("frame") and any(len(r["values"]) == 6 for r in ov.get("reactions", [])):
-        comps += ["Mx", "My", "Mz"]                                       # moments about the origin
+    frame = str(ov.get("kind", "")).startswith("frame")
+    if any(len(r["values"]) == 6 for r in ov.get("reactions", [])):
+        comps += ["Mx", "My", "Mz"]
     for name in dict.fromkeys(r["case"] for r in ov.get("reactions", [])):
         mine = [r for r in ov["reactions"] if r["case"] == name and r["components"] == comps]
         for r in mine:
             v = r["values"]
-            rows.append([name, r["support"], *v[:3], float(np.linalg.norm(v[:3])), *v[3:], ""])
+            rows.append([result_text(name, "case"), r["support"], *v[:3], float(np.linalg.norm(v[:3])), *v[3:], ""])
             cls.append("")
         if mine:
             b = balance[name]
             tot, ok = b["sum"], b["ok"]
             verdict = doc.t("equilibrium_unknown" if ok is None else "equilibrium_ok" if ok else "equilibrium_bad")
-            rows.append([name, doc.t("sum"), *tot[:3], float(np.linalg.norm(tot[:3])), *tot[3:],
+            rows.append([result_text(name, "case"), doc.t("sum"), *tot[:3], float(np.linalg.norm(tot[:3])), *(["-"] * 3 if frame else tot[3:]),
                          f"{doc.t('equilibrium')}: {fmt(b['imbalance'])} - {verdict}"])
             cls.append("bad" if ok is False else "sum")
     doc.table([doc.t("case"), doc.t("support"), "Fx [N]", "Fy [N]", "Fz [N]", "|F| [N]",
@@ -377,7 +457,7 @@ def _reactions(doc: Doc, ov: dict) -> None:
 
 def _safety(doc: Doc, ov: dict) -> None:
     """Safety against Re and Rm per part and case (the rows of `result_overview`)."""
-    rows = [[r["case"], r["part"], r["material"] or "-", r["max_von_mises_MPa"], r["Re"] or "-", r["Rm"] or "-",
+    rows = [[result_text(r["case"], "case"), r["part"], r["material"] or "-", r["max_von_mises_MPa"], r["Re"] or "-", r["Rm"] or "-",
              "-" if r["safety_Re"] is None else r["safety_Re"], "-" if r["safety_Rm"] is None else r["safety_Rm"]]
             for r in ov.get("safety", [])]
     if rows:
@@ -413,7 +493,7 @@ def _result_pictures(doc: Doc, a: Analysis, mesh, surf: dict, view, o: Options) 
                 disp = view.displacement(k, -1)
                 scale = auto_scale(mesh.nodes, disp) if disp is not None else 0.0
                 png = images.render_result(surf, mesh.nodes, view.field(fname, k, -1), fname, disp, scale, lang=doc.lang)
-                cap = f"{a.name} - {fname}, {doc.t('case_label')} {view.cases[k]}"
+                cap = f"{a.name} - {result_text(fname, 'field')}, {doc.t('case_label')} {result_text(view.cases[k], 'case')}"
                 doc.img(png, cap + (f"; {doc.t('deformed_note')[:-1]} x{scale:.3g}" if disp is not None and scale else ""))
             except Exception as e:                                # a picture must never stop a report
                 doc.problems.append(f"picture {a.name} {fname}: {e}")
@@ -434,12 +514,12 @@ def _results_section(doc: Doc, session, a: Analysis, mesh, surf: dict | None, o:
     view = describe(res, mesh.n_nodes if mesh is not None else 0)
     _safety(doc, ov)
     info = summary.get("info") or {}
-    solver = [(k, v) for k, v in (("engine", (info.get("plan") or {}).get("engine")), ("precision", (info.get("plan") or {}).get("precision")),
-                                  ("DOF", info.get("dof")), ("free DOF", info.get("free_dof")),
-                                  ("solve time [s]", sum((info.get("times_s") or {}).values()) or None)) if v is not None]
+    solver = [(k, v) for k, v in ((doc.t("engine"), (info.get("plan") or {}).get("engine")), (doc.t("precision"), (info.get("plan") or {}).get("precision")),
+                                  (doc.t("dof"), info.get("dof")), (doc.t("free_dof"), info.get("free_dof")),
+                                  (doc.t("solve_time"), sum((info.get("times_s") or {}).values()) or None)) if v is not None]
     doc.kv(solver, doc.t("solver"))
     for w in ov.get("warnings", []):
-        doc.note("warning", w)
+        doc.note("warning", i18n.problem(w))
     if o.images and surf is not None and mesh is not None and view.fields and view.cases:
         _result_pictures(doc, a, mesh, surf, view, o)
 
@@ -447,6 +527,11 @@ def _results_section(doc: Doc, session, a: Analysis, mesh, surf: dict | None, o:
 # ------------------------------------------------------------------------------------------------ the whole report
 def build_document(session, names: list[str], o: Options) -> Doc:
     """Everything a report says about the analyses `names` of the session, in the language `o.lang`."""
+    with i18n.speaking(o.lang):
+        return _build(session, names, o)
+
+
+def _build(session, names: list[str], o: Options) -> Doc:
     from feab.analyses import TYPES
     from feab.app.checks import Faces
     from feab.ui.scene import surface_triangles
@@ -494,7 +579,7 @@ def build_document(session, names: list[str], o: Options) -> Doc:
         doc.h(1, doc.t("warnings"))
         items = [(a.name, it) for a in analyses for it in session.run("check_setup", analysis=a.name)]
         for name, it in items:
-            doc.note(it["level"], f"{name} - {it['item']}: {it['message']}")
+            doc.note(it["level"], f"{name} - {i18n.phrase(it['item'])}: {i18n.problem(it['message'])}")
         if not items:
             doc.p(doc.t("no_warnings"))
     if o.verification:
@@ -512,7 +597,7 @@ def _verification(doc: Doc, session) -> None:
     doc.p(doc.t("verification_note").format(passed=r["passed"], total=r["total"]))
     doc.table([doc.t("benchmark"), doc.t("quantity"), doc.t("reference"), "FEAB", doc.t("deviation"), doc.t("tolerance"),
                doc.t("source")],
-              [[x["title"], f"{x.get('quantity', '')} [{x.get('unit', '')}]", fmt(x.get("reference")), fmt(x.get("feab")),
+              [[i18n.phrase(x["title"]), f"{i18n.phrase(x.get('quantity', ''))} [{x.get('unit', '')}]", fmt(x.get("reference")), fmt(x.get("feab")),
                 f"{100 * x['deviation']:.3g} %" if x.get("deviation") is not None else x.get("error", ""),
                 f"{100 * x['tolerance']:.3g} %" if x.get("tolerance") is not None else "", x.get("source", "")]
                for x in r["rows"]])
@@ -528,5 +613,5 @@ def _reproducibility(doc: Doc, session) -> None:
     rows.append(("CalculiX", r["calculix"]["version"] if r["calculix"] else doc.t("not_found")))
     rows.append((doc.t("project_hash"), r["project_sha256"]))
     doc.kv(rows)
-    doc.table([doc.t("mesh"), doc.t("mesh_settings_col")], [[name, ", ".join(f"{k} {fmt(v)}" for k, v in st.items() if v not in (None, [], {}, ""))]
+    doc.table([doc.t("mesh"), doc.t("mesh_settings_col")], [[name, ", ".join(f"{k} {fmt(v)}" for k, v in (setting(*x) for x in st.items() if x[1] not in (None, [], {}, "")))]
                                                     for name, st in r["meshes"].items()])

@@ -54,3 +54,12 @@ def test_very_long_overlap_does_not_overflow():
     assert math.isfinite(r["tau_max"]) and r["tau_max"] == pytest.approx(1000 / 25 * lam / 2, rel=1e-12)
     assert r["tau_x0"] == pytest.approx(r["tau_xL"], rel=1e-12)
     assert out["ok"]
+
+
+def test_the_stress_along_the_overlap_is_a_shear_stress():
+    """The key "tau" of a bolt is its torsional stress; the graph of the bonded joint must not take that name."""
+    pytest.importorskip("PySide6")
+    from feab.ui.calc_labels import result_title
+    registry.kinds()                                    # loads the modules of the calculators
+    assert result_title("bonded_lap", "tau") == "Shear stress in the adhesive τ"
+    assert result_title("bolt_joint", "tau") == "Torsional stress τ_max"

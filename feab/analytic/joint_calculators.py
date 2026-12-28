@@ -174,7 +174,7 @@ class BoltGroupCalc:
             warns.append("EN 1993-1-8 rows for the most loaded bolt: max |Q| and max F (they may be different bolts)")
         if np.any(g["F"] < 0):
             warns.append("negative axial bolt forces: the plate presses on the joint there (contact is not modelled)")
-        return _finish(res, {"Q*": "N", "F*": "N", "centroid": "mm", "loads_at_centroid": LOAD_UNITS},
+        return _finish(res, {"Q*": "N", "F*": "N", "Q_max_bolt": "-", "F_max_bolt": "-", "centroid": "mm", "loads_at_centroid": LOAD_UNITS},
                        ["rigid plate: Q_i = V / n + M_x (e_x x r_i) / sum r^2", "F_i = a + b y_i + c z_i from N, M_y, M_z"],
                        {"theory": "elastic, rigid plate, equal bolts; axial forces linear about the bolt centroid without "
                                   "plate contact or prying"}, warns, rows, checks)

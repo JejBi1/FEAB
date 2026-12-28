@@ -46,10 +46,13 @@ def environment() -> dict:
     from feab import modules
     pk = {}
     for name in PACKAGES:
-        try:
-            pk[name] = metadata.version(name)
-        except metadata.PackageNotFoundError:
-            pk[name] = None
+        pk[name] = None
+        for dist in (name, f"{name}_Essentials"):               # PySide6 is installed as PySide6_Essentials
+            try:
+                pk[name] = metadata.version(dist)
+                break
+            except metadata.PackageNotFoundError:
+                pass
     try:
         from feab.backends.calculix.run import find_ccx, version_info
         exe = find_ccx()

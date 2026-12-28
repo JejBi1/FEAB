@@ -110,6 +110,10 @@ class HydrostaticPressure(Feature):
         ctx.add_load(integrate.pressure_field(ctx.mesh.nodes, ctx.faces(self.selection), p), label=self.selection)
 
 
+AXIAL_TOL = 0.01                # largest |axial part| / |force| of a bearing load: the lean of an axis fitted to a coarse mesh (measured up to
+                                # 0.0014 on holes with straightened elements)
+
+
 @feature("bearing_load", "load", "Bearing load")
 class BearingLoad(Feature):
     """A radial force on cylindrical faces (a hole loaded by a pin, a bearing seat): the pressure p0 cos(theta) on the
@@ -127,9 +131,11 @@ class BearingLoad(Feature):
         cs = cylinder_axis(ctx, self.selection, self.csys, what)
         ez, c = csys_axes(cs)[2], np.asarray(cs.origin, float)
         F = np.asarray(self.F, float)
-        if abs(F @ ez) > 1e-6 * np.linalg.norm(F):
-            raise DiscretizationError(f"{what}: the force has a component along the axis ({F @ ez:.6g} N); a bearing load is radial")
         eF = F / np.linalg.norm(F)
+        if abs(eF @ ez) > AXIAL_TOL:
+            raise DiscretizationError(f"{what}: the force has a component along the axis ({F @ ez:.6g} N); a bearing load is radial")
+        ez = ez - (eF @ ez) * eF                    # the axis fitted to a coarse mesh leans a little: the force stays radial
+        ez /= np.linalg.norm(ez)
         tris = ctx.faces(self.selection)
 
         def side(sign):

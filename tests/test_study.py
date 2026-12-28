@@ -40,7 +40,7 @@ def test_grid_study_of_the_modulus(session, tmp_path):
     u = [r[WATCH] for r in out["rows"]]
     assert u[0] == pytest.approx(2 * u[1], rel=1e-9) and u[2] == pytest.approx(u[1] / 2, rel=1e-9)   # linear: u ~ 1 / E
     assert session.project_data().to_json() == before                                                # restored
-    rows = list(csv.DictReader(open(out["csv"], encoding="utf-8")))
+    rows = list(csv.DictReader(open(out["csv"], encoding="utf-8-sig")))
     assert [float(r[WATCH]) for r in rows] == pytest.approx(u) and rows[0]["materials[S235].E"] == "105000.0"
 
 
@@ -52,5 +52,12 @@ def test_zip_points_and_failures(session):
     assert out["failed"] == 0 and out["rows"][1][WATCH] != out["rows"][0][WATCH]                    # another mesh
     with pytest.raises(CommandError, match="no key"):
         session.run("parametric_study", watch=[WATCH], parameters={"mesh.sise": [1.0]})
+    tol = "analyses[Static].settings.equilibrium_tol"                                   # a setting that is left on its default
+    assert "equilibrium_tol" not in session.project.analysis("Static").settings
+    out = session.run("parametric_study", watch=[WATCH], parameters={tol: [1e-6, 1e-5]})
+    assert out["failed"] == 0 and [r[tol] for r in out["rows"]] == [1e-6, 1e-5]
+    assert "equilibrium_tol" not in session.project.analysis("Static").settings
+    with pytest.raises(CommandError, match="no key 'tol' .*equilibrium_tol"):
+        session.run("parametric_study", watch=[WATCH], parameters={"analyses[Static].settings.tol": [1.0]})
     with pytest.raises(CommandError, match="same length|one length"):
         session.run("parametric_study", watch=[WATCH], mode="zip", parameters={"mesh.size": [1.0], "materials[S235].E": [1, 2]})

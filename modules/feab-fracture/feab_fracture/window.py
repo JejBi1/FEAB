@@ -234,5 +234,11 @@ COLUMNS = {                                    # of the results of the tools: (E
     "column.K_II": ("K_II [MPa√m]", "K_II [MPa√m]"),
     "column.K_III": ("K_III [MPa√m]", "K_III [MPa√m]"),
     "column.K_J": ("K_J [MPa√m]", "K_J [MPa√m]"),
+    "column.K_deepest": ("K at the deepest point [MPa√m]", "K v nejhlubším bodě [MPa√m]"),
+    "column.K_surface": ("K at the surface [MPa√m]", "K na povrchu [MPa√m]"),
+    "column.sigma_m": ("Membrane stress σ_m [MPa]", "Membránové napětí σ_m [MPa]"),
+    "column.sigma_b": ("Bending stress σ_b [MPa]", "Ohybové napětí σ_b [MPa]"),
+    "column.load_factor": ("Load factor to the FAD line", "Násobek zatížení na čáru FAD"),
+    "column.life_cycles": ("Life [cycles]", "Životnost [cyklů]"),
 }
 FIELDS = {lang: {k: v[i] for k, v in COLUMNS.items()} for i, lang in enumerate(("en", "cs"))}

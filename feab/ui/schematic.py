@@ -164,30 +164,29 @@ class SchematicWidget(QWidget):
                        Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap,
                        i18n.tr("No analyses yet — right-click the model or the empty area to add an analysis"))
 
-        idx = 0
+        cards = []
         for ci, col in enumerate(cols):
-            col_h = sum(head_h + 4 * row_h for _ in col) + max(0, len(col) - 1) * gap_y
-            y = max(24.0, (self.height() - col_h) / 2.0)
-            x = x0 + ci * (card_w + gap_x)
+            h = head_h + 4 * row_h
+            y = max(24.0, (self.height() - len(col) * h - max(0, len(col) - 1) * gap_y) / 2.0)
             for card in col:
-                h = head_h + 4 * row_h
-                r = QRectF(x, y, card_w, h)
-                self._card_rects[card["name"]] = r
-                self._draw_card(p, r, card, idx, pal, head_h, row_h)
-                idx += 1
+                self._card_rects[card["name"]] = r = QRectF(x0 + ci * (card_w + gap_x), y, card_w, h)
+                cards.append((r, card))
                 y += h + gap_y
 
+        # the lines first: one that passes a card on its way to a farther column goes behind it
         p.setPen(QPen(QColor(pal["muted"]), 1.3, Qt.PenStyle.DashLine))   # the mesh of each analysis
-        for card in self._graph.get("analyses", []):
-            mr, cr = self._mesh_rows.get(card.get("mesh") or "default"), self._card_rects.get(card["name"])
-            if mr is not None and cr is not None:
-                self._draw_bezier(p, QPointF(mr.right(), mr.center().y()), QPointF(cr.left(), cr.top() + head_h + 1.5 * row_h))
+        for r, card in cards:
+            mr = self._mesh_rows.get(card.get("mesh") or "default")
+            if mr is not None:
+                self._draw_bezier(p, QPointF(mr.right(), mr.center().y()), QPointF(r.left(), r.top() + head_h + 1.5 * row_h))
         p.setPen(QPen(QColor(pal["sel_bg"]), 1.8))
         for lk in self._graph.get("links", []):
             src, dst = self._card_rects.get(lk.get("from", "")), self._card_rects.get(lk.get("to", ""))
             if src is None or dst is None:
                 continue
             self._draw_bezier(p, QPointF(src.right(), src.center().y()), QPointF(dst.left(), dst.center().y()))
+        for idx, (r, card) in enumerate(cards):
+            self._draw_card(p, r, card, idx, pal, head_h, row_h)
 
         start = self._card_rects.get(self._drag_from) or self._mesh_rows.get(self._drag_from.removeprefix("mesh:"))
         if self._dragging and start is not None and self._drag_pos is not None:

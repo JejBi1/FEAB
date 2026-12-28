@@ -26,10 +26,13 @@ _CODE_UNITS = {"mm2Hz": "mm^2/Hz", "g2Hz": "g^2/Hz", "MPa2Hz": "MPa^2/Hz"}
 _UNITS = {"contact_pressure": "MPa", "contact_shear": "MPa", "contact_opening": "mm", "contact_slip": "mm"}
 _COMPONENTS = (("U", "Displacement {name}"), ("V", "Velocity {name}"), ("S", "Stress {name}"))
 _SYMBOL_RE = re.compile(r"von Mises|Tresca|\|?(?:[A-Z][A-Za-z0-9]{0,3}|[aqu]|dT)\|?")      # |U|, Sxx, dT, PEEQ: in every language
+_FACE_RE = re.compile(r"(.*) (top|bottom)")                                               # a face of a shell: 'Sxx top'
+_FACES = {"top": "{name}, top face", "bottom": "{name}, bottom face"}
 _CASES = {"(no load)": re.compile(r"\(no load\)"),
           "Mode {n}": re.compile(r"Mode (?P<n>\d+)"),
           "Mode {n} ({value})": re.compile(r"Mode (?P<n>\d+) \((?P<value>.*)\)"),
           "step {n} (load factor {value})": re.compile(r"step (?P<n>\d+) \(load factor (?P<value>.*)\)"),
+          "Step {n}: {name} x{factor} (t = {t})": re.compile(r"Step (?P<n>\d+): (?P<name>.*) x(?P<factor>[-+.\de]+) \(t = (?P<t>[-+.\de]+)\)", re.DOTALL),
           "Step {n}: {name} x{factor}": re.compile(r"Step (?P<n>\d+): (?P<name>.*) x(?P<factor>[-+.\de]+)", re.DOTALL)}      # the cases FEAB names itself
 
 
@@ -50,6 +53,8 @@ def quantity_name(code: str, lang: str = "") -> str:
     """The name of a quantity without its unit: 'von_mises_MPa' -> 'von Mises stress'; the code itself when it has none. `lang`:
     another language than that of the window."""
     stem = _parts(code)[0]
+    if m := _FACE_RE.fullmatch(stem):
+        return lookup(_FACES[m[2]], lang or language()).format(name=quantity_name(m[1], lang))
     name = enum_title(stem, "quantity", lang)
     if name != stem:
         return name
@@ -66,6 +71,8 @@ def quantity_text(code: str) -> str:
 def legend_text(code: str, lang: str = "") -> str:
     """The title of the colour bar: 'T [degC]' -> 'T [°C]'; a code in words gets its name ('contact_pressure')."""
     stem, unit, cs = _parts(code)
+    if m := _FACE_RE.fullmatch(stem):
+        return _with_unit(lookup(_FACES[m[2]], lang or language()).format(name=legend_text(m[1], lang)), unit, cs)
     return _with_unit(stem if _SYMBOL_RE.fullmatch(stem) else quantity_name(code, lang), unit, cs)
 
 
