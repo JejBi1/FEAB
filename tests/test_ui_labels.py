@@ -259,7 +259,7 @@ def test_the_columns_of_a_parametric_study_have_names():
     """A path into the project or into a summary is named; one with an unknown step stays as the user wrote it."""
     from feab.ui.summary_names import path_title
     names = {"mesh.size": "Velikost prvku [mm]", "materials[Steel].Re": "Mez kluzu Re (Steel)", "mesh.part_sizes.Kryt": "Velikosti podle dílů (Kryt)",
-             "analyses[Únava].settings.marin": "Marinův součinitel (Únava)", "shell_thickness.Panel": "Tloušťka skořepiny (Panel)",
+             "analyses[Modes].settings.modes": "Počet tvarů (Modes)", "shell_thickness.Panel": "Tloušťka skořepiny (Panel)",
              "Static:cases.Tip.max_displacement_mm": "Static · Tip · Největší posuv [mm]", "Modes:modes[0].frequency_Hz": "Modes · Vlastní tvar 1 · Frekvence [Hz]",
              "Únava:cases[Provoz 1.5].min_safety": "Únava · Provoz 1.5 · Nejmenší součinitel bezpečnosti"}
     with i18n.speaking("cs"):

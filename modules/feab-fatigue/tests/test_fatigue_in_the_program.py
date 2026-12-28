@@ -50,9 +50,13 @@ def test_the_source_on_another_mesh_is_refused():
 
 def test_names_and_gallery():
     from feab.report.labels import type_name
+    from feab.ui import i18n
     from feab.ui.start_page import load_gallery
+    from feab.ui.summary_names import path_title
     assert type_name("cs", "fatigue") == "Únava" and type_name("en", "fatigue") == "Fatigue"
     assert "fatigue_beam" in [e["name"] for e in load_gallery()]
+    with i18n.speaking("cs"):                                   # a column of a parametric study: a setting of the module
+        assert path_title("analyses[Life].settings.marin") == "Marinův součinitel (Life)"
 
 
 def test_fatigue_takes_the_stress_of_each_material_at_an_interface(tmp_path):

@@ -104,6 +104,7 @@ def test_rows_of_a_result():
 
 
 def test_path_crack_and_convergence_have_rows_summary_and_plots():
+    from feab import modules
     from feab.ui.plots import tool_plots
     from feab.ui.result_columns import cell_text, column_title, summary_rows
 
@@ -118,7 +119,8 @@ def test_path_crack_and_convergence_have_rows_summary_and_plots():
     assert plots[0]["ylabel"] == "Stress [MPa]" and len(plots[0]["series"]) == 2
 
     crack = {"analysis": "A", "K_mat": 100.0, "life_cycles": 1e6, "pass": True, "checks": [{"title": "x"}], "growth": {"x": [0, 1e6], "a": [2.0, 9.0], "c": [10.0, 20.0]}}
-    assert [r["item"] for r in summary_rows(crack, {"K_mat": 100.0})] == ["life_cycles", "pass"]
+    life = ["life_cycles"] if "column.life_cycles" in modules.fields("en") else []      # the name is of the module feab-fracture
+    assert [r["item"] for r in summary_rows(crack, {"K_mat": 100.0})] == [*life, "pass"]
     assert tool_plots(crack)[0]["series"]["Depth a"] == [2.0, 9.0]
     env = {"analysis": "A", "extreme": 5.0, "node": 3, "governing": "Wind", "governing_cases": [{"case": "Wind", "nodes": 4}]}
     assert [r["item"] for r in summary_rows(env, {})] == ["extreme", "node", "governing_case"]
